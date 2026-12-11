@@ -1,0 +1,8 @@
+# The text table. `tools/party-readback` keeps its own manifest and lock.
+#
+# Every package from unfolded-tabletop is pinned to one full revision. Nothing here
+# reaches Bevy, so the `wgpu-hal` patch that render consumers carry does not apply.
+[workspace]
+members = ["table"]
+exclude = ["tools/party-readback"]
+resolver = "3"

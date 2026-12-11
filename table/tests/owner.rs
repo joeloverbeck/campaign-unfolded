@@ -1,0 +1,100 @@
+//! The owner's text interface: what the owner sees before typing, and what their words and
+//! actions do at the table.
+
+use campaign_table::{Console, Table};
+
+fn fresh_table(dir: &tempfile::TempDir) -> Table {
+    Table::open(&dir.path().join("table.sqlite")).expect("The table opens")
+}
+
+#[test]
+fn before_typing_the_owner_sees_their_pc_who_hears_them_and_what_needs_a_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = fresh_table(&dir);
+    let mut console = Console::new("ilse");
+
+    let shown = console.show(&table);
+
+    assert!(shown.contains("You are playing Ilse Varrow."), "{shown}");
+    assert!(shown.contains("Who can hear you: Garrow Teague."), "{shown}");
+    assert!(
+        shown.contains("The ferryman offers to take one passenger across tonight"),
+        "{shown}"
+    );
+    assert!(shown.contains("1. Pay the ferryman and cross tonight."), "{shown}");
+}
+
+#[test]
+fn the_owners_choice_decides_which_consequence_the_table_records() {
+    for (option, consequence, follow_up) in [
+        (
+            "1",
+            "Halfway across, the guide rope snaps.",
+            "The raft is drifting toward the weir. What does Ilse do?",
+        ),
+        (
+            "2",
+            "torches gather on the far bank",
+            "The horn sounds again. What does Ilse do?",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut table = fresh_table(&dir);
+        let mut console = Console::new("ilse");
+        console.show(&table);
+
+        let answer = console
+            .enter(&mut table, &format!("/choose {option}"))
+            .expect("The console stays open");
+        let shown = console.show(&table);
+
+        assert!(answer.contains(consequence), "{answer}");
+        assert!(shown.contains(follow_up), "{shown}");
+    }
+}
+
+#[test]
+fn the_follow_up_stays_open_across_a_restart_until_the_seat_responds() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut table = fresh_table(&dir);
+        let mut console = Console::new("ilse");
+        console.show(&table);
+        console.enter(&mut table, "/choose 1");
+    }
+
+    let mut table = fresh_table(&dir);
+    let mut console = Console::new("ilse");
+    let reopened = console.show(&table);
+    let answer = console.enter(&mut table, "/choose 1").unwrap();
+    let after = console.show(&table);
+
+    assert!(
+        reopened.contains("Halfway across, the guide rope snaps."),
+        "{reopened}"
+    );
+    assert!(
+        reopened.contains("The raft is drifting toward the weir. What does Ilse do?"),
+        "{reopened}"
+    );
+    assert!(answer.contains("The pole bites."), "{answer}");
+    assert!(after.contains("The scene has ended."), "{after}");
+}
+
+#[test]
+fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let mut console = Console::new("ilse");
+    console.show(&table);
+    console.enter(&mut table, "/choose 2");
+    console.show(&table);
+
+    console.enter(&mut table, "/stop");
+    let after = console.show(&table);
+    let refused = console.enter(&mut table, "/choose 1").unwrap();
+
+    assert!(after.contains("The party stops here."), "{after}");
+    assert!(after.contains("The scene has ended."), "{after}");
+    assert!(refused.contains("Nothing needs your response now."), "{refused}");
+}
