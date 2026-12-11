@@ -20,6 +20,20 @@ Wait for that reply before activating those agents. It covers the named agents a
 
 Pass the selected model (`gpt-6.2-sol` or `gpt-6.2-astra`) and reasoning effort explicitly on every spawn. Resume an agent only when its settings match the owner's choices. Use a fresh agent with a concise brief when either setting differs or a fork would require inheriting the parent's settings. If the client cannot apply both settings explicitly, continue inline.
 
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` and `docs/adr/`, created lazily; topic foundations stay authoritative for product decisions. See `docs/agents/domain.md`.
+
 <!-- BEGIN PRINCIPLES-FOR-REPOS BOOTSTRAP 2026-11-28.1 -->
 ## Repository constitution
 
