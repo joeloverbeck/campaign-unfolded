@@ -1,0 +1,32 @@
+name: Check
+on: [pull_request, push]
+permissions:
+  contents: read
+
+jobs:
+  party-readback:
+    name: Party archive readback
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --manifest-path tools/party-readback/Cargo.toml
+
+  docs:
+    name: Local documentation links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Lychee 0.24.2
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=lychee-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --location --silent --show-error --retry 3 \
+            -o "$archive" "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/$archive"
+          echo "73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5  $archive" | sha256sum --check
+          tar -xzf "$archive" lychee-x86_64-unknown-linux-musl/lychee
+          echo "$RUNNER_TEMP/lychee-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+      - run: scripts/check-docs

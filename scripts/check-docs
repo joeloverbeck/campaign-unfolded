@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Check the repository's own Markdown. The adopted constitution is kept verbatim.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+git ls-files -z -- ':(top,glob)*.md' 'docs/*.md' 'art/*.md' \
+    ':(exclude)AGENTS.md' ':(exclude)docs/principles/' |
+    xargs -0 -r lychee --offline --include-fragments=anchor-only --no-progress --root-dir "$PWD" --
