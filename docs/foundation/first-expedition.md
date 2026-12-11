@@ -26,3 +26,21 @@ Do not invent a homebrew ruleset for release one. It would add game-design uncer
 The founding research used publisher descriptions, an introductory Forbidden Lands sample, official character sheets, indexed official errata/license material, and the technical/research sources in the [source register](sources.md). It did **not** obtain and verify the complete paid Forbidden Lands core books or run Weatherstone. Some publisher pages/PDFs were searchable but could not be fully opened. Consequently, the first-game decision leaves open exact death probabilities, exhaustive rule formulas, adventure statistics, or scene solutions.
 
 **Gate G0:** before implementing system-specific mechanics, acquire the lawful source corpus, verify the adventure's fit and complete contents, identify its software-distribution basis, and produce the coverage matrix. If this exposes a material mismatch, document it and return the choice to the owner. Do not silently substitute another game or label a generic Year Zero implementation “Forbidden Lands.”
+
+## What to obtain for G0
+
+| English first-edition source | How to obtain it | Use in preparation |
+| --- | --- | --- |
+| *Player’s Handbook* and *Gamemaster’s Guide* | One purchase of the [Forbidden Lands Core Game PDFs](https://www.drivethrurpg.com/en/product/258593/forbidden-lands-core-game) covers the core books. Free League also includes PDFs with its [Core Boxed Set](https://freeleaguepublishing.com/shop/forbidden-lands/core-boxed-set/). | Use both books for the full rules. Keep the map and *Legends & Adventurers* booklet if supplied with the set. Record any optional procedure chosen for this party. |
+| *Forbidden Lands Quickstart* | [Free English quickstart from Free League](https://freeleaguepublishing.com/shop/forbidden-lands/free-quickstart-pdf/) | Contains the complete Weatherstone site. Preparation checks its adventure material against the supplied GM book and applicable corrections. |
+| *Forbidden Lands Errata* | [Official English errata PDF](https://freeleaguepublishing.com/wp-content/uploads/2023/09/FBL-ENG_errata-1.pdf) | Identify the printing of each supplied book and which corrections it already incorporates. Keep unresolved differences explicit. |
+
+Supply the downloaded files in an owner-designated private folder outside the checkout. The preparation role can consult the [publisher’s licensing references](private-data.md) directly. The owner can leave the GM book, adventure and errata unopened.
+
+## How to judge the source review
+
+The preparation role uses the actual files to record source identities, printings, digests and page or section references privately. Follow the expedition from legal character creation through a possible retreat and its aftermath. Identify the rule families and interactions it needs, where the sources govern them, what remains ambiguous, and one difficult case that a future implementation should check against the books. Record a distribution basis or an unresolved restriction for each proposed component.
+
+The owner receives a short text brief with the player-facing premise, character-building constraints, available options, and any missing input or decision. A privileged reader must be able to trace a consequential conclusion to the supplied printing and reproduce the basis for it. For example, check whether a cited correction is already present in the book. If a necessary file is missing, the brief names the file and the decision it blocks. Site details, private paths, source-derived coverage and GM findings stay outside the public repository.
+
+This handoff prepares a decision about implementing the selected game. The first Rust workspace and its first exercised shared dependency belong to a subsequent implementation spec. The desktop visual review begins when a selected slice introduces a player-facing interaction that needs one.
