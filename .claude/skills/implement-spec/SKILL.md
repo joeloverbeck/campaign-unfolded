@@ -1,6 +1,6 @@
 ---
 name: implement-spec
-description: "Implement the result of /to-spec and /to-tickets in code."
+description: "Deliver a ticketed spec through repository changes or private documents."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ You have been provided a spec. This spec should have tickets associated with it,
 
 The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
 
-The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
+Deliver the entire spec and resolve every ticket the way the issue tracker closes work. Use a single **integration branch** for tracked changes.
 
 The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
 
@@ -18,7 +18,13 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 **Implementer subagents** should be run in the background where possible for maximum concurrency.
 
-## Steps
+## Private documents
+
+When every deliverable belongs outside the checkout, follow the ticket graph directly. Give each ready ticket to a fresh implementer with the private inputs and output location it needs. Read back the saved documents against the spec’s acceptance criteria. For a player-facing brief and privileged findings, follow the [source-review readback order](../../../docs/foundation/first-expedition.md#how-to-judge-the-source-review).
+
+Inspect the exact text of each proposed tracker update for private paths, restricted source text and spoilers before posting it. Resolve the tickets through the tracker and deliver the files privately. This completes the document-only route. If an authorized ticket requires a tracked change, use the repository steps below for that change.
+
+## Repository changes
 
 1. Read the spec and tickets to understand the task graph.
 

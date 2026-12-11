@@ -37,10 +37,14 @@ The founding research used publisher descriptions, an introductory Forbidden Lan
 
 Supply the downloaded files in an owner-designated private folder outside the checkout. The preparation role can consult the [publisher’s licensing references](private-data.md) directly. The owner can leave the GM book, adventure and errata unopened.
 
+To read the PDFs in place, set `CAMPAIGN_UNFOLDED_PDF_ROOT` to the absolute path of that folder in the environment that launches Codex. The [campaign PDFCraft configuration](../../.codex/config.toml) picks it up at startup. Verify access by opening the *Player’s Handbook* and extracting readable text from one player-facing page. Report only whether the check succeeded.
+
 ## How to judge the source review
 
 The preparation role uses the actual files to record source identities, printings, digests and page or section references privately. Follow the expedition from legal character creation through a possible retreat and its aftermath. Identify the rule families and interactions it needs, where the sources govern them, what remains ambiguous, and one difficult case that a future implementation should check against the books. Record a distribution basis or an unresolved restriction for each proposed component.
 
 The owner receives a short text brief with the player-facing premise, character-building constraints, available options, and any missing input or decision. A privileged reader must be able to trace a consequential conclusion to the supplied printing and reproduce the basis for it. For example, check whether a cited correction is already present in the book. If a necessary file is missing, the brief names the file and the decision it blocks. Site details, private paths, source-derived coverage and GM findings stay outside the public repository.
+
+Begin readback with the exact final owner brief. Give it to a fresh reader with only player-facing context. Using the brief alone, the reader should be able to begin a legal character concept or identify the decision or input they need. The same reader can then check the privileged findings. Limit each source lookup to the passage needed and filter the result before displaying tool output. Keep the locator and finding in the private preparation record. Return only a spoiler-free result to the owner, omitting source excerpts and purchase watermarks.
 
 This handoff prepares a decision about implementing the selected game. The first Rust workspace and its first exercised shared dependency belong to a subsequent implementation spec. The desktop visual review begins when a selected slice introduces a player-facing interaction that needs one.
