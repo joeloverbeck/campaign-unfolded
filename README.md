@@ -4,18 +4,34 @@ A traditional tabletop RPG for Ubuntu, designed for a human player who wants to 
 
 The first target is a bounded expedition to **Weatherstone** using **Forbidden Lands, first edition**. A retreat can end the expedition. Its consequences carry into the next adventure. The application is public and the owner supplies the books and campaign privately.
 
-**Project stage.** This repository holds the founding decisions. The first implementation spec will introduce the Rust workspace and its first exercised dependency from unfolded-tabletop. There is currently no application to build, install or play.
+**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console. Agent seats are not yet reachable from Codex or Claude Code.
 
 - For the intended experience and scope, read [Product and scope](docs/foundation/product.md).
 - To design a change, open the [foundation index](docs/foundation/README.md) and [Unfolded reuse policy](docs/foundation/engineering.md).
 - For the next source and feasibility decisions, read [The first expedition](docs/foundation/first-expedition.md) and [Release gates](docs/foundation/gates.md).
 - For work selection and publication, see [GitHub Issues](https://github.com/joeloverbeck/campaign-unfolded/issues), [pull requests](https://github.com/joeloverbeck/campaign-unfolded/pulls) and the [root agent instructions](CLAUDE.md).
 
+## Play the original scene
+
+You need Ubuntu with `rustup` and a C compiler (`build-essential`). The checkout's `rust-toolchain.toml` selects Rust 1.100.0. The scene is original and needs no private input. From the checkout, run:
+
+```sh
+cargo run --locked -p campaign-table -- --pc ilse
+```
+
+Before you type, the table shows the PC you are playing, who can hear you and the decision that needs your response. Type what your PC says, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. Use `--pc garrow` to play the other PC.
+
+The table lives at `$XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite`, or under `~/.local/share` when `XDG_DATA_HOME` is unset. Only you can read it. A later launch resumes the same table, including an open decision. Use `--store PATH` to keep a table elsewhere. A new path starts the scene afresh.
+
+The seat-bound MCP tools (`get_context`, `speak` and `choose_option`) and a seat claim through `unfolded-agent-players` are exercised in the workspace tests through the table's in-process entry point. Codex and Claude Code sessions cannot join a running table yet. Its local socket waits for the shared transport to be separated from Bevy upstream.
+
 ## Preparation and checks
 
 Use the [party archive inventory](docs/foundation/private-data.md#inspecting-a-private-party-archive) for a spoiler-free readback of an owner-supplied ZIP. Its regression tests run on invented documents with `cargo test --locked --manifest-path tools/party-readback/Cargo.toml`.
 
-Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. CI installs the pinned Linux release and runs the same command. Both checks run without private inputs.
+Run `scripts/check-workspace` to check the Rust workspace. It runs formatting, Clippy and the tests. It also confirms that every unfolded-tabletop package comes from one revision and that nothing in the workspace reaches Bevy.
+
+Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. CI installs the pinned Linux release and runs the same command. All three checks run without private inputs.
 
 ## Licensing and upstream material
 
