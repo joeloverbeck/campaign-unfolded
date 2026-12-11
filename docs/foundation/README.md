@@ -7,6 +7,7 @@ Start with the row for the decision in front of you. The foundations are the pro
 | What experience should justify coming back? What belongs in release one? | [Product, portfolio and scope](product.md) |
 | What can we prepare for Weatherstone without spoiling the game? Which sources must G0 establish? | [First expedition](first-expedition.md) |
 | What must every new spec investigate and where must a shared fix land? | [Engineering and ecosystem reuse](engineering.md) |
+| Does the spec need a new visual direction, and what should the owner see before choosing one? | [Visual direction before a spec](engineering.md#visual-direction-before-a-spec) |
 | What does sitting down, playing, switching seats or watching look like? Which map does a seat see? | [Playing and desktop presentation](playing.md) |
 | Who decides an attempt, its legality, the roll and the consequences? | [GM authority and rules](authority-and-rules.md) |
 | Who authors the PCs? Who knows, believes or remembers a fact after a split or a restart? | [Characters and knowledge](characters-and-knowledge.md) |

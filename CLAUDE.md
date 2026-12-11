@@ -2,6 +2,8 @@
 
 Use the [foundation index](docs/foundation/README.md) for the current task. Every new spec follows the [Unfolded ecosystem investigation and upstream-first refactor procedure](docs/foundation/engineering.md), including specs for developer tools or native tests. Product decisions live in their topic foundations. Use GitHub Issues and pull requests for active work.
 
+When a spec needs a new visual direction, complete the [visual direction review](docs/foundation/engineering.md#visual-direction-before-a-spec) with the owner before drafting it.
+
 The owner will run the repository setup skill. The founding scope ends with the published foundations. The next implementation requires a selected spec. Keep books, adaptations, saves, transcripts, credentials and gameplay session folders outside the checkout. See [private data and role isolation](docs/foundation/private-data.md).
 
 ## Development subagents
