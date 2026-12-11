@@ -164,6 +164,11 @@ enum Request {
     Context {
         identity: String,
     },
+    Speak {
+        identity: String,
+        key: String,
+        words: String,
+    },
     Choose {
         identity: String,
         key: String,
@@ -251,6 +256,17 @@ impl Table {
                     Err(Refused(reason)) => refused(&reason),
                 }
             }
+            Ok(Request::Speak {
+                identity,
+                key,
+                words,
+            }) => accepted(self.speak(
+                Caller::Session {
+                    identity: &identity,
+                },
+                &key,
+                &words,
+            )),
             Ok(Request::Choose {
                 identity,
                 key,
@@ -395,6 +411,47 @@ impl Table {
                 }
             }
         }
+        self.recorded(pc.id, key)
+    }
+
+    /// `caller`'s PC says `words` to everyone who hears it: who heard. The same `key`
+    /// again gets the same answer and says nothing more.
+    pub fn speak(&mut self, caller: Caller, key: &str, words: &str) -> Result<String, Refused> {
+        let pc = self.seat_of(caller)?;
+        if let Some(answer) = self.play.store.recorded(pc.id, key).map_err(unavailable)? {
+            return Ok(answer);
+        }
+        let words = words.trim();
+        if words.is_empty() {
+            return Err(Refused("There were no words to say.".to_owned()));
+        }
+        let hearers: Vec<String> = self
+            .play
+            .scene
+            .pcs
+            .iter()
+            .filter(|other| other.id != pc.id)
+            .map(|other| other.name.to_owned())
+            .collect();
+        let answer = if hearers.is_empty() {
+            "Nobody heard you.".to_owned()
+        } else {
+            format!("Heard by {}.", crate::render::list(&hearers))
+        };
+        self.play
+            .store
+            .commit(&Change {
+                seat: pc.id,
+                key,
+                answer: &answer,
+                events: vec![Event {
+                    speaker: Some(pc.id.to_owned()),
+                    audience: self.play.everyone(),
+                    text: words.to_owned(),
+                }],
+                decision: None,
+            })
+            .map_err(unavailable)?;
         self.recorded(pc.id, key)
     }
 

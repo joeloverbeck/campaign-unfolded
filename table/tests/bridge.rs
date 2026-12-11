@@ -123,3 +123,35 @@ fn an_agent_answers_the_decision_and_the_owner_reads_the_consequence_as_the_othe
         "{owner_sees}"
     );
 }
+
+#[test]
+fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("garrow").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+    let mut owner = Console::new("ilse");
+    owner.show(&table);
+
+    let said = owner
+        .enter(&mut table, "Hold the lantern, Garrow. I'll go alone.")
+        .unwrap();
+    let (heard, _) = agent.call(&mut table, "get_context", json!({}));
+    let (replied, failed) = agent.call(
+        &mut table,
+        "speak",
+        json!({"words": "Go, then. I'll keep the horses."}),
+    );
+    let owner_sees = owner.show(&table);
+
+    assert!(said.contains("Heard by Garrow Teague."), "{said}");
+    assert!(
+        heard.contains("Ilse Varrow: \"Hold the lantern, Garrow. I'll go alone.\""),
+        "{heard}"
+    );
+    assert!(!failed, "{replied}");
+    assert!(
+        owner_sees.contains("Garrow Teague: \"Go, then. I'll keep the horses.\""),
+        "{owner_sees}"
+    );
+}

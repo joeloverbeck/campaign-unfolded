@@ -62,3 +62,34 @@ fn a_credential_that_names_no_handed_over_seat_is_refused_without_naming_a_seat(
     let reason = refused["reason"].as_str().unwrap();
     assert!(!reason.contains("Garrow") && !reason.contains("Ilse"), "{reason}");
 }
+
+#[test]
+fn a_retried_choice_gets_its_first_answer_and_records_one_consequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let joined = join(&mut table, &credential);
+    let identity = joined["identity"].as_str().unwrap().to_owned();
+    let choose = json!({
+        "op": "choose", "identity": identity, "key": "first", "decision": 0, "option": 1,
+    });
+
+    let first = ask(&mut table, choose.clone());
+    let retried = ask(&mut table, choose);
+    let another = ask(
+        &mut table,
+        json!({"op": "choose", "identity": identity, "key": "second", "decision": 0, "option": 2}),
+    );
+    let context = ask(&mut table, json!({"op": "context", "identity": identity}));
+
+    assert_eq!(first["status"], "accepted", "{first}");
+    assert_eq!(retried, first);
+    assert_eq!(another["status"], "refused", "{another}");
+    let history = context["view"]["history"].to_string();
+    assert_eq!(
+        history.matches("Halfway across, the guide rope snaps.").count(),
+        1,
+        "{history}"
+    );
+    assert!(!history.contains("torches gather"), "{history}");
+}

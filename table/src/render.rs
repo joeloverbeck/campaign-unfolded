@@ -45,7 +45,7 @@ pub fn status(view: &View) -> String {
     out
 }
 
-fn list(names: &[String]) -> String {
+pub fn list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),

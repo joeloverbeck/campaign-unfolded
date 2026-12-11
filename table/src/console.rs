@@ -2,8 +2,8 @@
 
 use crate::table::{Caller, Table};
 
-const HELP: &str = "Type `/choose N` to answer with option N, `/stop` to end the scene for \
-                    the party, or `/quit` to leave the table.";
+const HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/stop` to \
+                    end the scene for the party, or `/quit` to leave the table.";
 
 /// The owner at the console, playing the PC `seat`.
 pub struct Console {
@@ -61,7 +61,9 @@ impl Console {
                 table.choose(caller, &crate::key::fresh(16), decision, option)
             }
             ["/stop"] => table.stop(caller, &crate::key::fresh(16)),
-            _ => return Some(format!("{HELP}\n")),
+            [] => return Some(String::new()),
+            [command, ..] if command.starts_with('/') => return Some(format!("{HELP}\n")),
+            _ => table.speak(caller, &crate::key::fresh(16), line),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),
