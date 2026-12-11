@@ -57,6 +57,22 @@ The source currently has a `Human` seat-holder variant and shares some same-clie
 
 Pin any reused packages to one immutable compatible revision, respect their documented boundaries, and verify the consumer. Reuse does not automatically justify modifying the shared repository or declaring a new universal abstraction. If render features are adopted, follow the repository's version/patch requirements and validate on the target Ubuntu machine. [S01](https://github.com/joeloverbeck/unfolded-tabletop/blob/ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80/README.md)
 
+### Reuse for the first seat trial
+
+Start the Rust workspace with `unfolded-agent-players`. Exercise its seat registry through a real claim, wait and handover. The registry can cancel an outgoing controller's held submission on takeback. Campaign must retain the underlying decision, any committed result and the view its successor is entitled to receive. A client-supplied session ID helps recognize a session. Campaign authenticates the controller separately and binds its authority to the current seat and epoch.
+
+The shared client can exchange requests with a headless local server. On the server side, the shared transport already handles concurrent connections, held replies, disconnects and orderly shutdown. At the inspected revision its `seat` feature also requires Bevy rendering. If G1 needs this transport in the headless server, first separate its generic listener and transport from the window-wake adapter upstream. Verify the existing consumers and follow the [upstream merge and pin procedure](engineering.md#before-settling-a-spec) before adoption. Keep role authorization, audience filtering and durable decisions in Campaign. [Shared transport at the inspected revision](https://github.com/joeloverbeck/unfolded-tabletop/blob/ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80/src/agent_transport.rs)
+
+| Checkout and inspected commit | Behavior traced and decision for G1 |
+| --- | --- |
+| unfolded-tabletop `ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80` | Reuse headless seat bookkeeping and compatible client operations. The wait ADR reports a Codex wait of about 15 minutes under a different approval configuration and a Claude Code background wake. Run the two-hour case in the actual Campaign profiles. |
+| baseball-highlights-unfolded `3fdca9c140a05263ed475160d0964486f0948653` | The manager launcher separates private choices and public in-character talk. Its client tests cover reconnect and persisted conversation. Use the same kind of observation at the Campaign seat. |
+| cuba-libre-unfolded `5282c75afe37237e706af3cf03f8698138878727` | The faction client exercises shared claims, waits and takeback. Faction briefs ground choices in current state. Build the RPG's role context from its own sources. |
+| arkham-unfolded `d5281780c9b355f79e023da86e243d54c256f623` | Partner tests exercise takeover, disconnected waits and recovery of table talk. Campaign must wake a seat for relevant events regardless of who controls the speaker. |
+| netrunner-unfolded `47bbb870b0e54cf112248fcadc25a52a2521fce6` | Perspective-specific observations withhold even option counts derived from hidden state. Fresh-process checks recover pending choices. Use these as precedents for inspecting a returning seat's view. |
+| between-tides-unfolded `6e20e933b9efba9d1da64c7e65667b2d311e1fee` | Application tests inspect visible state and legal choices after hidden setup. Exercise the same boundary through the text client and bridge. |
+| mudsong `094624072120e01b2e5e3efbe93be7d25dbf426c` | Authored dossiers inform the design and the application presents an opening brief. The inspected path supplies no runtime dossier-to-model handoff to reuse. |
+
 ## Local MCP and command contract
 
 Use a seat-bound local stdio MCP bridge connecting to the campaign server through a private local transport as the initial design. Standard stdio is supported by MCP; a localhost HTTP variant is optional and requires its own access protections. [S20](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

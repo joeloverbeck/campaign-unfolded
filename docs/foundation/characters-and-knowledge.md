@@ -4,6 +4,10 @@
 
 **CHAR-01:** Accept a rich authored dossier alongside a legal mechanical sheet. Support voice/manner, personality, values, fears, relationships, goals, known history, secrets, appearance, and examples of characteristic behavior. Mark fixed facts and deliberately open areas. Avoid reducing a character to three personality adjectives.
 
+The owner, Codex or Claude Code can take any authored PC. Give the incoming controller the character's own voice direction and speech samples from the first decision, including after a handover or fresh start. Keep the full authorized dossier available when a scene calls for more detail. A sample exchange illustrates how the PC might speak under particular circumstances. The other player still decides how their own PC answers, and a hypothetical exchange enters campaign history only if it actually happens in play.
+
+Judge portrayal in a situation the samples leave unanswered. Does the PC notice something that matters to them, speak in their own manner, and make a choice another character could reasonably have made differently? After a consequence or change of controller, look for both the authored voice and the influence of what this PC has experienced.
+
 **CHAR-02:** Supply spoiler-free setting and build constraints before the owner writes the party. Validate the resulting sheets. Assistance translating their concepts into legal abilities is optional; the application must not substitute agent-generated protagonists or silently rewrite their dossiers.
 
 **CHAR-03:** Evolution is permitted without per-change owner approval. Preserve its causal history: an ambition changes after a betrayal, trust changes after a rescue, or a new backstory detail is accepted because it fits the established world. Routine emotional responses need not become a numeric simulation, but meaningful developments should survive context loss.
