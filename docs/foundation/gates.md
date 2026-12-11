@@ -1,6 +1,6 @@
 # Release gates, risks and implementation order
 
-The founding commit establishes the product requirements. G0 through G7 are prospective. The owner selects work through GitHub Issues and pull requests. The first open questions concern the exact source corpus and distribution basis at G0 and real subscription seat behavior at G1.
+The owner accepted [the G0 source review](https://github.com/joeloverbeck/campaign-unfolded/issues/4) for private development. The proposed Forbidden Lands desktop adapter's public distribution basis remains unresolved. The owner selected the [G1 seat trial and private portrayal rehearsal](seats.md#the-first-seat-trial) for the next spec. Implementation begins with a separate activation.
 
 ## Implementation milestones and release gates
 

@@ -33,3 +33,17 @@ MCP tool discovery and notifications alone are not proof that a client will resu
 **AGENT-11:** Changing to another PC or from GM to PC requires a fresh isolated session/context. Do not reuse a session that already saw another role's secrets. Human memory cannot be erased when the owner switches characters; label their current viewpoint and keep agent knowledge restricted regardless.
 
 **AGENT-12:** Losing a client session must not lose the campaign. Its replacement reads server-owned state, legal visible history, and persisted role notes. Resume tests must cover both an existing client conversation and a completely fresh one.
+
+## The first seat trial
+
+Use one short, original scene. An agent GM gives the party a choice with stakes, and one PC learns something the others can learn only if someone tells them. Let a player speak or act, record a consequence, and leave a follow-up decision open. Transfer that seat to a fresh controller. Can the incoming player pick up the exchange, respect a confidence and make their own decision about what happens next? End the scene when the party acts or elects to stop.
+
+Exercise this through the same running table that the owner reaches by ordinary text input and the official subscription clients reach through seat-bound tools. Show the owner which PC they are playing, who can hear them and what needs their response. Run both clients in GM and PC roles, including a mixed table. Apply the [two-hour wait and three wake cycles per client](acceptance.md) to a pending response. Check that the old controller loses authority, the new one can resume, and elapsed wall time alone costs neither a turn nor an idle model call.
+
+Begin with original characters and distinctive invented facts whose audiences are known in advance. Compare what actually reaches each controller on launch, private disclosure and fresh start with what that role may see. Verify effective tool access and subscription-only operation before using the owner's private material. If either client cannot meet those conditions, pause its trial and report the specific limitation.
+
+Then rehearse with the owner's four PCs in a separate private session. Use a new situation that the speech examples leave open. Preserve the authored opening for the expedition and keep rehearsal events out of campaign history. Each PC seat can be taken through the text interface or assigned to either client. For each client and character, inspect an actual response grounded in that PC's own dossier. The owner can choose any PC for mixed play and judge the voices from a short exchange and its follow-up. Record which combinations were exercised and any portrayal that missed the mark.
+
+Read the owner-supplied archive in private preparation and identify the copy used by its digest in the private rehearsal record. Give each PC the common history, their own quick guide, sheet, relationships, voice direction and relevant speech samples. Let that seat consult more of its own dossier as needed. The GM can consult privileged material within the rehearsal's scope. Keep the expedition opening, unused GM preparation and sibling dossiers out of player contexts. A missing archive blocks the private rehearsal. The original scene can run independently.
+
+G1 establishes whether those controllers can play and resume under these conditions. Check build legality and game-specific mechanics against the private sources at G3. The minimal text interaction needs no new desktop visual direction. Review the desktop interaction when G4 takes it up.
