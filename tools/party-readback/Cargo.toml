@@ -1,0 +1,13 @@
+[package]
+name = "party-readback"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -22,6 +22,19 @@
 
 **DIST-06:** “Private” here means not published with the repository or exposed to other seats. Subscribed model clients necessarily send the context supplied to their respective providers. Minimize that context by role; do not promise fully offline play or that local files never contribute text to a model request.
 
+## Inspecting a private party archive
+
+Before reading an owner-supplied party ZIP, run the metadata-only inventory from the checkout. Set `PARTY_ARCHIVE` to the private file in the preparation shell.
+
+```sh
+cargo build --locked --manifest-path tools/party-readback/Cargo.toml
+tools/party-readback/target/debug/party-readback "$PARTY_ARCHIVE"
+```
+
+The command reads the ZIP in place. It counts Markdown documents by their declared audience folders (`players`, `shared`, `gm`) under a common root. In PC dossiers it counts nonempty level-two sections titled “Character sheet” and “Speech bank”. Output contains counts and fixed status messages. Keep file lists, headings, excerpts and raw diagnostics out of owner-visible tool output, including when a check fails.
+
+A successful inventory means all three audiences are represented and each player document has both sections. Sheet legality, voice quality and permission to show a passage require their own checks. An incomplete inventory returns the available counts and a nonzero exit. Unreadable inputs, unfamiliar layouts and inputs over the 32 MiB inspection limit (archive bytes or total decoded PC text) return a fixed error. Any closer inspection belongs in private preparation.
+
 ## Local isolation
 
 **SEC-01:** A separate working directory alone is insufficient. Verify read isolation, not only write restrictions. Player processes must not read GM sources, the canonical database, sibling notes, client rollout histories for other roles, or owner configuration containing secrets.
