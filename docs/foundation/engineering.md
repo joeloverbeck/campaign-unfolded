@@ -12,6 +12,14 @@ Campaign Unfolded owns the RPG's legal decisions, GM and player authority, campa
 
 Development may inspect sibling checkouts. An installed game or a clean build must consume declared dependencies and explicit private inputs independently of those checkouts. The first implementation spec chooses the smallest needed Rust workspace and its first exercised shared package.
 
+## Visual direction before a spec
+
+First check whether an accepted direction already covers the proposed experience. If it does, cite the design in the spec. When a new visual direction is warranted, the owner chooses it **before anyone drafts the spec**.
+
+Develop at least **three competent, materially different alternatives** for the same representative play situation. Author each alternative through **both** the VectorCraft and FigCraft MCPs. Draw its visual elements in VectorCraft and compose them in context in FigCraft. For example, a conversation study can show the same private audience, character response and pending roll in each layout, at the intended playing size. Use EffectCraft when movement helps the owner judge the direction, such as seeing how a recorded roll becomes a narrated outcome.
+
+Show comparable previews, keep the editable sources, and explain what each alternative makes easier or harder during play. Recommend one and let the owner select, request a revision, or decline the directions. Record the selection with the studies and link it from the resulting spec. Use the [project ArtCraft servers](../../art/README.md) for these studies.
+
 ## Examples to investigate
 
 - **Holding a seat.** The shared agent-player package supplies claims, waits and stale-session bookkeeping. An RPG seat also needs a private view, neutral controller identity and a handover that preserves pending choices. Examine the actual shared interfaces and demonstrate the role boundary with each real client. [Candidate mechanisms and examined revision](architecture.md)

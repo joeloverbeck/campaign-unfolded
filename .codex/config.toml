@@ -1,0 +1,11 @@
+[mcp_servers.vectorcraft-campaign]
+command = "vectorcraft-cli"
+args = ["mcp", "--headless", "--automation-read-root", ".", "--automation-write-root", "art"]
+
+[mcp_servers.figcraft-campaign]
+command = "figcraft-cli"
+args = ["mcp", "--headless", "--automation-read-root", ".", "--automation-write-root", "art"]
+
+[mcp_servers.effectcraft-campaign]
+command = "effectcraft-cli"
+args = ["mcp", "--automation-read-root", ".", "--automation-write-root", "art"]
