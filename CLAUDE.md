@@ -6,6 +6,8 @@ When a spec needs a new visual direction, complete the [visual direction review]
 
 The owner will run the repository setup skill. The founding scope ends with the published foundations. The next implementation requires a selected spec. Keep books, adaptations, saves, transcripts, credentials and gameplay session folders outside the checkout. See [private data and role isolation](docs/foundation/private-data.md).
 
+When handing a local document to the owner, include a clickable link, its absolute path in plain text, and a copyable `xdg-open` command with the path shell-quoted in the first private reply.
+
 ## Development subagents
 
 Before launching, relaunching or resuming development subagents, list each proposed agent, its job, and the recommended model and reasoning effort. Recommend GPT-6.2 Sol unless the work warrants Astra. Explain when the model or effort affects the evidence. Ask the owner to choose both settings for each agent in one batch and wait for those choices.
