@@ -1,0 +1,125 @@
+//! A scripted caller of the seat-bound MCP tools: JSON-RPC lines in, as Claude Code or
+//! Codex would send them, at the same table the owner's console reaches.
+
+use campaign_table::bridge::Bridge;
+use campaign_table::{Console, Table};
+use serde_json::{Value, json};
+
+fn fresh_table(dir: &tempfile::TempDir) -> Table {
+    Table::open(&dir.path().join("table.sqlite")).expect("The table opens")
+}
+
+/// A scripted MCP client holding the bridge for one handed-over seat.
+struct Scripted {
+    bridge: Bridge,
+    next: u64,
+}
+
+impl Scripted {
+    fn new(credential: String, table: &mut Table) -> Self {
+        let mut scripted = Self {
+            bridge: Bridge::new(credential, None),
+            next: 0,
+        };
+        let initialized = scripted.request(
+            table,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "scripted", "version": "0"}
+            }),
+        );
+        assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
+        let none = scripted.bridge.handle(
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+            table,
+        );
+        assert_eq!(none, None, "A notification has no answer");
+        scripted
+    }
+
+    fn request(&mut self, table: &mut Table, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let message = json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
+        let answer = self
+            .bridge
+            .handle(&message.to_string(), table)
+            .expect("A request has an answer");
+        assert!(!answer.contains('\n'), "One line: {answer}");
+        let answer: Value = serde_json::from_str(&answer).expect("JSON-RPC");
+        assert_eq!(answer["id"], self.next, "{answer}");
+        answer
+    }
+
+    /// Call `tool`: its text, and whether the tool reported an error.
+    fn call(&mut self, table: &mut Table, tool: &str, arguments: Value) -> (String, bool) {
+        let answer = self.request(
+            table,
+            "tools/call",
+            json!({"name": tool, "arguments": arguments}),
+        );
+        let result = &answer["result"];
+        let text = result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("Text content: {answer}"))
+            .to_owned();
+        (text, result["isError"] == true)
+    }
+}
+
+#[test]
+fn the_tools_are_the_ones_this_exchange_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+
+    let listed = agent.request(&mut table, "tools/list", json!({}));
+
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["get_context", "speak", "choose_option"]);
+}
+
+#[test]
+fn an_agent_answers_the_decision_and_the_owner_reads_the_consequence_as_the_other_pc() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+    let mut owner = Console::new("garrow");
+    owner.show(&table);
+
+    let (before, _) = agent.call(&mut table, "get_context", json!({}));
+    let (consequence, failed) = agent.call(
+        &mut table,
+        "choose_option",
+        json!({"decision": 0, "option": 2}),
+    );
+    let (after, _) = agent.call(&mut table, "get_context", json!({}));
+    let owner_sees = owner.show(&table);
+
+    assert!(before.contains("You are playing Ilse Varrow."), "{before}");
+    assert!(before.contains("Who can hear you: Garrow Teague."), "{before}");
+    assert!(
+        before.contains("2. Refuse, and keep watch on the bank until the water falls."),
+        "{before}"
+    );
+    assert!(!failed, "{consequence}");
+    assert!(consequence.contains("torches gather on the far bank"), "{consequence}");
+    assert!(after.contains("The horn sounds again. What does Ilse do?"), "{after}");
+    assert!(owner_sees.contains("Ilse Varrow acts: Refuse"), "{owner_sees}");
+    assert!(
+        owner_sees.contains("torches gather on the far bank"),
+        "{owner_sees}"
+    );
+    assert!(
+        owner_sees.contains("Nothing needs your response now."),
+        "{owner_sees}"
+    );
+}

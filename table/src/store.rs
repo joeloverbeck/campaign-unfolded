@@ -64,6 +64,11 @@ impl Store {
                  revision INTEGER NOT NULL,
                  step TEXT
              );
+             CREATE TABLE IF NOT EXISTS controls (
+                 seat TEXT PRIMARY KEY,
+                 epoch INTEGER NOT NULL,
+                 credential TEXT
+             );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
                  key TEXT NOT NULL,
@@ -99,6 +104,12 @@ impl Store {
                     "INSERT INTO decision (id, revision, step) VALUES (1, 0, ?1)",
                     params![scene.first],
                 )?;
+                for pc in scene.pcs {
+                    transaction.execute(
+                        "INSERT INTO controls (seat, epoch, credential) VALUES (?1, 0, NULL)",
+                        params![pc.id],
+                    )?;
+                }
             }
         }
         transaction.commit()?;
@@ -113,6 +124,25 @@ impl Store {
                     Ok((row.get(0)?, row.get(1)?))
                 })?;
         Ok((revision.unsigned_abs(), step))
+    }
+
+    /// The seats the owner has handed over, each with the credential of its current
+    /// controller epoch.
+    pub fn handed_over(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT seat, credential FROM controls WHERE credential IS NOT NULL ORDER BY seat",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Start a new controller epoch for `seat`, held by whoever presents `credential`.
+    pub fn hand_over(&mut self, seat: &str, credential: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE controls SET epoch = epoch + 1, credential = ?2 WHERE seat = ?1",
+            params![seat, credential],
+        )?;
+        Ok(())
     }
 
     /// The answer recorded for `seat`'s request `key`, if the table accepted it.

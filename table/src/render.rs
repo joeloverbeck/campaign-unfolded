@@ -9,6 +9,18 @@ pub fn entry(entry: &Entry) -> String {
     }
 }
 
+/// The whole view: the scene, what the seat has seen and heard, and its status.
+pub fn view(view: &View) -> String {
+    let mut out = format!("{}\n\n", view.scene);
+    for line in &view.history {
+        out.push_str(&entry(line));
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(&status(view));
+    out
+}
+
 /// Whom the seat plays, who hears it and what needs its response.
 pub fn status(view: &View) -> String {
     let mut out = format!("You are playing {}.\n", view.pc);

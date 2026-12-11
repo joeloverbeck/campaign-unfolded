@@ -5,7 +5,10 @@
 use crate::scene::{ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Event, Store, StoreError};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::Path;
+use std::time::Instant;
+use unfolded_agent_players::seats::{ClaimRefused, Game, Holder, Joining, Refusal, Seats, Submitted};
 
 const STOPPED: &str = "The party stops here.";
 
@@ -14,6 +17,8 @@ const STOPPED: &str = "The party stops here.";
 pub enum Caller<'a> {
     /// The owner, at the console, acting for a seat that is still theirs.
     Owner { seat: &'a str },
+    /// The agent session the shared seat registry knows by `identity`.
+    Session { identity: &'a str },
 }
 
 /// Why the table did nothing, in words its caller may see.
@@ -126,8 +131,53 @@ impl Play {
     }
 }
 
+impl Game for Play {
+    type Seat = &'static str;
+    type Choice = Choice;
+
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Nothing at this table is in motion between requests: a choice applies at once.
+    fn settled(&self) -> bool {
+        true
+    }
+
+    fn check(&self, seat: &&'static str, choice: &Choice) -> Result<(), String> {
+        Play::check(self, seat, choice)
+    }
+
+    fn commit(&mut self, seat: &&'static str, choice: &Choice) -> Result<(), String> {
+        Play::commit(self, seat, choice)
+    }
+}
+
+/// A request line from a seat's tools.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Join {
+        credential: String,
+        session: Option<String>,
+    },
+    Context {
+        identity: String,
+    },
+    Choose {
+        identity: String,
+        key: String,
+        decision: u64,
+        option: usize,
+    },
+}
+
+/// The seats' runtime holders. A wait's reply has no transport yet.
+type Holders = Seats<&'static str, Choice, ()>;
+
 pub struct Table {
     play: Play,
+    seats: Holders,
 }
 
 impl Table {
@@ -142,6 +192,12 @@ impl Table {
             })?),
             None => None,
         };
+        let mut seats = Holders::new(scene.pcs.iter().map(|pc| pc.id));
+        for (seat, _) in store.handed_over()? {
+            if let Some(pc) = scene.pc(&seat) {
+                seats.hand_over(&pc.id);
+            }
+        }
         Ok(Self {
             play: Play {
                 scene,
@@ -149,16 +205,107 @@ impl Table {
                 revision,
                 step,
             },
+            seats,
         })
+    }
+
+    /// The owner hands `seat` over: a new controller epoch begins, and its credential is
+    /// what an agent session presents to claim the seat.
+    pub fn hand_over(&mut self, seat: &str) -> Result<String, Refused> {
+        let pc = self.owners(seat)?;
+        let credential = crate::key::fresh(32);
+        self.play
+            .store
+            .hand_over(pc.id, &credential)
+            .map_err(unavailable)?;
+        self.seats.hand_over(&pc.id);
+        Ok(credential)
+    }
+
+    /// The seat `seat`, while it is still the owner's.
+    fn owners(&self, seat: &str) -> Result<&'static Pc, Refused> {
+        let pc = self
+            .play
+            .scene
+            .pc(seat)
+            .ok_or_else(|| Refused(format!("This scene has no seat {seat}.")))?;
+        match self.seats.holder(&pc.id) {
+            Holder::Human => Ok(pc),
+            _ => Err(Refused(format!("{} is handed over.", pc.name))),
+        }
+    }
+
+    /// Answer one request line from a seat's tools with one JSON line.
+    pub fn receive(&mut self, line: &str) -> String {
+        let answer = match serde_json::from_str::<Request>(line) {
+            Err(_) => refused("The table did not understand that request."),
+            Ok(Request::Join {
+                credential,
+                session,
+            }) => self.join(&credential, session.as_deref()),
+            Ok(Request::Context { identity }) => {
+                match self.view(Caller::Session {
+                    identity: &identity,
+                }) {
+                    Ok(view) => json!({"status": "context", "view": view}),
+                    Err(Refused(reason)) => refused(&reason),
+                }
+            }
+            Ok(Request::Choose {
+                identity,
+                key,
+                decision,
+                option,
+            }) => accepted(self.choose(
+                Caller::Session {
+                    identity: &identity,
+                },
+                &key,
+                decision,
+                option,
+            )),
+        };
+        answer.to_string()
+    }
+
+    fn join(&mut self, credential: &str, session: Option<&str>) -> serde_json::Value {
+        let handed = match self.play.store.handed_over() {
+            Ok(handed) => handed,
+            Err(error) => return refused(&unavailable(error).0),
+        };
+        let Some(pc) = handed
+            .iter()
+            .find(|(_, held_by)| held_by == credential)
+            .and_then(|(seat, _)| self.play.scene.pc(seat))
+        else {
+            return refused("That credential holds no seat at this table.");
+        };
+        let joining = Joining {
+            identity: None,
+            session,
+        };
+        match self.seats.claim(&pc.id, joining, Instant::now()) {
+            Ok(identity) => json!({"status": "joined", "identity": identity}),
+            Err(ClaimRefused::Held) => refused("Another session holds this seat."),
+            Err(ClaimRefused::Holds(_) | ClaimRefused::SameSession(_)) => {
+                refused("This session already holds a seat.")
+            }
+            Err(_) => refused("That seat is not handed over."),
+        }
     }
 
     fn seat_of(&self, caller: Caller) -> Result<&'static Pc, Refused> {
         match caller {
-            Caller::Owner { seat } => self
-                .play
-                .scene
-                .pc(seat)
-                .ok_or_else(|| Refused(format!("This scene has no seat {seat}."))),
+            Caller::Owner { seat } => self.owners(seat),
+            Caller::Session { identity } => {
+                let seat = self.seats.seat(identity).copied().ok_or_else(|| {
+                    Refused(self.seats.ended(identity).map_or_else(
+                        || "This session holds no seat. Join again.".to_owned(),
+                        |reason| format!("This session's seat was ended: {reason}"),
+                    ))
+                })?;
+                Ok(self.play.scene.pc(seat).expect("A seat of the scene"))
+            }
         }
     }
 
@@ -223,13 +370,31 @@ impl Table {
             option,
             key: key.to_owned(),
         };
-        if decision != self.play.revision {
-            return Err(Refused(
-                "That decision is no longer open. Look at the table again.".to_owned(),
-            ));
+        match caller {
+            Caller::Owner { .. } => {
+                if decision != self.play.revision {
+                    return Err(stale());
+                }
+                self.play.check(pc.id, &choice).map_err(Refused)?;
+                self.play.commit(pc.id, &choice).map_err(Refused)?;
+            }
+            Caller::Session { identity } => {
+                match self
+                    .seats
+                    .submit(identity, decision, choice, &mut self.play)
+                {
+                    Submitted::Applied => {}
+                    Submitted::Held => {
+                        return Err(Refused("The table could not apply that now.".to_owned()));
+                    }
+                    Submitted::Refused(Refusal::Stale { .. }) => return Err(stale()),
+                    Submitted::Refused(Refusal::Game(reason)) => return Err(Refused(reason)),
+                    Submitted::Refused(Refusal::Unseated) => {
+                        return Err(Refused("This session holds no seat.".to_owned()));
+                    }
+                }
+            }
         }
-        self.play.check(pc.id, &choice).map_err(Refused)?;
-        self.play.commit(pc.id, &choice).map_err(Refused)?;
         self.recorded(pc.id, key)
     }
 
@@ -269,6 +434,21 @@ impl Table {
             .recorded(seat, key)
             .map_err(unavailable)?
             .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))
+    }
+}
+
+fn stale() -> Refused {
+    Refused("That decision is no longer open. Look at the table again.".to_owned())
+}
+
+fn refused(reason: &str) -> serde_json::Value {
+    json!({"status": "refused", "reason": reason})
+}
+
+fn accepted(answer: Result<String, Refused>) -> serde_json::Value {
+    match answer {
+        Ok(text) => json!({"status": "accepted", "text": text}),
+        Err(Refused(reason)) => refused(&reason),
     }
 }
 

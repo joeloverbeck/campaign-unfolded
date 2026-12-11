@@ -1,6 +1,7 @@
 //! Campaign Unfolded's text table: one original scene, played by the owner at a console
 //! and by agent sessions through seat-bound tools, at the same headless table.
 
+pub mod bridge;
 mod console;
 mod key;
 mod render;
