@@ -21,7 +21,9 @@ fn join(table: &mut Table, credential: &str) -> Value {
 fn a_session_claims_a_handed_over_seat_and_reads_the_owners_consequence() {
     let dir = tempfile::tempdir().unwrap();
     let mut table = fresh_table(&dir);
-    let credential = table.hand_over("garrow").expect("Garrow's seat is handed over");
+    let credential = table
+        .hand_over("garrow")
+        .expect("Garrow's seat is handed over");
     let joined = join(&mut table, &credential);
     let identity = joined["identity"].as_str().expect("An identity").to_owned();
     let mut owner = Console::new("ilse");
@@ -33,8 +35,14 @@ fn a_session_claims_a_handed_over_seat_and_reads_the_owners_consequence() {
     assert_eq!(joined["status"], "joined", "{joined}");
     assert_eq!(context["view"]["pc"], "Garrow Teague", "{context}");
     let history = context["view"]["history"].to_string();
-    assert!(history.contains("Ilse Varrow acts: Pay the ferryman"), "{history}");
-    assert!(history.contains("Halfway across, the guide rope snaps."), "{history}");
+    assert!(
+        history.contains("Ilse Varrow acts: Pay the ferryman"),
+        "{history}"
+    );
+    assert!(
+        history.contains("Halfway across, the guide rope snaps."),
+        "{history}"
+    );
     assert_eq!(context["view"]["pending"], Value::Null, "{context}");
 }
 
@@ -60,7 +68,10 @@ fn a_credential_that_names_no_handed_over_seat_is_refused_without_naming_a_seat(
 
     assert_eq!(refused["status"], "refused", "{refused}");
     let reason = refused["reason"].as_str().unwrap();
-    assert!(!reason.contains("Garrow") && !reason.contains("Ilse"), "{reason}");
+    assert!(
+        !reason.contains("Garrow") && !reason.contains("Ilse"),
+        "{reason}"
+    );
 }
 
 #[test]
@@ -87,7 +98,9 @@ fn a_retried_choice_gets_its_first_answer_and_records_one_consequence() {
     assert_eq!(another["status"], "refused", "{another}");
     let history = context["view"]["history"].to_string();
     assert_eq!(
-        history.matches("Halfway across, the guide rope snaps.").count(),
+        history
+            .matches("Halfway across, the guide rope snaps.")
+            .count(),
         1,
         "{history}"
     );

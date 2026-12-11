@@ -55,6 +55,9 @@ impl Bridge {
         };
         let id = message.get("id")?.clone();
         let Some(method) = message["method"].as_str() else {
+            if message.get("result").is_some() || message.get("error").is_some() {
+                return None;
+            }
             return Some(error(&id, -32600, "Invalid request").to_string());
         };
         let params = &message["params"];
@@ -111,10 +114,9 @@ impl Bridge {
                 json!({"op": "speak", "identity": identity, "key": key, "words": words})
             }
             _ => {
-                let (Some(decision), Some(option)) = (
-                    arguments["decision"].as_u64(),
-                    arguments["option"].as_u64(),
-                ) else {
+                let (Some(decision), Some(option)) =
+                    (arguments["decision"].as_u64(), arguments["option"].as_u64())
+                else {
                     return Some(tool_result(
                         "choose_option needs the decision number and an option number.",
                         true,

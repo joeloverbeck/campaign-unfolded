@@ -16,12 +16,18 @@ fn before_typing_the_owner_sees_their_pc_who_hears_them_and_what_needs_a_respons
     let shown = console.show(&table);
 
     assert!(shown.contains("You are playing Ilse Varrow."), "{shown}");
-    assert!(shown.contains("Who can hear you: Garrow Teague."), "{shown}");
+    assert!(
+        shown.contains("Who can hear you: Garrow Teague."),
+        "{shown}"
+    );
     assert!(
         shown.contains("The ferryman offers to take one passenger across tonight"),
         "{shown}"
     );
-    assert!(shown.contains("1. Pay the ferryman and cross tonight."), "{shown}");
+    assert!(
+        shown.contains("1. Pay the ferryman and cross tonight."),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -96,5 +102,8 @@ fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
 
     assert!(after.contains("The party stops here."), "{after}");
     assert!(after.contains("The scene has ended."), "{after}");
-    assert!(refused.contains("Nothing needs your response now."), "{refused}");
+    assert!(
+        refused.contains("Nothing needs your response now."),
+        "{refused}"
+    );
 }

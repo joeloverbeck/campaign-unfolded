@@ -77,12 +77,21 @@ impl Store {
              );",
         )?;
         let transaction = connection.transaction()?;
-        let recorded: Option<String> = transaction
-            .query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
-                row.get(0)
-            })
-            .optional()?;
+        let meta = |key: &str| {
+            transaction
+                .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                    row.get::<_, String>(0)
+                })
+                .optional()
+        };
+        let (schema, recorded) = (meta("schema")?, meta("scene")?);
         match recorded {
+            Some(_) if schema.as_deref() != Some(SCHEMA) => {
+                return Err(StoreError(format!(
+                    "this store's schema {} is not {SCHEMA}, which this table reads",
+                    schema.as_deref().unwrap_or("(none)")
+                )));
+            }
             Some(recorded) if recorded == scene.id => {}
             Some(recorded) => {
                 return Err(StoreError(format!(

@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 use std::time::Instant;
-use unfolded_agent_players::seats::{ClaimRefused, Game, Holder, Joining, Refusal, Seats, Submitted};
+use unfolded_agent_players::seats::{
+    ClaimRefused, Game, Holder, Joining, Refusal, Seats, Submitted,
+};
 
 const STOPPED: &str = "The party stops here.";
 
@@ -74,6 +76,16 @@ struct Play {
 impl Play {
     fn everyone(&self) -> Vec<String> {
         self.scene.pcs.iter().map(|pc| pc.id.to_owned()).collect()
+    }
+
+    /// The names of those who hear what `seat` says: everyone else in the scene.
+    fn hearers(&self, seat: &str) -> Vec<String> {
+        self.scene
+            .pcs
+            .iter()
+            .filter(|other| other.id != seat)
+            .map(|other| other.name.to_owned())
+            .collect()
     }
 
     fn name(&self, seat: &str) -> String {
@@ -193,7 +205,9 @@ impl Table {
         let (revision, step) = store.decision()?;
         let step = match step {
             Some(id) => Some(scene.step(&id).ok_or_else(|| {
-                StoreError(format!("the store's open decision {id} is not in the scene"))
+                StoreError(format!(
+                    "the store's open decision {id} is not in the scene"
+                ))
             })?),
             None => None,
         };
@@ -329,13 +343,6 @@ impl Table {
     pub fn view(&self, caller: Caller) -> Result<View, Refused> {
         let pc = self.seat_of(caller)?;
         let play = &self.play;
-        let hearers = play
-            .scene
-            .pcs
-            .iter()
-            .filter(|other| other.id != pc.id)
-            .map(|other| other.name.to_owned())
-            .collect();
         let history = play
             .store
             .events_for(pc.id)
@@ -361,7 +368,7 @@ impl Table {
         Ok(View {
             scene: play.scene.title.to_owned(),
             pc: pc.name.to_owned(),
-            hearers,
+            hearers: play.hearers(pc.id),
             history,
             pending,
             ended: play.step.is_none(),
@@ -425,14 +432,7 @@ impl Table {
         if words.is_empty() {
             return Err(Refused("There were no words to say.".to_owned()));
         }
-        let hearers: Vec<String> = self
-            .play
-            .scene
-            .pcs
-            .iter()
-            .filter(|other| other.id != pc.id)
-            .map(|other| other.name.to_owned())
-            .collect();
+        let hearers = self.play.hearers(pc.id);
         let answer = if hearers.is_empty() {
             "Nobody heard you.".to_owned()
         } else {
