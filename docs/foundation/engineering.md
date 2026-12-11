@@ -12,6 +12,10 @@ Campaign Unfolded owns the RPG's legal decisions, GM and player authority, campa
 
 Development may inspect sibling checkouts. An installed game or a clean build must consume declared dependencies and explicit private inputs independently of those checkouts. The first implementation spec chooses the smallest needed Rust workspace and its first exercised shared package.
 
+## EVID-6 waiver accepted 2026-12-11
+
+The owner accepted a scoped waiver of `EVID-6` under `ADOPT-2`: three materially different real cases and an independent holdout before cross-product adoption. It does not edit the constitution. It covers seat mechanisms only, used by Campaign Unfolded and at least one existing Unfolded game: `unfolded-agent-players`' `seats` and `client`, the agent transport once split out of Bevy, and `unfolded-seat-client`'s `Connection::ask`. Spec #11 requires reusing the shared seat registry and transport, and duplicating them would defeat that reuse. Campaign's headless, durable, epoch-bound seats may expose assumptions the existing games share, so a later case may force an interface change or a reversal. Reassess after two active hours per extraction attempt. For a given mechanism the waiver ends at an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. Each extraction still follows step 4 above: its shared and consumer pull requests merge and their main branches pull before Campaign adopts the merged revision. [Owner's decision on spec #11](https://github.com/joeloverbeck/campaign-unfolded/issues/11#issuecomment-7634054091)
+
 ## Visual direction before a spec
 
 First check whether an accepted direction already covers the proposed experience. If it does, cite the design in the spec. When a new visual direction is warranted, the owner chooses it **before anyone drafts the spec**.
