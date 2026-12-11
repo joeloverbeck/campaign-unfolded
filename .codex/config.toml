@@ -9,3 +9,15 @@ args = ["mcp", "--headless", "--automation-read-root", ".", "--automation-write-
 [mcp_servers.effectcraft-campaign]
 command = "effectcraft-cli"
 args = ["mcp", "--automation-read-root", ".", "--automation-write-root", "art"]
+
+# Private PDF preparation. To read a different source folder, set
+# CAMPAIGN_UNFOLDED_PDF_ROOT before starting Codex in this checkout.
+[mcp_servers.pdfcraft-campaign]
+command = "/bin/sh"
+args = ["-c", '''
+campaign_data="${XDG_DATA_HOME:-$HOME/.local/share}/campaign-unfolded"
+export PDFCRAFT_MODELS="$campaign_data/pdfcraft-models"
+exec "$HOME/.cargo/bin/pdfcraft-cli" mcp --headless --automation-read-root "${CAMPAIGN_UNFOLDED_PDF_ROOT:-$campaign_data/sources}"
+''']
+env_vars = ["XDG_DATA_HOME", "CAMPAIGN_UNFOLDED_PDF_ROOT"]
+enabled_tools = ["doc_open", "doc_info", "doc_close", "text_extract", "text_find", "page_render", "ocr_status", "ocr_words"]
