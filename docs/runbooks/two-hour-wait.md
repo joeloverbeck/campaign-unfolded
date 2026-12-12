@@ -7,7 +7,7 @@ This is the live evidence for [ticket #15](https://github.com/joeloverbeck/campa
 | **Decision** | Whether a client holds a seat's wait for two hours or more, wakes it on the table's events and spends no model call while it waits. #15 is accepted for each client separately. |
 | **Why live** | The tests show the table's side with an injected clock and short real waits: an open decision does not change, and only a relevant event ends a wait. Only a real client shows whether its waiting model resumes, and what it spends. |
 | **Burden** | Per client, about 6½ hours elapsed and 20 minutes of the owner's attention: setup, three moves, reading the report. Two sessions play, each woken a few times in each cycle. |
-| **Stop** | Stop that client's run at its first failure: a wait that ends with no event, a model turn while a wait is held, a changed decision, a lost sign-in, a usage limit, or anything that would charge past the plan without your consent. A warning that offers credits or extra usage is not a failure while extra usage is off: decline it, record when it appeared and what it offered, and go on. Record what happened and how far the run got. |
+| **Stop** | Stop that client's run at its first failure: a wait that ends with no event, a model turn while a wait is held, a seat that keeps calling after the scene ended, a changed decision, a lost sign-in, a usage limit, or anything that would charge past the plan without your consent. A warning that offers credits or extra usage is not a failure while extra usage is off: decline it, record when it appeared and what it offered, and go on. Record what happened and how far the run got. |
 
 ## Set up one client
 
@@ -46,7 +46,7 @@ After the run, `target/debug/campaign-table --store ~/.local/share/campaign-unfo
 - Client version, model and effort from `--readiness`, and the model and effort the client showed. Each launch profile pins them: Opus at high effort for Claude Code, `gpt-6.2-sol` at high reasoning effort for Codex.
 - For each cycle and seat: when the wait started and ended, its length and what woke it, from the report.
 - The report's line `Idle calls besides held waits` for each seat. The expected value is `none`.
-- The report's line `Calls after the scene ended` for each seat. The expected value is `none`: when the GM narrates the end, the table tells every seat that there is nothing more to wait for. A call there is a client that did not stop, not a cost of waiting, so record it apart from the idle calls.
+- The report's line `Calls after the scene ended` for each seat. The expected value is `none` or one call, the one that reads the ending: when the GM narrates the end, the table tells every seat that there is nothing more to wait for, in the GM's answer and in what each other seat's wait returns. More calls than that, which the report flags as `more than the one call that reads the ending`, are a client that kept calling with nothing to act on. They count against spending no idle model call, and they stop that client's run, as under **Stop** above.
 - Model turns during each held wait, from the client's own session record. Claude Code keeps one under `clients/claude/projects/` beside the table, and Codex under `clients/codex/sessions/`. Count only the responses timestamped inside each wait. Keep the records themselves private, and post only the counts.
 - Whether Ilse's decision, its options and the scene's history were the same before and after each wait.
 - Anything the table or client asked of you, and any interruption.

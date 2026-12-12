@@ -563,25 +563,76 @@ fn a_claude_code_seats_client_deletes_no_sessions_transcripts() {
         "{written}"
     );
 
-    // Machine-wide settings outrank the home's: one that chooses when transcripts go is
-    // refused.
+    // Machine-wide settings outrank the home's: one that keeps transcripts for less time is
+    // refused, with what to change and where; one that keeps them as long or longer is not.
     let managed = machine.host.root.join("etc/claude-code");
     std::fs::create_dir_all(&managed).unwrap();
-    std::fs::write(
-        managed.join("managed-settings.json"),
-        r#"{"cleanupPeriodDays": 30}"#,
-    )
-    .unwrap();
-    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
-    assert!(!ready.ready, "{}", ready.report());
+    let file = managed.join("managed-settings.json");
+    let with_managed = |days: &str| {
+        std::fs::write(&file, format!(r#"{{"cleanupPeriodDays": {days}}}"#)).unwrap();
+        admission::readiness(Client::ClaudeCode, &machine.host)
+    };
+    let shorter = with_managed("30");
+    let as_long = with_managed("36500");
+    let longer = with_managed("50000");
+
+    assert!(!shorter.ready, "{}", shorter.report());
+    let shown = file.display().to_string();
     assert!(
-        ready
+        shorter
             .refused
             .iter()
-            .any(|why| why.contains("cleanupPeriodDays")),
+            .any(|why| why.contains("cleanupPeriodDays to 30") && why.contains(&shown)),
         "{}",
-        ready.report()
+        shorter.report()
     );
+    assert!(
+        shorter.fix.iter().any(|fix| fix.contains(&shown)
+            && fix.contains("cleanupPeriodDays")
+            && fix.contains("36500")),
+        "{}",
+        shorter.report()
+    );
+    assert!(as_long.ready, "{}", as_long.report());
+    assert!(longer.ready, "{}", longer.report());
+}
+
+/// The table writes a few keys into the seats' own settings, and the check, which refuses
+/// anything else there, names every one of them when it asks the owner to remove the rest.
+#[test]
+fn the_check_names_every_key_the_table_writes_into_the_seats_settings() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    admission::prepare(
+        Client::ClaudeCode,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .unwrap();
+    let settings = machine.host.data.join("clients/claude/settings.json");
+    let mut written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    let mut keys: Vec<String> = written.as_object().unwrap().keys().cloned().collect();
+    written["hooks"] = serde_json::json!({"SessionStart": []});
+    std::fs::write(&settings, written.to_string()).unwrap();
+
+    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
+
+    assert!(!ready.ready, "{}", ready.report());
+    let fix = ready
+        .fix
+        .iter()
+        .find_map(|fix| fix.split_once("the table writes only "))
+        .map(|(_, named)| named.trim_end_matches(" there."))
+        .unwrap_or_else(|| panic!("No key named: {}", ready.report()));
+    let mut named: Vec<String> = fix
+        .split([',', ' '])
+        .filter(|word| !word.is_empty() && *word != "and")
+        .map(str::to_owned)
+        .collect();
+    keys.sort();
+    named.sort();
+    assert_eq!(named, keys, "{fix}");
 }
 
 #[test]

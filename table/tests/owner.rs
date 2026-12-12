@@ -102,7 +102,10 @@ fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
     let stopped_again = console.enter(&mut table, "/stop").unwrap();
 
     assert!(after.contains("The party stops here."), "{after}");
-    assert_eq!(stopped_again, "The scene has ended.\n");
+    assert_eq!(
+        stopped_again,
+        "The scene has ended. There is nothing more to wait for.\n"
+    );
     assert!(after.contains("The scene has ended."), "{after}");
     assert!(
         refused.contains("Nothing needs your response now."),

@@ -109,6 +109,43 @@ fn a_retried_choice_gets_its_first_answer_and_records_one_consequence() {
     assert!(!history.contains("torches gather"), "{history}");
 }
 
+/// While the scene's authored words stand in for the GM, the PC's choice that ends the
+/// scene gets the ending in its answer, and with it what every other seat's view says.
+#[test]
+fn the_choice_that_ends_the_scene_with_the_stand_in_gm_tells_its_seat_nothing_more_will_come() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let joined = join(&mut table, &credential);
+    let identity = joined["identity"].as_str().unwrap().to_owned();
+
+    let first = ask(
+        &mut table,
+        json!({"op": "choose", "identity": identity, "key": "first", "decision": 1, "option": 1}),
+    );
+    let last = ask(
+        &mut table,
+        json!({"op": "choose", "identity": identity, "key": "last", "decision": 2, "option": 1}),
+    );
+
+    assert_eq!(first["status"], "accepted", "{first}");
+    assert!(
+        !first["text"]
+            .as_str()
+            .unwrap()
+            .contains("nothing more to wait for"),
+        "{first}"
+    );
+    assert_eq!(last["status"], "accepted", "{last}");
+    assert!(
+        last["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("\nThe scene has ended. There is nothing more to wait for."),
+        "{last}"
+    );
+}
+
 #[test]
 fn the_session_holding_a_seat_gets_its_identity_back_when_its_bridge_starts_again() {
     let dir = tempfile::tempdir().unwrap();

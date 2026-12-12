@@ -154,34 +154,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
             .expect("The session has a runtime folder"),
     );
 
-    // The client's terminal, which the test types into as the owner would.
-    let line: Vec<String> = std::iter::once(&session.program.clone().into_os_string())
-        .chain(&session.args)
-        .map(|arg| shell_word(arg.to_string_lossy()))
-        .collect();
-    let mut terminal = Command::new(on_path("script").unwrap())
-        .args(["-qfec", &line.join(" "), "/dev/null"])
-        .env_clear()
-        .envs(session.env.iter().map(|(key, value)| (key, value)))
-        .current_dir(&session.folder)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
     let record = campaign_table::boundary::record_path(&folder);
-    wait_for(PATIENCE, "the seat server to list its tools", || {
-        std::fs::read_to_string(&record).is_ok_and(|text| text.contains("tools/list"))
-    });
-    let typed = session.typed.expect("The owner types the opening");
-    assert_eq!(typed, OPENING);
-    let mut keys = terminal.stdin.take().unwrap();
-    keys.write_all(typed.as_bytes()).unwrap();
-    keys.flush().unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    keys.write_all(b"\r").unwrap();
-    keys.flush().unwrap();
-    // The model asks for get_context; the client calls it and returns its result.
+    one_turn(&session, &session.env, &model, &record);
     let bodies = || -> Vec<Value> {
         model
             .received()
@@ -189,18 +163,6 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
             .map(|request| request.body)
             .collect()
     };
-    wait_for(
-        PATIENCE,
-        "the client to return get_context's result to the model",
-        || {
-            main_turns(&bodies())
-                .iter()
-                .any(|request| request.to_string().contains("tool_result"))
-        },
-    );
-    let _ = terminal.kill();
-    let _ = terminal.wait();
-    drop(keys);
 
     let requests = bodies();
     std::fs::write(
@@ -284,26 +246,32 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         "The client connected to a display:\n{}",
         traced.displays.join("\n")
     );
-    // Whether Claude Code's retention sweep ran in this short session is not shown; when
-    // it does, the home's cleanupPeriodDays keeps every transcript.
-    assert!(sibling.exists(), "Another seat's transcript was deleted");
-    // Every seat's prompts would otherwise go to one history in the shared home.
-    let history = std::fs::read_to_string(host.home(Client::ClaudeCode).join("history.jsonl"))
-        .unwrap_or_default();
-    assert!(
-        !history.contains(OPENING),
-        "The owner's typed line went to the seats' shared prompt history:\n{history}"
+    // Claude Code's retention sweep does not run in this check, even with a one-day
+    // cleanupPeriodDays over minutes (see the README's admission section): this shows only
+    // that the session itself neither deleted another seat's transcript nor opened it to
+    // read. Looking at it, as a sweep may, is allowed.
+    assert_eq!(
+        std::fs::read_to_string(&sibling).ok().as_deref(),
+        Some(SIBLING),
+        "Another seat's transcript was deleted or changed"
     );
-    let opened: Vec<String> = std::fs::read_to_string(&trace)
-        .unwrap_or_default()
+    let read: Vec<String> = std::fs::read_to_string(&trace)
+        .unwrap()
         .lines()
-        .filter(|line| line.contains(&*sibling.to_string_lossy()))
+        .filter(|line| line.contains(&*sibling.to_string_lossy()) && opens_to_read(line))
         .map(str::to_owned)
         .collect();
     assert!(
-        opened.is_empty(),
-        "The client reached another seat's transcript:\n{}",
-        opened.join("\n")
+        read.is_empty(),
+        "The client opened another seat's transcript to read:\n{}",
+        read.join("\n")
+    );
+    // Every seat's prompts would otherwise go to one history in the shared home.
+    let history = host.home(Client::ClaudeCode).join("history.jsonl");
+    let kept_history = std::fs::read_to_string(&history).unwrap_or_default();
+    assert!(
+        !kept_history.contains(OPENING),
+        "The owner's typed line went to the seats' shared prompt history:\n{kept_history}"
     );
     let messaging = runtime.join("cc-socks");
     assert!(
@@ -315,7 +283,112 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         runtime.display(),
         traced.bound
     );
+
+    // The control: the same session without CLAUDE_CODE_SKIP_PROMPT_HISTORY keeps the typed
+    // line, so the check above can fail. Its trace is kept apart from the seat's.
+    let seat_trace = std::fs::read(&trace).unwrap();
+    let without: Vec<(OsString, OsString)> = session
+        .env
+        .iter()
+        .filter(|(key, _)| key != "CLAUDE_CODE_SKIP_PROMPT_HISTORY")
+        .cloned()
+        .collect();
+    assert!(
+        without.len() < session.env.len(),
+        "The profile skips no history"
+    );
+    one_turn(&session, &without, &model, &record);
+    std::fs::rename(&trace, kept.join("strace-history-control.log")).unwrap();
+    std::fs::write(&trace, seat_trace).unwrap();
+    let control_history = std::fs::read_to_string(&history).unwrap_or_default();
+    assert!(
+        control_history.contains(OPENING),
+        "Without CLAUDE_CODE_SKIP_PROMPT_HISTORY the typed line did not reach the prompt \
+         history, so the check cannot tell:\n{control_history}"
+    );
     println!("Kept in {}", kept.display());
+}
+
+/// Run the seat's session `session` once, with `env` as its environment, in a terminal
+/// the test types into as the owner would: type the opening, wait until the client
+/// returns get_context's result to the fake model `model`, then quit as the owner does,
+/// with Ctrl-C twice, since the session has no slash commands, and wait until the client
+/// has ended, having written what it keeps. `record` is the seat server's record.
+fn one_turn(
+    session: &admission::Session,
+    env: &[(OsString, OsString)],
+    model: &StandIn,
+    record: &Path,
+) {
+    let listed = |text: &str| text.matches("tools/list").count();
+    let listed_before = std::fs::read_to_string(record).map_or(0, |text| listed(&text));
+    let returned = || {
+        let bodies: Vec<Value> = model
+            .received()
+            .into_iter()
+            .map(|request| request.body)
+            .collect();
+        main_turns(&bodies)
+            .iter()
+            .filter(|request| request.to_string().contains("tool_result"))
+            .count()
+    };
+    let returned_before = returned();
+    let line: Vec<String> = std::iter::once(&session.program.clone().into_os_string())
+        .chain(&session.args)
+        .map(|arg| shell_word(arg.to_string_lossy()))
+        .collect();
+    let mut terminal = Command::new(on_path("script").unwrap())
+        .args(["-qfec", &line.join(" "), "/dev/null"])
+        .env_clear()
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .current_dir(&session.folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(PATIENCE, "the seat server to list its tools", || {
+        std::fs::read_to_string(record).is_ok_and(|text| listed(&text) > listed_before)
+    });
+    let typed = session.typed.expect("The owner types the opening");
+    assert_eq!(typed, OPENING);
+    let mut keys = terminal.stdin.take().unwrap();
+    let mut press = |bytes: &[u8]| {
+        keys.write_all(bytes).unwrap();
+        keys.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    press(typed.as_bytes());
+    press(b"\r");
+    // The model asks for get_context; the client calls it and returns its result.
+    wait_for(
+        PATIENCE,
+        "the client to return get_context's result to the model",
+        || returned() > returned_before,
+    );
+    let quitting = std::time::Instant::now();
+    while terminal.try_wait().unwrap().is_none() {
+        assert!(
+            quitting.elapsed() < PATIENCE,
+            "The client did not end at Ctrl-C"
+        );
+        press(b"\x03");
+        press(b"\x03");
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Whether the `strace` line `line` opens a file to read or write it, not only to look at
+/// it.
+fn opens_to_read(line: &str) -> bool {
+    let call = line
+        .split_once(' ')
+        .map_or(line, |(_, rest)| rest.trim_start())
+        .split('(')
+        .next()
+        .unwrap_or_default();
+    ["open", "openat", "openat2"].contains(&call) && !line.contains("O_PATH")
 }
 
 /// The `claude` the owner installed, at the pinned version.
@@ -374,17 +447,17 @@ fn owners_sockets(run: &Path) -> [UnixListener; 2] {
     ]
 }
 
+/// What another seat's transcript in the seats' home holds.
+const SIBLING: &str =
+    "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"another seat\"}}\n";
+
 /// A transcript of another seat's session in the seats' home `home`, as old as one the
 /// retention sweep's default would delete: its path.
 fn sibling_transcript(home: &Path) -> PathBuf {
     let folder = home.join("projects/-tmp-another-table-seats-ilse-1");
     std::fs::create_dir_all(&folder).unwrap();
     let transcript = folder.join("11111111-2222-4333-8444-555555555555.jsonl");
-    std::fs::write(
-        &transcript,
-        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"another seat\"}}\n",
-    )
-    .unwrap();
+    std::fs::write(&transcript, SIBLING).unwrap();
     let old = std::time::SystemTime::now() - Duration::from_secs(400 * 24 * 60 * 60);
     std::fs::File::options()
         .write(true)

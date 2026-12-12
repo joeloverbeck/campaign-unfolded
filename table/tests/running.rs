@@ -287,8 +287,8 @@ fn play_gm_answered(mut gm: Agent) -> (Vec<String>, Vec<String>) {
 }
 
 /// A scripted PC: it answers each decision with the next of `options` and otherwise
-/// waits for the table. What each wait returned.
-fn play_pc(mut pc: Agent, options: &[u64]) -> Vec<String> {
+/// waits for the table, until the scene ends. What each wait returned.
+fn play_pc(pc: &mut Agent, options: &[u64]) -> Vec<String> {
     let mut options = options.iter();
     let (mut seen, _) = pc.calls("get_context", json!({}));
     let mut woken = Vec::new();
@@ -336,18 +336,13 @@ fn when_the_scene_ends_every_seat_is_told_there_is_nothing_more_to_wait_for() {
     // Garrow has no decision in this scene: he waits until the scene ends, then once more.
     let garrow = std::thread::spawn(move || {
         let mut garrow = Agent::launch(&garrow_seat);
-        let (mut seen, _) = garrow.calls("get_context", json!({}));
-        while !seen.contains("The scene has ended.") {
-            let (returned, failed) = garrow.calls("wait_for_event", json!({}));
-            assert!(!failed, "{returned}");
-            seen = returned;
-        }
+        let woken = play_pc(&mut garrow, &[]);
         let (again, failed) = garrow.calls("wait_for_event", json!({}));
         assert!(!failed, "{again}");
-        (seen, again)
+        (woken, again)
     });
     let gm = std::thread::spawn(move || play_gm_answered(Agent::launch(&gm_seat)));
-    let ilse = std::thread::spawn(move || play_pc(Agent::launch(&ilse_seat), &[2, 1]));
+    let ilse = std::thread::spawn(move || play_pc(&mut Agent::launch(&ilse_seat), &[2, 1]));
     owner.sees("The scene has ended.");
     let (gm_woken, gm_answers) = gm.join().expect("The GM played through");
     let ilse_woken = ilse.join().expect("Ilse played through");
@@ -358,7 +353,7 @@ fn when_the_scene_ends_every_seat_is_told_there_is_nothing_more_to_wait_for() {
     for (seat, last) in [
         ("The GM", gm_woken.last()),
         ("Ilse", ilse_woken.last()),
-        ("Garrow", Some(&garrow_woken)),
+        ("Garrow", garrow_woken.last()),
         ("Garrow, waiting again", Some(&garrow_again)),
     ] {
         let last = last.unwrap_or_else(|| panic!("{seat} was never woken"));
@@ -379,7 +374,7 @@ fn an_agent_gm_and_an_agent_pc_play_the_scene_through_on_the_tables_events_alone
     owner.sees("Nothing needs your response now.");
 
     let gm = std::thread::spawn(move || play_gm(Agent::launch(&gm_seat)));
-    let ilse = std::thread::spawn(move || play_pc(Agent::launch(&ilse_seat), &[2, 1]));
+    let ilse = std::thread::spawn(move || play_pc(&mut Agent::launch(&ilse_seat), &[2, 1]));
     let owner_sees = owner.sees("The scene has ended.");
     let gm_woken = gm.join().expect("The GM played through");
     let ilse_woken = ilse.join().expect("Ilse played through");
