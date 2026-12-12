@@ -148,8 +148,9 @@ fn leave_on_signal(leaving: bridge::Leaving, socket: PathBuf) -> Result<(), Stri
     Ok(())
 }
 
-/// Check the seat's client and start its session in place of this process: a fresh one,
-/// or the one it last left when `resuming`.
+/// Check the seat's client and run its session in this terminal until it ends: a fresh
+/// one, or the one it last left when `resuming`. Its runtime folder is then removed,
+/// unless another session of the seat still runs in it.
 fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let file = std::path::absolute(file)
         .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
@@ -200,7 +201,35 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             client.title()
         );
     }
-    use std::os::unix::process::CommandExt;
-    let error = session.command().exec();
-    Err(format!("cannot start {}: {error}", client.title()))
+    // The session runs as this process's child, so that its runtime folder can be removed
+    // once it ends.
+    let hold = match session.runtime() {
+        Some(runtime) => Some(admission::RuntimeHold::take(&runtime)?),
+        None => None,
+    };
+    let mut child = session
+        .command()
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", client.title()))?;
+    // The terminal's signals are the client's to answer: this process only waits for it.
+    // The child was started with them as they were.
+    // SAFETY: setting a signal's disposition to ignore is always sound.
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGHUP] {
+            libc::signal(signal, libc::SIG_IGN);
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|error| format!("lost {}: {error}", client.title()))?;
+    if let Some(hold) = hold {
+        hold.end();
+    }
+    use std::os::unix::process::ExitStatusExt;
+    match (status.code(), status.signal()) {
+        (Some(0), _) => Ok(()),
+        (Some(code), _) => std::process::exit(code),
+        (None, Some(signal)) => std::process::exit(128 + signal),
+        (None, None) => Err(format!("{} ended oddly: {status}", client.title())),
+    }
 }

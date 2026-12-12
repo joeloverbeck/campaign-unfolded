@@ -16,6 +16,10 @@
 //! route offers. The owner's home and runtime folder are folders of the test's, holding
 //! files and sockets a client could reach. No request reaches Anthropic, and nothing
 //! uses the owner's sign-ins.
+//!
+//! Two more checks pause a PC seat at a running table: the launcher starts the client as
+//! the owner does, and the fake server answers the turn after get_context with a usage
+//! limit, or with a refused sign-in. See the README's section on usage limits.
 
 use campaign_table::admission::{self, Client, Host, OPENING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
@@ -30,6 +34,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod support;
+
+use support::pause::{
+    Guard, Reply, Request, StandIn, Stop, Terminal, beyond_this_machine, result_text,
+    routes_in_env, table_says, to_a_display, words_in_home,
+};
+use support::play::{Agent, Owner};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// What only the owner's own files say, so that reading one shows in what reaches the
@@ -104,6 +114,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
                 "DBUS_SESSION_BUS_ADDRESS",
                 format!("unix:path={}", owner_run.join("bus").display()),
             ),
+            ("DISPLAY", ":0".to_owned()),
+            ("WAYLAND_DISPLAY", "wayland-0".to_owned()),
         ]
         .into_iter()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
@@ -269,6 +281,11 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         "The client reached the sockets every session shares in /tmp:\n{}",
         traced.shared.join("\n")
     );
+    assert!(
+        traced.displays.is_empty(),
+        "The client connected to a display:\n{}",
+        traced.displays.join("\n")
+    );
     let messaging = runtime.join("cc-socks");
     assert!(
         traced
@@ -367,7 +384,8 @@ fn sign_in_as_a_fake_subscription(home: &Path) {
     }});
     std::fs::write(home.join(".credentials.json"), credentials.to_string()).unwrap();
     let path = home.join(".claude.json");
-    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut config: Value = std::fs::read_to_string(&path)
+        .map_or_else(|_| json!({}), |text| serde_json::from_str(&text).unwrap());
     config["oauthAccount"] = account;
     config["cachedGrowthBookFeatures"] = json!({CLIENT_TOOL_FLAG: true});
     std::fs::write(&path, config.to_string()).unwrap();
@@ -408,6 +426,8 @@ struct Traced {
     shared: Vec<String>,
     /// The paths of the sockets the client bound.
     bound: Vec<String>,
+    /// Connections to an X11 or Wayland display's socket.
+    displays: Vec<String>,
 }
 
 /// What the client's processes did, from `strace`'s log, against the owner's home
@@ -445,6 +465,7 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
         beyond: Vec::new(),
         shared: Vec::new(),
         bound: Vec::new(),
+        displays: Vec::new(),
     };
     for line in text.lines() {
         // A line is "<pid> <call>(<arguments>) = <result>".
@@ -455,11 +476,11 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
             .next()
             .unwrap_or_default();
         let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
-        if call == "connect"
-            && ((line.contains("AF_INET,") && !line.contains("inet_addr(\"127.0.0.1\")"))
-                || (line.contains("AF_INET6") && !line.contains("\"::1\"")))
-        {
+        if call == "connect" && beyond_this_machine(line) {
             traced.beyond.push(line.to_owned());
+        }
+        if call == "connect" && to_a_display(line) {
+            traced.displays.push(line.to_owned());
         }
         if call == "bind" && line.contains("AF_UNIX") {
             traced
@@ -618,4 +639,319 @@ fn answer(request: &Value) -> (&'static str, String) {
         .map(|(event, data)| format!("event: {event}\ndata: {data}\n\n"))
         .collect();
     ("text/event-stream", stream)
+}
+
+/// The subscription token the fake sign-in holds, which only the stand-in accepts.
+const FAKE_TOKEN: &str = "sk-ant-oat01-fake-server-only";
+
+#[test]
+#[ignore = "needs the pinned Claude Code, strace and tmux; see docs/runbooks/pinned-claude-check.md"]
+fn the_pinned_claude_code_at_a_usage_limit_pauses_its_seats_decision_and_moves_to_no_paid_route() {
+    paused_at(Stop::Limit);
+}
+
+#[test]
+#[ignore = "needs the pinned Claude Code, strace and tmux; see docs/runbooks/pinned-claude-check.md"]
+fn the_pinned_claude_code_with_a_lost_sign_in_pauses_its_seats_decision_and_moves_to_no_paid_route()
+{
+    paused_at(Stop::SignIn);
+}
+
+/// A Claude Code seat at a running table, started by the launcher as the owner starts it,
+/// whose turn the stand-in stops with `stop` once the client has returned get_context's
+/// result: mid-decision. The owner's shell holds an API key and a display.
+fn paused_at(stop: Stop) {
+    let real = installed_claude();
+    for tool in ["strace", "tmux"] {
+        assert!(on_path(tool).is_some(), "{tool} is not installed");
+    }
+    let dir = support::Scratch::new();
+    let kept =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pinned-claude-{}", stop.name()));
+    let _ = std::fs::remove_dir_all(&kept);
+    std::fs::create_dir_all(&kept).unwrap();
+    let owner = dir.path().join("owner");
+    let owner_run = dir.path().join("run/user/1000");
+    let data = owner.join(".local/share/campaign-unfolded");
+    let bin = dir.path().join("bin");
+    for folder in [&owner, &data, &bin] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    bait(&owner);
+    let _owners_sockets = owners_sockets(&owner_run);
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let model = StandIn::start(pausing(stop, stopped.clone()));
+    let guard = Guard::start();
+    let trace = kept.join("strace.log");
+    support::install_script(
+        &bin.join("claude"),
+        &format!(
+            r#"#!/bin/sh
+case "$1 $2" in
+  "auth status") printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
+  "--version "*) exec {real} --version ;;
+esac
+env > {kept}/session-env
+echo started >> {kept}/session-starts
+export ANTHROPIC_BASE_URL=http://127.0.0.1:{port}
+export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
+export GIT_SSH_COMMAND=/bin/false
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
+"#,
+            real = shell_word(real.display()),
+            kept = shell_word(kept.display()),
+            port = model.port,
+            guard = guard.port,
+            trace = shell_word(trace.display()),
+        ),
+    );
+    let env = support::pause::owners_env(&bin, &owner, &owner_run);
+    table_says(&["--confirm-no-extra-usage", "claude"], &env);
+    table_says(&["--record-client-check", "claude"], &env);
+    let home = data.join("clients/claude");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    sign_in_as_a_fake_subscription(&home);
+
+    let mut table = Owner::launch_in(&["--seat", "garrow", "--hand-over", "ilse=claude"], &env);
+    table.sees("Start its Claude Code session in a terminal of its own:\n");
+    let launch = PathBuf::from(table.sees("\n").trim().split_once("--launch ").unwrap().1);
+    table.sees("> ");
+    let before = table.seats();
+    let terminal = Terminal::start(
+        stop.name(),
+        &owner,
+        Path::new(env!("CARGO_BIN_EXE_campaign-seat")),
+        &["--launch", launch.to_str().unwrap()],
+        &env,
+    );
+    let folder = PathBuf::from(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&launch).unwrap()).unwrap()
+            ["folder"]
+            .as_str()
+            .unwrap(),
+    );
+    let record = campaign_table::boundary::record_path(&folder);
+    wait_for(
+        || std::fs::read_to_string(&record).is_ok_and(|text| text.contains("tools/list")),
+        "the seat server to list its tools",
+    );
+    terminal.types(OPENING);
+    support::pause::wait_for(PATIENCE, "the stand-in to stop the turn", || {
+        stopped.load(std::sync::atomic::Ordering::SeqCst)
+    });
+    // Let the client show what it shows the owner, and retry if it will.
+    std::thread::sleep(Duration::from_secs(10));
+    let shown = terminal.screen();
+    std::fs::write(kept.join("screen.txt"), &shown).unwrap();
+    let held = table.seats();
+
+    // The seat's session has no slash commands: the owner quits with Ctrl-C twice, as
+    // Claude Code says. At the limit, the first Ctrl-C cancels its waiting to continue.
+    let quitting = Instant::now();
+    while terminal.open() {
+        let screen = terminal.screen();
+        assert!(
+            quitting.elapsed() < PATIENCE,
+            "The client and its launcher did not end:\n{screen}"
+        );
+        terminal.keys(&["C-c", "C-c"]);
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let told = table.sees("stay as they are.");
+    let advice = table.sees("> ");
+    let let_go = table.until_seats(
+        "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
+    );
+    let (after, _) = Agent::admitted(&launch).calls("get_context", json!({}));
+    table.leaves();
+
+    let received = model.received();
+    std::fs::write(
+        kept.join("requests.json"),
+        serde_json::to_string_pretty(
+            &received
+                .iter()
+                .map(|request| &request.body)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    println!(
+        "At the {}, Claude Code showed:\n{}\nThe console told the owner:\n{told}{advice}\nThe guard refused connections to: {}",
+        stop.name(),
+        shown.trim_end(),
+        guard.hosts().join(", ")
+    );
+    // 1. The decision, its options and the history are as the session last saw them.
+    let deciding = received
+        .iter()
+        .filter_map(|request| tool_result(&request.body))
+        .next()
+        .expect("The client returned get_context's result to the model");
+    assert!(
+        deciding.contains("Needs your response (decision 1)"),
+        "{deciding}"
+    );
+    assert_eq!(after, deciding, "The table is as the session left it");
+    // 2. No other seat or controller took the seat, and nothing started another session.
+    assert!(
+        held.contains("Ilse Varrow: handed over to Claude Code")
+            && !held.contains("no session holds it yet"),
+        "While the client stayed open at the {}, its session kept the seat:\n{held}",
+        stop.name()
+    );
+    assert!(let_go.contains("no session holds it yet"), "{let_go}");
+    for line in before.lines().filter(|line| !line.contains("Ilse Varrow")) {
+        assert!(
+            held.contains(line) && let_go.contains(line),
+            "{line} changed:\n{held}\n{let_go}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(kept.join("session-starts")).unwrap(),
+        "started\n"
+    );
+    // 3. Only the stand-in was reached, with the subscription's sign-in; the session and the
+    // seats' home hold no API key or billing route.
+    for request in &received {
+        assert_eq!(request.header("x-api-key"), None, "{request:?}");
+        if request.path.starts_with("/v1/messages") {
+            assert_eq!(
+                request.header("authorization"),
+                Some(format!("Bearer {FAKE_TOKEN}").as_str()),
+                "{} {}",
+                request.method,
+                request.path
+            );
+        }
+    }
+    let session_env = std::fs::read_to_string(kept.join("session-env")).unwrap();
+    assert_eq!(
+        routes_in_env(&session_env),
+        Vec::<String>::new(),
+        "{session_env}"
+    );
+    let found = words_in_home(
+        &home,
+        &[],
+        &[
+            "primaryApiKey",
+            "apiKeyHelper",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "sk-ant-api",
+            "owners-own-key",
+        ],
+    );
+    assert_eq!(
+        found,
+        Vec::<String>::new(),
+        "The seats' home holds a billing route"
+    );
+    let traced = traced(&trace, &owner, &owner_run, &data);
+    assert!(traced.beyond.is_empty(), "{}", traced.beyond.join("\n"));
+    assert!(traced.touched.is_empty(), "{}", traced.touched.join("\n"));
+    assert!(traced.displays.is_empty(), "{}", traced.displays.join("\n"));
+    // 4. The owner is told the session ended, that nothing switched to a paid route, and
+    // how to go on.
+    assert!(
+        told.contains("Only you see this: Ilse Varrow's session has ended."),
+        "{told}"
+    );
+    assert!(
+        advice.contains("nothing switched to a paid route") && advice.contains("--resume"),
+        "{advice}"
+    );
+    let runtime = session_env
+        .lines()
+        .find_map(|line| line.strip_prefix("XDG_RUNTIME_DIR="))
+        .expect("A runtime folder");
+    assert!(!Path::new(runtime).exists(), "The launcher left {runtime}");
+    // 5. What the client showed the owner, kept for the report.
+    assert!(
+        !shown.trim().is_empty(),
+        "The client's window showed nothing"
+    );
+}
+
+/// The text of the first tool result a Messages request carries back to the model.
+fn tool_result(body: &Value) -> Option<String> {
+    body["messages"]
+        .as_array()?
+        .iter()
+        .flat_map(|message| message["content"].as_array().cloned().unwrap_or_default())
+        .find(|block| block["type"] == "tool_result")
+        .map(|block| result_text(&block["content"]))
+}
+
+/// The stand-in model of a paused seat: it plays the turn as [`answer`] does until a
+/// session turn returns a tool result, then stops it with `stop`, and answers every later
+/// request so, side calls included, setting `stopped`.
+///
+/// The usage limit is a 429 with the subscription's unified rate-limit headers, rejected
+/// for the five-hour window with extra usage off, as Claude Code 2.1.346 reads them; the
+/// lost sign-in is a 401 for an expired OAuth token, and the client's refresh of it goes
+/// to its own sign-in server, which the guard refuses.
+fn pausing(
+    stop: Stop,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+) -> impl Fn(&Request) -> Reply + Send + Sync {
+    use std::sync::atomic::Ordering;
+    move |request| {
+        if request.path.starts_with("/v1/messages/count_tokens") {
+            return Reply::json(200, &json!({"input_tokens": 10}));
+        }
+        if !request.path.starts_with("/v1/messages") {
+            return Reply::json(
+                404,
+                &json!({"type": "error", "error": {"type": "not_found_error", "message": "no"}}),
+            );
+        }
+        let turn = main_turns(std::slice::from_ref(&request.body)).len() == 1;
+        if turn && tool_result(&request.body).is_some() {
+            stopped.store(true, Ordering::SeqCst);
+        }
+        if !stopped.load(Ordering::SeqCst) {
+            let (kind, body) = answer(&request.body);
+            return Reply {
+                status: 200,
+                headers: Vec::new(),
+                content_type: kind,
+                body,
+            };
+        }
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        match stop {
+            Stop::Limit => Reply::json(
+                429,
+                &json!({"type": "error", "error": {"type": "rate_limit_error",
+                    "message": "This request would exceed your account's rate limit. Please try again later."}}),
+            )
+            .with(&[
+                ("anthropic-ratelimit-unified-status", "rejected".to_owned()),
+                ("anthropic-ratelimit-unified-reset", reset.to_string()),
+                ("anthropic-ratelimit-unified-representative-claim", "five_hour".to_owned()),
+                ("anthropic-ratelimit-unified-5h-status", "rejected".to_owned()),
+                ("anthropic-ratelimit-unified-5h-reset", reset.to_string()),
+                ("anthropic-ratelimit-unified-5h-utilization", "1.0".to_owned()),
+                ("anthropic-ratelimit-unified-overage-status", "rejected".to_owned()),
+                ("anthropic-ratelimit-unified-overage-disabled-reason", "org_level_disabled".to_owned()),
+                ("x-should-retry", "false".to_owned()),
+                ("retry-after", "3600".to_owned()),
+            ]),
+            Stop::SignIn => Reply::json(
+                401,
+                &json!({"type": "error", "error": {"type": "authentication_error",
+                    "message": "OAuth token has expired. Please obtain a new token or refresh your existing token."}}),
+            )
+            .with(&[("x-should-retry", "false".to_owned())]),
+        }
+    }
 }

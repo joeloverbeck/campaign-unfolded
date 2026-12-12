@@ -172,8 +172,10 @@ pub const RESUMING: &str = "Return to the table: call get_context.";
 
 /// The owner's environment a session inherits. Everything else is left out: `HOME`, the
 /// XDG base folders and the runtime folder are the session's own instead, the session bus
-/// is none, and `TMPDIR` falls back to the system's.
-const INHERITED: [&str; 14] = [
+/// is none, and `TMPDIR` falls back to the system's. Neither display is inherited: what
+/// the client runs, such as Claude Code's URL-handler setup calling `xprop`, would
+/// otherwise reach the owner's desktop.
+const INHERITED: [&str; 12] = [
     "USER",
     "LOGNAME",
     "PATH",
@@ -186,8 +188,6 @@ const INHERITED: [&str; 14] = [
     "TERM",
     "COLORTERM",
     "TERMINFO",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
 ];
 
 /// The session bus a session is given: a socket in its runtime folder that nothing listens
@@ -1279,6 +1279,70 @@ impl Session {
             .envs(self.env.iter().map(|(key, value)| (key, value)))
             .current_dir(&self.folder);
         command
+    }
+
+    /// The session's own runtime folder, in the machine's `/tmp`.
+    pub fn runtime(&self) -> Option<PathBuf> {
+        self.env
+            .iter()
+            .find(|(key, _)| key == "XDG_RUNTIME_DIR")
+            .map(|(_, value)| PathBuf::from(value))
+    }
+}
+
+/// A launcher's hold on the runtime folder of the session it runs. Sessions of one seat
+/// share that folder: when one ends, the folder is removed only if no other launcher
+/// still holds it. Holds are `flock` locks on the folder itself, shared while a session
+/// runs; removing takes the lock alone.
+pub struct RuntimeHold {
+    folder: PathBuf,
+    open: std::fs::File,
+}
+
+impl RuntimeHold {
+    /// Hold `folder` for a session about to start in it.
+    pub fn take(folder: &Path) -> Result<Self, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let open = std::fs::File::open(folder)
+            .map_err(|error| format!("cannot open {}: {error}", folder.display()))?;
+        // SAFETY: the descriptor is open for as long as `open` lives.
+        if unsafe { libc::flock(open.as_raw_fd(), libc::LOCK_SH) } != 0 {
+            return Err(format!(
+                "cannot hold {}: {}",
+                folder.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        // A session of the same seat that ended meanwhile may have removed the folder.
+        let held = open.metadata().map_err(|error| error.to_string())?;
+        let still = std::fs::symlink_metadata(folder)
+            .is_ok_and(|now| now.ino() == held.ino() && now.dev() == held.dev());
+        if !still {
+            return Err(format!(
+                "{} was removed as another session of this seat ended; start again.",
+                folder.display()
+            ));
+        }
+        Ok(Self {
+            folder: folder.to_owned(),
+            open,
+        })
+    }
+
+    /// Let the folder go once its session has ended: remove it, unless another session
+    /// of the seat still holds it.
+    pub fn end(self) {
+        use std::os::fd::AsRawFd;
+        let fd = self.open.as_raw_fd();
+        // SAFETY: as in `take`.
+        let alone = unsafe {
+            libc::flock(fd, libc::LOCK_UN);
+            libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) == 0
+        };
+        if alone {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
     }
 }
 

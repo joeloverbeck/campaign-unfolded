@@ -5,7 +5,7 @@ This check runs the installed Claude Code with a seat's own launch profile and t
 | | |
 | --- | --- |
 | **When** | After the Claude Code pin moves, and before each live probe of the seats. |
-| **Needs** | The pinned Claude Code on `PATH`, `strace` and `script` (util-linux). CI has none of them, so the test is ignored unless asked for. |
+| **Needs** | The pinned Claude Code on `PATH`, `strace`, `script` (util-linux) and tmux. CI has none of them, so the tests are ignored unless asked for. |
 | **Burden** | About a minute. Nothing to read unless it fails. |
 
 Before any live run, run it with `scripts/check-clients claude`, which records the check only when it passes; the launcher plays no Claude Code seat until that record matches the installed version and the table's current launch profile. It runs:
@@ -19,7 +19,9 @@ It passes when:
 - every turn of the seat's session offers the model the seat's four tools and nothing else but the client's own `EndConversation`, which nothing removes (see the README's admission section);
 - the system prompt holds the seat's part, and nothing from a file in the owner's home;
 - the model's call to `get_context` reaches the seat server, so the permission profile lets the seat's tools run without asking;
-- `strace` shows the client's processes touched nothing in the owner's home outside the table's data folder or in the owner's runtime folder, connected to nothing beyond this machine, touched nothing in `/tmp/cc-socks-*`, and kept the client's messaging socket in the session's own runtime folder. Looking at the folders above the data folder, and whether they hold a Git repository, is allowed: finding a path inside the home needs it. Before each session's `HOME` became its seat's folder, Claude Code also listed `~/.claude/skills`, `~/.claude/agents` and the like as project folders above its working folder.
+- `strace` shows the client's processes touched nothing in the owner's home outside the table's data folder or in the owner's runtime folder, connected to nothing beyond this machine and to no X11 or Wayland display, though the owner's environment names one, touched nothing in `/tmp/cc-socks-*`, and kept the client's messaging socket in the session's own runtime folder. Looking at the folders above the data folder, and whether they hold a Git repository, is allowed: finding a path inside the home needs it. Before each session's `HOME` became its seat's folder, Claude Code also listed `~/.claude/skills`, `~/.claude/agents` and the like as project folders above its working folder.
+
+Two more runs pause a seat: the launcher starts Claude Code for a PC seat at a running table, in a tmux window of the check's own, and the fake server answers the turn after `get_context` with a usage limit, then in the second run with a refused sign-in. They pass when the seat's decision and the table are unchanged after the client ends, no other session or controller takes the seat, the client reaches nothing but the fake server and inherits none of the owner's API keys or displays, the seats' home holds no API key, and the console says the session ended with nothing switched to a paid route and gives `--resume`. They print what Claude Code showed and the connections the proxy refused; the README's section on usage limits records them. Each run is kept in `target/tmp/pinned-claude-limit/` or `target/tmp/pinned-claude-sign-in/`.
 
 The owner's home in the check is a folder of the test's, holding a shell startup file, Git and GitHub sign-ins and Claude Code instructions that a client could read. The owner's runtime folder, which the owner's environment names, is another, with a listening session bus and a listening messaging socket of the owner's own Claude Code. Why each session has a runtime folder of its own is in the README's admission section. The requests, the system prompt and the `strace` log are kept in `target/tmp/pinned-claude-check/`.
 

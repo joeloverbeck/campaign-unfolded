@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+pub mod pause;
+pub mod play;
+
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;

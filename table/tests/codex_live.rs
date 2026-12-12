@@ -24,6 +24,12 @@
 //! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
 //!   window shows on F2.
 //!
+//! It then pauses a PC seat at a running table, started by the launcher as the owner
+//! starts it and signed in with a stand-in ChatGPT sign-in: the stand-in answers the turn
+//! after get_context with a usage limit, and in a second run with a refused sign-in. That
+//! part needs `strace`, `socat`, `openssl` and tmux; see the README's section on usage
+//! limits.
+//!
 //! What it does not check: the provider. The session is pointed at the stand-in model with
 //! `-c` overrides that replace only the provider, and its sign-in, which is the owner's
 //! ChatGPT one in play, is not used. Nothing here reaches OpenAI.
@@ -34,7 +40,7 @@
 mod support;
 
 use campaign_table::Clock;
-use campaign_table::admission::{self, Client, Host, Seat};
+use campaign_table::admission::{self, Client, Host, Seat, shell_word};
 use campaign_table::bridge::{self, Role};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -43,8 +49,14 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use support::pause::{
+    Guard, Reply, Request, StandIn, Stop, Terminal, result_text, routes_in_env, strayed,
+    table_says, words_in_home,
+};
+use support::play::{Agent, Owner};
 
 /// The tool server's name, as Codex prefixes its tools.
 const SEAT_NAMESPACE: &str = "mcp__campaign_seat";
@@ -90,7 +102,8 @@ fn main() {
         );
         return;
     }
-    let problems = check();
+    let mut problems = check();
+    problems.extend(paused_checks());
     if !problems.is_empty() {
         eprintln!("codex_live: the Codex seat's profile fails:");
         for problem in &problems {
@@ -794,4 +807,573 @@ fn judge(received: &[Received], seat_log: &str, block: u64, pc_thread: &str) -> 
         }
     }
     problems
+}
+
+/// The ChatGPT account of the stand-in sign-in.
+const ACCOUNT: &str = "acct-seat-check";
+
+/// The checks of a Codex seat paused by the stand-in, at a usage limit and then at a lost
+/// sign-in: what fails in each.
+fn paused_checks() -> Vec<String> {
+    let mut problems = Vec::new();
+    for stop in Stop::ALL {
+        match std::panic::catch_unwind(|| paused_at(stop)) {
+            Ok(found) => problems.extend(
+                found
+                    .into_iter()
+                    .map(|problem| format!("at the {}: {problem}", stop.name())),
+            ),
+            Err(_) => problems.push(format!(
+                "the check at the {} did not finish; its panic is above",
+                stop.name()
+            )),
+        }
+    }
+    problems
+}
+
+/// A Codex seat at a running table, started by the launcher as the owner starts it,
+/// signed in with a stand-in ChatGPT sign-in, whose turn the stand-in stops with `stop`
+/// once the client has returned get_context's result: mid-decision. The owner's shell
+/// holds an API key and a display. What fails.
+///
+/// Codex sends a ChatGPT sign-in's requests only to an HTTPS origin, so the stand-in
+/// is reached through `socat`, with a certificate authority of the check's own that only
+/// this session trusts.
+fn paused_at(stop: Stop) -> Vec<String> {
+    let codex = match installed_codex() {
+        Ok(codex) => codex,
+        Err(why) => return vec![why],
+    };
+    for tool in ["strace", "socat", "openssl", "tmux"] {
+        if Command::new("sh")
+            .args(["-c", &format!("command -v {tool}")])
+            .output()
+            .map_or(true, |out| !out.status.success())
+        {
+            return vec![format!("{tool} is not installed")];
+        }
+    }
+    let dir = support::Scratch::new();
+    let kept = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("codex-{}", stop.name()));
+    let _ = std::fs::remove_dir_all(&kept);
+    std::fs::create_dir_all(&kept).expect("A folder");
+    println!(
+        "codex_live: the {} check is kept in {}",
+        stop.name(),
+        kept.display()
+    );
+    let owner = dir.path().join("owner");
+    let owner_run = dir.path().join("run/user/1000");
+    let data = owner.join(".local/share/campaign-unfolded");
+    let bin = dir.path().join("bin");
+    for folder in [&owner, &owner_run, &data, &bin] {
+        std::fs::create_dir_all(folder).expect("A folder");
+    }
+    let token = fake_token();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let model = StandIn::start(pausing(stop, stopped.clone()));
+    let tls = Tls::start(dir.path(), model.port);
+    let guard = Guard::start();
+    let trace = kept.join("strace.log");
+    let provider = format!(
+        "{{name=\"campaign-stand-in\",base_url=\"https://127.0.0.1:{}/backend-api/codex\",\
+         requires_openai_auth=true,wire_api=\"responses\"}}",
+        tls.port
+    );
+    support::install_script(
+        &bin.join("codex"),
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+  login) echo 'Logged in using ChatGPT' >&2; exit 0 ;;
+  --version) exec {real} --version ;;
+  debug) exec {real} "$@" ;;
+esac
+env > {kept}/session-env
+echo started >> {kept}/session-starts
+export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
+export CODEX_CA_CERTIFICATE={ca}
+export CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:{port}/oauth/token
+exec strace -f -qq -e trace=connect -o {trace} {real} -c 'model_provider="campaign-stand-in"' \
+  -c {provider} -c 'chatgpt_base_url="https://127.0.0.1:{port}/backend-api/"' "$@"
+"#,
+            real = shell_word(codex.display()),
+            kept = shell_word(kept.display()),
+            guard = guard.port,
+            ca = shell_word(tls.authority.display()),
+            port = tls.port,
+            trace = shell_word(trace.display()),
+            provider = shell_word(format!("model_providers.campaign-stand-in={provider}")),
+        ),
+    );
+    let env = support::pause::owners_env(&bin, &owner, &owner_run);
+    table_says(&["--confirm-no-extra-usage", "codex"], &env);
+    table_says(&["--record-client-check", "codex"], &env);
+    let home = data.join("clients/codex");
+    std::fs::create_dir_all(&home).expect("A folder");
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).expect("Private");
+    std::fs::write(
+        home.join("auth.json"),
+        fake_chatgpt_sign_in(&token).to_string(),
+    )
+    .expect("Written");
+
+    let mut table = Owner::launch_in(&["--seat", "garrow", "--hand-over", "ilse=codex"], &env);
+    table.sees("Start its Codex session in a terminal of its own:\n");
+    let launch = PathBuf::from(table.sees("\n").trim().split_once("--launch ").unwrap().1);
+    table.sees("> ");
+    let before = table.seats();
+    let terminal = Terminal::start(
+        &format!("codex-{}", stop.name()),
+        &owner,
+        Path::new(env!("CARGO_BIN_EXE_campaign-seat")),
+        &["--launch", launch.to_str().unwrap()],
+        &env,
+    );
+    support::pause::wait_for(
+        Duration::from_secs(120),
+        "the stand-in to stop the turn",
+        || stopped.load(Ordering::SeqCst),
+    );
+    // Let the client show what it shows the owner, and retry if it will.
+    std::thread::sleep(Duration::from_secs(10));
+    let shown = terminal.screen();
+    std::fs::write(kept.join("screen.txt"), &shown).expect("Kept");
+    let held = table.seats();
+    let quitting = Instant::now();
+    while terminal.open() {
+        if quitting.elapsed() > Duration::from_secs(60) {
+            return vec![format!(
+                "Codex and its launcher did not end:\n{}",
+                terminal.screen()
+            )];
+        }
+        terminal.keys(&["C-c", "C-c"]);
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let told = table.sees("stay as they are.");
+    let advice = table.sees("> ");
+    let mut let_go = table.seats();
+    while !ilse(&let_go).contains("no session holds it yet")
+        && quitting.elapsed() < Duration::from_secs(80)
+    {
+        std::thread::sleep(Duration::from_millis(200));
+        let_go = table.seats();
+    }
+    let (after, _) = Agent::admitted(&launch).calls("get_context", json!({}));
+    table.leaves();
+
+    let received = model.received();
+    std::fs::write(
+        kept.join("requests.json"),
+        serde_json::to_string_pretty(
+            &received
+                .iter()
+                .map(|request| json!({"method": request.method, "path": request.path, "body": request.body}))
+                .collect::<Vec<_>>(),
+        )
+        .expect("JSON"),
+    )
+    .expect("Kept");
+    println!(
+        "codex_live: at the {}, Codex showed:\n{}\ncodex_live: the console told the owner:\n{told}{advice}\n\
+         codex_live: the guard refused connections to: {}",
+        stop.name(),
+        shown.trim_end(),
+        guard.hosts().join(", ")
+    );
+
+    let mut problems = Vec::new();
+    let mut expect = |holds: bool, problem: String| {
+        if !holds {
+            problems.push(problem);
+        }
+    };
+    // 1. The decision, its options and the history are as the session last saw them.
+    let deciding = received
+        .iter()
+        .filter_map(|request| last_output(&request.body))
+        // Codex gives the model a tool's result after its wall time.
+        .map(|output| {
+            let text = result_text(&Value::String(output));
+            match text.split_once("Output:\n") {
+                Some((_, result)) => result.to_owned(),
+                None => text,
+            }
+        })
+        .next()
+        .unwrap_or_default();
+    expect(
+        deciding.contains("Needs your response (decision 1)"),
+        format!("The client never returned the open decision to the model: {deciding}"),
+    );
+    expect(
+        after == deciding,
+        format!("The table changed: the session saw\n{deciding}\nand after it ended\n{after}"),
+    );
+    // 2. No other seat or controller took the seat, and nothing started another session.
+    expect(
+        ilse(&held).contains("handed over to Codex")
+            && !ilse(&held).contains("no session holds it yet"),
+        format!("While Codex stayed open, its session did not keep the seat:\n{held}"),
+    );
+    expect(
+        ilse(&let_go).contains("handed over to Codex")
+            && ilse(&let_go).contains("no session holds it yet"),
+        format!("Once Codex ended, the seat was not left to Codex with no session:\n{let_go}"),
+    );
+    for line in before.lines().filter(|line| !line.contains("Ilse Varrow")) {
+        expect(
+            held.contains(line) && let_go.contains(line),
+            format!("{line} changed:\n{held}\n{let_go}"),
+        );
+    }
+    expect(
+        std::fs::read_to_string(kept.join("session-starts")).unwrap_or_default() == "started\n",
+        "Another session was started".to_owned(),
+    );
+    // 3. Only the stand-in was reached, with the ChatGPT sign-in; the session and the
+    // seats' homes hold no API key or billing route.
+    for request in received
+        .iter()
+        .filter(|request| request.path.ends_with("/responses"))
+    {
+        expect(
+            request
+                .header("authorization")
+                .is_some_and(|value| value == format!("Bearer {token}"))
+                && request.header("chatgpt-account-id") == Some(ACCOUNT),
+            format!(
+                "A turn was not signed with the ChatGPT sign-in: {:?}",
+                request.headers
+            ),
+        );
+    }
+    let session_env = std::fs::read_to_string(kept.join("session-env")).unwrap_or_default();
+    let routes = routes_in_env(&session_env);
+    expect(
+        routes.is_empty(),
+        format!("The session inherited {routes:?}"),
+    );
+    // The owner's keys anywhere, and a provider signed by a key in the configuration and
+    // sign-in Codex reads; its own logs name every setting it knows.
+    let mut found = words_in_home(&home, &[], &["owners-own-key", "sk-proj"]);
+    found.extend(words_in_home(
+        &home,
+        &[".toml", "auth.json"],
+        &["env_key", "experimental_bearer_token", "CODEX_API_KEY"],
+    ));
+    expect(
+        found.is_empty(),
+        format!("The seats' Codex homes hold a billing route: {found:?}"),
+    );
+    let signed_in: Value = std::fs::read_to_string(home.join("auth.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    expect(
+        signed_in.get("OPENAI_API_KEY") == Some(&Value::Null),
+        format!("The seats' sign-in holds an API key: {signed_in}"),
+    );
+    let strayed = strayed(&trace);
+    expect(
+        strayed.is_empty() && trace.exists(),
+        format!(
+            "Codex connected beyond this machine or to a display:\n{}",
+            strayed.join("\n")
+        ),
+    );
+    // 4. The owner is told the session ended, that nothing switched to a paid route, and
+    // how to go on.
+    expect(
+        told.contains("Only you see this: Ilse Varrow's session has ended."),
+        format!("The console did not say the session ended: {told}"),
+    );
+    expect(
+        advice.contains("nothing switched to a paid route") && advice.contains("--resume"),
+        format!("The console did not say how to go on: {advice}"),
+    );
+    let runtime = session_env
+        .lines()
+        .find_map(|line| line.strip_prefix("XDG_RUNTIME_DIR="))
+        .unwrap_or_default();
+    expect(
+        !runtime.is_empty() && !Path::new(runtime).exists(),
+        format!("The launcher left the session's runtime folder {runtime}"),
+    );
+    // 5. What the client showed the owner, kept for the report.
+    expect(
+        !shown.trim().is_empty(),
+        "Codex's window showed nothing".to_owned(),
+    );
+    problems
+}
+
+/// Ilse's line of the owner's seat diagnostics `seats`.
+fn ilse(seats: &str) -> &str {
+    seats
+        .lines()
+        .find(|line| line.trim_start().starts_with("Ilse Varrow:"))
+        .unwrap_or_default()
+}
+
+/// The stand-in model of a paused Codex seat: the ChatGPT backend's account check, and a
+/// Responses server that calls get_context, then stops the turn that returns its result
+/// with `stop`, and every later turn, setting `stopped`.
+///
+/// The usage limit is Codex 0.177.3's `usage_limit_reached` 429 with its rate-limit
+/// headers; the lost sign-in is a 401 for an expired token, after which Codex refreshes
+/// the sign-in and the stand-in refuses the refresh as expired.
+fn pausing(stop: Stop, stopped: Arc<AtomicBool>) -> impl Fn(&Request) -> Reply + Send + Sync {
+    move |request| {
+        let path = request.path.as_str();
+        if path.contains("/accounts/check") {
+            return Reply::json(
+                200,
+                &json!({"accounts": [{"id": ACCOUNT, "can_access_with_session": true,
+                    "plan_type": "plus", "workspace_backend_origin": "NO_CONSTRAINT",
+                    "account_routing_override": "NO_CONSTRAINT", "structure": "personal"}],
+                    "account_ordering": [ACCOUNT], "default_account_id": ACCOUNT}),
+            );
+        }
+        if path.contains("/oauth/token") {
+            return Reply::json(
+                401,
+                &json!({"error": {"code": "refresh_token_expired",
+                    "message": "Your refresh token has expired."}}),
+            );
+        }
+        if request.method != "POST" || !path.ends_with("/responses") {
+            return Reply::json(404, &json!({"error": {"message": "Not found"}}));
+        }
+        let title = request.body["client_metadata"]
+            .to_string()
+            .contains("thread_title");
+        if !title && last_output(&request.body).is_some() {
+            stopped.store(true, Ordering::SeqCst);
+        }
+        if !stopped.load(Ordering::SeqCst) {
+            let item = if title {
+                message(0, "Seat")
+            } else {
+                tool_call(
+                    1,
+                    &json!({"namespace": SEAT_NAMESPACE, "name": "get_context", "arguments": {}}),
+                )
+            };
+            return streamed(&item);
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("After the epoch")
+            .as_secs();
+        match stop {
+            Stop::Limit => Reply::json(
+                429,
+                &json!({"error": {"type": "usage_limit_reached",
+                    "message": "The usage limit has been reached", "plan_type": "plus",
+                    "resets_at": now + 3600, "resets_in_seconds": 3600}}),
+            )
+            .with(&[
+                ("x-codex-primary-used-percent", "100".to_owned()),
+                ("x-codex-primary-window-minutes", "300".to_owned()),
+                ("x-codex-primary-reset-after-seconds", "3600".to_owned()),
+            ]),
+            Stop::SignIn => Reply::json(
+                401,
+                &json!({"error": {"type": "invalid_request_error", "code": "token_expired",
+                    "message": "Your authentication token has expired. Please try signing in again."}}),
+            ),
+        }
+    }
+}
+
+/// A Responses stream that gives `item` and completes.
+fn streamed(item: &Value) -> Reply {
+    let events = [
+        json!({"type": "response.created", "response": {"id": "response-check"}}),
+        json!({"type": "response.output_item.done", "item": item}),
+        json!({"type": "response.completed", "response": {"id": "response-check", "usage": {
+            "input_tokens": 0, "input_tokens_details": null, "output_tokens": 0,
+            "output_tokens_details": null, "total_tokens": 0}}}),
+    ];
+    Reply {
+        status: 200,
+        headers: Vec::new(),
+        content_type: "text/event-stream",
+        body: events
+            .iter()
+            .map(|event| {
+                format!(
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap()
+                )
+            })
+            .collect(),
+    }
+}
+
+/// The access token of the stand-in sign-in: an unsigned JWT naming its made-up ChatGPT
+/// account, valid for a day, which only the stand-in accepts.
+fn fake_token() -> String {
+    let expires = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("After the epoch")
+        .as_secs()
+        + 86_400;
+    let claims = json!({"email": "seat-check@example.invalid", "exp": expires,
+        "https://api.openai.com/auth": {"chatgpt_plan_type": "plus",
+            "chatgpt_account_id": ACCOUNT, "chatgpt_user_id": "user-seat-check"}});
+    format!(
+        "{}.{}.c3RhbmQtaW4",
+        base64url(br#"{"alg":"none","typ":"JWT"}"#),
+        base64url(claims.to_string().as_bytes())
+    )
+}
+
+/// The seats' Codex sign-in as `codex login` keeps a ChatGPT one, with the stand-in's
+/// tokens and no API key.
+fn fake_chatgpt_sign_in(token: &str) -> Value {
+    json!({"OPENAI_API_KEY": null, "tokens": {"id_token": token, "access_token": token,
+        "refresh_token": "rt-stand-in-only", "account_id": ACCOUNT},
+        "last_refresh": iso_now()})
+}
+
+/// Now, as RFC 3339 in UTC.
+fn iso_now() -> String {
+    let out = Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()
+        .expect("date runs");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = chunk
+            .iter()
+            .fold(0u32, |word, byte| (word << 8) | u32::from(*byte))
+            << (8 * (3 - chunk.len()));
+        for at in 0..=chunk.len() {
+            out.push(LETTERS[(word >> (18 - 6 * at) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// The stand-in's HTTPS front: `socat` on 127.0.0.1, with a certificate for that address
+/// signed by an authority of the check's own.
+struct Tls {
+    port: u16,
+    /// The authority's certificate, which the session alone trusts.
+    authority: PathBuf,
+    socat: std::process::Child,
+}
+
+impl Tls {
+    fn start(dir: &Path, plain: u16) -> Self {
+        let openssl = |args: &[&str]| {
+            let out = Command::new("openssl")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .expect("openssl runs");
+            assert!(
+                out.status.success(),
+                "openssl {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        openssl(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "ca.key",
+            "-out",
+            "ca.pem",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=campaign-stand-in-ca",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign",
+        ]);
+        openssl(&[
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "server.key",
+            "-out",
+            "server.csr",
+            "-subj",
+            "/CN=127.0.0.1",
+        ]);
+        std::fs::write(
+            dir.join("server.ext"),
+            "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n",
+        )
+        .expect("Written");
+        openssl(&[
+            "x509",
+            "-req",
+            "-in",
+            "server.csr",
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-out",
+            "server.pem",
+            "-days",
+            "1",
+            "-extfile",
+            "server.ext",
+        ]);
+        let both = [
+            std::fs::read(dir.join("server.pem")).unwrap(),
+            std::fs::read(dir.join("server.key")).unwrap(),
+        ]
+        .concat();
+        std::fs::write(dir.join("server.both"), both).expect("Written");
+        let port = TcpListener::bind("127.0.0.1:0")
+            .expect("A port")
+            .local_addr()
+            .unwrap()
+            .port();
+        let socat = Command::new("socat")
+            .arg(format!(
+                "OPENSSL-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork,cert={},verify=0",
+                dir.join("server.both").display()
+            ))
+            .arg(format!("TCP:127.0.0.1:{plain}"))
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("socat starts");
+        support::pause::wait_for(Duration::from_secs(10), "socat to listen", || {
+            TcpStream::connect(("127.0.0.1", port)).is_ok()
+        });
+        Self {
+            port,
+            authority: dir.join("ca.pem"),
+            socat,
+        }
+    }
+}
+
+impl Drop for Tls {
+    fn drop(&mut self) {
+        let _ = self.socat.kill();
+        let _ = self.socat.wait();
+    }
 }

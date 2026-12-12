@@ -339,10 +339,10 @@ fn a_seat_handed_to_a_client_is_offered_only_through_its_launcher_and_a_stand_in
     }
 }
 
-/// The launcher gives each seat's sessions a runtime folder in the machine's real `/tmp`.
-/// A test's machine removes the ones its sessions were given, so a test run leaves none.
+/// The launcher gives each seat's sessions a runtime folder in the machine's real `/tmp`,
+/// and removes it once its session ends.
 #[test]
-fn a_test_machine_leaves_no_runtime_folder_of_its_sessions_in_tmp() {
+fn the_launcher_leaves_no_runtime_folder_of_an_ended_session_in_tmp() {
     let machine = Machine::new();
     let mut owner = machine.table(&["--seat", "garrow", "--hand-over", "ilse=claude"]);
     owner.sees("Start its Claude Code session in a terminal of its own:\n");
@@ -360,10 +360,6 @@ fn a_test_machine_leaves_no_runtime_folder_of_its_sessions_in_tmp() {
             .expect("The session has a runtime folder"),
     );
     assert!(runtime.starts_with("/tmp"), "{}", runtime.display());
-    assert!(runtime.is_dir(), "{}", runtime.display());
-
-    drop(machine);
-
     assert!(!runtime.exists(), "{} is left in /tmp", runtime.display());
 }
 
