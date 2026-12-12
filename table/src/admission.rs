@@ -1350,7 +1350,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         )
     })
     .map_err(refuse)?;
-    let runtime = runtime_folder(host, seat.folder).map_err(refuse)?;
+    let runtime = runtime_folder(client, host, seat.folder).map_err(refuse)?;
     let typed = started(client, start, &mut args);
     private::write(
         &admission_path(seat.folder),
@@ -1366,12 +1366,13 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     })
 }
 
-/// The runtime folder of the sessions of the seat whose folder is `seat`: a folder in the
-/// machine's `/tmp` named for the seat's folder, short enough that Claude Code keeps its
-/// messaging socket there, that only the owner can open. A seat's folder can be too deep
-/// for that socket's path: see the README's admission section. A folder of that name that
-/// is not the owner's alone is refused, never used.
-fn runtime_folder(host: &Host, seat: &Path) -> Result<PathBuf, String> {
+/// The runtime folder of the sessions `client` plays the seat whose folder is `seat` in: a
+/// folder in the machine's `/tmp` named for the seat's folder, that only the owner can
+/// open. For Claude Code it must be short enough that Claude Code keeps its messaging
+/// socket there: a seat's folder can be too deep for that socket's path, see the README's
+/// admission section. Codex keeps no such socket. A folder of that name that is not the
+/// owner's alone is refused, never used.
+fn runtime_folder(client: Client, host: &Host, seat: &Path) -> Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let name: String = Sha256::digest(seat.as_os_str().as_encoded_bytes())
@@ -1380,7 +1381,9 @@ fn runtime_folder(host: &Host, seat: &Path) -> Result<PathBuf, String> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let folder = host.root.join("tmp").join(format!("seat-{name}"));
-    if folder.join(MESSAGING_SOCKET).as_os_str().len() >= SOCKET_PATH_MAX {
+    if client == Client::ClaudeCode
+        && folder.join(MESSAGING_SOCKET).as_os_str().len() >= SOCKET_PATH_MAX
+    {
         return Err(format!(
             "{} is too deep for a session's runtime folder: Claude Code's messaging socket \
              would not fit there.",

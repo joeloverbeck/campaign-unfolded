@@ -409,12 +409,12 @@ esac
 
 /// A machine with both clients' stand-ins signed in.
 struct Machine {
-    dir: tempfile::TempDir,
+    dir: support::Scratch,
 }
 
 impl Machine {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = support::Scratch::new();
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }

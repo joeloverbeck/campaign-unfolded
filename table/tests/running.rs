@@ -655,12 +655,12 @@ esac
 
 /// A machine with Claude Code's stand-in signed in, and an API key in the owner's shell.
 struct Machine {
-    dir: tempfile::TempDir,
+    dir: support::Scratch,
 }
 
 impl Machine {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = support::Scratch::new();
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }

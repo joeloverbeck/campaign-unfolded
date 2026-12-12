@@ -29,12 +29,12 @@ esac
 /// A machine whose Claude Code is the stand-in, signed in and confirmed by the owner to
 /// allow no charges past the plan, with an API key in the owner's shell.
 struct Machine {
-    dir: tempfile::TempDir,
+    dir: support::Scratch,
 }
 
 impl Machine {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = support::Scratch::new();
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
@@ -337,6 +337,34 @@ fn a_seat_handed_to_a_client_is_offered_only_through_its_launcher_and_a_stand_in
             "{stand_in}: {shown}"
         );
     }
+}
+
+/// The launcher gives each seat's sessions a runtime folder in the machine's real `/tmp`.
+/// A test's machine removes the ones its sessions were given, so a test run leaves none.
+#[test]
+fn a_test_machine_leaves_no_runtime_folder_of_its_sessions_in_tmp() {
+    let machine = Machine::new();
+    let mut owner = machine.table(&["--seat", "garrow", "--hand-over", "ilse=claude"]);
+    owner.sees("Start its Claude Code session in a terminal of its own:\n");
+    let file = owner.sees("\n");
+    let file = file.trim().split_once("campaign-seat --launch ").unwrap().1;
+    owner.sees("Nothing needs your response now.");
+    let (launched, failure) =
+        machine.runs(env!("CARGO_BIN_EXE_campaign-seat"), &["--launch", file]);
+    owner.leaves();
+    assert!(launched, "{failure}");
+    let env = std::fs::read_to_string(machine.path("home/claude-env")).unwrap();
+    let runtime = PathBuf::from(
+        env.lines()
+            .find_map(|line| line.strip_prefix("XDG_RUNTIME_DIR="))
+            .expect("The session has a runtime folder"),
+    );
+    assert!(runtime.starts_with("/tmp"), "{}", runtime.display());
+    assert!(runtime.is_dir(), "{}", runtime.display());
+
+    drop(machine);
+
+    assert!(!runtime.exists(), "{} is left in /tmp", runtime.display());
 }
 
 #[test]
