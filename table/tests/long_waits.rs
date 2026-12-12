@@ -403,7 +403,7 @@ case "$1 $2" in
   "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
   "login status") echo "Logged in using ChatGPT" ;;
   "debug models") echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
-  *) printf '%s\n' "$@" > "$HOME/$name-args"; pwd > "$HOME/$name-cwd" ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/$name-args"; pwd > "$(dirname "$0")/../home/$name-cwd" ;;
 esac
 "#;
 
@@ -519,8 +519,15 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
     );
     assert_eq!(
         claude_args.last().map(String::as_str),
-        Some("Return to the table: call get_context."),
-        "{claude_args:?}"
+        Some("--continue"),
+        "Claude Code resumes idle: {claude_args:?}"
+    );
+    assert!(
+        claude_said.contains(
+            "Claude Code starts idle. Type this line into its window: \
+             Return to the table: call get_context."
+        ),
+        "The owner is told what to type: {claude_said}"
     );
     let mcp = claude_folder.join("mcp.json").display().to_string();
     assert!(claude_args.contains(&mcp), "{claude_args:?}");

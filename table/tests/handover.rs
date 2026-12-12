@@ -746,7 +746,7 @@ const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo "2.1.346 (Claude Code)" ;;
   auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
-  *) printf '%s\n' "$@" > "$HOME/claude-args"; pwd > "$HOME/claude-folder" ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/claude-args"; pwd > "$(dirname "$0")/../home/claude-folder" ;;
 esac
 "#;
 
@@ -874,15 +874,26 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     assert!(launched, "{failure}");
     assert!(resumed, "{resume_failure}");
     // Claude Code continues the seat folder's last conversation, with the same profile.
+    // It is given no prompt at launch or on resuming: the owner types the line shown.
     assert_eq!(claude_resumed_in, claude_folder);
-    let opening = "Take your seat at the table: call get_context.\n";
-    assert!(claude_launch.ends_with(opening), "{claude_launch}");
-    assert_eq!(
-        claude_resume,
-        format!(
-            "{}--continue\nReturn to the table: call get_context.\n",
-            claude_launch.strip_suffix(opening).unwrap()
-        )
+    assert!(
+        !claude_launch.contains("call get_context"),
+        "{claude_launch}"
+    );
+    assert_eq!(claude_resume, format!("{claude_launch}--continue\n"));
+    assert!(
+        failure.contains(
+            "Claude Code starts idle. Type this line into its window: \
+             Take your seat at the table: call get_context."
+        ),
+        "{failure}"
+    );
+    assert!(
+        resume_failure.contains(
+            "Claude Code starts idle. Type this line into its window: \
+             Return to the table: call get_context."
+        ),
+        "{resume_failure}"
     );
     // The same session, joining again, finds the GM's work where its tool server left it.
     assert!(

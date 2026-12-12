@@ -22,7 +22,7 @@ Run one client at a time, with its own table. `CLIENT` below is `claude` or `cod
      --seat ilse --hand-over gm=CLIENT --hand-over garrow=CLIENT
    ```
 
-4. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows.
+4. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included.
 5. The GM poses Ilse's first decision. Wait until `/seats` shows both seats `waiting for the table`. Note the decision number and its options.
 
 Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
@@ -35,7 +35,7 @@ Each cycle leaves Ilse's decision pending at least two hours while both sessions
 2. **First choice.** After two more hours, check again, then `/choose` an option. The GM wakes to narrate, Garrow wakes to hear it, and the GM poses the next decision.
 3. **Second choice.** After two more hours, check again, then choose. The GM narrates the end of the scene.
 
-If a wait breaks, the console says so and shows the words or command that resume the session. A broken wait fails that cycle; record it and resume if you continue.
+If a wait breaks, the console says so and shows the words or command that resume the session. A session restarted with `--resume` starts idle: type the line the launcher shows into its window. A broken wait fails that cycle; record it and resume if you continue.
 
 ## What to record
 

@@ -617,8 +617,8 @@ case "$1" in
     printf '{"loggedIn": %s, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' \
       "$(cat "$here/logged-in")" "$CLAUDE_CONFIG_DIR"
     [ "$(cat "$here/logged-in")" = true ] ;;
-  *) printf '%s\n' "$@" > "$HOME/session-args"; env > "$HOME/session-env"; pwd > "$HOME/session-cwd"
-     echo started >> "$HOME/session-starts"
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/session-args"; env > "$(dirname "$0")/../home/session-env"; pwd > "$(dirname "$0")/../home/session-cwd"
+     echo started >> "$(dirname "$0")/../home/session-starts"
      if [ -e "$here/limit" ]; then
        while [ ! -e "$here/reached" ]; do sleep 0.02; done
        echo "Claude usage limit reached. Your limit resets at 3pm." >&2
