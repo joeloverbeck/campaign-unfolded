@@ -416,3 +416,90 @@ fn a_client_missing_from_path_is_not_ready() {
     assert!(!codex.ready);
     assert_eq!(codex.refused, ["Codex is not installed on PATH."]);
 }
+
+#[test]
+fn codex_reports_api_key_sign_in_forced_off_only_once_it_reads_that_in_the_seats_home() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let config = machine.host.data.join("clients/codex/config.toml");
+
+    let unwritten = admission::readiness(Client::Codex, &machine.host);
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+    let written = admission::readiness(Client::Codex, &machine.host);
+    let base = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        base.replace("forced_login_method = \"chatgpt\"\n", ""),
+    )
+    .unwrap();
+    let edited = admission::readiness(Client::Codex, &machine.host);
+
+    let forced = "API-key sign-in is forced off in the seats' Codex home.";
+    assert!(unwritten.ready && written.ready && edited.ready);
+    assert!(
+        !unwritten
+            .found
+            .iter()
+            .any(|found| found.contains("forced off")),
+        "{}",
+        unwritten.report()
+    );
+    assert!(
+        written.found.iter().any(|found| found == forced),
+        "{}",
+        written.report()
+    );
+    assert!(
+        !edited
+            .found
+            .iter()
+            .any(|found| found.contains("forced off")),
+        "{}",
+        edited.report()
+    );
+    assert!(
+        unwritten
+            .found
+            .iter()
+            .any(|found| found == "Signed in with ChatGPT."),
+        "{}",
+        unwritten.report()
+    );
+}
+
+#[test]
+fn claude_code_reports_the_owners_profiles_out_of_reach_only_once_it_finds_its_own_empty() {
+    let machine = Machine::new().confirmed();
+    let owners = machine.home.join(".config/anthropic/configs");
+    std::fs::create_dir_all(&owners).unwrap();
+
+    let empty = admission::readiness(Client::ClaudeCode, &machine.host);
+    let seats = machine.host.data.join("clients/claude/profiles/configs");
+    std::fs::create_dir_all(&seats).unwrap();
+    std::fs::write(seats.join("work.json"), "{}").unwrap();
+    let holding = admission::readiness(Client::ClaudeCode, &machine.host);
+
+    assert!(empty.ready, "{}", empty.report());
+    assert!(
+        empty
+            .found
+            .iter()
+            .any(|found| found.contains("out of the session's reach")),
+        "{}",
+        empty.report()
+    );
+    assert!(!holding.ready, "{}", holding.report());
+    assert!(
+        holding
+            .refused
+            .iter()
+            .any(|why| why.contains("Anthropic profiles")),
+        "{}",
+        holding.report()
+    );
+}

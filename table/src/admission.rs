@@ -469,12 +469,24 @@ fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Res
             host.var("HOME")
                 .map(|home| PathBuf::from(home).join(".config/anthropic"))
         });
-    if owners.is_some_and(|folder| {
+    // The session's own profile folder must hold no profile that could sign it in.
+    let profiles = home.join("profiles");
+    let held = std::fs::read_dir(&profiles).is_ok_and(|mut entries| entries.next().is_some());
+    if held {
+        ready.refuse(
+            format!(
+                "The seats' Anthropic profiles folder, {}, holds Anthropic profiles, which \
+                 could sign a session in another way.",
+                profiles.display()
+            ),
+            Some(format!("Empty {}.", profiles.display())),
+        );
+    } else if owners.is_some_and(|folder| {
         folder.join("configs").exists() || folder.join("active_config").exists()
     }) {
         ready.found.push(
-            "Your Anthropic profiles are out of the session's reach: its profile folder is \
-             empty."
+            "Your Anthropic profiles are out of the session's reach: its own profile folder \
+             is empty."
                 .to_owned(),
         );
     }
@@ -567,9 +579,13 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
         String::from_utf8_lossy(&out.stderr)
     );
     if text.contains("Logged in using ChatGPT") && out.status.success() {
-        ready
-            .found
-            .push("Signed in with ChatGPT; API-key sign-in is forced off.".to_owned());
+        ready.found.push("Signed in with ChatGPT.".to_owned());
+        // Said only when the home's own configuration says so; the launcher writes it.
+        if forces_chatgpt(&host.home(Client::Codex)) {
+            ready
+                .found
+                .push("API-key sign-in is forced off in the seats' Codex home.".to_owned());
+        }
     } else if text.contains("Not logged in") {
         ready.refuse(
             "The seats' Codex home is not signed in.".to_owned(),
@@ -586,6 +602,20 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
             Some(login),
         );
     }
+}
+
+/// Whether the Codex home `home`'s own configuration forces ChatGPT sign-in, so that no
+/// API key signs a session in.
+fn forces_chatgpt(home: &Path) -> bool {
+    std::fs::read_to_string(home.join("config.toml")).is_ok_and(|text| {
+        text.lines()
+            .map(str::trim)
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.split_once('='))
+            .any(|(key, value)| {
+                key.trim() == "forced_login_method" && value.trim() == "\"chatgpt\""
+            })
+    })
 }
 
 /// Claude Code's machine-wide settings files that exist under `folder`.
@@ -828,6 +858,12 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
 fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private_folder(home)?;
     private_file(&home.join("config.toml"), CODEX_BASE)?;
+    if !forces_chatgpt(home) {
+        return Err(format!(
+            "cannot force ChatGPT sign-in in {}",
+            home.join("config.toml").display()
+        ));
+    }
     let profile = format!("campaign-{}", seat.seat);
     let tools: Vec<String> = crate::bridge::tool_names(seat.role)
         .iter()
