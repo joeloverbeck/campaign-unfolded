@@ -59,6 +59,30 @@
 //! feature, tool or MCP source, only the model catalog (GPT-6.3 Astra added;
 //! `gpt-6.2-sol` keeps its levels), streaming, context estimates, audio and release
 //! builds. The first live run confirms it.
+//!
+//! The live isolation probe of 2026-12-12 (#14) found that profile left the Codex seat's
+//! model in code mode: one JavaScript `exec` tool with `view_image`, `apply_patch` and the
+//! MCP resource tools inside it, `wait`, `clock.sleep` and the async user-message tools
+//! beside it, and the client's own `codex_tui` thread tools; and a held `wait_for_event`
+//! polled by a model turn about every 10 s. Read in openai/codex at rust-v0.177.3:
+//! `core/src/tools/mod.rs` (`requested_tool_mode`: the model catalog's `tool_mode`
+//! overrides the `code_mode` features, and `gpt-6.2-sol` ships `code_mode_only` in
+//! `models-manager/models.json`); `model-provider/src/provider.rs` (a configured
+//! `model_catalog_json` makes a static catalog that no refresh replaces, for the OpenAI
+//! provider too); `core/src/tools/spec_plan.rs` (`apply_patch` comes from the catalog's
+//! `apply_patch_tool_type`, `clock`, `request_user_input_async` and
+//! `send_message_to_user_async` from its `experimental_supported_tools`, tool search, which
+//! hides tool servers' tools behind it, from `supports_search_tool`; `view_image`,
+//! `sleep_tool`, `goals` and `shell_snapshot` are features; `request_user_input` is
+//! `[tools.experimental_request_user_input]`; the MCP resource tools come with any tool
+//! server); and `tui/src/dynamic_tools_mcp.rs`, `app_server_session.rs` and
+//! `dynamic_tools.rs` (the interactive client always adds its `codex_tui` thread tools:
+//! as a tool server of all thirteen, or, when a configured server already has that name,
+//! as six deferred ones, `list_threads`, `list_archived_threads`, `read_thread`,
+//! `wait_threads`, `set_thread_title` and `set_thread_archived`; no setting removes
+//! them). `codex debug models --bundled` prints the catalog the program ships. The opt-in
+//! check `table/tests/codex_live.rs` runs the pinned Codex with this profile against a
+//! stand-in model and records what each request offers.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -691,13 +715,18 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
 
 /// Codex's sign-in and machine-wide settings.
 fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
-    for file in ["etc/codex/managed_config.toml", "etc/codex/config.toml"] {
+    // Requirements can also name another model catalog or switch tools back on.
+    for file in [
+        "etc/codex/managed_config.toml",
+        "etc/codex/config.toml",
+        "etc/codex/requirements.toml",
+    ] {
         let file = host.root.join(file);
         if file.exists() {
             ready.refuse(
                 format!(
                     "Machine-wide Codex settings in {} apply to every session, and the table \
-                     cannot check where they route it.",
+                     cannot check where they route it or which tools they give it.",
                     file.display()
                 ),
                 None,
@@ -940,7 +969,8 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     };
     let mut args = match client {
         Client::ClaudeCode => claude_profile(seat, &home, &admitted.token),
-        Client::Codex => codex_profile(seat, &home, &admitted.token),
+        Client::Codex => bundled_models(&program, &host.session_env(client), seat.folder)
+            .and_then(|bundled| codex_profile(seat, &home, &admitted.token, &bundled)),
     }
     .map_err(refuse)?;
     match (start, client) {
@@ -1013,11 +1043,69 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
     .collect())
 }
 
+/// The model catalog the Codex program `program` ships with, read as a session started
+/// with `env` would read it, from `folder`. No model turn starts.
+fn bundled_models(
+    program: &Path,
+    env: &[(OsString, OsString)],
+    folder: &Path,
+) -> Result<String, String> {
+    let out = Command::new(program)
+        .args(["debug", "models", "--bundled"])
+        .env_clear()
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|why| format!("Codex's model catalog could not be read: {why}"))?;
+    if !out.status.success() {
+        return Err("Codex did not give its model catalog.".to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The seats' model catalog, from `bundled`, the pinned Codex's own: the pinned model alone,
+/// whose tools the session calls directly. Codex otherwise runs that model's tools through
+/// code mode, whose script runner reaches local files and whose waits poll with model
+/// turns, and adds tools of the model's own; the catalog, not the configuration, decides
+/// those.
+fn seat_models(bundled: &str) -> Result<String, String> {
+    let pin = Client::Codex.pin();
+    let mut model = serde_json::from_str::<Value>(bundled)
+        .ok()
+        .and_then(|catalog| {
+            catalog["models"]
+                .as_array()?
+                .iter()
+                .find(|model| model["slug"] == pin.model)
+                .cloned()
+        })
+        .ok_or_else(|| {
+            format!(
+                "Codex {}'s model catalog has no {}, the model every seat plays on.",
+                pin.version, pin.model
+            )
+        })?;
+    model["tool_mode"] = json!("direct");
+    model["apply_patch_tool_type"] = Value::Null;
+    model["supports_search_tool"] = json!(false);
+    model["experimental_supported_tools"] = json!([]);
+    Ok(serde_json::to_string(&json!({"models": [model]})).expect("JSON"))
+}
+
 /// Codex's profile for `seat`, layered on the seats' home's own configuration: the pinned
-/// model and effort, the seat's part and its one tool server.
-fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
+/// model and effort, the seats' model catalog made from `bundled`, the seat's part and its
+/// one tool server.
+fn codex_profile(
+    seat: &Seat,
+    home: &Path,
+    token: &str,
+    bundled: &str,
+) -> Result<Vec<OsString>, String> {
     private::folder(home)?;
     private::write(&home.join("config.toml"), CODEX_BASE)?;
+    let catalog = home.join("seat-models.json");
+    private::write(&catalog, &seat_models(bundled)?)?;
     if !forces_chatgpt(home) {
         return Err(format!(
             "cannot force ChatGPT sign-in in {}",
@@ -1034,6 +1122,7 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
         "# One seat's session, written by Campaign Unfolded's table.\n\
          model = {}\n\
          model_reasoning_effort = {}\n\
+         model_catalog_json = {}\n\
          developer_instructions = {}\n\n\
          [mcp_servers.{SERVER}]\n\
          command = {}\n\
@@ -1046,6 +1135,7 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
          enabled_tools = [{}]\n",
         toml_string(pin.model),
         toml_string(pin.effort),
+        toml_string(&catalog.to_string_lossy()),
         toml_string(&role_instructions(seat.role)),
         toml_string(&seat.bridge.to_string_lossy()),
         toml_string(&seat.launch.to_string_lossy()),
@@ -1079,8 +1169,21 @@ apps = false
 plugins = false
 image_generation = false
 multi_agent = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
 
 [agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = \"false\"
 enabled = false
 ";
 
