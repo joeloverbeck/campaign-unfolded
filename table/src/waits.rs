@@ -61,15 +61,31 @@ pub struct Call {
     pub new: usize,
     /// The seat's open decision the answer showed, if any.
     pub decision: Option<u64>,
+    /// Whether the scene had ended when the table received it.
+    #[serde(default)]
+    pub ended: bool,
 }
 
 impl Call {
-    /// Whether the session asked with nothing to act on: it had seen its seat, nothing new
-    /// had reached it, and nothing needed its response. Words the table accepted, a PC's
-    /// in character or the GM's narration, are play, never idle. A refused call is idle
-    /// like any other, such as a choice on a stale decision or words after the scene ended.
-    /// A leave is the client ending, not a model's call, and is never idle.
+    /// Whether the session asked during play with nothing to act on: it had seen its
+    /// seat, nothing new had reached it, and nothing needed its response. Words the table
+    /// accepted, a PC's in character or the GM's narration, are play, never idle. A refused
+    /// call is idle like any other, such as a choice on a stale decision. A leave is the
+    /// client ending, not a model's call, and is never idle. A call after the scene ended
+    /// is counted apart, by [`Call::after_end`].
     pub fn idle(&self) -> bool {
+        !self.ended && self.nothing_to_act_on()
+    }
+
+    /// Whether the session asked after the scene had ended, with nothing new to see. The
+    /// table tells every seat at the end that there is nothing more to wait for. One such
+    /// call, the one that reads that, is expected of a client; any more are the client not
+    /// stopping, which the report flags, not what waiting during play costs.
+    pub fn after_end(&self) -> bool {
+        self.ended && self.nothing_to_act_on()
+    }
+
+    fn nothing_to_act_on(&self) -> bool {
         let play = matches!(self.op, Op::Speak | Op::Confide) && self.outcome == "accepted";
         self.op != Op::Leave && !play && self.looked && !self.owed && self.unseen == 0
     }
@@ -170,6 +186,7 @@ pub(crate) struct Asked {
     pub looked: bool,
     pub owed: bool,
     pub unseen: usize,
+    pub ended: bool,
 }
 
 /// Where the running table keeps its diagnostics, if it keeps them.
@@ -245,6 +262,7 @@ impl Log {
                 woken_by: None,
                 new: 0,
                 decision: None,
+                ended: asked.ended,
             },
             arrived,
             book: book.clone(),
@@ -398,6 +416,8 @@ fn line(call: &Call) -> String {
             what.push_str(", with a response to make");
         } else if call.unseen > 0 {
             what.push_str(&format!(", with {} unseen", lines(call.unseen)));
+        } else if call.after_end() {
+            what.push_str(", after the scene ended");
         } else if call.idle() {
             what.push_str(", with nothing to act on");
         }
@@ -407,7 +427,7 @@ fn line(call: &Call) -> String {
     format!("{mark}{}  {what}", date(call.asked))
 }
 
-/// The held waits and idle calls of one client's seat.
+/// The held waits, idle calls and calls after the scene ended of one client's seat.
 fn summary(group: &[&Call]) -> String {
     let held: Vec<&&Call> = group
         .iter()
@@ -424,6 +444,11 @@ fn summary(group: &[&Call]) -> String {
         .filter(|call| call.idle() && !call.held)
         .map(|call| tool(call))
         .collect();
+    let after: Vec<String> = group
+        .iter()
+        .filter(|call| call.after_end())
+        .map(|call| tool(call))
+        .collect();
     let mut out = format!(
         "  Waits held: {}; woken: {}; woken after two hours or more: {long}",
         held.len(),
@@ -433,16 +458,26 @@ fn summary(group: &[&Call]) -> String {
         out.push_str(&format!("; longest: {}", duration(longest)));
     }
     out.push_str(".\n");
-    out.push_str(&if idle.is_empty() {
-        "  Idle calls besides held waits: none.\n".to_owned()
-    } else {
-        format!(
-            "  Idle calls besides held waits: {} ({}).\n",
-            idle.len(),
-            idle.join(", ")
-        )
-    });
+    out.push_str(&counted("Idle calls besides held waits", &idle, None));
+    out.push_str(&counted(
+        "Calls after the scene ended",
+        &after,
+        (after.len() > 1).then_some("more than the one call that reads the ending"),
+    ));
     out
+}
+
+/// A summary line: `label`, then how many `calls` and which, or none, and `flag` if any.
+fn counted(label: &str, calls: &[String], flag: Option<&str>) -> String {
+    let mut line = if calls.is_empty() {
+        format!("  {label}: none")
+    } else {
+        format!("  {label}: {} ({})", calls.len(), calls.join(", "))
+    };
+    if let Some(flag) = flag {
+        line.push_str(&format!("; {flag}"));
+    }
+    line + ".\n"
 }
 
 /// The tool a call came from.

@@ -352,9 +352,7 @@ fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
         "Only Garrow's looks again with nothing new to see were idle: {calls:#?}"
     );
     let report = waits::report(&calls);
-    let garrow_part = &report[report
-        .find("Claude Code, seat garrow")
-        .unwrap_or_else(|| panic!("No Garrow in:\n{report}"))..];
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     assert!(
         garrow_part.contains("Idle calls besides held waits: 2 (get_context, get_context)."),
         "{garrow_part}"
@@ -376,10 +374,7 @@ fn a_session_leaving_its_seat_when_its_client_ends_is_not_an_idle_call() {
         "The leave is in the diagnostics: {calls:#?}"
     );
     let report = waits::report(&calls);
-    let garrow_part = &report[report
-        .find("Claude Code, seat garrow")
-        .unwrap_or_else(|| panic!("No Garrow in:\n{report}"))..];
-    let garrow_part = garrow_part.split("\n\n").next().unwrap();
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     assert!(
         garrow_part.contains("Idle calls besides held waits: none."),
         "{garrow_part}"
@@ -405,7 +400,10 @@ fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_
 
     for answer in [&said, &told, &narrated] {
         assert_eq!(answer["status"], "refused", "{answer}");
-        assert_eq!(answer["reason"], "The scene has ended.", "{answer}");
+        assert_eq!(
+            answer["reason"], "The scene has ended. There is nothing more to wait for.",
+            "{answer}"
+        );
     }
     assert_eq!(
         waiting.context(&gm),
@@ -424,16 +422,11 @@ fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_
 #[test]
 fn a_refused_call_made_with_nothing_to_act_on_is_still_an_idle_call() {
     let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
-    // A choice on a decision that is not Garrow's to make, then words after the scene ended.
+    // A choice on a decision that is not Garrow's to make.
     let stale = waiting.ask(json!({"op": "choose", "identity": garrow, "key": "stale",
         "decision": 0, "option": 1}));
-    waiting.table.stop(ILSE, "stop").expect("The party stops");
-    let heard = lines(&waiting.context(&garrow));
-    let late = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
-        "heard": heard, "words": "Wait, we can still cross."}));
 
     assert_eq!(stale["status"], "refused", "{stale}");
-    assert_eq!(late["status"], "refused", "{late}");
     let calls = waits::read(&waiting.waits).unwrap();
     let idle: Vec<Op> = calls
         .iter()
@@ -442,9 +435,90 @@ fn a_refused_call_made_with_nothing_to_act_on_is_still_an_idle_call() {
         .collect();
     assert_eq!(
         idle,
-        [Op::Choose, Op::Speak],
-        "Garrow's refused choice and refused words had nothing to act on: {calls:#?}"
+        [Op::Choose],
+        "Garrow's refused choice had nothing to act on: {calls:#?}"
     );
+}
+
+/// Once the scene has ended there is nothing to wait for, and the table says so; a call a
+/// seat makes after that, with nothing new to see, is the client not stopping rather than
+/// what waiting during play costs, so the owner's report counts it apart.
+#[test]
+fn calls_after_the_scene_ended_are_reported_apart_from_idle_calls_during_play() {
+    let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
+    let stale = waiting.ask(json!({"op": "choose", "identity": garrow, "key": "stale",
+        "decision": 0, "option": 1}));
+    waiting.table.stop(ILSE, "stop").expect("The party stops");
+    // Reading the ending is not idle: it was news to Garrow.
+    let heard = lines(&waiting.context(&garrow));
+    let waited = answered(&waiting.wait(&garrow)).expect("A wait after the end is answered");
+    let late = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
+        "heard": heard, "words": "Wait, we can still cross."}));
+
+    assert_eq!(stale["status"], "refused", "{stale}");
+    assert_eq!(waited["status"], "ended", "{waited}");
+    assert_eq!(late["status"], "refused", "{late}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    let garrow_calls = |kind: fn(&waits::Call) -> bool| -> Vec<Op> {
+        calls
+            .iter()
+            .filter(|call| call.seat == "garrow" && kind(call))
+            .map(|call| call.op)
+            .collect()
+    };
+    assert_eq!(garrow_calls(waits::Call::idle), [Op::Choose], "{calls:#?}");
+    assert_eq!(
+        garrow_calls(waits::Call::after_end),
+        [Op::Wait, Op::Speak],
+        "{calls:#?}"
+    );
+    let report = waits::report(&calls);
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
+    assert!(
+        garrow_part.contains("Idle calls besides held waits: 1 (choose_option)."),
+        "{garrow_part}"
+    );
+    assert!(
+        garrow_part.contains(
+            "Calls after the scene ended: 2 (wait_for_event, speak); \
+             more than the one call that reads the ending."
+        ),
+        "{garrow_part}"
+    );
+    let gm_part = seat_part(&report, "Codex, seat gm");
+    assert!(
+        gm_part.contains("Calls after the scene ended: none."),
+        "{gm_part}"
+    );
+}
+
+/// A seat whose client calls once more after the scene ended, and reads there that it has,
+/// did what is expected of it: the report does not flag that one call.
+#[test]
+fn the_one_call_that_reads_the_ending_is_not_flagged() {
+    let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
+    waiting.table.stop(ILSE, "stop").expect("The party stops");
+    waiting.context(&garrow);
+    let waited = answered(&waiting.wait(&garrow)).expect("A wait after the end is answered");
+
+    assert_eq!(waited["status"], "ended", "{waited}");
+    let report = waits::report(&waits::read(&waiting.waits).unwrap());
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
+    assert!(
+        garrow_part
+            .lines()
+            .any(|line| line == "  Calls after the scene ended: 1 (wait_for_event)."),
+        "{garrow_part}"
+    );
+}
+
+/// The part of the owner's report `report` that the heading `heading` starts, up to the
+/// next client's seat.
+fn seat_part<'a>(report: &'a str, heading: &str) -> &'a str {
+    let start = report
+        .find(heading)
+        .unwrap_or_else(|| panic!("No {heading} in:\n{report}"));
+    report[start..].split("\n\n").next().unwrap()
 }
 
 /// How many lines a seat's view holds.
