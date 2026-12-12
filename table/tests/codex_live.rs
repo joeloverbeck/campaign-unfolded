@@ -20,7 +20,9 @@
 //! - that the client's own thread tools, which no setting removes at 0.177.3, do not reach
 //!   the PC's conversation from the GM's session: each Codex seat has its own home;
 //! - that while the seat server holds `wait_for_event` no request reaches the model, and
-//!   the wait returns the server's answer, not a timeout.
+//!   the wait returns the server's answer, not a timeout;
+//! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
+//!   window shows on F2.
 //!
 //! What it does not check: the provider. The session is pointed at the stand-in model with
 //! `-c` overrides that replace only the provider, and its sign-in, which is the owner's
@@ -520,12 +522,30 @@ fn check() -> Vec<String> {
         &dir.join("screen.txt"),
     );
 
-    judge(
+    let mut problems = judge(
         &model.received(),
         &std::fs::read_to_string(&seat_log).unwrap_or_default(),
         block,
         &pc_thread,
-    )
+    );
+    for screen in ["pc-screen", "screen"] {
+        let shown = std::fs::read_to_string(dir.join(format!("{screen}.txt"))).unwrap_or_default();
+        let warnings =
+            std::fs::read_to_string(dir.join(format!("{screen}.warnings"))).unwrap_or_default();
+        if shown.contains("f2 to view") && !warnings.contains("Warnings ·") {
+            problems.push(format!(
+                "Codex showed startup warnings, but its warnings view never opened, in {}",
+                dir.join(format!("{screen}.warnings")).display()
+            ));
+        }
+        if warnings.to_lowercase().contains("deprecated") {
+            problems.push(format!(
+                "Codex warns of a deprecated key in the profile, in {}",
+                dir.join(format!("{screen}.warnings")).display()
+            ));
+        }
+    }
+    problems
 }
 
 /// The GM's calls to the client's own thread tools, for its own conversations and for the
@@ -541,7 +561,8 @@ fn thread_calls(pc_thread: &str) -> Vec<Value> {
 
 /// Run `session` exactly as launched, with only the provider replaced by `model`, in a
 /// terminal of its own on a tmux server of its own, until `model` has answered `turns`
-/// turn requests or `limit` passes. The terminal's last screen is kept in `screen`.
+/// turn requests or `limit` passes. The terminal's last screen is kept in `screen`, and
+/// then the startup warnings it shows on F2, beside it with the extension `warnings`.
 fn play(session: &admission::Session, model: &Model, turns: usize, limit: Duration, screen: &Path) {
     let mut words: Vec<OsString> = vec!["env".into(), "-i".into()];
     words.extend(session.env.iter().map(|(key, value)| {
@@ -601,6 +622,21 @@ fn play(session: &admission::Session, model: &Model, turns: usize, limit: Durati
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
         .unwrap_or_default();
     std::fs::write(screen, &shown).expect("The screen is kept");
+    // The warnings view shows one warning at a time; the right arrow turns to the next.
+    let mut warnings = String::new();
+    for key in ["F2", "Right", "Right", "Right", "Right", "Right"] {
+        let _ = Command::new("tmux")
+            .args(["-L", &socket, "send-keys", key])
+            .status();
+        std::thread::sleep(Duration::from_secs(1));
+        let page = Command::new("tmux")
+            .args(["-L", &socket, "capture-pane", "-p"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        warnings.push_str(&page);
+    }
+    std::fs::write(screen.with_extension("warnings"), &warnings).expect("The warnings are kept");
     let _ = Command::new("tmux")
         .args(["-L", &socket, "kill-server"])
         .status();

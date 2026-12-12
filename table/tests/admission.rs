@@ -937,10 +937,18 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
         "sleep_tool = false",
         "goals = false",
         "shell_snapshot = false",
+        // Codex 0.177.3 deprecates `multi_agent`; with this off, `[agents]` disables
+        // subagent tools whatever the model selects.
+        "multi_agent_v2 = false",
     ] {
         assert!(base.lines().any(|found| found == line), "{line} in\n{base}");
     }
+    assert!(
+        !base.lines().any(|line| line.starts_with("multi_agent =")),
+        "{base}"
+    );
     for table in [
+        "[agents]\nenabled = false\n",
         "[tools.experimental_request_user_input]\nenabled = false\n",
         // The client's own thread tools give way to a server of their name that never runs.
         "[mcp_servers.codex_tui]\ncommand = \"false\"\nenabled = false\n",
