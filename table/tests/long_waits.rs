@@ -519,3 +519,53 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
         "The owner is told what to type: {codex_said}"
     );
 }
+
+#[test]
+fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_resume() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(
+        data.path(),
+        &["--seat", "ilse", "--hand-over", "garrow=claude"],
+    );
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision ");
+    let deciding = owner.sees("\n");
+    let mut garrow = Agent::launch(&seat);
+    garrow.calls("get_context", json!({}));
+    let waiting = garrow.waits();
+    owner.until_seats("Garrow Teague: handed over to Claude Code, held by a session: waiting");
+
+    // The client breaks the wait, as the user's interruption or a tool timeout does.
+    garrow.sends(
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": {"requestId": waiting, "reason": "Interrupted."}}),
+    );
+    let stopped = owner.sees("Return to the table: call get_context.");
+    // Then the client closes.
+    garrow.requests = None;
+    let ended = owner.sees(&format!("--launch {}", seat.display()));
+    owner.types("");
+    owner.sees("Needs your response (decision ");
+    let still = owner.sees("\n");
+    owner.leaves();
+    let report = table_says(data.path(), &["--waits"]);
+
+    assert!(
+        stopped.contains("Garrow Teague's session stopped waiting for the table."),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Only you see this"), "{stopped}");
+    assert!(
+        ended.contains("Garrow Teague's session has ended."),
+        "{ended}"
+    );
+    assert!(
+        ended.contains(&format!("campaign-seat --resume {}", seat.display())),
+        "{ended}"
+    );
+    assert_eq!(still, deciding, "Ilse's decision is as it was");
+    assert!(
+        report.contains("wait_for_event held") && report.contains("the client stopped waiting"),
+        "{report}"
+    );
+}

@@ -14,10 +14,10 @@ mod table;
 pub mod waits;
 
 pub use clock::Clock;
-pub use console::Console;
+pub use console::{Console, Resume};
 pub use running::Running;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Answer, Caller, Choice, Controller, Decision, Entry, Refused, SeatControl, Table, View,
-    capitalized,
+    Act, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, Refused, SeatControl, Table,
+    View, capitalized,
 };

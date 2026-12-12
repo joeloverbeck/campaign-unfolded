@@ -100,7 +100,8 @@ impl Running {
                     let Some(answer) = console.enter(table, &line) else {
                         break;
                     };
-                    write!(output, "{answer}{}> ", console.show(table))?;
+                    let lapses = console.lapses(table);
+                    write!(output, "{answer}{lapses}{}> ", console.show(table))?;
                 }
                 Arrival::Ended => break,
                 Arrival::Requests => {
@@ -108,8 +109,12 @@ impl Running {
                         table.receive(&incoming.line, incoming.reply);
                     }
                     table.tend();
+                    let mut shown = console.lapses(table);
                     if let Some(news) = console.news(table) {
-                        write!(output, "\n{news}> ")?;
+                        shown.push_str(&news);
+                    }
+                    if !shown.is_empty() {
+                        write!(output, "\n{shown}> ")?;
                     }
                 }
             }

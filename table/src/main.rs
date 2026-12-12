@@ -4,7 +4,7 @@
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::bridge::{Launch, Role};
 use campaign_table::scene::ORIGINAL;
-use campaign_table::{Caller, Console, Running, Table, waits};
+use campaign_table::{Caller, Console, Resume, Running, Table, waits};
 use std::fs::{DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -180,6 +180,7 @@ fn play() -> Result<(), String> {
         || "table".into(),
         |stem| stem.to_string_lossy().into_owned(),
     );
+    let mut resumes = Vec::new();
     for control in handed {
         let file = store.with_extension(format!("{}.seat", control.seat));
         let client = control.client.as_deref().and_then(Client::named);
@@ -210,8 +211,23 @@ fn play() -> Result<(), String> {
                 quoted(&file)
             );
         }
+        let command = |flag: &str| format!("{} {flag} {}", quoted(&bridge), quoted(&file));
+        resumes.push((
+            control.seat,
+            Resume {
+                same: client.map(|_| command("--resume")),
+                fresh: Some(command(if client.is_some() {
+                    "--launch"
+                } else {
+                    "--seat"
+                })),
+            },
+        ));
     }
     let mut console = Console::sit(&mut table, &seat);
+    for (held, resume) in resumes {
+        console.resume_with(held, resume);
+    }
     running
         .play(
             &mut table,

@@ -125,6 +125,16 @@ pub enum Act {
     Narrate(String),
 }
 
+/// How a seat's session stopped listening to the table, for the owner's eyes only. Its
+/// seat and open work stay as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lapse {
+    /// Its client broke its held wait, so nothing will wake it.
+    StoppedWaiting,
+    /// Its client ended, and its MCP server left the seat.
+    Ended,
+}
+
 /// Who controls a seat, for the owner's eyes only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatControl {
@@ -537,6 +547,8 @@ pub struct Table {
     clock: Clock,
     /// The owner's diagnostics of the seats' waits and calls.
     log: Log,
+    /// Sessions that stopped listening since the owner was last told.
+    lapses: Vec<(&'static str, Lapse)>,
 }
 
 impl Table {
@@ -581,6 +593,7 @@ impl Table {
             granted: Vec::new(),
             clock,
             log: Log::default(),
+            lapses: Vec::new(),
         })
     }
 
@@ -683,7 +696,11 @@ impl Table {
     /// something has reached.
     pub fn tend(&mut self) {
         let now = self.clock.now();
-        self.seats.end_hung_up(|reply| reply.hung_up(), now);
+        for stopped in self.seats.end_hung_up(|reply| reply.hung_up(), now) {
+            if let Some(seat) = self.seats.seat(&stopped).copied() {
+                self.lapses.push((seat, Lapse::StoppedWaiting));
+            }
+        }
         self.play.stand_in = self.stand_in();
         if self.play.stand_in && self.play.worker() == Some(GM) {
             self.log.cause(Cause::of(GM, "stand-in", None));
@@ -773,6 +790,11 @@ impl Table {
         self.log.received();
     }
 
+    /// The seats whose sessions stopped listening since this was last asked, and how.
+    pub fn lapses(&mut self) -> Vec<(&'static str, Lapse)> {
+        std::mem::take(&mut self.lapses)
+    }
+
     /// The table closes: every session's held wait is answered so. The seats stay handed
     /// over, and their open work stays open.
     pub fn close(&mut self) {
@@ -846,6 +868,9 @@ impl Table {
             }
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
+                if let Some(seat) = self.seats.seat(&identity).copied() {
+                    self.lapses.push((seat, Lapse::Ended));
+                }
                 if let Some(ended) = self.seats.leave(&identity)
                     && let Some(wait) = ended.wait
                 {
