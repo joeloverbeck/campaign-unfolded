@@ -96,6 +96,15 @@
 //! them). `codex debug models --bundled` prints the catalog the program ships. The opt-in
 //! check `table/tests/codex_live.rs` runs the pinned Codex with this profile against a
 //! stand-in model and records what each request offers.
+//!
+//! The Codex re-probe of 2026-12-12 found 0.177.3 warning at startup that
+//! `[features].multi_agent` is deprecated. At rust-v0.177.3 its feature is
+//! `Stage::Deprecated`, and `codex-rs/config/src/loader/mod.rs` warns whenever the user's
+//! configuration sets it; `Config::multi_agent_version_override` in
+//! `codex-rs/core/src/config/mod.rs` disables subagent tools whenever `[agents] enabled` is
+//! false, whatever the model selects, unless `[features] multi_agent_v2` is on (off by
+//! default). The profile therefore sets `multi_agent_v2 = false` in its place and keeps
+//! `[agents] enabled = false`; the live check fails on any deprecation warning.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -1351,12 +1360,13 @@ unified_exec = false
 apps = false
 plugins = false
 image_generation = false
-multi_agent = false
+multi_agent_v2 = false
 view_image = false
 sleep_tool = false
 goals = false
 shell_snapshot = false
 
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
 [agents]
 enabled = false
 

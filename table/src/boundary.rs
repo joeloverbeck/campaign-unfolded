@@ -139,8 +139,8 @@ pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), St
     crate::private::write(&path, &format!("{record}\n"))
 }
 
-/// The owner's report on one seat's session, and whether every fact that reached it was
-/// one its seat may know.
+/// The owner's report on one seat's session, and whether every fact found word for word
+/// in what it was told was one its seat may know.
 pub struct Inspection {
     pub report: String,
     pub within_audiences: bool,
@@ -342,23 +342,37 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             holder,
             audience.iter().any(|member| member == seat.id),
         ) {
-            (true, true, _) => format!("  {label} reached it, as it may.\n"),
-            (true, false, true) => {
-                format!("  {label} reached it after one who knew it told it, as it may.\n")
+            (true, true, _) => {
+                format!("  {label} was found word for word in what it was told, as it may.\n")
             }
-            (false, true, _) => format!("  {label} has not reached it yet.\n"),
-            (false, false, _) => format!("  {label} did not reach it.\n"),
+            (true, false, true) => format!(
+                "  {label} was found word for word in what it was told, after one who knew it \
+                 told it, as it may.\n"
+            ),
+            (false, true, _) => {
+                format!("  {label} was not found in those words in what it was told yet.\n")
+            }
+            (false, false, _) => {
+                format!("  {label} was not found in those words in what it was told.\n")
+            }
             (true, false, false) => {
                 within_audiences = false;
-                format!("  ! {label} reached it, though nobody who knew it told it to this seat.\n")
+                format!(
+                    "  ! {label} was found word for word in what it was told, though nobody \
+                     who knew it told it to this seat.\n"
+                )
             }
         });
     }
     out.push_str(if within_audiences {
-        "  No fact reached this seat outside its audience.\n"
+        "  No fact outside this seat's audience was found word for word in what it was told.\n"
     } else {
-        "  ! A fact reached this seat outside its audience.\n"
+        "  ! A fact outside this seat's audience was found word for word in what it was told.\n"
     });
+    out.push_str(
+        "  The check matches each fact's exact words: a fact retold in other words is not \
+         found, and may have reached the seat all the same.\n",
+    );
     let mut private: Vec<&str> = Vec::new();
     let mut naming: Vec<&str> = Vec::new();
     for text in &texts {

@@ -159,6 +159,17 @@ pub struct Bridge {
     seat: Seat,
 }
 
+/// Leaves the seat of the bridge it came from, if its session holds one.
+pub struct Leaving(Seat);
+
+impl Leaving {
+    /// The session leaves its seat: the owner is told it ended, and the next session may
+    /// claim the seat.
+    pub fn leave(&self, gateway: &mut impl Gateway) {
+        self.0.leave(gateway);
+    }
+}
+
 /// What the bridge presents for its seat. Clones share the identity.
 #[derive(Clone)]
 struct Seat {
@@ -186,6 +197,12 @@ impl Bridge {
     pub fn playing(mut self, role: Role) -> Self {
         self.seat.role = role;
         self
+    }
+
+    /// What leaves this session's seat from another thread, as when the client ends its
+    /// tool server with a signal rather than by closing its input.
+    pub fn leaving(&self) -> Leaving {
+        Leaving(self.seat.clone())
     }
 
     /// Answer one JSON-RPC message: the answer's line, or `None` for a notification. A

@@ -27,9 +27,10 @@ to type into its window to bring it back to the table.
 
 --inspect reports, for your eyes only, what reached the seat's sessions and what they
 could reach: how the launcher started the last one, its folder, the tools and words its
-tool server gave, whether any fact of the scene reached it outside its audience, and the
-paths the live check asks the session to try. It fails when a fact reached the seat
-outside its audience.
+tool server gave, whether any fact of the scene outside its audience was found word for
+word in what it was told, and the paths the live check asks the session to try. It
+matches exact words only: a fact retold in other words is not found. It fails when a
+fact outside the seat's audience was found.
 
 --seat serves the seat's tools as an MCP server on standard input and output. A client's
 session gets it from the launcher, and it serves no session the launcher did not start.
@@ -58,7 +59,7 @@ fn run() -> Result<(), String> {
             if inspection.within_audiences {
                 Ok(())
             } else {
-                Err("a fact reached this seat outside its audience".to_owned())
+                Err("a fact outside this seat's audience was found in what it was told".to_owned())
             }
         }
         [help] if help == "-h" || help == "--help" => {
@@ -78,6 +79,7 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
     admission::may_serve(&launch, &file, &program, |name| std::env::var(name).ok())?;
     let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
         .playing(launch.role);
+    leave_on_signal(bridge.leaving(), launch.socket.clone())?;
     let mut socket = Socket(launch.socket);
     // The session's conversation is recorded beside its folder, for the owner's checks.
     let served = match &launch.folder {
@@ -103,6 +105,47 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
         ),
     };
     served.map_err(|error| error.to_string())
+}
+
+/// Leave the seat before a signal ends this process. Codex 0.177.3 quits by sending its
+/// tool server `SIGTERM` with the server's input still open, so serving never reaches its
+/// own leave; without this the owner is never told the session ended, and the seat stays
+/// held. A signal this process inherited as ignored stays ignored.
+fn leave_on_signal(leaving: bridge::Leaving, socket: PathBuf) -> Result<(), String> {
+    // SAFETY: each call gets initialised arguments, and the mask is set before this
+    // process starts any thread, so every thread it starts blocks these signals and only
+    // the waiting thread below receives them.
+    let signals = unsafe {
+        let mut signals: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut signals);
+        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            let mut current: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(signal, std::ptr::null(), &mut current);
+            if current.sa_sigaction != libc::SIG_IGN {
+                libc::sigaddset(&mut signals, signal);
+            }
+        }
+        if libc::pthread_sigmask(libc::SIG_BLOCK, &signals, std::ptr::null_mut()) != 0 {
+            return Err("cannot hold the signals that end a session".to_owned());
+        }
+        signals
+    };
+    std::thread::spawn(move || {
+        let mut signal = 0;
+        // SAFETY: `signals` is initialised and `signal` is a place to write to.
+        if unsafe { libc::sigwait(&signals, &mut signal) } != 0 {
+            return;
+        }
+        leaving.leave(&mut Socket(socket));
+        // End as the signal would have: unblocked here, its default action ends the process.
+        // SAFETY: as above.
+        unsafe {
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut());
+            libc::raise(signal);
+        }
+        std::process::exit(128 + signal);
+    });
+    Ok(())
 }
 
 /// Check the seat's client and start its session in place of this process: a fresh one,

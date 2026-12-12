@@ -605,6 +605,32 @@ fn a_cancelled_wait_gets_no_answer_and_the_table_lets_it_go() {
     owner.leaves();
 }
 
+#[test]
+fn a_client_that_quits_by_terminating_its_tool_server_tells_the_owner_its_session_ended() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "ilse", "--hand-over", "garrow"]);
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision 1)");
+    let mut agent = Agent::launch(&seat);
+    agent.calls("get_context", json!({}));
+
+    // Codex 0.177.3 quits by sending its tool server SIGTERM, its input still open.
+    let terminated = Command::new("kill")
+        .args(["-TERM", &agent.bridge.id().to_string()])
+        .status()
+        .unwrap();
+    let told = owner.sees("stay as they are.");
+    let (after, refused) = Agent::launch(&seat).calls("get_context", json!({}));
+
+    assert!(terminated.success());
+    assert!(
+        told.contains("Only you see this: Garrow Teague's session has ended."),
+        "{told}"
+    );
+    assert!(!refused, "The next session may claim the seat: {after}");
+    owner.leaves();
+}
+
 /// Claude Code's stand-in on the owner's PATH: it answers the version and sign-in status
 /// calls from files beside it, as `claude` documents them, and records how a session was
 /// started. A session started while `limit` is beside it runs until `reached` appears
