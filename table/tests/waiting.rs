@@ -324,3 +324,83 @@ fn words_told_to_one_companion_wake_that_companion_and_the_gm_only() {
         })
     );
 }
+
+#[test]
+fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    let heard = waiting.context(&garrow)["history"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let gm_waits = waiting.wait(&gm);
+
+    let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "aloud",
+        "heard": heard, "words": "Pay him, Ilse. I'll watch the rope."}));
+    let told = waiting.ask(json!({"op": "confide", "identity": garrow, "key": "aside",
+        "heard": heard + 1, "to": "Ilse", "words": "Keep your knife close."}));
+    waiting.context(&garrow);
+
+    assert_eq!(said["status"], "accepted", "{said}");
+    assert_eq!(told["status"], "accepted", "{told}");
+    drop(gm_waits);
+    let calls = waits::read(&waiting.waits).unwrap();
+    let idle: Vec<&str> = calls
+        .iter()
+        .filter(|call| call.seat == "garrow" && call.idle())
+        .map(|call| call.op.as_str())
+        .collect();
+    assert_eq!(
+        idle,
+        ["context", "context"],
+        "Only Garrow's looks again with nothing new to see were idle: {calls:#?}"
+    );
+    let report = waits::report(&calls);
+    let garrow_part = &report[report
+        .find("Claude Code, seat garrow")
+        .unwrap_or_else(|| panic!("No Garrow in:\n{report}"))..];
+    assert!(
+        garrow_part.contains("Idle calls besides held waits: 2 (get_context, get_context)."),
+        "{garrow_part}"
+    );
+}
+
+#[test]
+fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_that_spoke() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    waiting.table.stop(ILSE, "stop").expect("The party stops");
+    let heard = waiting.context(&garrow)["history"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let gm_before = waiting.context(&gm);
+    let ilse_before = waiting.table.view(ILSE).unwrap();
+
+    let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
+        "heard": heard, "words": "Wait, we can still cross."}));
+    let told = waiting.ask(
+        json!({"op": "confide", "identity": garrow, "key": "late-aside",
+        "heard": heard, "to": "Ilse", "words": "Come back tomorrow."}),
+    );
+    let narrated = waiting.ask(json!({"op": "speak", "identity": gm, "key": "epilogue",
+        "heard": 0, "words": "The river runs on."}));
+
+    for answer in [&said, &told] {
+        assert_eq!(answer["status"], "refused", "{answer}");
+        assert_eq!(answer["reason"], "The scene has ended.", "{answer}");
+    }
+    assert_eq!(narrated["status"], "refused", "{narrated}");
+    assert_eq!(
+        waiting.context(&gm),
+        gm_before,
+        "Refused words reached the GM"
+    );
+    assert_eq!(
+        waiting.table.view(ILSE).unwrap(),
+        ilse_before,
+        "Refused words reached Ilse"
+    );
+    let garrow_after = waiting.context(&garrow);
+    assert_eq!(
+        garrow_after["history"].as_array().map_or(0, Vec::len),
+        heard,
+        "{garrow_after}"
+    );
+}

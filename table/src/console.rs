@@ -151,14 +151,21 @@ impl Console {
         if self.shown == 0 {
             out.push_str(&format!("{}\n\n", view.scene));
         }
+        out.push_str(&self.heard(&view));
+        self.revision = view.pending.as_ref().map(|pending| pending.revision);
+        out.push('\n');
+        out.push_str(&crate::render::status(&view));
+        out
+    }
+
+    /// The lines `view` holds that the owner has not been shown, which they are shown now.
+    fn heard(&mut self, view: &crate::table::View) -> String {
+        let mut out = String::new();
         for entry in view.history.iter().skip(self.shown) {
             out.push_str(&crate::render::entry(entry));
             out.push('\n');
         }
         self.shown = view.history.len();
-        self.revision = view.pending.as_ref().map(|pending| pending.revision);
-        out.push('\n');
-        out.push_str(&crate::render::status(&view));
         out
     }
 
@@ -177,6 +184,9 @@ impl Console {
         let key = crate::key::fresh(16);
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();
+        // A choice or a stop is answered with the lines it adds to the table, which the
+        // owner's seat hears: they are shown once, as what the owner has now heard.
+        let heard = matches!(command, "/choose" | "/stop");
         let answer = match (command, rest) {
             ("/quit", "") => return None,
             ("/seats", "") => return Some(seats(table)),
@@ -229,6 +239,10 @@ impl Console {
             _ => table.speak(caller, &key, self.shown, line),
         };
         Some(match answer {
+            Ok(_) if heard => match table.view(Caller::Owner { seat: &self.seat }) {
+                Ok(view) => self.heard(&view),
+                Err(refused) => format!("{}\n", refused.0),
+            },
             Ok(text) => format!("{text}\n"),
             Err(refused) => format!("{}\n", refused.0),
         })

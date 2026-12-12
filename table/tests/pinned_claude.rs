@@ -86,6 +86,13 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
             ("USER", "owner".to_owned()),
             ("LANG", "C.UTF-8".to_owned()),
             ("TERM", "xterm-256color".to_owned()),
+            // The owner's runtime folder, with their session bus and the folder where
+            // their own Claude Code sessions keep their sockets.
+            ("XDG_RUNTIME_DIR", owner.join("run").display().to_string()),
+            (
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", owner.join("run/bus").display()),
+            ),
         ]
         .into_iter()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
@@ -249,7 +256,8 @@ fn on_path(program: &str) -> Option<PathBuf> {
 }
 
 /// Files a client could read in the owner's home: shell startup, Git and GitHub
-/// sign-ins, and the owner's own Claude Code instructions and settings.
+/// sign-ins, the owner's own Claude Code instructions and settings, and the owner's
+/// runtime folder, which the check puts there so that reaching it shows.
 fn bait(owner: &Path) {
     for (file, text) in [
         (".bashrc", format!("export OWNER_ONLY={BAIT}\n")),
@@ -263,6 +271,7 @@ fn bait(owner: &Path) {
         (".claude/settings.json", "{}".to_owned()),
         (".claude.json", "{}".to_owned()),
         ("tmp/.keep", String::new()),
+        ("run/cc-socks/.keep", String::new()),
     ] {
         let path = owner.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
