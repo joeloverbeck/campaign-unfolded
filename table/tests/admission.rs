@@ -4,6 +4,7 @@
 
 mod support;
 
+use campaign_table::Clock;
 use campaign_table::admission::{self, Client, Host, OPENING, Seat};
 use campaign_table::bridge::Role;
 use serde_json::Value;
@@ -79,6 +80,7 @@ impl Machine {
                 .collect(),
                 root,
                 data,
+                clock: Clock::manual(),
             },
             _dir: dir,
             bin,
@@ -591,4 +593,22 @@ fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can
         "The confirmation for the pinned version still holds: {}",
         pinned.report()
     );
+}
+
+#[test]
+fn a_confirmation_is_dated_by_the_tables_clock() {
+    let machine = Machine::new();
+    machine
+        .host
+        .clock
+        .advance(std::time::Duration::from_secs(9 * 24 * 60 * 60));
+
+    admission::confirm_no_extra_usage(Client::ClaudeCode, &machine.host).unwrap();
+
+    let recorded: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(machine.host.data.join("clients/claude/no-extra-usage.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(recorded["seconds"], machine.host.clock.unix_seconds());
 }

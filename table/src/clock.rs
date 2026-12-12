@@ -3,7 +3,7 @@
 //! at the table changes because it moves.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Default)]
 pub struct Clock(Option<Arc<Mutex<(Instant, SystemTime)>>>);
@@ -50,5 +50,22 @@ impl Clock {
         self.0.as_ref().map_or_else(SystemTime::now, |manual| {
             manual.lock().expect("Not poisoned").1
         })
+    }
+
+    /// Now, in whole seconds since the Unix epoch, as the owner's records date things.
+    pub fn unix_seconds(&self) -> u64 {
+        self.since_epoch().as_secs()
+    }
+
+    /// Now, in milliseconds since the Unix epoch.
+    pub fn unix_millis(&self) -> u64 {
+        u64::try_from(self.since_epoch().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// How long after the Unix epoch now is; nothing, for a clock set before it.
+    fn since_epoch(&self) -> Duration {
+        self.wall()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO)
     }
 }

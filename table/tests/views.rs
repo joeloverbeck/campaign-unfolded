@@ -2,7 +2,7 @@
 //! do there is what a session holding the same seat is told and may do; who controls a
 //! seat, and with which client, is the owner's alone to see.
 
-use campaign_table::admission::{OPENING, role_instructions};
+use campaign_table::admission::{Client, OPENING, role_instructions};
 use campaign_table::bridge::{Bridge, Role};
 use campaign_table::{Console, Table};
 use serde_json::{Value, json};
@@ -100,11 +100,17 @@ fn the_owner_at_a_pc_sees_and_may_choose_what_a_session_at_that_pc_is_told() {
     // The owner plays Ilse at one table; a session plays her at another in the same state.
     let mut owners = fresh(&dir, "owner.sqlite");
     let mut sessions = fresh(&dir, "session.sqlite");
-    let garrow = owners.hand_over_to("garrow", Some("claude")).unwrap();
+    let garrow = owners
+        .hand_over_to("garrow", Some(Client::ClaudeCode))
+        .unwrap();
     let mut garrow_at_owners = Scripted::new(garrow, Role::Pc, &mut owners);
-    let garrow = sessions.hand_over_to("garrow", Some("codex")).unwrap();
+    let garrow = sessions
+        .hand_over_to("garrow", Some(Client::Codex))
+        .unwrap();
     let mut garrow_at_sessions = Scripted::new(garrow, Role::Pc, &mut sessions);
-    let ilse = sessions.hand_over_to("ilse", Some("claude")).unwrap();
+    let ilse = sessions
+        .hand_over_to("ilse", Some(Client::ClaudeCode))
+        .unwrap();
     let mut ilse_session = Scripted::new(ilse, Role::Pc, &mut sessions);
     let mut console = Console::sit(&mut owners, "ilse");
     for (scripted, table) in [
@@ -160,11 +166,13 @@ fn the_owner_at_the_gms_seat_poses_and_narrates_as_a_gm_session_does() {
     let dir = tempfile::tempdir().unwrap();
     let mut owners = fresh(&dir, "owner.sqlite");
     let mut sessions = fresh(&dir, "session.sqlite");
-    let ilse = owners.hand_over_to("ilse", Some("codex")).unwrap();
+    let ilse = owners.hand_over_to("ilse", Some(Client::Codex)).unwrap();
     let mut ilse_at_owners = Scripted::new(ilse, Role::Pc, &mut owners);
-    let ilse = sessions.hand_over_to("ilse", Some("codex")).unwrap();
+    let ilse = sessions.hand_over_to("ilse", Some(Client::Codex)).unwrap();
     let mut ilse_at_sessions = Scripted::new(ilse, Role::Pc, &mut sessions);
-    let gm = sessions.hand_over_to("gm", Some("claude")).unwrap();
+    let gm = sessions
+        .hand_over_to("gm", Some(Client::ClaudeCode))
+        .unwrap();
     let mut gm_session = Scripted::new(gm, Role::Gm, &mut sessions);
     let mut console = Console::sit(&mut owners, "gm");
 
@@ -248,12 +256,16 @@ fn the_owner_at_a_pc_tells_one_companion_as_a_session_at_that_pc_does() {
     let mut at_owners = Vec::new();
     let mut at_sessions = Vec::new();
     for seat in ["ilse", "maren"] {
-        let credential = owners.hand_over_to(seat, Some("codex")).unwrap();
+        let credential = owners.hand_over_to(seat, Some(Client::Codex)).unwrap();
         at_owners.push(Scripted::new(credential, Role::Pc, &mut owners));
-        let credential = sessions.hand_over_to(seat, Some("claude")).unwrap();
+        let credential = sessions
+            .hand_over_to(seat, Some(Client::ClaudeCode))
+            .unwrap();
         at_sessions.push(Scripted::new(credential, Role::Pc, &mut sessions));
     }
-    let garrow = sessions.hand_over_to("garrow", Some("codex")).unwrap();
+    let garrow = sessions
+        .hand_over_to("garrow", Some(Client::Codex))
+        .unwrap();
     let mut garrow_session = Scripted::new(garrow, Role::Pc, &mut sessions);
     let mut console = Console::sit(&mut owners, "garrow");
     let words = "Don't pay him. That rope won't hold you.";

@@ -8,6 +8,7 @@
 //! its tools only the live client can show; the report names what the live check must
 //! ask it to try.
 
+use crate::Clock;
 use crate::admission::Session;
 use crate::bridge::Launch;
 use crate::scene::{GM, ORIGINAL};
@@ -96,6 +97,7 @@ impl<W: Write> Write for Recorded<W> {
 /// `folder`, readable only by the owner.
 pub fn recording<R: Read, W: Write>(
     folder: &Path,
+    clock: &Clock,
     input: R,
     output: W,
 ) -> Result<(Recorded<R>, Recorded<W>), String> {
@@ -104,7 +106,7 @@ pub fn recording<R: Read, W: Write>(
         crate::private::folder(seats)?;
     }
     let mut file = crate::private::append(&path)?;
-    writeln!(file, "{}", json!({"session": seconds()}))
+    writeln!(file, "{}", json!({"session": clock.unix_seconds()}))
         .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
     let record = Arc::new(Mutex::new(file));
     Ok((
@@ -125,22 +127,16 @@ pub fn recording<R: Read, W: Write>(
 
 /// Record how the launcher starts `session` from `folder`: the program, its arguments and
 /// the names of the variables it inherits.
-pub fn started(folder: &Path, session: &Session) -> Result<(), String> {
+pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), String> {
     let path = started_path(folder);
     let record = json!({
-        "at": seconds(),
+        "at": clock.unix_seconds(),
         "program": session.program,
         "args": session.args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>(),
         "env": session.env.iter().map(|(name, _)| name.to_string_lossy()).collect::<Vec<_>>(),
         "folder": session.folder,
     });
     crate::private::write(&path, &format!("{record}\n"))
-}
-
-fn seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// The owner's report on one seat's session, and whether every fact that reached it was
@@ -172,13 +168,9 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
                 .map(|(_, epoch)| epoch.to_owned())
         })
         .unwrap_or_default();
-    let client = launch
-        .client
-        .as_deref()
-        .and_then(crate::admission::Client::named)
-        .map_or(String::new(), |client| {
-            format!(", played by {}", client.title())
-        });
+    let client = launch.client.map_or(String::new(), |client| {
+        format!(", played by {}", client.title())
+    });
     let mut out = format!(
         "{name}'s seat, controller epoch {epoch}{client}. Only you see this report.\n\nWhat it could reach:\n"
     );
@@ -193,12 +185,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|word| word.as_str().map(shell))
+                    .filter_map(|word| word.as_str().map(crate::admission::shell_word))
                     .collect()
             };
             out.push_str(&format!(
                 "  Its session was started as: {} {}\n",
-                shell(started["program"].as_str().unwrap_or("")),
+                crate::admission::shell_word(started["program"].as_str().unwrap_or("")),
                 words("args").join(" ")
             ));
             out.push_str(&format!(
@@ -435,18 +427,5 @@ fn strings(value: &Value, into: &mut Vec<String>) {
         Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
         Value::Object(fields) => fields.values().for_each(|field| strings(field, into)),
         _ => {}
-    }
-}
-
-/// `word` as one shell word.
-fn shell(word: &str) -> String {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c))
-    {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
     }
 }

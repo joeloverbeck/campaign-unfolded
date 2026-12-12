@@ -49,12 +49,12 @@ impl Handing {
     /// listening: for a client's seat, the same session or a fresh one, each through the
     /// launcher, which checks the client first; for the stand-in's, its seat server.
     pub fn resume(&self, control: &HandedOver) -> Resume {
-        let client = control.client.as_deref().and_then(Client::named);
+        let client = control.client;
         let command = |flag: &str| {
             format!(
                 "{} {flag} {}",
-                admission::shell_word(&self.bridge),
-                admission::shell_word(&self.file(control))
+                admission::shell_word(self.bridge.display()),
+                admission::shell_word(self.file(control).display())
             )
         };
         match client {
@@ -75,7 +75,7 @@ impl Handing {
     /// by the owner, and say how to start the session that plays it.
     pub fn announce(&self, control: &HandedOver) -> Result<String, String> {
         let file = self.file(control);
-        let client = control.client.as_deref().and_then(Client::named);
+        let client = control.client;
         let stem = self.store.file_stem().map_or_else(
             || "table".into(),
             |stem| stem.to_string_lossy().into_owned(),
@@ -85,7 +85,7 @@ impl Handing {
             credential: control.credential.clone(),
             role: if control.gm { Role::Gm } else { Role::Pc },
             seat: control.pc.to_owned(),
-            client: client.map(|client| client.name().to_owned()),
+            client,
             folder: Some(
                 self.folder()
                     .join(format!("{stem}.seats"))
@@ -93,14 +93,14 @@ impl Handing {
             ),
         }
         .write(&file)?;
-        let bridge = admission::shell_word(&self.bridge);
+        let bridge = admission::shell_word(self.bridge.display());
         let unbuilt = if self.bridge.exists() {
             ""
         } else {
             "  (Build it first with `cargo build --locked -p campaign-table`.)\n"
         };
         let name = crate::table::capitalized(control.pc);
-        let file = admission::shell_word(&file);
+        let file = admission::shell_word(file.display());
         // A client's session reaches the seat only through the launcher, which checks the
         // client first. The bare seat server is the stand-in the owner drives by hand.
         let out = match client {

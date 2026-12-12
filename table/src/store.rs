@@ -1,5 +1,6 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
+use crate::admission::Client;
 use crate::scene::{GM, Pc, Scene};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::path::Path;
@@ -86,7 +87,7 @@ pub struct HandedOver {
     /// What its controller presents to claim it.
     pub credential: String,
     /// The client chosen to play it, if one was.
-    pub client: Option<String>,
+    pub client: Option<Client>,
     /// Its controller epoch.
     pub epoch: u64,
 }
@@ -235,7 +236,8 @@ impl Store {
                 pc: seat.name,
                 gm: seat.id == GM,
                 credential,
-                client,
+                // A client this table no longer knows plays nothing.
+                client: client.as_deref().and_then(Client::named),
                 epoch: epoch.unsigned_abs(),
             });
         }
@@ -282,11 +284,11 @@ impl Store {
         &mut self,
         seat: &str,
         credential: &str,
-        client: Option<&str>,
+        client: Option<Client>,
     ) -> Result<(), StoreError> {
         self.connection.execute(
             "UPDATE controls SET epoch = epoch + 1, credential = ?2, client = ?3 WHERE seat = ?1",
-            params![seat, credential, client],
+            params![seat, credential, client.map(Client::name)],
         )?;
         Ok(())
     }

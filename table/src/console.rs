@@ -249,7 +249,7 @@ impl Console {
             },
             None => (named, None),
         };
-        if let Err(refused) = table.hand_over_to(seat, client.map(Client::name)) {
+        if let Err(refused) = table.hand_over_to(seat, client) {
             return format!("{}\n", refused.0);
         }
         let handed = table.handed_over().ok().into_iter().flatten();
@@ -309,7 +309,7 @@ fn seats(table: &Table) -> String {
             Controller::Owner => "yours, not at this console".to_owned(),
             Controller::Unclaimed { client } => format!(
                 "handed over{}, no session holds it yet",
-                client_name(client.as_deref())
+                client_name(client)
             ),
             Controller::Session {
                 client,
@@ -323,7 +323,7 @@ fn seats(table: &Table) -> String {
                 };
                 format!(
                     "handed over{}, held by a session: {state}",
-                    client_name(client.as_deref())
+                    client_name(client)
                 )
             }
         };
@@ -335,12 +335,9 @@ fn seats(table: &Table) -> String {
     out
 }
 
-fn client_name(client: Option<&str>) -> String {
+fn client_name(client: Option<Client>) -> String {
     match client {
-        Some(client) => format!(
-            " to {}",
-            crate::admission::Client::named(client).map_or(client, |client| client.title())
-        ),
+        Some(client) => format!(" to {}", client.title()),
         None => String::new(),
     }
 }

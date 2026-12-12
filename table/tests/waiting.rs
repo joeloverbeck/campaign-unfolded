@@ -2,6 +2,7 @@
 //! seat, on a clock the test moves by hand: time passing changes nothing at the table,
 //! and a wait ends only when something reaches its seat.
 
+use campaign_table::admission::Client;
 use campaign_table::waits::{self, Cause};
 use campaign_table::{Caller, Clock, Table};
 use serde_json::{Value, json};
@@ -61,7 +62,7 @@ impl Waiting {
     fn seated(&mut self, seat: &str, client: &str) -> String {
         let credential = self
             .table
-            .hand_over_to(seat, Some(client))
+            .hand_over_to(seat, Client::named(client))
             .expect("The seat is handed over");
         let joined = self.ask(json!({"op": "join", "credential": credential}));
         joined["identity"]
@@ -232,7 +233,7 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
         op: None,
     });
     let (gm_wait, garrow_wait) = (wait("gm"), wait("garrow"));
-    assert_eq!(gm_wait.client.as_deref(), Some("codex"));
+    assert_eq!(gm_wait.client, Some(Client::Codex));
     assert_eq!(gm_wait.epoch, 1);
     assert!(gm_wait.held, "{gm_wait:?}");
     assert_eq!(gm_wait.answered - gm_wait.asked, 3 * 60 * 60 * 1000);
@@ -244,7 +245,7 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
         gm_woken["view"]["pending"]["revision"].as_u64(),
         "The GM was told its decision"
     );
-    assert_eq!(garrow_wait.client.as_deref(), Some("claude"));
+    assert_eq!(garrow_wait.client, Some(Client::ClaudeCode));
     assert_eq!(garrow_wait.answered - garrow_wait.asked, 3 * 60 * 60 * 1000);
     assert_eq!(garrow_wait.woken_by, ilse_moved);
     assert_eq!((garrow_wait.new, garrow_wait.decision), (1, None));

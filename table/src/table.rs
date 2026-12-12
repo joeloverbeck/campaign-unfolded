@@ -12,6 +12,7 @@
 //! own. Then the table answers it with what is new. Nothing is asked of a model while it
 //! waits, and time passing changes nothing.
 
+use crate::admission::Client;
 use crate::clock::Clock;
 use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
@@ -161,10 +162,10 @@ pub enum Controller {
     /// The owner, though not at this console now.
     Owner,
     /// Handed over, and no session holds it.
-    Unclaimed { client: Option<String> },
+    Unclaimed { client: Option<Client> },
     /// Held by an agent session.
     Session {
-        client: Option<String>,
+        client: Option<Client>,
         waiting: bool,
         silent_seconds: Option<u64>,
     },
@@ -610,7 +611,7 @@ pub struct Table {
     /// The seat the owner plays at the console.
     console: Option<&'static str>,
     /// The client chosen for each handed-over seat.
-    clients: HashMap<&'static str, Option<String>>,
+    clients: HashMap<&'static str, Option<Client>>,
     /// The control each session that joined this running table was granted. A session's
     /// authority is its control while that is still its seat's current one.
     granted: Vec<(String, Control)>,
@@ -683,7 +684,7 @@ impl Table {
     /// Hand `seat` over to be played by `client`. A seat already handed over gets a new
     /// controller: the outgoing one's credential and session no longer hold it, and its
     /// open work and recorded consequences stay with the seat.
-    pub fn hand_over_to(&mut self, seat: &str, client: Option<&str>) -> Result<String, Refused> {
+    pub fn hand_over_to(&mut self, seat: &str, client: Option<Client>) -> Result<String, Refused> {
         let seat = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
         let credential = crate::key::fresh(32);
         self.play
@@ -693,7 +694,7 @@ impl Table {
         // The registry frees the seat for the incoming session to claim.
         self.release(seat);
         self.seats.hand_over(&seat);
-        self.clients.insert(seat, client.map(str::to_owned));
+        self.clients.insert(seat, client);
         if self.console == Some(seat) {
             self.console = None;
         }
@@ -742,7 +743,7 @@ impl Table {
         std::iter::once(GM)
             .chain(self.play.scene.pcs.iter().map(|pc| pc.id))
             .map(|seat| {
-                let client = self.clients.get(seat).cloned().flatten();
+                let client = self.clients.get(seat).copied().flatten();
                 let controller = match self.seats.holder(&seat) {
                     Holder::Human if self.console == Some(seat) => Controller::Console,
                     Holder::Human if seat == GM && self.play.stand_in => Controller::StandIn,
@@ -922,7 +923,7 @@ impl Table {
         self.log.cause(Cause::of(seat, "session", Some(&op)));
         let asked = Asked {
             seat,
-            client: self.clients.get(seat).cloned().flatten(),
+            client: self.clients.get(seat).copied().flatten(),
             epoch: control.epoch,
             identity: identity.to_owned(),
             op,

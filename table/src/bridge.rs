@@ -133,7 +133,7 @@ pub struct Launch {
     pub seat: String,
     /// The client chosen to play the seat, if one was.
     #[serde(default)]
-    pub client: Option<String>,
+    pub client: Option<crate::admission::Client>,
     /// The seat's own folder for its client session, for this controller epoch.
     #[serde(default)]
     pub folder: Option<PathBuf>,

@@ -143,11 +143,10 @@ fn play() -> Result<(), String> {
     table.record_waits(&kept)?;
     let handed = table.handed_over().map_err(|refused| refused.0)?;
     for (held, client) in &hand_over {
-        let client = client.map(Client::name);
         let current = handed.iter().find(|control| control.seat == held);
-        if current.is_none_or(|control| client.is_some() && control.client.as_deref() != client) {
+        if current.is_none_or(|control| client.is_some() && control.client != *client) {
             table
-                .hand_over_to(held, client)
+                .hand_over_to(held, *client)
                 .map_err(|refused| refused.0)?;
         }
     }
@@ -162,10 +161,7 @@ fn play() -> Result<(), String> {
     let handing = Handing::new(&store, &socket, &bridge);
     let handed = table.handed_over().map_err(|refused| refused.0)?;
     let mut checked = Vec::new();
-    for client in handed
-        .iter()
-        .filter_map(|control| control.client.as_deref().and_then(Client::named))
-    {
+    for client in handed.iter().filter_map(|control| control.client) {
         if !checked.contains(&client) {
             checked.push(client);
             println!("{}", handing.readiness(client));

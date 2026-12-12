@@ -112,10 +112,13 @@ const ROUTES: [&str; 22] = [
     "all_proxy",
 ];
 
-/// An official client that plays a seat with the owner's subscription.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// An official client that plays a seat with the owner's subscription. Records name it
+/// as its launch options do: `claude` or `codex`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Client {
+    #[serde(rename = "claude")]
     ClaudeCode,
+    #[serde(rename = "codex")]
     Codex,
 }
 
@@ -209,6 +212,8 @@ pub struct Host {
     pub root: PathBuf,
     /// The table's private data folder, which holds the clients' homes.
     pub data: PathBuf,
+    /// The clock that dates the owner's records.
+    pub clock: crate::Clock,
 }
 
 impl Host {
@@ -218,6 +223,7 @@ impl Host {
             env: std::env::vars_os().collect(),
             root: PathBuf::from("/"),
             data: data.to_owned(),
+            clock: crate::Clock::system(),
         }
     }
 
@@ -442,7 +448,7 @@ fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Res
     let login = format!(
         "Sign the seats' home in with your Claude subscription (not the Console): \
          CLAUDE_CONFIG_DIR={} {}",
-        shell_word(home),
+        shell_word(home.display()),
         Client::ClaudeCode.login()
     );
     let status = match status {
@@ -639,7 +645,7 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
     }
     let login = format!(
         "Sign the seats' home in with ChatGPT: CODEX_HOME={} {}",
-        shell_word(&host.home(Client::Codex)),
+        shell_word(host.home(Client::Codex).display()),
         Client::Codex.login()
     );
     let Ok(out) = status else {
@@ -719,14 +725,11 @@ pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, Str
     }
     let home = host.home(client);
     private::folder(&home)?;
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
     private::write(
         &home.join("no-extra-usage.json"),
         &serde_json::to_string(&Confirmed {
             version: version.clone(),
-            seconds,
+            seconds: host.clock.unix_seconds(),
         })
         .expect("JSON"),
     )?;
@@ -741,7 +744,7 @@ pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, Str
 /// it checked, and the admission it gives that session's tool server.
 #[derive(Serialize, Deserialize)]
 struct Admitted {
-    client: String,
+    client: Client,
     version: String,
     token: String,
 }
@@ -763,9 +766,9 @@ pub fn may_serve(
     var: impl Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
     let seat = crate::table::capitalized(&launch.seat);
-    match &launch.client {
+    match launch.client {
         Some(client) => {
-            let title = Client::named(client).map_or(client.as_str(), |client| client.title());
+            let title = client.title();
             let recorded = launch.folder.as_deref().and_then(|folder| {
                 std::fs::read_to_string(admission_path(folder))
                     .ok()
@@ -773,7 +776,7 @@ pub fn may_serve(
             });
             let given = var(ADMISSION);
             if recorded.is_some_and(|recorded| {
-                recorded.client == *client && Some(&recorded.token) == given.as_ref()
+                recorded.client == client && Some(&recorded.token) == given.as_ref()
             }) {
                 return Ok(());
             }
@@ -781,8 +784,8 @@ pub fn may_serve(
                 "{seat}'s seat is handed to {title}, and its server serves only the session \
                  the launcher starts once {title} passes its checks. Start that session with:\n  \
                  {} --launch {}",
-                shell_word(bridge),
-                shell_word(file)
+                shell_word(bridge.display()),
+                shell_word(file.display())
             ))
         }
         None if unfolded_agent_players::client::session_in(&var).is_some() => Err(format!(
@@ -828,9 +831,33 @@ pub struct Seat<'a> {
     pub bridge: &'a Path,
 }
 
+/// How a seat's session starts.
+#[derive(Clone, Copy)]
+enum Start {
+    /// A new conversation, asked to take its seat.
+    Fresh,
+    /// The seat's last conversation in its folder, continued.
+    Resumed,
+}
+
 /// Write `seat`'s profile for `client` and give the session that plays it. Nothing is
 /// written for a client that is not ready.
 pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readiness> {
+    session(client, seat, host, Start::Fresh)
+}
+
+/// `seat`'s session for `client` as it last left it: its conversation in the seat's own
+/// folder, of this controller epoch, continued with the same profile. Claude Code is
+/// asked to return to the table. Codex opens where it stopped, with no prompt, since
+/// `codex resume --last` could read one as the name of a session; the owner asks it to
+/// return.
+pub fn resume(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readiness> {
+    session(client, seat, host, Start::Resumed)
+}
+
+/// Write `seat`'s profile for `client` and give the session that plays it, started as
+/// `start` says.
+fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Session, Readiness> {
     let ready = readiness(client, host);
     if !ready.ready {
         return Err(ready);
@@ -846,15 +873,24 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
     private::folder(seat.folder).map_err(refuse)?;
     // The seat's tool server serves only a session started with this admission.
     let admitted = Admitted {
-        client: client.name().to_owned(),
+        client,
         version: ready.version.clone().unwrap_or_default(),
         token: crate::key::fresh(32),
     };
-    let args = match client {
+    let mut args = match client {
         Client::ClaudeCode => claude_profile(seat, &home, &admitted.token),
         Client::Codex => codex_profile(seat, &home, &admitted.token),
     }
     .map_err(refuse)?;
+    match (start, client) {
+        (Start::Fresh, _) => args.push(OPENING.into()),
+        (Start::Resumed, Client::ClaudeCode) => {
+            args.extend(["--continue".into(), RESUMING.into()]);
+        }
+        (Start::Resumed, Client::Codex) => {
+            args.splice(0..0, [OsString::from("resume"), "--last".into()]);
+        }
+    }
     private::write(
         &admission_path(seat.folder),
         &serde_json::to_string(&admitted).expect("JSON"),
@@ -868,27 +904,8 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
     })
 }
 
-/// `seat`'s session for `client` as it last left it: its conversation in the seat's own
-/// folder, of this controller epoch, continued with the same profile. Claude Code is
-/// asked to return to the table. Codex opens where it stopped, with no prompt, since
-/// `codex resume --last` could read one as the name of a session; the owner asks it to
-/// return.
-pub fn resume(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readiness> {
-    let mut session = prepare(client, seat, host)?;
-    session.args.pop();
-    match client {
-        Client::ClaudeCode => session.args.extend(["--continue".into(), RESUMING.into()]),
-        Client::Codex => {
-            session
-                .args
-                .splice(0..0, [OsString::from("resume"), "--last".into()]);
-        }
-    }
-    Ok(session)
-}
-
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
-/// start it with nothing else.
+/// start it with nothing else, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(&home.join("profiles"))?;
     settings_file(
@@ -924,7 +941,6 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         "--disable-slash-commands",
         "--append-system-prompt-file",
         &role.to_string_lossy(),
-        OPENING,
     ]
     .iter()
     .map(OsString::from)
@@ -970,7 +986,6 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
         profile.into(),
         "--cd".into(),
         seat.folder.as_os_str().to_owned(),
-        OPENING.into(),
     ])
 }
 
@@ -1012,12 +1027,15 @@ fn toml_string(text: &str) -> String {
     serde_json::to_string(text).expect("A string is JSON")
 }
 
-/// `path` as one shell word.
-pub fn shell_word(path: &Path) -> String {
-    let text = path.display().to_string();
-    if text
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%".contains(c))
+/// `word` as one shell word, to show the owner a command they can paste: bare when the
+/// shell reads it as itself, single-quoted otherwise. `=` is quoted, so that no word
+/// reads as a variable assignment.
+pub fn shell_word(word: impl std::fmt::Display) -> String {
+    let text = word.to_string();
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%".contains(c))
     {
         text
     } else {
@@ -1039,4 +1057,38 @@ fn settings_file(path: &Path, wanted: &Value) -> Result<(), String> {
         }
         Ok(serde_json::to_string_pretty(&settings).expect("JSON"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_word;
+
+    #[test]
+    fn a_word_the_shell_reads_as_itself_is_shown_bare_and_any_other_is_quoted() {
+        let shown: Vec<String> = [
+            "/home/you/.local/share/campaign-unfolded/original-scene.ilse.1.seat",
+            "--resume",
+            "",
+            "/home/you/My Games/table.seat",
+            "it's",
+            "KEY=value",
+            "$HOME",
+        ]
+        .into_iter()
+        .map(shell_word)
+        .collect();
+
+        assert_eq!(
+            shown,
+            [
+                "/home/you/.local/share/campaign-unfolded/original-scene.ilse.1.seat",
+                "--resume",
+                "''",
+                "'/home/you/My Games/table.seat'",
+                r"'it'\''s'",
+                "'KEY=value'",
+                "'$HOME'",
+            ]
+        );
+    }
 }

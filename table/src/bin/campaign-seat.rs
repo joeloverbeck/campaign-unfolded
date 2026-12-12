@@ -81,8 +81,12 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
     // The session's conversation is recorded beside its folder, for the owner's checks.
     let served = match &launch.folder {
         Some(folder) => {
-            let (input, output) =
-                boundary::recording(folder, std::io::stdin().lock(), std::io::stdout())?;
+            let (input, output) = boundary::recording(
+                folder,
+                &campaign_table::Clock::system(),
+                std::io::stdin().lock(),
+                std::io::stdout(),
+            )?;
             bridge::serve(
                 std::io::BufReader::new(input),
                 output,
@@ -108,8 +112,6 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let launch = Launch::read(&file)?;
     let client = launch
         .client
-        .as_deref()
-        .and_then(Client::named)
         .ok_or("no client was chosen for this seat; hand it over with =claude or =codex")?;
     let folder = launch
         .folder
@@ -147,7 +149,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             refused.report()
         )
     })?;
-    boundary::started(&folder, &session)?;
+    boundary::started(&folder, &session, &host.clock)?;
     if resuming && client == Client::Codex {
         eprintln!(
             "In the session, type: {}",
