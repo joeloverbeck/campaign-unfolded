@@ -4,6 +4,7 @@
 use campaign_table::admission::{self, Host, Seat};
 use campaign_table::boundary;
 use campaign_table::bridge::{self, Bridge, Launch, Socket};
+use campaign_table::runtime::RuntimeHold;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -194,6 +195,12 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             refused.report()
         )
     })?;
+    // The session's runtime folder is held from here, and let go on every way out of this
+    // function: removed once the session ends or if it cannot start.
+    let hold = match session.runtime() {
+        Some(runtime) => Some(RuntimeHold::take(&runtime)?),
+        None => None,
+    };
     boundary::started(&folder, &session, &host.clock)?;
     if let Some(words) = session.typed {
         eprintln!(
@@ -203,10 +210,6 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     }
     // The session runs as this process's child, so that its runtime folder can be removed
     // once it ends.
-    let hold = match session.runtime() {
-        Some(runtime) => Some(admission::RuntimeHold::take(&runtime)?),
-        None => None,
-    };
     let mut child = session
         .command()
         .spawn()
@@ -222,9 +225,8 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let status = child
         .wait()
         .map_err(|error| format!("lost {}: {error}", client.title()))?;
-    if let Some(hold) = hold {
-        hold.end();
-    }
+    // Exiting runs no destructor, so the folder is let go first.
+    drop(hold);
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
         (Some(0), _) => Ok(()),
