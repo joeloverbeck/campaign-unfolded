@@ -409,7 +409,12 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
 /// Claude Code's sign-in and machine-wide settings.
 fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Result<Output>) {
     for file in managed_files(&host.root.join("etc/claude-code")) {
-        managed_claude(ready, &file);
+        claude_settings(ready, &file, Settings::Managed);
+    }
+    // Every session loads the seats' home's own settings (`--setting-sources user`).
+    let settings = home.join("settings.json");
+    if settings.exists() {
+        claude_settings(ready, &settings, Settings::Seats);
     }
     let login = format!(
         "Sign the seats' home in with your Claude subscription (not the Console): \
@@ -492,9 +497,59 @@ fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Res
     }
 }
 
-/// One of Claude Code's machine-wide settings files, which no session can escape.
-fn managed_claude(ready: &mut Readiness, file: &Path) {
+/// Keys of Claude Code's settings that could bill a session, route it elsewhere or run
+/// commands in it, and what each could do.
+const UNSAFE_SETTINGS: [(&str, &str); 10] = [
+    (
+        "apiKeyHelper",
+        "can sign a session in with a key that bills by use",
+    ),
+    (
+        "awsAuthRefresh",
+        "can route a session to a provider that bills by use",
+    ),
+    (
+        "awsCredentialExport",
+        "can route a session to a provider that bills by use",
+    ),
+    (
+        "gcpAuthRefresh",
+        "can route a session to a provider that bills by use",
+    ),
+    ("otelHeadersHelper", "runs a command in every session"),
+    ("hooks", "run commands in every session"),
+    ("statusLine", "runs a command in every session"),
+    (
+        "enabledPlugins",
+        "can add tool servers or hooks to every session",
+    ),
+    ("extraKnownMarketplaces", "can add plugins to every session"),
+    (
+        "forceLoginOrgUUID",
+        "chooses the organization every session bills",
+    ),
+];
+
+/// Whose Claude Code settings a file holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settings {
+    /// The machine's managed settings, which no session can escape.
+    Managed,
+    /// The seats' home's own settings, which every session loads. The table writes only
+    /// `forceLoginMethod` there.
+    Seats,
+}
+
+/// Refuse what `file`, a Claude Code settings file, sets that could bill a session,
+/// route it elsewhere or run commands in it.
+fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
     let shown = file.display();
+    let source = match whose {
+        Settings::Managed => format!("Machine-wide settings in {shown}"),
+        Settings::Seats => format!("The seats' Claude Code settings in {shown}"),
+    };
+    let fix = (whose == Settings::Seats)
+        .then(|| format!("Remove it from {shown}; the table writes only forceLoginMethod there."));
     if file
         .file_name()
         .is_some_and(|name| name == "managed-mcp.json")
@@ -510,42 +565,37 @@ fn managed_claude(ready: &mut Readiness, file: &Path) {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     else {
         ready.refuse(
-            format!(
-                "Machine-wide settings in {shown} cannot be read, so the session's route \
-                 cannot be checked."
-            ),
-            None,
+            format!("{source} cannot be read, so the session's route cannot be checked."),
+            fix,
         );
         return;
     };
-    for key in [
-        "apiKeyHelper",
-        "awsAuthRefresh",
-        "awsCredentialExport",
-        "gcpAuthRefresh",
-    ] {
+    for (key, could) in UNSAFE_SETTINGS {
         if settings.get(key).is_some() {
-            ready.refuse(
-                format!("Machine-wide settings in {shown} set {key}, which can bill API use."),
-                None,
-            );
+            ready.refuse(format!("{source} set {key}, which {could}."), fix.clone());
         }
     }
-    if settings["forceLoginMethod"] == "console" {
-        ready.refuse(
-            format!(
-                "Machine-wide settings in {shown} force a Console sign-in, which bills API use."
-            ),
-            None,
-        );
+    match settings.get("forceLoginMethod") {
+        None => {}
+        Some(method) if method == "claudeai" => {}
+        Some(_) => ready.refuse(
+            format!("{source} set forceLoginMethod to another sign-in than a Claude subscription."),
+            fix.clone(),
+        ),
     }
-    if let Some(env) = settings["env"].as_object()
-        && let Some(route) = env.keys().find(|key| ROUTES.contains(&key.as_str()))
-    {
-        ready.refuse(
-            format!("Machine-wide settings in {shown} set {route} for every session."),
-            None,
-        );
+    // The seats' sessions take no variable from their settings; the machine's may set
+    // only what routes no request.
+    if let Some(env) = settings.get("env").and_then(Value::as_object) {
+        let routed = env.keys().find(|key| match whose {
+            Settings::Managed => ROUTES.contains(&key.as_str()),
+            Settings::Seats => true,
+        });
+        if let Some(variable) = routed {
+            ready.refuse(
+                format!("{source} set env, which gives every session {variable}."),
+                fix,
+            );
+        }
     }
 }
 

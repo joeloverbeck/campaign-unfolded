@@ -503,3 +503,55 @@ fn claude_code_reports_the_owners_profiles_out_of_reach_only_once_it_finds_its_o
         holding.report()
     );
 }
+
+#[test]
+fn the_seats_claude_code_settings_that_could_bill_or_reroute_a_session_are_refused() {
+    let machine = Machine::new().confirmed();
+    let settings = machine.host.data.join("clients/claude/settings.json");
+    let with = |extra: &str| {
+        std::fs::write(
+            &settings,
+            format!(r#"{{"forceLoginMethod": "claudeai", "theme": "dark"{extra}}}"#),
+        )
+        .unwrap();
+        admission::readiness(Client::ClaudeCode, &machine.host)
+    };
+
+    let plain = with("");
+    let refused: Vec<(&str, admission::Readiness)> = [
+        (
+            "env",
+            r#", "env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}"#,
+        ),
+        ("env", r#", "env": {"DISABLE_TELEMETRY": "1"}"#),
+        ("apiKeyHelper", r#", "apiKeyHelper": "/usr/local/bin/key""#),
+        ("hooks", r#", "hooks": {"SessionStart": []}"#),
+        (
+            "statusLine",
+            r#", "statusLine": {"type": "command", "command": "x"}"#,
+        ),
+        (
+            "enabledPlugins",
+            r#", "enabledPlugins": {"helper@market": true}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(key, extra)| (key, with(extra)))
+    .collect();
+    std::fs::write(&settings, r#"{"forceLoginMethod": "console"}"#).unwrap();
+    let console = admission::readiness(Client::ClaudeCode, &machine.host);
+
+    assert!(plain.ready, "{}", plain.report());
+    for (key, ready) in &refused {
+        assert!(!ready.ready, "{key}: {}", ready.report());
+        assert!(
+            ready
+                .refused
+                .iter()
+                .any(|why| why.contains(key) && why.contains(&settings.display().to_string())),
+            "{key}: {}",
+            ready.report()
+        );
+    }
+    assert!(!console.ready, "{}", console.report());
+}
