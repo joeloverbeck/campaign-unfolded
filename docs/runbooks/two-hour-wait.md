@@ -41,7 +41,7 @@ If a wait breaks, the console says so and shows the words or command that resume
 
 After the run, `target/debug/campaign-table --store ~/.local/share/campaign-unfolded/ac08-CLIENT.sqlite --waits` reports every wait and call by client and seat. For each seat it gives the waits held, how many were woken after two hours or more, and the calls made with nothing to act on. Post these on #15, one comment per client:
 
-- Client version from `--readiness`, and the model the client showed.
+- Client version, model and effort from `--readiness`, and the model and effort the client showed. Each launch profile pins them: Opus at high effort for Claude Code, `gpt-6.2-sol` at high reasoning effort for Codex.
 - For each cycle and seat: when the wait started and ended, its length and what woke it, from the report.
 - The report's line `Idle calls besides held waits` for each seat. The expected value is `none`.
 - Model turns during each held wait, from the client's own session record. Claude Code keeps one under `clients/claude/projects/` beside the table, and Codex under `clients/codex/sessions/`. Count only the responses timestamped inside each wait. Keep the records themselves private, and post only the counts.

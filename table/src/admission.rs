@@ -44,6 +44,21 @@
 //! advertises) and openai/codex at rust-v0.177.3 (`ConfigToml.model` and
 //! `.model_reasoning_effort`; models.json lists `gpt-6.2-sol` with `high` among its
 //! levels and `low` as its default).
+//!
+//! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
+//! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
+//! `--version`, `--profile`, `-C/--cd`, `resume --last` and `login status`, as the
+//! table uses them; at rust-v0.177.3 the source still reads every key the profile
+//! writes, with the same values (`forced_login_method`, `model_provider`,
+//! `approval_policy`, `sandbox_mode`, `web_search`, `project_doc_max_bytes`,
+//! `developer_instructions`, `model`, `model_reasoning_effort`, the `[features]` keys
+//! `shell_tool`, `unified_exec`, `apps`, `plugins`, `image_generation` and `multi_agent`,
+//! `[agents] enabled`, and each tool server's `command`, `args`, `env`, `required`,
+//! `startup_timeout_sec`, `tool_timeout_sec`, `default_tools_approval_mode` and
+//! `enabled_tools`); and rust-v0.177.0...rust-v0.177.3 changes no CLI, configuration,
+//! feature, tool or MCP source, only the model catalog (GPT-6.3 Astra added;
+//! `gpt-6.2-sol` keeps its levels), streaming, context estimates, audio and release
+//! builds. The first live run confirms it.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -68,7 +83,7 @@ pub const PINNED: [Pin; 2] = [
     },
     Pin {
         client: Client::Codex,
-        version: "0.177.0",
+        version: "0.177.3",
         model: "gpt-6.2-sol",
         effort: "high",
     },
