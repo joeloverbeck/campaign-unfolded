@@ -28,10 +28,9 @@ use unfolded_agent_players::seats::{
 };
 
 const STOPPED: &str = "The party stops here.";
-const ENDED: &str = "The scene has ended.";
-/// What the table tells every seat once the scene has ended: no wait will be answered
-/// with anything new.
-pub(crate) const OVER: &str = "The scene has ended. There is nothing more to wait for.";
+/// What the table tells every seat once the scene has ended, in its view, in the answer
+/// that ends it and in a refusal after it: no wait will be answered with anything new.
+pub(crate) const SCENE_ENDED: &str = "The scene has ended. There is nothing more to wait for.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
@@ -371,7 +370,7 @@ impl Play {
         // The response that ends the scene tells its seat so, as every other seat's view
         // does.
         if next.is_none() {
-            answer.push_str(&format!("\n{OVER}"));
+            answer.push_str(&format!("\n{SCENE_ENDED}"));
         }
         self.record(seat, &choice.key, &answer, events, next, phase)
             .map_err(|error| format!("The table cannot record that now: {error}"))?;
@@ -1268,7 +1267,7 @@ impl Table {
             // Nothing is said at the table once the scene has ended; the refusal goes to
             // the seat that spoke alone.
             if table.play.ended() {
-                return Err(Refused(ENDED.to_owned()));
+                return Err(Refused(SCENE_ENDED.to_owned()));
             }
             let words = words.trim();
             if words.is_empty() {
@@ -1331,7 +1330,7 @@ impl Table {
     pub fn stop(&mut self, caller: Caller, key: &str) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
             if table.play.ended() {
-                return Err(Refused(ENDED.to_owned()));
+                return Err(Refused(SCENE_ENDED.to_owned()));
             }
             let events = vec![table.play.narration(STOPPED)];
             table

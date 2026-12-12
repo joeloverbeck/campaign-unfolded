@@ -78,8 +78,9 @@ impl Call {
     }
 
     /// Whether the session asked after the scene had ended, with nothing new to see. The
-    /// table tells every seat at the end that there is nothing more to wait for, so such
-    /// a call is the client not stopping, not what waiting during play costs.
+    /// table tells every seat at the end that there is nothing more to wait for. One such
+    /// call, the one that reads that, is expected of a client; any more are the client not
+    /// stopping, which the report flags, not what waiting during play costs.
     pub fn after_end(&self) -> bool {
         self.ended && self.nothing_to_act_on()
     }
@@ -457,18 +458,26 @@ fn summary(group: &[&Call]) -> String {
         out.push_str(&format!("; longest: {}", duration(longest)));
     }
     out.push_str(".\n");
-    out.push_str(&counted("Idle calls besides held waits", &idle));
-    out.push_str(&counted("Calls after the scene ended", &after));
+    out.push_str(&counted("Idle calls besides held waits", &idle, None));
+    out.push_str(&counted(
+        "Calls after the scene ended",
+        &after,
+        (after.len() > 1).then_some("more than the one call that reads the ending"),
+    ));
     out
 }
 
-/// A summary line: `label`, then how many `calls` and which, or none.
-fn counted(label: &str, calls: &[String]) -> String {
-    if calls.is_empty() {
-        format!("  {label}: none.\n")
+/// A summary line: `label`, then how many `calls` and which, or none, and `flag` if any.
+fn counted(label: &str, calls: &[String], flag: Option<&str>) -> String {
+    let mut line = if calls.is_empty() {
+        format!("  {label}: none")
     } else {
-        format!("  {label}: {} ({}).\n", calls.len(), calls.join(", "))
+        format!("  {label}: {} ({})", calls.len(), calls.join(", "))
+    };
+    if let Some(flag) = flag {
+        line.push_str(&format!("; {flag}"));
     }
+    line + ".\n"
 }
 
 /// The tool a call came from.

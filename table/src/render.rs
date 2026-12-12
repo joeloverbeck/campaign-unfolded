@@ -73,7 +73,7 @@ pub fn status(view: &View) -> String {
                 out.push_str(&format!("  {}. {option}\n", number + 1));
             }
         }
-        None if view.ended => out.push_str(&format!("{}\n", crate::table::OVER)),
+        None if view.ended => out.push_str(&format!("{}\n", crate::table::SCENE_ENDED)),
         None => out.push_str("Nothing needs your response now.\n"),
     }
     if !view.notes.is_empty() {
