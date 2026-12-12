@@ -817,8 +817,8 @@ impl Session {
 
 /// What a seat's session is: whom it plays and how its bridge is started.
 pub struct Seat<'a> {
-    /// The seat's identifier.
-    pub seat: &'a str,
+    /// A name for the seat's session, unique to its table, seat and controller epoch.
+    pub name: &'a str,
     pub role: crate::bridge::Role,
     /// The launch file its bridge reads.
     pub launch: &'a Path,
@@ -941,7 +941,7 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
             home.join("config.toml").display()
         ));
     }
-    let profile = format!("campaign-{}", seat.seat);
+    let profile = format!("campaign-{}", seat.name);
     let tools: Vec<String> = crate::bridge::tool_names(seat.role)
         .iter()
         .map(|name| toml_string(name))

@@ -507,6 +507,58 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     );
 }
 
+/// The credential a launch file holds.
+fn credential(file: &Path) -> String {
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    launch["credential"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_outgoing_sessions_restarted_tool_server_cannot_take_the_incoming_controllers_seat() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--seat", "garrow", "--hand-over", "ilse"]);
+    let outgoing_file = owner.seat_file("Ilse Varrow");
+    owner.sees("> ");
+    let mut outgoing = Agent::launch(&outgoing_file);
+    let (first, _) = outgoing.calls("get_context", json!({}));
+    let outgoing_credential = credential(&outgoing_file);
+
+    // A new controller for Ilse. The outgoing session's client then starts its tool
+    // server again, with the same command it was configured with.
+    owner.types("/hand-over ilse");
+    let incoming_file = owner.seat_file("Ilse Varrow");
+    owner.sees("> ");
+    outgoing.ends();
+    drop(outgoing);
+    let (restarted, restart_refused) =
+        Agent::launch(&outgoing_file).calls("get_context", json!({}));
+    let mut incoming = Agent::launch(&incoming_file);
+    let (picked_up, incoming_refused) = incoming.calls("get_context", json!({}));
+    let seats = owner.until_seats("Ilse Varrow: handed over, held by a session");
+    owner.leaves();
+
+    assert!(first.contains("You are playing Ilse Varrow."), "{first}");
+    assert_ne!(
+        incoming_file, outgoing_file,
+        "Each controller epoch has its own launch file"
+    );
+    assert_eq!(
+        credential(&outgoing_file),
+        outgoing_credential,
+        "The outgoing launch file still holds only the outgoing credential"
+    );
+    assert_ne!(credential(&incoming_file), outgoing_credential);
+    assert!(restart_refused, "{restarted}");
+    assert!(!restarted.contains("You are playing"), "{restarted}");
+    names_nobody(&restarted);
+    assert!(!incoming_refused, "{picked_up}");
+    assert!(
+        picked_up.contains("You are playing Ilse Varrow."),
+        "{picked_up}"
+    );
+    assert!(seats.contains("held by a session"), "{seats}");
+}
+
 /// The GM's preparation note that starts with `label`.
 fn note<'a>(view: &'a str, label: &str) -> &'a str {
     let at = view
@@ -579,16 +631,24 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
 
     // A fresh GM, before the outgoing one poses the follow-up.
     owner.types("/hand-over gm");
-    assert_eq!(owner.seat_file("The GM"), gm_file);
+    let fresh_gm_file = owner.seat_file("The GM");
+    assert_ne!(
+        fresh_gm_file, gm_file,
+        "The fresh GM has a launch file of its own"
+    );
     let (late_pose, late_refused) = gm.calls(
         "pose_choice",
         json!({"decision": open, "question": "Pole or rope, Ilse?"}),
     );
-    let mut fresh_gm = Agent::launch(&gm_file);
+    let mut fresh_gm = Agent::launch(&fresh_gm_file);
     let (gm_picks_up, _) = fresh_gm.calls("get_context", json!({}));
     // A fresh Ilse, while the outgoing one waits.
     owner.types("/hand-over ilse");
-    assert_eq!(owner.seat_file("Ilse Varrow"), ilse_file);
+    let fresh_ilse_file = owner.seat_file("Ilse Varrow");
+    assert_ne!(
+        fresh_ilse_file, ilse_file,
+        "The fresh Ilse has a launch file of its own"
+    );
     let (released, wait_refused) = ilse.woken(wait);
     let question = format!(
         "The rope has parted and the raft swings for the weir. {}",
@@ -598,7 +658,7 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
         "pose_choice",
         json!({"decision": open, "question": question}),
     );
-    let mut fresh_ilse = Agent::launch(&ilse_file);
+    let mut fresh_ilse = Agent::launch(&fresh_ilse_file);
     let (ilse_picks_up, _) = fresh_ilse.calls("get_context", json!({}));
     let choice = json!({"decision": number_after(&ilse_picks_up, "(decision "), "option": 1});
     let (chosen, chose_failed) = fresh_ilse.calls("choose_option", choice.clone());

@@ -508,7 +508,7 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
     let mut reports = Vec::new();
     for (store, gm, pc) in [("one", "claude", "codex"), ("two", "codex", "claude")] {
         for (who, client, tools) in [("gm", gm, GM_TOOLS), ("garrow", pc, PC_TOOLS)] {
-            let file = dir.path().join(format!("share/{store}.{who}.seat"));
+            let file = dir.path().join(format!("share/{store}.{who}.1.seat"));
             let file = file.to_str().unwrap();
             let (started, said) = on_machine(dir.path(), seat, &["--launch", file], "");
             assert!(started, "{said}");
@@ -539,13 +539,12 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
             assert!(report.contains("holds: mcp.json, role.md"), "{report}");
         } else {
             assert!(
-                started.contains(&format!("--profile campaign-{who}")),
+                started.contains(&format!("--profile campaign-{store}-{who}-1")),
                 "{started}"
             );
-            let profile = std::fs::read_to_string(
-                dir.path()
-                    .join(format!("share/clients/codex/campaign-{who}.config.toml")),
-            )
+            let profile = std::fs::read_to_string(dir.path().join(format!(
+                "share/clients/codex/campaign-{store}-{who}-1.config.toml"
+            )))
             .unwrap();
             let enabled = tools
                 .split(", ")

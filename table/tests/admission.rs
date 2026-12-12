@@ -120,7 +120,7 @@ impl Machine {
 fn seat<'a>(machine: &'a Machine, launch: &'a Path, folder: &'a Path) -> Seat<'a> {
     let _ = machine;
     Seat {
-        seat: "ilse",
+        name: "ilse",
         role: Role::Pc,
         launch,
         folder,

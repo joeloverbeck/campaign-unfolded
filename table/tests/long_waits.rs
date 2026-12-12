@@ -500,8 +500,8 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
         assert!(confirmed, "{said}");
     }
     let data = machine.path("share/campaign-unfolded");
-    let garrow = data.join("original-scene.garrow.seat");
-    let gm = data.join("original-scene.gm.seat");
+    let garrow = data.join("original-scene.garrow.1.seat");
+    let gm = data.join("original-scene.gm.1.seat");
 
     let (claude_resumed, claude_said) = machine.runs(seat, &["--resume", garrow.to_str().unwrap()]);
     let (claude_args, claude_folder) = machine.started("claude");
@@ -527,7 +527,7 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
     assert!(
         codex_args
             .windows(2)
-            .any(|pair| pair == ["--profile", "campaign-gm"]),
+            .any(|pair| pair == ["--profile", "campaign-original-scene-gm-1"]),
         "{codex_args:?}"
     );
     assert_eq!(

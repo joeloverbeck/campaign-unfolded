@@ -37,9 +37,12 @@ impl Handing {
         admission::readiness(client, &Host::this(self.folder())).report()
     }
 
-    /// The launch file of the seat `seat`.
-    fn file(&self, seat: &str) -> PathBuf {
-        self.store.with_extension(format!("{seat}.seat"))
+    /// The launch file of `control`'s seat for its controller epoch. Each epoch has its
+    /// own, so an outgoing session whose tool server starts again reads its own
+    /// credential, which no longer holds the seat, never the incoming controller's.
+    fn file(&self, control: &HandedOver) -> PathBuf {
+        self.store
+            .with_extension(format!("{}.{}.seat", control.seat, control.epoch))
     }
 
     /// How the owner brings back the session playing `control`'s seat when it stops
@@ -51,7 +54,7 @@ impl Handing {
             format!(
                 "{} {flag} {}",
                 admission::shell_word(&self.bridge),
-                admission::shell_word(&self.file(control.seat))
+                admission::shell_word(&self.file(control))
             )
         };
         match client {
@@ -70,7 +73,7 @@ impl Handing {
     /// Write the launch file of `control`'s seat for its controller epoch, readable only
     /// by the owner, and say how to start the session that plays it.
     pub fn announce(&self, control: &HandedOver) -> Result<String, String> {
-        let file = self.file(control.seat);
+        let file = self.file(control);
         let client = control.client.as_deref().and_then(Client::named);
         let stem = self.store.file_stem().map_or_else(
             || "table".into(),

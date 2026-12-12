@@ -118,16 +118,16 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let data = file.parent().ok_or("the launch file has no folder")?;
     let bridge =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
-    // The launch file is named for its seat: `<table>.<seat>.seat`.
-    let name = file
+    // The launch file is named for its table, seat and controller epoch:
+    // `<table>.<seat>.<epoch>.seat`.
+    let name: String = file
         .file_stem()
-        .and_then(|stem| std::path::Path::new(stem).extension())
-        .map_or_else(
-            || "seat".to_owned(),
-            |seat| seat.to_string_lossy().into_owned(),
-        );
+        .map_or_else(|| "seat".into(), |stem| stem.to_string_lossy())
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
     let seat = Seat {
-        seat: &name,
+        name: &name,
         role: launch.role,
         launch: &file,
         folder: &folder,
