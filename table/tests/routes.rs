@@ -356,7 +356,9 @@ fn the_seat_server_serves_a_clients_seat_only_to_the_session_its_launcher_admitt
 
     // The owner's own client, or anything else, wired to the seat's server directly.
     let (served, refusal) = bare_server(&file, &[]);
-    let unheld = owner.until_seats("Ilse Varrow: handed over to Claude Code, no session holds");
+    let unheld = owner.until_seats(
+        "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds",
+    );
     // The launcher checks the client, then its session starts the server it was given.
     let (launched, failure) = machine.runs(
         env!("CARGO_BIN_EXE_campaign-seat"),

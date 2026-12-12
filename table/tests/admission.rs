@@ -222,6 +222,96 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 }
 
 #[test]
+fn a_claude_code_seat_plays_on_opus_at_high_effort_whether_fresh_or_resumed() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let fresh = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
+
+    for session in [&fresh, &resumed] {
+        let args: Vec<String> = session
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        for wanted in [["--model", "opus"], ["--effort", "high"]] {
+            assert!(
+                args.windows(2).any(|pair| pair == wanted),
+                "{wanted:?} in {args:?}"
+            );
+        }
+    }
+    // The session's own instructions do not say what plays it.
+    let role = std::fs::read_to_string(folder.join("role.md")).unwrap();
+    for named in ["opus", "effort"] {
+        assert!(!role.to_lowercase().contains(named), "{named} in {role}");
+    }
+}
+
+#[test]
+fn a_codex_seat_plays_on_sol_at_high_reasoning_effort_set_by_its_own_profile() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .unwrap();
+
+    let home = machine.host.data.join("clients/codex");
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    // Keys before the first table header are the profile's own, not a tool server's.
+    let own: Vec<&str> = profile
+        .lines()
+        .take_while(|line| !line.starts_with('['))
+        .collect();
+    for line in [
+        "model = \"gpt-6.2-sol\"",
+        "model_reasoning_effort = \"high\"",
+    ] {
+        assert!(own.contains(&line), "{line} in\n{profile}");
+    }
+    // The session's own instructions do not say what plays it.
+    let instructions = own
+        .iter()
+        .find(|line| line.starts_with("developer_instructions = "))
+        .expect("The profile gives the seat's instructions");
+    for named in ["gpt-6.2-sol", "effort"] {
+        assert!(!instructions.contains(named), "{named} in {instructions}");
+    }
+}
+
+#[test]
+fn the_readiness_check_tells_the_owner_the_model_and_effort_each_clients_seats_play_on() {
+    let machine = Machine::new().confirmed();
+
+    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    for (ready, line) in [
+        (
+            &claude,
+            "Every seat's session plays on opus at high effort.",
+        ),
+        (
+            &codex,
+            "Every seat's session plays on gpt-6.2-sol at high effort.",
+        ),
+    ] {
+        assert!(ready.ready, "{}", ready.report());
+        assert!(
+            ready.report().contains(&format!("  - {line}\n")),
+            "{}",
+            ready.report()
+        );
+    }
+}
+
+#[test]
 fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
     let machine = Machine::new().confirmed();
     let (launch, folder) = (machine.launch_file(), machine.folder());

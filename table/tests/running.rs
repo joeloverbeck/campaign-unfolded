@@ -717,8 +717,9 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     let (deciding, _) = session.calls("get_context", json!({}));
     // Its sign-in lapses mid-decision: the client stops, and its tool server's input ends.
     session.requests = None;
-    let let_go =
-        owner.until_seats("Ilse Varrow: handed over to Claude Code, no session holds it yet");
+    let let_go = owner.until_seats(
+        "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
+    );
     machine.signed_in(false);
     let (relaunched, lapsed) = machine.runs(launcher, &["--launch", seat_arg]);
     machine.signed_in(true);
@@ -817,8 +818,9 @@ fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no
     session.requests = None;
     let told = owner.sees("stay as they are.");
     let advice = owner.sees("> ");
-    let seats =
-        owner.until_seats("Ilse Varrow: handed over to Claude Code, no session holds it yet");
+    let seats = owner.until_seats(
+        "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
+    );
     let (after, _) = Agent::admitted(&seat).calls("get_context", json!({}));
 
     assert!(recorded);
