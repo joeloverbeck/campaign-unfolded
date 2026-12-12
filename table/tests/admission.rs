@@ -7,6 +7,7 @@ mod support;
 use campaign_table::Clock;
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat};
 use campaign_table::bridge::Role;
+use campaign_table::runtime::RuntimeHold;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -329,15 +330,18 @@ fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
     let mut machine = Machine::new().confirmed();
     let runtime = machine.home.parent().unwrap().join("run/user/1000");
     std::fs::create_dir_all(&runtime).unwrap();
+    let displays =
+        support::pause::OWNERS_DISPLAYS.map(|(display, value)| (display, value.to_owned()));
     for (key, value) in [
         ("XDG_RUNTIME_DIR", runtime.display().to_string()),
         (
             "DBUS_SESSION_BUS_ADDRESS",
             format!("unix:path={}", runtime.join("bus").display()),
         ),
-        ("DISPLAY", ":0".to_owned()),
-        ("WAYLAND_DISPLAY", "wayland-0".to_owned()),
-    ] {
+    ]
+    .into_iter()
+    .chain(displays)
+    {
         machine
             .host
             .env
@@ -360,7 +364,7 @@ fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
             client.name()
         );
         assert!(!own.join("no-session-bus").exists());
-        for display in ["DISPLAY", "WAYLAND_DISPLAY"] {
+        for (display, _) in support::pause::OWNERS_DISPLAYS {
             assert_eq!(env_of(&session, display), None, "{}", client.name());
         }
         for (variable, value) in &session.env {
@@ -1514,14 +1518,45 @@ fn a_seats_runtime_folder_is_removed_when_its_last_session_ends() {
     std::fs::create_dir(&runtime).unwrap();
     std::fs::write(runtime.join("left-behind"), "").unwrap();
 
-    let first = admission::RuntimeHold::take(&runtime).unwrap();
-    let second = admission::RuntimeHold::take(&runtime).unwrap();
-    first.end();
+    let first = RuntimeHold::take(&runtime).unwrap();
+    let second = RuntimeHold::take(&runtime).unwrap();
+    drop(first);
     let kept = runtime.exists();
-    second.end();
+    drop(second);
 
     assert!(kept, "A session still running in the folder kept it");
     assert!(!runtime.exists(), "The last session's end removed it");
-    let gone = admission::RuntimeHold::take(&runtime);
-    assert!(gone.is_err(), "A removed folder is not held");
+    let gone = RuntimeHold::take(&runtime).err().unwrap_or_default();
+    assert!(
+        gone.contains("start again"),
+        "A removed folder is not held: {gone}"
+    );
+}
+
+/// A session that starts while the seat's last one is removing the folder does not run
+/// in a folder that is being removed, or lose it: it is refused, and told to start again.
+#[test]
+fn a_session_starting_while_its_seats_runtime_folder_is_removed_is_told_to_start_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("seat-0123abcd");
+    std::fs::create_dir(&runtime).unwrap();
+    // The ending session's launcher holds the folder alone while it removes it.
+    let removing = std::fs::File::open(&runtime).unwrap();
+    removing.lock().unwrap();
+
+    let starting = {
+        let runtime = runtime.clone();
+        std::thread::spawn(move || RuntimeHold::take(&runtime).err())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let waited = !starting.is_finished();
+    std::fs::remove_dir_all(&runtime).unwrap();
+    removing.unlock().unwrap();
+    let refused = starting.join().unwrap().unwrap_or_default();
+
+    assert!(
+        waited,
+        "The starting session waited for the removal to finish"
+    );
+    assert!(refused.contains("start again"), "{refused}");
 }

@@ -3,6 +3,7 @@
 //! driven by a scripted MCP client.
 
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -22,27 +23,21 @@ pub struct Owner {
 }
 
 impl Owner {
+    /// Launch the table over the owner's environment, with its data in `data`.
     pub fn launch(data: &Path, args: &[&str]) -> Self {
-        Self::launch_with(data, args, &[])
-    }
-
-    /// Launch the table with `env` over the owner's environment.
-    pub fn launch_with(data: &Path, args: &[&str], env: &[(&str, &Path)]) -> Self {
         let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"));
-        table
-            .args(args)
-            .env("XDG_DATA_HOME", data)
-            .envs(env.iter().copied());
+        table.args(args).env("XDG_DATA_HOME", data);
         Self::start(table)
     }
 
     /// Launch the table with `env` alone as the owner's environment.
-    pub fn launch_in(args: &[&str], env: &[(String, String)]) -> Self {
+    pub fn launch_in<K, V>(args: &[&str], env: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
         let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"));
-        table
-            .args(args)
-            .env_clear()
-            .envs(env.iter().map(|(key, value)| (key, value)));
+        table.args(args).env_clear().envs(env);
         Self::start(table)
     }
 

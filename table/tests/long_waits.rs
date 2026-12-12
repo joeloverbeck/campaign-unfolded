@@ -5,6 +5,8 @@
 
 mod support;
 
+use support::pause::assert_table_succeeds;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -257,22 +259,6 @@ fn held_seconds(part: &str) -> u64 {
     }
 }
 
-/// Run `campaign-table` once with `args` on `machine`: what it printed.
-fn table_says(machine: &Machine, args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-        .args(args)
-        .envs(machine.env())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
 #[test]
 fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_and_seat() {
     let machine = Machine::confirmed();
@@ -312,7 +298,7 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
     let (garrow_woken, _) = text(&garrow.answer(garrow_waits));
     owner.leaves();
 
-    let report = table_says(&machine, &["--waits"]);
+    let report = assert_table_succeeds(&["--waits"], machine.env());
 
     assert!(
         gm_woken.contains("Narrate what follows Ilse Varrow's choice."),
@@ -368,7 +354,7 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
     owner.sees("Needs your response (decision ");
     let resumed = owner.sees("\n");
     owner.leaves();
-    let report = table_says(&machine, &["--waits"]);
+    let report = assert_table_succeeds(&["--waits"], machine.env());
 
     assert!(closed.starts_with("The table has closed."), "{closed}");
     assert!(!closed_failed, "{closed}");
@@ -581,7 +567,7 @@ fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_
     owner.sees("Needs your response (decision ");
     let still = owner.sees("\n");
     owner.leaves();
-    let report = table_says(&machine, &["--waits"]);
+    let report = assert_table_succeeds(&["--waits"], machine.env());
 
     assert!(
         stopped.contains("Garrow Teague's session stopped waiting for the table."),

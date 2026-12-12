@@ -41,6 +41,8 @@ pub struct Console {
 pub struct Resume {
     /// The client that plays the seat, if it is handed to one.
     pub client: Option<crate::admission::Client>,
+    /// Signs the seats' home in again, after the client lost its sign-in.
+    pub sign_in: Option<String>,
     /// Continues the seat's own session, where its client can, through the launcher.
     pub same: Option<String>,
     /// Starts a fresh session for the seat, through the launcher.
@@ -102,12 +104,21 @@ impl Console {
                          as they are.\n"
                     ));
                     if let Some(client) = resume.client {
-                        // The table cannot see why a client ended; a usage limit is one cause
-                        // the owner must not answer with a paid route.
+                        // The table cannot see why a client ended. A usage limit is one cause
+                        // the owner must not answer with a paid route; a lost sign-in is
+                        // another, which only signing the seats' home in again mends.
                         out.push_str(&format!(
                             "  If {} stopped at a usage limit, nothing switched to a paid \
                              route: go on with the same session once the limit resets.\n",
                             client.title()
+                        ));
+                    }
+                    if let Some(sign_in) = resume.sign_in {
+                        out.push_str(&format!(
+                            "  If it lost its sign-in, sign the seats' home in again: \
+                             {sign_in}\n  Then go on with the same session. The launcher's \
+                             sign-in check cannot tell a sign-in the provider no longer \
+                             accepts: it reads only what this machine keeps.\n"
                         ));
                     }
                     if let Some(same) = resume.same {

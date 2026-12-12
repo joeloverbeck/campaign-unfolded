@@ -480,6 +480,13 @@ impl Machine {
         ]
     }
 
+    /// The owner's whole environment on this machine, with the table's data folder.
+    fn owners_env(&self) -> Vec<(&'static str, PathBuf)> {
+        let mut env = self.env();
+        env.push(("XDG_DATA_HOME", self.path("share")));
+        env
+    }
+
     /// Run one of the table's programs on this machine: whether it succeeded, and what it
     /// wrote to standard error.
     fn runs(&self, program: &str, args: &[&str]) -> (bool, String) {
@@ -500,15 +507,9 @@ impl Machine {
 #[test]
 fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_decision_open() {
     let machine = Machine::new();
-    let env = machine.env();
-    let env: Vec<(&str, &Path)> = env
-        .iter()
-        .map(|(key, value)| (*key, value.as_path()))
-        .collect();
-    let mut owner = Owner::launch_with(
-        &machine.path("share"),
+    let mut owner = Owner::launch_in(
         &["--seat", "garrow", "--hand-over", "ilse=claude"],
-        &env,
+        machine.owners_env(),
     );
     owner.sees("Claude Code (2.1.346): not ready");
     owner.sees("campaign-table --confirm-no-extra-usage claude");
@@ -539,6 +540,8 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     let (deciding, _) = session.calls("get_context", json!({}));
     // Its sign-in lapses mid-decision: the client stops, and its tool server's input ends.
     session.requests = None;
+    owner.sees("Ilse Varrow's session has ended.");
+    let advice = owner.sees("> ");
     let let_go = owner.until_seats(
         "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
     );
@@ -583,6 +586,30 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
         "{deciding}"
     );
     assert!(let_go.contains("no session holds it yet"), "{let_go}");
+    // The owner is told how to go on after a lost sign-in: sign the seats' home in again,
+    // then resume the same session.
+    let home = machine.path("share/campaign-unfolded/clients/claude");
+    let sign_in = format!(
+        "If it lost its sign-in, sign the seats' home in again: CLAUDE_CONFIG_DIR={} claude \
+         auth login",
+        home.display()
+    );
+    let signing_in = advice
+        .find(&sign_in)
+        .unwrap_or_else(|| panic!("No {sign_in:?} in:\n{advice}"));
+    let resuming = advice
+        .find(&format!("--resume {seat_arg}"))
+        .unwrap_or_else(|| panic!("No --resume in:\n{advice}"));
+    assert!(
+        signing_in < resuming,
+        "Sign in first, then resume:\n{advice}"
+    );
+    assert!(
+        advice.contains(
+            "The launcher's sign-in check cannot tell a sign-in the provider no longer accepts"
+        ),
+        "{advice}"
+    );
     assert!(!relaunched, "{lapsed}");
     assert!(
         lapsed.contains("The seats' Claude Code home is not signed in."),
@@ -601,15 +628,9 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
 fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no_paid_route() {
     let machine = Machine::new();
     std::fs::write(machine.path("bin/limit"), "").unwrap();
-    let env = machine.env();
-    let env: Vec<(&str, &Path)> = env
-        .iter()
-        .map(|(key, value)| (*key, value.as_path()))
-        .collect();
-    let mut owner = Owner::launch_with(
-        &machine.path("share"),
+    let mut owner = Owner::launch_in(
         &["--seat", "garrow", "--hand-over", "ilse=claude"],
-        &env,
+        machine.owners_env(),
     );
     owner.sees("Start its Claude Code session in a terminal of its own:\n");
     let seat = PathBuf::from(owner.sees("\n").trim().split_once("--launch ").unwrap().1);

@@ -285,6 +285,17 @@ impl Client {
         }
     }
 
+    /// The command that signs in the seats' home of the table whose private data folder
+    /// is `data`, as the owner types it.
+    pub fn sign_in(self, data: &Path) -> String {
+        format!(
+            "{}={} {}",
+            self.home_variable(),
+            shell_word(data.join("clients").join(self.name()).display()),
+            self.login()
+        )
+    }
+
     /// Its entry in the integration manifest.
     pub fn pin(self) -> Pin {
         PINNED
@@ -677,10 +688,8 @@ fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Res
         claude_settings(ready, &settings, Settings::Seats);
     }
     let login = format!(
-        "Sign the seats' home in with your Claude subscription (not the Console): \
-         CLAUDE_CONFIG_DIR={} {}",
-        shell_word(home.display()),
-        Client::ClaudeCode.login()
+        "Sign the seats' home in with your Claude subscription (not the Console): {}",
+        Client::ClaudeCode.sign_in(&host.data)
     );
     let status = match status {
         Ok(out) => serde_json::from_slice::<Value>(&out.stdout).ok(),
@@ -884,9 +893,8 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
         }
     }
     let login = format!(
-        "Sign the seats' home in with ChatGPT: CODEX_HOME={} {}",
-        shell_word(host.home(Client::Codex).display()),
-        Client::Codex.login()
+        "Sign the seats' home in with ChatGPT: {}",
+        Client::Codex.sign_in(&host.data)
     );
     let Ok(out) = status else {
         ready.refuse("Codex's sign-in status could not be read.".to_owned(), None);
@@ -1287,62 +1295,6 @@ impl Session {
             .iter()
             .find(|(key, _)| key == "XDG_RUNTIME_DIR")
             .map(|(_, value)| PathBuf::from(value))
-    }
-}
-
-/// A launcher's hold on the runtime folder of the session it runs. Sessions of one seat
-/// share that folder: when one ends, the folder is removed only if no other launcher
-/// still holds it. Holds are `flock` locks on the folder itself, shared while a session
-/// runs; removing takes the lock alone.
-pub struct RuntimeHold {
-    folder: PathBuf,
-    open: std::fs::File,
-}
-
-impl RuntimeHold {
-    /// Hold `folder` for a session about to start in it.
-    pub fn take(folder: &Path) -> Result<Self, String> {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::MetadataExt;
-        let open = std::fs::File::open(folder)
-            .map_err(|error| format!("cannot open {}: {error}", folder.display()))?;
-        // SAFETY: the descriptor is open for as long as `open` lives.
-        if unsafe { libc::flock(open.as_raw_fd(), libc::LOCK_SH) } != 0 {
-            return Err(format!(
-                "cannot hold {}: {}",
-                folder.display(),
-                std::io::Error::last_os_error()
-            ));
-        }
-        // A session of the same seat that ended meanwhile may have removed the folder.
-        let held = open.metadata().map_err(|error| error.to_string())?;
-        let still = std::fs::symlink_metadata(folder)
-            .is_ok_and(|now| now.ino() == held.ino() && now.dev() == held.dev());
-        if !still {
-            return Err(format!(
-                "{} was removed as another session of this seat ended; start again.",
-                folder.display()
-            ));
-        }
-        Ok(Self {
-            folder: folder.to_owned(),
-            open,
-        })
-    }
-
-    /// Let the folder go once its session has ended: remove it, unless another session
-    /// of the seat still holds it.
-    pub fn end(self) {
-        use std::os::fd::AsRawFd;
-        let fd = self.open.as_raw_fd();
-        // SAFETY: as in `take`.
-        let alone = unsafe {
-            libc::flock(fd, libc::LOCK_UN);
-            libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) == 0
-        };
-        if alone {
-            let _ = std::fs::remove_dir_all(&self.folder);
-        }
     }
 }
 
