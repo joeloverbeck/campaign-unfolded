@@ -1,7 +1,7 @@
 //! The owner's text interface: what the owner sees before typing, and what their words and
 //! actions do at the table.
 
-use campaign_table::{Console, Table};
+use campaign_table::{Caller, Console, Table};
 
 fn fresh_table(dir: &tempfile::TempDir) -> Table {
     Table::open(&dir.path().join("table.sqlite")).expect("The table opens")
@@ -99,8 +99,10 @@ fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
     let stopped = console.enter(&mut table, "/stop").unwrap();
     let after = stopped + &console.show(&table);
     let refused = console.enter(&mut table, "/choose 1").unwrap();
+    let stopped_again = console.enter(&mut table, "/stop").unwrap();
 
     assert!(after.contains("The party stops here."), "{after}");
+    assert_eq!(stopped_again, "The scene has ended.\n");
     assert!(after.contains("The scene has ended."), "{after}");
     assert!(
         refused.contains("Nothing needs your response now."),
@@ -128,6 +130,39 @@ fn the_owner_reads_their_pcs_act_and_what_follows_it_once() {
         ),
         (&chose, "Halfway across, the guide rope snaps."),
         (&stopped, "The party stops here."),
+    ] {
+        assert_eq!(read.matches(line).count(), 1, "{line:?} in:\n{read}");
+    }
+}
+
+#[test]
+fn the_owner_at_the_gms_seat_reads_what_they_pose_and_narrate_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let mut console = Console::sit(&mut table, "gm");
+    let ilse = Caller::Owner { seat: "ilse" };
+    console.show(&table);
+
+    // The running table prints the console's answer, then what the owner sees next.
+    let posed = console
+        .enter(&mut table, "/pose Silver for the crossing, Ilse. Well?")
+        .unwrap();
+    let posed = posed + &console.show(&table);
+    let decision = table.view(ilse).unwrap().pending.unwrap().revision;
+    table.choose(ilse, "pay", decision, 1).unwrap();
+    let chose = console.show(&table);
+    let narrated = console
+        .enter(&mut table, "/outcome The raft lurches into the current.")
+        .unwrap();
+    let narrated = narrated + &console.show(&table);
+
+    for (read, line) in [
+        (&posed, "Posed to Ilse Varrow."),
+        (
+            &chose,
+            "Ilse Varrow acts: Pay the ferryman and cross tonight.",
+        ),
+        (&narrated, "The raft lurches into the current."),
     ] {
         assert_eq!(read.matches(line).count(), 1, "{line:?} in:\n{read}");
     }

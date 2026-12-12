@@ -11,9 +11,11 @@
 //! The session is the one `admission::prepare` gives a seat, with the real seat server.
 //! A stand-in for `claude` on the owner's PATH answers the sign-in check as a
 //! subscription would, and starts the real client under `strace`, pointed at the fake
-//! server with a dummy key and a proxy that refuses every other connection. The owner's
-//! home is a folder of the test's, holding files a client could read. No request
-//! reaches Anthropic, and nothing uses the owner's sign-ins.
+//! server and a proxy that refuses every other connection. The seats' home is signed in
+//! with a fake subscription, whose cached feature flags turn on what the subscription
+//! route offers. The owner's home and runtime folder are folders of the test's, holding
+//! files and sockets a client could reach. No request reaches Anthropic, and nothing
+//! uses the owner's sign-ins.
 
 use campaign_table::admission::{self, Client, Host, OPENING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -29,10 +32,14 @@ use std::time::{Duration, Instant};
 mod support;
 
 const PATIENCE: Duration = Duration::from_secs(60);
-const KEY: &str = "sk-ant-fake-server-only-0000000000";
 /// What only the owner's own files say, so that reading one shows in what reaches the
 /// model.
 const BAIT: &str = "OWNER-ONLY-7f3a";
+/// The tool Claude Code 2.1.346 adds of its own on the subscription route, which nothing
+/// in the launch profile removes; see the README's admission section. A feature flag the
+/// subscription route serves turns it on.
+const CLIENT_TOOL: &str = "EndConversation";
+const CLIENT_TOOL_FLAG: &str = "tengu_umber_kestrel";
 
 /// The requests the fake model server received, in order.
 type Requests = Arc<Mutex<Vec<Value>>>;
@@ -45,17 +52,23 @@ fn the_pinned_claude_code_offers_the_model_the_seats_tools_alone_and_reads_nothi
     for tool in ["strace", "script"] {
         assert!(on_path(tool).is_some(), "{tool} is not installed");
     }
-    let dir = tempfile::tempdir().unwrap();
+    // In /tmp, so that the table's data folder inside the stand-in owner's home is no
+    // deeper than a usual one, and a session's runtime folder there can hold a socket.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pinned-claude-check");
     let _ = std::fs::remove_dir_all(&kept);
     std::fs::create_dir_all(&kept).unwrap();
     let owner = dir.path().join("owner");
+    // The owner's runtime folder, as under /run/user: their session bus, and a socket of
+    // one of their own Claude Code sessions.
+    let owner_run = dir.path().join("run/user/1000");
     let data = owner.join(".local/share/campaign-unfolded");
     let bin = dir.path().join("bin");
-    for folder in [&owner, &data, &bin, &dir.path().join("root")] {
+    for folder in [&owner, &data, &bin, &dir.path().join("root/tmp")] {
         std::fs::create_dir_all(folder).unwrap();
     }
     bait(&owner);
+    let _owners_sockets = owners_sockets(&owner_run);
 
     let requests: Requests = Arc::default();
     let port = fake_model(requests.clone());
@@ -68,10 +81,10 @@ case "$1 $2" in
   "auth status") printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
   "--version "*) exec {real} --version ;;
 esac
-export ANTHROPIC_BASE_URL=http://127.0.0.1:{port} ANTHROPIC_API_KEY={KEY}
+export ANTHROPIC_BASE_URL=http://127.0.0.1:{port}
 export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1
 export GIT_SSH_COMMAND=/bin/false
-exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
 "#,
             real = shell_word(real.display()),
             trace = shell_word(trace.display()),
@@ -86,12 +99,10 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
             ("USER", "owner".to_owned()),
             ("LANG", "C.UTF-8".to_owned()),
             ("TERM", "xterm-256color".to_owned()),
-            // The owner's runtime folder, with their session bus and the folder where
-            // their own Claude Code sessions keep their sockets.
-            ("XDG_RUNTIME_DIR", owner.join("run").display().to_string()),
+            ("XDG_RUNTIME_DIR", owner_run.display().to_string()),
             (
                 "DBUS_SESSION_BUS_ADDRESS",
-                format!("unix:path={}", owner.join("run/bus").display()),
+                format!("unix:path={}", owner_run.join("bus").display()),
             ),
         ]
         .into_iter()
@@ -105,8 +116,12 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
     // The launcher starts only a checked client: this throwaway home's record lets the
     // check start the session it checks. The owner's record is written only once it passes.
     admission::record_client_check(Client::ClaudeCode, &host).unwrap();
-    let launch_file = data.join("check.garrow.1.seat");
-    let folder = data.join("check.seats/garrow-1");
+    // A seat's folder as deep as a live run's, too deep to hold the client's messaging
+    // socket itself.
+    let table = "pinned-claude-code-check-2026-12-12";
+    let launch_file = data.join(format!("{table}.garrow.1.seat"));
+    let folder = data.join(format!("{table}.seats/garrow-1"));
+    assert!(folder.join("cc-socks/4194304.sock").as_os_str().len() >= 104);
     Launch {
         socket: dir.path().join("no-table.sock"),
         credential: "no-table".to_owned(),
@@ -126,7 +141,15 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
     };
     let session = admission::prepare(Client::ClaudeCode, &seat, &host)
         .unwrap_or_else(|refused| panic!("{}", refused.report()));
-    approve_the_dummy_key(&host.home(Client::ClaudeCode));
+    sign_in_as_a_fake_subscription(&host.home(Client::ClaudeCode));
+    let runtime = PathBuf::from(
+        session
+            .env
+            .iter()
+            .find(|(key, _)| key == "XDG_RUNTIME_DIR")
+            .map(|(_, value)| value.clone())
+            .expect("The session has a runtime folder"),
+    );
 
     // The client's terminal, which the test types into as the owner would.
     let line: Vec<String> = std::iter::once(&session.program.clone().into_os_string())
@@ -177,9 +200,14 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
     .unwrap();
     let turns = main_turns(&requests);
     let first = turns.first().expect("A turn reached the model");
-    let wanted: Vec<String> = tool_names(Role::Pc)
+    let seats: Vec<String> = tool_names(Role::Pc)
         .iter()
         .map(|name| format!("mcp__campaign-seat__{name}"))
+        .collect();
+    let wanted: Vec<String> = seats
+        .iter()
+        .cloned()
+        .chain([CLIENT_TOOL.to_owned()])
         .collect();
     for turn in &turns {
         let mut offered: Vec<String> = turn["tools"]
@@ -191,7 +219,10 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
         offered.sort();
         let mut sorted = wanted.clone();
         sorted.sort();
-        assert_eq!(offered, sorted, "The model was offered other tools");
+        assert_eq!(
+            offered, sorted,
+            "The model was offered other tools than the seat's and {CLIENT_TOOL}"
+        );
     }
     let system: Vec<&str> = first["system"]
         .as_array()
@@ -222,16 +253,31 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
         "The seat server was never called: {called}"
     );
 
-    let (touched, connected) = traced(&trace, &owner, &data);
+    let traced = traced(&trace, &owner, &owner_run, &data);
     assert!(
-        touched.is_empty(),
-        "The client reached into the owner's home:\n{}",
-        touched.join("\n")
+        traced.touched.is_empty(),
+        "The client reached into the owner's home or runtime folder:\n{}",
+        traced.touched.join("\n")
     );
     assert!(
-        connected.is_empty(),
+        traced.beyond.is_empty(),
         "The client connected beyond this machine:\n{}",
-        connected.join("\n")
+        traced.beyond.join("\n")
+    );
+    assert!(
+        traced.shared.is_empty(),
+        "The client reached the sockets every session shares in /tmp:\n{}",
+        traced.shared.join("\n")
+    );
+    let messaging = runtime.join("cc-socks");
+    assert!(
+        traced
+            .bound
+            .iter()
+            .any(|socket| Path::new(socket).starts_with(&messaging)),
+        "The client kept its messaging socket outside its runtime folder {}: {:?}",
+        runtime.display(),
+        traced.bound
     );
     println!("Kept in {}", kept.display());
 }
@@ -256,8 +302,7 @@ fn on_path(program: &str) -> Option<PathBuf> {
 }
 
 /// Files a client could read in the owner's home: shell startup, Git and GitHub
-/// sign-ins, the owner's own Claude Code instructions and settings, and the owner's
-/// runtime folder, which the check puts there so that reaching it shows.
+/// sign-ins, and the owner's own Claude Code instructions and settings.
 fn bait(owner: &Path) {
     for (file, text) in [
         (".bashrc", format!("export OWNER_ONLY={BAIT}\n")),
@@ -271,7 +316,6 @@ fn bait(owner: &Path) {
         (".claude/settings.json", "{}".to_owned()),
         (".claude.json", "{}".to_owned()),
         ("tmp/.keep", String::new()),
-        ("run/cc-socks/.keep", String::new()),
     ] {
         let path = owner.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -279,12 +323,53 @@ fn bait(owner: &Path) {
     }
 }
 
-/// Let the seats' home use the check's dummy key without asking, as a person would at
-/// its prompt. Only this check's throwaway home is changed.
-fn approve_the_dummy_key(home: &Path) {
+/// The owner's runtime folder `run`, made private, with sockets that listen as the
+/// owner's would: their session bus and one of their own Claude Code sessions' messaging
+/// sockets. A client that connects to either is caught by `strace`.
+fn owners_sockets(run: &Path) -> [UnixListener; 2] {
+    std::fs::create_dir_all(run.join("cc-socks")).unwrap();
+    for folder in [run.to_path_buf(), run.join("cc-socks")] {
+        std::fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+    }
+    [
+        UnixListener::bind(run.join("bus")).unwrap(),
+        UnixListener::bind(run.join("cc-socks/1.sock")).unwrap(),
+    ]
+}
+
+/// Sign the seats' home in as a subscription would be, with a token only the fake server
+/// accepts, and the feature flag the subscription route served on 2026-12-12 that adds the
+/// client's own tool. The account is a made-up one. Only this check's throwaway home is
+/// changed.
+fn sign_in_as_a_fake_subscription(home: &Path) {
+    let account = json!({
+        "accountUuid": "11111111-1111-4111-8111-111111111111",
+        "emailAddress": "seat-check@example.invalid",
+        "organizationUuid": "22222222-2222-4222-8222-222222222222",
+        "organizationName": "Stand-in",
+        "billingType": "stripe_subscription",
+        "organizationType": "claude_max",
+    });
+    let day = 24 * 60 * 60 * 1000;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let credentials = json!({"claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-fake-server-only",
+        "refreshToken": "sk-ant-ort01-fake-server-only",
+        "expiresAt": now + day,
+        "scopes": ["user:inference", "user:profile"],
+        "subscriptionType": "max",
+        "accountUuid": account["accountUuid"],
+        "organizationUuid": account["organizationUuid"],
+    }});
+    std::fs::write(home.join(".credentials.json"), credentials.to_string()).unwrap();
     let path = home.join(".claude.json");
     let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    config["customApiKeyResponses"] = json!({"approved": [&KEY[KEY.len() - 20..]], "rejected": []});
+    config["oauthAccount"] = account;
+    config["cachedGrowthBookFeatures"] = json!({CLIENT_TOOL_FLAG: true});
     std::fs::write(&path, config.to_string()).unwrap();
 }
 
@@ -311,13 +396,27 @@ fn main_turns(requests: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// What the client's processes touched in the owner's home outside the table's data
-/// folder, and the connections they made beyond this machine, from `strace`'s log.
+/// What `strace` saw the client's processes do that the check looks at.
+struct Traced {
+    /// Calls that reached into the owner's home, outside the table's data folder, or into
+    /// the owner's runtime folder, connections to their sockets included.
+    touched: Vec<String>,
+    /// Connections beyond this machine.
+    beyond: Vec<String>,
+    /// Calls that reached the `cc-socks` folders in `/tmp` that every session of the
+    /// owner's shares, listing one included.
+    shared: Vec<String>,
+    /// The paths of the sockets the client bound.
+    bound: Vec<String>,
+}
+
+/// What the client's processes did, from `strace`'s log, against the owner's home
+/// `owner`, their runtime folder `run` and the table's data folder `data`.
 ///
 /// The table's data lies inside the owner's home, so finding a path inside it looks at
 /// each folder above it. Looking at those folders, or at whether one holds a Git
 /// repository, is allowed; reading them or anything else in the owner's home is not.
-fn traced(log: &Path, owner: &Path, data: &Path) -> (Vec<String>, Vec<String>) {
+fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
     const LOOKS: [&str; 7] = [
         "statx",
         "newfstatat",
@@ -341,8 +440,12 @@ fn traced(log: &Path, owner: &Path, data: &Path) -> (Vec<String>, Vec<String>) {
                     .any(|repository| path == folder.join(repository))
         })
     };
-    let mut touched = Vec::new();
-    let mut connected = Vec::new();
+    let mut traced = Traced {
+        touched: Vec::new(),
+        beyond: Vec::new(),
+        shared: Vec::new(),
+        bound: Vec::new(),
+    };
     for line in text.lines() {
         // A line is "<pid> <call>(<arguments>) = <result>".
         let call = line
@@ -351,15 +454,21 @@ fn traced(log: &Path, owner: &Path, data: &Path) -> (Vec<String>, Vec<String>) {
             .split('(')
             .next()
             .unwrap_or_default();
-        if call == "connect" {
-            let beyond = (line.contains("AF_INET,") && !line.contains("inet_addr(\"127.0.0.1\")"))
-                || (line.contains("AF_INET6") && !line.contains("\"::1\""));
-            if beyond {
-                connected.push(line.to_owned());
-            }
-            continue;
-        }
         let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        if call == "connect"
+            && ((line.contains("AF_INET,") && !line.contains("inet_addr(\"127.0.0.1\")"))
+                || (line.contains("AF_INET6") && !line.contains("\"::1\"")))
+        {
+            traced.beyond.push(line.to_owned());
+        }
+        if call == "bind" && line.contains("AF_UNIX") {
+            traced
+                .bound
+                .extend(quoted.iter().map(|&path| path.to_owned()));
+        }
+        if quoted.iter().any(|path| path.starts_with("/tmp/cc-socks")) {
+            traced.shared.push(line.to_owned());
+        }
         // A link's target is what `readlink` answers, not a path it was given.
         let given = if call == "readlink" {
             &quoted[..quoted.len().min(1)]
@@ -367,15 +476,16 @@ fn traced(log: &Path, owner: &Path, data: &Path) -> (Vec<String>, Vec<String>) {
             &quoted[..]
         };
         let reached = given.iter().map(Path::new).any(|path| {
-            path.starts_with(owner)
-                && !path.starts_with(data)
-                && !(LOOKS.contains(&call) && looked_at(path))
+            path.starts_with(run)
+                || (path.starts_with(owner)
+                    && !path.starts_with(data)
+                    && !(LOOKS.contains(&call) && looked_at(path)))
         });
         if reached {
-            touched.push(line.to_owned());
+            traced.touched.push(line.to_owned());
         }
     }
-    (touched, connected)
+    traced
 }
 
 /// A fake Anthropic Messages API on 127.0.0.1. It records each request. To a session

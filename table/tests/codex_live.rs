@@ -423,7 +423,7 @@ fn check() -> Vec<String> {
         dir.join("root"),
         dir.join("requests"),
     );
-    for folder in [&bin, &home, &data, &root, &keep] {
+    for folder in [&bin, &home, &data, &root.join("tmp"), &keep] {
         std::fs::create_dir_all(folder).expect("A folder");
     }
     // The pinned Codex itself, but for its sign-in status: the seats' home here is a

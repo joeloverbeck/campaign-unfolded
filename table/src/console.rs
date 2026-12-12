@@ -5,7 +5,7 @@
 
 use crate::admission::Client;
 use crate::handing::Handing;
-use crate::table::{Caller, Controller, Lapse, Table};
+use crate::table::{Caller, Controller, Lapse, Refused, Table};
 use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
@@ -184,13 +184,13 @@ impl Console {
         let key = crate::key::fresh(16);
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();
-        // A choice or a stop is answered with the lines it adds to the table, which the
-        // owner's seat hears: they are shown once, as what the owner has now heard.
-        let heard = matches!(command, "/choose" | "/stop");
         let answer = match (command, rest) {
             ("/quit", "") => return None,
             ("/seats", "") => return Some(seats(table)),
-            ("/stop", "") => table.stop(caller, &key),
+            ("/stop", "") => {
+                let stopped = table.stop(caller, &key);
+                return Some(self.added(table, stopped));
+            }
             ("/choose", option) => {
                 let Ok(option) = option.parse() else {
                     return Some(format!("{option} is not an option number.\n"));
@@ -198,7 +198,8 @@ impl Console {
                 let Some(revision) = self.revision else {
                     return Some("Nothing needs your response now.\n".to_owned());
                 };
-                table.choose(caller, &key, revision, option)
+                let chosen = table.choose(caller, &key, revision, option);
+                return Some(self.added(table, chosen));
             }
             ("/pose" | "/outcome" | "/tell", "") => return Some(format!("{}\n", self.help())),
             ("/tell", named) => {
@@ -239,13 +240,18 @@ impl Console {
             _ => table.speak(caller, &key, self.shown, line),
         };
         Some(match answer {
-            Ok(_) if heard => match table.view(Caller::Owner { seat: &self.seat }) {
-                Ok(view) => self.heard(&view),
-                Err(refused) => format!("{}\n", refused.0),
-            },
             Ok(text) => format!("{text}\n"),
             Err(refused) => format!("{}\n", refused.0),
         })
+    }
+
+    /// The answer to a choice or a stop: the lines it added to the table, which the
+    /// owner's seat hears, shown once as what the owner has now heard.
+    fn added(&mut self, table: &Table, answer: Result<String, Refused>) -> String {
+        match answer.and_then(|_| table.view(Caller::Owner { seat: &self.seat })) {
+            Ok(view) => self.heard(&view),
+            Err(refused) => format!("{}\n", refused.0),
+        }
     }
 
     /// The owner hands the seat `named`, `SEAT=CLIENT` to an agent session of that client
