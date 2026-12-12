@@ -9,14 +9,18 @@ pub fn entry(entry: &Entry) -> String {
     }
 }
 
-/// The whole view: the scene, what the seat has seen and heard, and its status.
+/// The whole view: the scene, what the seat has seen and heard, how many lines that is,
+/// and its status.
 pub fn view(view: &View) -> String {
     let mut out = format!("{}\n\n", view.scene);
     for line in &view.history {
         out.push_str(&entry(line));
         out.push('\n');
     }
-    out.push('\n');
+    out.push_str(&format!(
+        "\nYou have heard {}.\n",
+        lines(view.history.len())
+    ));
     out.push_str(&status(view));
     out
 }
@@ -51,4 +55,9 @@ pub fn list(names: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// `count` lines, in words.
+pub fn lines(count: usize) -> String {
+    format!("{count} line{}", if count == 1 { "" } else { "s" })
 }

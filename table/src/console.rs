@@ -74,7 +74,7 @@ impl Console {
             ["/stop"] => table.stop(caller, &crate::key::fresh(16)),
             [] => return Some(String::new()),
             [command, ..] if command.starts_with('/') => return Some(format!("{HELP}\n")),
-            _ => table.speak(caller, &crate::key::fresh(16), line),
+            _ => table.speak(caller, &crate::key::fresh(16), self.shown, line),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),

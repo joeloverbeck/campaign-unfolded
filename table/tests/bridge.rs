@@ -153,7 +153,7 @@ fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
     let (replied, failed) = agent.call(
         &mut table,
         "speak",
-        json!({"words": "Go, then. I'll keep the horses."}),
+        json!({"words": "Go, then. I'll keep the horses.", "heard": 2}),
     );
     let owner_sees = owner.show(&table);
 
@@ -162,9 +162,34 @@ fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
         heard.contains("Ilse Varrow: \"Hold the lantern, Garrow. I'll go alone.\""),
         "{heard}"
     );
+    assert!(heard.contains("You have heard 2 lines."), "{heard}");
     assert!(!failed, "{replied}");
     assert!(
         owner_sees.contains("Garrow Teague: \"Go, then. I'll keep the horses.\""),
+        "{owner_sees}"
+    );
+}
+
+#[test]
+fn words_that_follow_more_lines_than_the_seat_has_heard_are_refused_and_unheard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("garrow").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+    let mut owner = Console::new("ilse");
+    owner.show(&table);
+
+    let (refused, failed) = agent.call(
+        &mut table,
+        "speak",
+        json!({"words": "That horn means trouble.", "heard": 5}),
+    );
+    let owner_sees = owner.show(&table);
+
+    assert!(failed, "{refused}");
+    assert!(refused.contains("You have heard 1 line."), "{refused}");
+    assert!(
+        !owner_sees.contains("That horn means trouble."),
         "{owner_sees}"
     );
 }

@@ -41,12 +41,14 @@ Garrow Teague's seat is handed over. An agent session plays it through this MCP 
 
 The server speaks MCP over standard input and output. Its tools are `get_context`, `speak` and `choose_option`, and none of them names a seat. The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. Whatever the agent's PC says or does in your PC's presence appears at your console as it happens. A decision stays open until its seat answers or you `/stop` for the party.
 
-Until Codex and Claude Code take seats later in the G1 seat trial, a second terminal stands in for the agent session. Run the command the table showed there and paste MCP requests one line at a time. `get_context` shows Garrow's seat and what he has heard, and `speak` puts his words at your console:
+Until Codex and Claude Code take seats later in the G1 seat trial, a second terminal stands in for the agent session. Run the command the table showed there and paste MCP requests one line at a time. `get_context` shows Garrow's seat, what he has heard and how many lines that is. `speak` puts his words at your console. Its `heard` is the number of lines `get_context` reported, so replace the `1` below with that number:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{}}}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"speak","arguments":{"words":"Go, then. I'll keep the horses."}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"speak","arguments":{"words":"Go, then. I'll keep the horses.","heard":1}}}
 ```
+
+`choose_option` takes `decision`, the number `get_context` shows beside the question that needs the seat's response, and `option`, counted from 1. Take both from `get_context` rather than from an earlier table. Every decision in this scene is Ilse's, so Garrow's seat has none to answer. Sending a request again has no second effect. The same words after the same number of lines are said once, and the same option for the same decision is chosen once. Either way the table repeats its first answer.
 
 A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. While the table runs, a server started again in the same Codex or Claude Code session gets its seat back. A server started anywhere else is refused until you restart the table. You cannot play a seat you have handed over at that table. To play its PC again, start another table with `--store PATH`. Later tickets of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) add taking a seat back and the Codex and Claude Code launch profiles with their sign-in and billing checks.
 

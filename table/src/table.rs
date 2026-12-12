@@ -190,6 +190,7 @@ enum Request {
     Speak {
         identity: String,
         key: String,
+        heard: usize,
         words: String,
     },
     Choose {
@@ -324,12 +325,14 @@ impl Table {
             Request::Speak {
                 identity,
                 key,
+                heard,
                 words,
             } => accepted(self.speak(
                 Caller::Session {
                     identity: &identity,
                 },
                 &key,
+                heard,
                 &words,
             )),
             Request::Choose {
@@ -480,9 +483,16 @@ impl Table {
         self.recorded(pc.id, key)
     }
 
-    /// `caller`'s PC says `words` to everyone who hears it: who heard. The same `key`
-    /// again gets the same answer and says nothing more.
-    pub fn speak(&mut self, caller: Caller, key: &str, words: &str) -> Result<String, Refused> {
+    /// `caller`'s PC says `words` to everyone who hears it, following the first `heard`
+    /// lines of what the seat has heard: who heard. The same `key` again gets the same
+    /// answer and says nothing more.
+    pub fn speak(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        heard: usize,
+        words: &str,
+    ) -> Result<String, Refused> {
         let pc = self.seat_of(caller)?;
         if let Some(answer) = self.play.store.recorded(pc.id, key).map_err(unavailable)? {
             return Ok(answer);
@@ -490,6 +500,18 @@ impl Table {
         let words = words.trim();
         if words.is_empty() {
             return Err(Refused("There were no words to say.".to_owned()));
+        }
+        let lines = self
+            .play
+            .store
+            .events_for(pc.id)
+            .map_err(unavailable)?
+            .len();
+        if heard > lines {
+            return Err(Refused(format!(
+                "You have heard {}. Look at the table again.",
+                crate::render::lines(lines)
+            )));
         }
         let hearers = self.play.hearers(pc.id);
         let answer = if hearers.is_empty() {

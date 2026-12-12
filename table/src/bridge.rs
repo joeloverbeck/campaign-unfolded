@@ -165,14 +165,28 @@ impl Bridge {
         if !matches!(tool, "get_context" | "speak" | "choose_option") {
             return None;
         }
-        let key = crate::key::fresh(16);
+        // A mutating call's key is the call itself at the revision it names, so the same
+        // call again, from a retrying client, after a lost answer or from a restarted
+        // bridge, is the same request: the table answers it with what it recorded first.
         let request = match tool {
             "get_context" => json!({"op": "context"}),
             "speak" => {
-                let Some(words) = arguments["words"].as_str() else {
-                    return Some(tool_result("speak needs your words.", true));
+                let (Some(words), Some(heard)) =
+                    (arguments["words"].as_str(), arguments["heard"].as_u64())
+                else {
+                    return Some(tool_result(
+                        "speak needs your words and how many lines get_context says you have \
+                         heard.",
+                        true,
+                    ));
                 };
-                json!({"op": "speak", "key": key, "words": words})
+                let words = words.trim();
+                json!({
+                    "op": "speak",
+                    "key": format!("speak/{heard}/{words}"),
+                    "heard": heard,
+                    "words": words,
+                })
             }
             _ => {
                 let (Some(decision), Some(option)) =
@@ -183,7 +197,12 @@ impl Bridge {
                         true,
                     ));
                 };
-                json!({"op": "choose", "key": key, "decision": decision, "option": option})
+                json!({
+                    "op": "choose",
+                    "key": format!("choose/{decision}/{option}"),
+                    "decision": decision,
+                    "option": option,
+                })
             }
         };
         let answer = match self.ask_as_seat(gateway, request) {
@@ -283,8 +302,17 @@ fn tools() -> Value {
                             hearing you hears it.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"words": {"type": "string", "description": "What your PC says."}},
-                "required": ["words"],
+                "properties": {
+                    "words": {"type": "string", "description": "What your PC says."},
+                    "heard": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "How many lines get_context says you have heard: \
+                                        what your words follow. The same words again after \
+                                        the same line are said once.",
+                    },
+                },
+                "required": ["words", "heard"],
                 "additionalProperties": false,
             },
         },
