@@ -1,6 +1,7 @@
 //! Campaign Unfolded's text table: one original scene, played by the owner at a console
 //! and by agent sessions through seat-bound tools, at the same headless table.
 
+pub mod admission;
 pub mod bridge;
 mod console;
 mod key;
@@ -13,4 +14,7 @@ mod table;
 pub use console::Console;
 pub use running::Running;
 pub use store::{HandedOver, StoreError};
-pub use table::{Caller, Choice, Decision, Entry, Refused, Table, View};
+pub use table::{
+    Act, Answer, Caller, Choice, Controller, Decision, Entry, Refused, SeatControl, Table, View,
+    capitalized,
+};

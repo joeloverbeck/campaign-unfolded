@@ -1,8 +1,15 @@
 //! The original scene the text table plays. It is invented for this repository and
 //! uses no private or published game material.
 //!
-//! The scene's framing and the consequence of each choice are authored here, in place
-//! of a GM's narration, until a GM seat takes them over.
+//! The scene's framing, each decision's question and the outcome of each choice are the
+//! GM's preparation. A GM seat poses the decisions and narrates what follows in its own
+//! words. While nobody holds the GM's seat, these authored words stand in for it.
+
+/// The GM's seat.
+pub const GM: &str = "gm";
+
+/// How the table names the GM to the players.
+pub const GM_NAME: &str = "the GM";
 
 /// One player character's seat.
 #[derive(Debug)]
@@ -40,9 +47,29 @@ pub struct Scene {
     pub steps: &'static [Step],
 }
 
+/// The GM's seat, named as the table names it to the players.
+pub static GM_SEAT: Pc = Pc {
+    id: GM,
+    name: GM_NAME,
+};
+
 impl Scene {
     pub fn pc(&self, id: &str) -> Option<&'static Pc> {
         self.pcs.iter().find(|pc| pc.id == id)
+    }
+
+    /// The seat `id`: a PC's, or the GM's.
+    pub fn seat(&self, id: &str) -> Option<&'static Pc> {
+        if id == GM {
+            return Some(&GM_SEAT);
+        }
+        self.pc(id)
+    }
+
+    /// Every seat at the table: the GM's, then each PC's.
+    pub fn seats(&self) -> impl Iterator<Item = &'static Pc> + use<> {
+        let pcs = self.pcs;
+        std::iter::once(&GM_SEAT).chain(pcs.iter())
     }
 
     pub fn step(&self, id: &str) -> Option<&'static Step> {

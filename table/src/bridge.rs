@@ -7,34 +7,71 @@
 //! seat registry, and presents the identity the registry gave on every later request,
 //! joining again when a restarted table no longer knows it. The running table is reached
 //! on its socket ([`Socket`]); the [`Launch`] file the table wrote names both.
+//!
+//! **Roles.** A PC's session gets the tools to speak and to choose; the GM's gets the
+//! tools to narrate, to pose a decision and to narrate what follows it. Both can read
+//! their seat and wait. The table, not the list of tools, decides what a seat may do.
+//!
+//! **Waiting.** `wait_for_event` is held on a thread of its own until the table answers,
+//! so the session's other calls go on. An MCP cancellation of the call, or the end of the
+//! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
+//! up.
 
-use crate::table::{Table, View};
+use crate::table::{Entry, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::convert::Infallible;
+use std::collections::HashMap;
 use std::fs::{OpenOptions, Permissions};
 use std::io::{self, BufRead, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use unfolded_agent_players::client::{self, Unanswered};
 
 /// The MCP revision answered when a client asks for one this bridge does not know.
 const LATEST: &str = "2025-11-25";
 const KNOWN: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-const INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
+const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
      your PC, who hears you and what needs your response. Speak in character with speak, and \
-     answer a decision with choose_option.";
+     answer a decision with choose_option. When nothing needs you, call wait_for_event: it \
+     returns when something reaches your PC.";
+
+const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_context to see \
+     the scene, your preparation and what needs your response. Narrate with narrate, pose the \
+     open decision to its PC with pose_choice, and narrate what follows a choice with \
+     narrate_outcome. The PCs' players choose what their PCs do. When nothing needs you, call \
+     wait_for_event: it returns when something reaches you.";
+
+/// Whom a seat plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    #[default]
+    Pc,
+    Gm,
+}
 
 /// How the bridge reaches the table: one request line in, one answer line out.
 pub trait Gateway {
     fn ask(&mut self, line: &str) -> Result<String, String>;
+
+    /// The running table's socket, on which a wait can be held. A table in this process
+    /// cannot hold one.
+    fn socket(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
-/// The table in this process.
+/// The table in this process, which answers what it can at once.
 impl Gateway for Table {
     fn ask(&mut self, line: &str) -> Result<String, String> {
-        Ok(self.receive(line))
+        let (answer, answered) = std::sync::mpsc::channel();
+        self.receive(line, answer);
+        answered
+            .try_recv()
+            .map_err(|_| "the table holds that request".to_owned())
     }
 }
 
@@ -44,30 +81,54 @@ pub struct Socket(pub PathBuf);
 
 impl Gateway for Socket {
     fn ask(&mut self, line: &str) -> Result<String, String> {
-        let answer =
-            client::request(&self.0, line, || Ok::<(), Infallible>(())).map_err(|unanswered| {
-                match unanswered {
-                    Unanswered::NotListening(_) => "it is not running".to_owned(),
-                    other => other.to_string(),
-                }
-            })?;
-        let mut line = Vec::new();
-        answer
-            .write_to(&mut line)
-            .map_err(|error| error.to_string())?;
-        String::from_utf8(line)
-            .map(|line| line.trim_end().to_owned())
-            .map_err(|_| "its answer was not text".to_owned())
+        ask_socket(&self.0, line, &AtomicBool::new(false))
+    }
+
+    fn socket(&self) -> Option<PathBuf> {
+        Some(self.0.clone())
     }
 }
 
-/// What a seat's bridge is launched with: where the table listens and the credential of
-/// the seat's controller epoch. The table writes it, readable only by the owner, when it
-/// hands the seat over.
+/// Ask the table on `socket`, until `stop` is set.
+fn ask_socket(socket: &Path, line: &str, stop: &AtomicBool) -> Result<String, String> {
+    let answer = client::request(socket, line, || {
+        if stop.load(Ordering::SeqCst) {
+            Err("the wait was cancelled")
+        } else {
+            Ok(())
+        }
+    })
+    .map_err(|unanswered| match unanswered {
+        Unanswered::NotListening(_) => "it is not running".to_owned(),
+        other => other.to_string(),
+    })?;
+    let mut line = Vec::new();
+    answer
+        .write_to(&mut line)
+        .map_err(|error| error.to_string())?;
+    String::from_utf8(line)
+        .map(|line| line.trim_end().to_owned())
+        .map_err(|_| "its answer was not text".to_owned())
+}
+
+/// What a seat's bridge is launched with: where the table listens, the credential of the
+/// seat's controller epoch, whom the seat plays and the client chosen for it. The table
+/// writes it, readable only by the owner, when it hands the seat over.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Launch {
     pub socket: PathBuf,
     pub credential: String,
+    #[serde(default)]
+    pub role: Role,
+    /// The PC's name, or the GM, for the owner's messages.
+    #[serde(default)]
+    pub seat: String,
+    /// The client chosen to play the seat, if one was.
+    #[serde(default)]
+    pub client: Option<String>,
+    /// The seat's own folder for its client session, for this controller epoch.
+    #[serde(default)]
+    pub folder: Option<PathBuf>,
 }
 
 impl Launch {
@@ -97,36 +158,59 @@ impl Launch {
 
 /// One seat's bridge.
 pub struct Bridge {
+    seat: Seat,
+}
+
+/// What the bridge presents for its seat. Clones share the identity.
+#[derive(Clone)]
+struct Seat {
     credential: String,
     /// The client tool's own identifiers of its session, if it gives any.
     session: Option<String>,
+    role: Role,
     /// What the shared seat registry knows this session by, once it has joined.
-    identity: Option<String>,
+    identity: Arc<Mutex<Option<String>>>,
 }
 
 impl Bridge {
     pub fn new(credential: String, session: Option<String>) -> Self {
         Self {
-            credential,
-            session,
-            identity: None,
+            seat: Seat {
+                credential,
+                session,
+                role: Role::Pc,
+                identity: Arc::new(Mutex::new(None)),
+            },
         }
     }
 
-    /// Answer one JSON-RPC message: the answer's line, or `None` for a notification.
+    /// The bridge for a seat that plays `role`.
+    pub fn playing(mut self, role: Role) -> Self {
+        self.seat.role = role;
+        self
+    }
+
+    /// Answer one JSON-RPC message: the answer's line, or `None` for a notification. A
+    /// wait is answered at once in this form, as far as the gateway can answer it.
     pub fn handle(&mut self, message: &str, gateway: &mut impl Gateway) -> Option<String> {
-        let Ok(message) = serde_json::from_str::<Value>(message) else {
-            return Some(error(&Value::Null, -32700, "Parse error").to_string());
+        let message = match serde_json::from_str::<Value>(message) {
+            Ok(message) => message,
+            Err(_) => return Some(error(&Value::Null, -32700, "Parse error").to_string()),
         };
+        self.answer(&message, gateway)
+            .map(|answer| answer.to_string())
+    }
+
+    fn answer(&mut self, message: &Value, gateway: &mut impl Gateway) -> Option<Value> {
         let id = message.get("id")?.clone();
         let Some(method) = message["method"].as_str() else {
             if message.get("result").is_some() || message.get("error").is_some() {
                 return None;
             }
-            return Some(error(&id, -32600, "Invalid request").to_string());
+            return Some(error(&id, -32600, "Invalid request"));
         };
         let params = &message["params"];
-        let answer = match method {
+        Some(match method {
             "initialize" => {
                 let asked = params["protocolVersion"].as_str().unwrap_or(LATEST);
                 let version = KNOWN.into_iter().find(|known| *known == asked);
@@ -139,12 +223,12 @@ impl Bridge {
                             "name": "campaign-seat",
                             "version": env!("CARGO_PKG_VERSION"),
                         },
-                        "instructions": INSTRUCTIONS,
+                        "instructions": instructions(self.seat.role),
                     }),
                 )
             }
             "ping" => result(&id, json!({})),
-            "tools/list" => result(&id, json!({"tools": tools()})),
+            "tools/list" => result(&id, json!({"tools": tools(self.seat.role)})),
             "tools/call" => match self.call(params, gateway) {
                 Some(called) => result(&id, called),
                 None => error(
@@ -154,93 +238,57 @@ impl Bridge {
                 ),
             },
             _ => error(&id, -32601, "Method not found"),
-        };
-        Some(answer.to_string())
-    }
-
-    /// The result of calling a tool, or `None` when there is no such tool.
-    fn call(&mut self, params: &Value, gateway: &mut impl Gateway) -> Option<Value> {
-        let arguments = &params["arguments"];
-        let tool = params["name"].as_str()?;
-        if !matches!(tool, "get_context" | "speak" | "choose_option") {
-            return None;
-        }
-        // A mutating call's key is the call itself at the revision it names, so the same
-        // call again, from a retrying client, after a lost answer or from a restarted
-        // bridge, is the same request: the table answers it with what it recorded first.
-        let request = match tool {
-            "get_context" => json!({"op": "context"}),
-            "speak" => {
-                let (Some(words), Some(heard)) =
-                    (arguments["words"].as_str(), arguments["heard"].as_u64())
-                else {
-                    return Some(tool_result(
-                        "speak needs your words and how many lines get_context says you have \
-                         heard.",
-                        true,
-                    ));
-                };
-                let words = words.trim();
-                json!({
-                    "op": "speak",
-                    "key": format!("speak/{heard}/{words}"),
-                    "heard": heard,
-                    "words": words,
-                })
-            }
-            _ => {
-                let (Some(decision), Some(option)) =
-                    (arguments["decision"].as_u64(), arguments["option"].as_u64())
-                else {
-                    return Some(tool_result(
-                        "choose_option needs the decision number and an option number.",
-                        true,
-                    ));
-                };
-                json!({
-                    "op": "choose",
-                    "key": format!("choose/{decision}/{option}"),
-                    "decision": decision,
-                    "option": option,
-                })
-            }
-        };
-        let answer = match self.ask_as_seat(gateway, request) {
-            Ok(answer) => answer,
-            Err(reason) => return Some(tool_result(&reason, true)),
-        };
-        Some(match answer["status"].as_str() {
-            Some("context") => match serde_json::from_value::<View>(answer["view"].clone()) {
-                Ok(view) => tool_result(&crate::render::view(&view), false),
-                Err(_) => tool_result("The table's answer was not a view.", true),
-            },
-            Some("accepted") => tool_result(answer["text"].as_str().unwrap_or(""), false),
-            _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
         })
     }
 
+    /// The result of calling a tool, or `None` when this seat has no such tool.
+    fn call(&mut self, params: &Value, gateway: &mut impl Gateway) -> Option<Value> {
+        let arguments = &params["arguments"];
+        let tool = params["name"].as_str()?;
+        let request = request(self.seat.role, tool, arguments)?;
+        let request = match request {
+            Ok(request) => request,
+            Err(missing) => return Some(tool_result(&missing, true)),
+        };
+        if tool == "wait_for_event" && gateway.socket().is_none() {
+            return Some(tool_result(
+                "Waiting needs the running table; this one cannot hold a wait.",
+                true,
+            ));
+        }
+        Some(match self.seat.ask(gateway, request) {
+            Ok(answer) => rendered(&answer),
+            Err(reason) => tool_result(&reason, true),
+        })
+    }
+}
+
+impl Seat {
     /// Send `request` as this session, joining the table first if it has not. A table
     /// that no longer knows the session, as after it restarted, is joined again with the
     /// seat's credential and asked once more, with the same key.
-    fn ask_as_seat(
-        &mut self,
-        gateway: &mut impl Gateway,
-        mut request: Value,
-    ) -> Result<Value, String> {
+    fn ask(&self, gateway: &mut impl Gateway, mut request: Value) -> Result<Value, String> {
         request["identity"] = json!(self.join(gateway)?);
         let answer = ask(gateway, &request)?;
         if answer["status"] != "unseated" {
             return Ok(answer);
         }
-        self.identity = None;
+        *self.identity.lock().expect("Not poisoned") = None;
         request["identity"] = json!(self.join(gateway)?);
         ask(gateway, &request)
     }
 
+    /// The session leaves its seat, if it holds one.
+    fn leave(&self, gateway: &mut impl Gateway) {
+        if let Some(identity) = self.identity.lock().expect("Not poisoned").take() {
+            let _ = gateway.ask(&json!({"op": "leave", "identity": identity}).to_string());
+        }
+    }
+
     /// This session's identity, joining the table first if it has not.
-    fn join(&mut self, gateway: &mut impl Gateway) -> Result<String, String> {
-        if let Some(identity) = &self.identity {
-            return Ok(identity.clone());
+    fn join(&self, gateway: &mut impl Gateway) -> Result<String, String> {
+        if let Some(identity) = self.identity.lock().expect("Not poisoned").clone() {
+            return Ok(identity);
         }
         let answer = ask(
             gateway,
@@ -255,28 +303,108 @@ impl Bridge {
                     .unwrap_or("The table refused this seat.")
                     .to_owned()
             })?;
-        self.identity = Some(identity.to_owned());
+        *self.identity.lock().expect("Not poisoned") = Some(identity.to_owned());
         Ok(identity.to_owned())
     }
 }
 
-/// Serve MCP's stdio transport: one JSON-RPC message per line in, one per line out.
+/// A wait in progress: the session's held request on the table's socket.
+struct Held(Arc<AtomicBool>);
+
+/// The table's socket, asked until a wait is cancelled.
+struct Until {
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+impl Gateway for Until {
+    fn ask(&mut self, line: &str) -> Result<String, String> {
+        ask_socket(&self.socket, line, &self.stop)
+    }
+
+    fn socket(&self) -> Option<PathBuf> {
+        Some(self.socket.clone())
+    }
+}
+
+/// Serve MCP's stdio transport: one JSON-RPC message per line in, one per line out. A
+/// wait is held on a thread of its own, so the session's other calls go on meanwhile.
 pub fn serve(
     input: impl BufRead,
-    mut output: impl Write,
+    output: impl Write + Send,
     bridge: &mut Bridge,
     gateway: &mut impl Gateway,
 ) -> io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
+    let output = Mutex::new(output);
+    let write = |answer: &Value| -> io::Result<()> {
+        let mut output = output.lock().expect("Not poisoned");
+        writeln!(output, "{answer}")?;
+        output.flush()
+    };
+    let held: Mutex<HashMap<String, Held>> = Mutex::new(HashMap::new());
+    std::thread::scope(|scope| {
+        let read = (|| -> io::Result<()> {
+            for line in input.lines() {
+                let line = line?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                    write(&error(&Value::Null, -32700, "Parse error"))?;
+                    continue;
+                };
+                if message["method"] == "notifications/cancelled" {
+                    let cancelled = message["params"]["requestId"].to_string();
+                    if let Some(Held(stop)) = held.lock().expect("Not poisoned").remove(&cancelled)
+                    {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                    continue;
+                }
+                let waits = message["method"] == "tools/call"
+                    && message["params"]["name"] == "wait_for_event"
+                    && message.get("id").is_some();
+                let socket = gateway.socket();
+                if let (true, Some(socket)) = (waits, socket) {
+                    let id = message["id"].clone();
+                    let stop = Arc::new(AtomicBool::new(false));
+                    held.lock()
+                        .expect("Not poisoned")
+                        .insert(id.to_string(), Held(stop.clone()));
+                    let seat = bridge.seat.clone();
+                    let (held, write) = (&held, &write);
+                    scope.spawn(move || {
+                        let mut until = Until {
+                            socket,
+                            stop: stop.clone(),
+                        };
+                        let request = json!({"op": "wait"});
+                        let answer = match seat.ask(&mut until, request) {
+                            Ok(answer) => rendered(&answer),
+                            Err(reason) => tool_result(&reason, true),
+                        };
+                        held.lock().expect("Not poisoned").remove(&id.to_string());
+                        // A cancelled request is answered by nobody.
+                        if !stop.load(Ordering::SeqCst) {
+                            let _ = write(&result(&id, answer));
+                        }
+                    });
+                    continue;
+                }
+                if let Some(answer) = bridge.answer(&message, gateway) {
+                    write(&answer)?;
+                }
+            }
+            Ok(())
+        })();
+        // The client has gone: nobody reads what a held wait would tell, and the seat is
+        // free for the session that plays it next.
+        for (_, Held(stop)) in held.lock().expect("Not poisoned").drain() {
+            stop.store(true, Ordering::SeqCst);
         }
-        if let Some(answer) = bridge.handle(&line, gateway) {
-            writeln!(output, "{answer}")?;
-            output.flush()?;
-        }
-    }
+        read
+    })?;
+    bridge.seat.leave(gateway);
     Ok(())
 }
 
@@ -287,54 +415,226 @@ fn ask(gateway: &mut impl Gateway, request: &Value) -> Result<Value, String> {
     serde_json::from_str(&line).map_err(|_| "The table's answer was not understood.".to_owned())
 }
 
-fn tools() -> Value {
-    json!([
-        {
-            "name": "get_context",
-            "description": "Your seat at the table: the PC you play, who hears you, what \
-                            has happened in your hearing and the decision that needs your \
-                            response.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+/// The table's answer, as the tool's result.
+fn rendered(answer: &Value) -> Value {
+    let view = || serde_json::from_value::<View>(answer["view"].clone()).ok();
+    match answer["status"].as_str() {
+        Some("context" | "ended") => match view() {
+            Some(view) => tool_result(&crate::render::view(&view), false),
+            None => tool_result("The table's answer was not a view.", true),
         },
-        {
-            "name": "speak",
-            "description": "Say something in character. Everyone get_context lists as \
-                            hearing you hears it.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "words": {"type": "string", "description": "What your PC says."},
-                    "heard": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "How many lines get_context says you have heard: \
-                                        what your words follow. The same words again after \
-                                        the same line are said once.",
-                    },
+        Some("woken") => {
+            let new = serde_json::from_value::<Vec<Entry>>(answer["new"].clone());
+            match (view(), new) {
+                (Some(view), Ok(new)) => tool_result(&crate::render::news(&new, &view), false),
+                _ => tool_result("The table's answer was not a view.", true),
+            }
+        }
+        Some("yours") => match view() {
+            Some(view) => tool_result(
+                &format!(
+                    "The table is waiting for your response.\n\n{}",
+                    crate::render::status(&view)
+                ),
+                false,
+            ),
+            None => tool_result("The table's answer was not a view.", true),
+        },
+        Some("replaced") => tool_result(answer["reason"].as_str().unwrap_or(""), false),
+        Some("accepted") => tool_result(answer["text"].as_str().unwrap_or(""), false),
+        _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
+    }
+}
+
+/// The table request a tool call makes, `None` for a tool this role does not have, or
+/// what the call is missing.
+///
+/// A mutating call's key is the call itself at the revision it names, so the same call
+/// again, from a retrying client, after a lost answer or from a restarted bridge, is the
+/// same request: the table answers it with what it recorded first.
+fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, String>> {
+    let decision = || {
+        arguments["decision"].as_u64().ok_or(format!(
+            "{tool} needs the decision number get_context shows."
+        ))
+    };
+    let text = |name: &str| {
+        arguments[name]
+            .as_str()
+            .map(|text| text.trim().to_owned())
+            .ok_or(format!("{tool} needs your {name}."))
+    };
+    let said = || {
+        let heard = arguments["heard"].as_u64().ok_or(format!(
+            "{tool} needs your words and how many lines get_context says you have heard."
+        ))?;
+        let words = text("words")?;
+        Ok(json!({
+            "op": "speak",
+            "key": format!("speak/{heard}/{words}"),
+            "heard": heard,
+            "words": words,
+        }))
+    };
+    Some(match (role, tool) {
+        (_, "get_context") => Ok(json!({"op": "context"})),
+        (_, "wait_for_event") => Ok(json!({"op": "wait"})),
+        (Role::Pc, "speak") | (Role::Gm, "narrate") => said(),
+        (Role::Pc, "choose_option") => match (decision(), arguments["option"].as_u64()) {
+            (Ok(decision), Some(option)) => Ok(json!({
+                "op": "choose",
+                "key": format!("choose/{decision}/{option}"),
+                "decision": decision,
+                "option": option,
+            })),
+            _ => Err("choose_option needs the decision number and an option number.".to_owned()),
+        },
+        (Role::Gm, "pose_choice") => decision().and_then(|decision| {
+            text("question").map(|question| {
+                json!({
+                    "op": "pose",
+                    "key": format!("pose/{decision}/{question}"),
+                    "decision": decision,
+                    "question": question,
+                })
+            })
+        }),
+        (Role::Gm, "narrate_outcome") => decision().and_then(|decision| {
+            text("words").map(|words| {
+                json!({
+                    "op": "outcome",
+                    "key": format!("outcome/{decision}/{words}"),
+                    "decision": decision,
+                    "words": words,
+                })
+            })
+        }),
+        _ => return None,
+    })
+}
+
+/// What a seat that plays `role` is told it does at the table.
+pub fn instructions(role: Role) -> &'static str {
+    match role {
+        Role::Pc => PC_INSTRUCTIONS,
+        Role::Gm => GM_INSTRUCTIONS,
+    }
+}
+
+/// The names of the tools a seat that plays `role` has.
+pub fn tool_names(role: Role) -> Vec<String> {
+    tools(role)
+        .as_array()
+        .expect("A list")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn tools(role: Role) -> Value {
+    let get_context = json!({
+        "name": "get_context",
+        "description": match role {
+            Role::Pc => "Your seat at the table: the PC you play, who hears you, what has \
+                         happened in your hearing and the decision that needs your response.",
+            Role::Gm => "Your seat at the table: everything that has happened, who hears you, \
+                         what needs your response and your preparation for it.",
+        },
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    });
+    let wait = json!({
+        "name": "wait_for_event",
+        "description": "Wait until something reaches you at the table: what others say or do \
+                        in your hearing, or something that needs your response. It returns \
+                        what is new. It can take a long time; call it again after it returns.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    });
+    let words = |description: &str| {
+        json!({
+            "type": "object",
+            "properties": {
+                "words": {"type": "string", "description": description},
+                "heard": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many lines get_context says you have heard: what \
+                                    your words follow. The same words again after the same \
+                                    line are said once.",
                 },
-                "required": ["words", "heard"],
-                "additionalProperties": false,
             },
-        },
-        {
-            "name": "choose_option",
-            "description": "Answer the decision that needs your response with one of its \
-                            numbered options.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "decision": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "The decision number get_context shows.",
+            "required": ["words", "heard"],
+            "additionalProperties": false,
+        })
+    };
+    let decision = json!({
+        "type": "integer",
+        "minimum": 0,
+        "description": "The decision number get_context shows.",
+    });
+    match role {
+        Role::Pc => json!([
+            get_context,
+            {
+                "name": "speak",
+                "description": "Say something in character. Everyone get_context lists as \
+                                hearing you hears it.",
+                "inputSchema": words("What your PC says."),
+            },
+            {
+                "name": "choose_option",
+                "description": "Answer the decision that needs your response with one of its \
+                                numbered options.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "decision": decision,
+                        "option": {"type": "integer", "minimum": 1, "description": "The option's number."},
                     },
-                    "option": {"type": "integer", "minimum": 1, "description": "The option's number."},
+                    "required": ["decision", "option"],
+                    "additionalProperties": false,
                 },
-                "required": ["decision", "option"],
-                "additionalProperties": false,
             },
-        },
-    ])
+            wait,
+        ]),
+        Role::Gm => json!([
+            get_context,
+            {
+                "name": "narrate",
+                "description": "Narrate to everyone at the table: the scene, what its people \
+                                do and say.",
+                "inputSchema": words("Your narration."),
+            },
+            {
+                "name": "pose_choice",
+                "description": "Pose the open decision to its PC, in your own words. Their \
+                                player chooses from the options get_context lists.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "decision": decision,
+                        "question": {"type": "string", "description": "The question you put to the PC."},
+                    },
+                    "required": ["decision", "question"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "narrate_outcome",
+                "description": "Narrate what follows the choice a PC made, in your own words, \
+                                as your preparation describes it.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "decision": decision,
+                        "words": {"type": "string", "description": "What follows the choice."},
+                    },
+                    "required": ["decision", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            wait,
+        ]),
+    }
 }
 
 fn tool_result(text: &str, is_error: bool) -> Value {

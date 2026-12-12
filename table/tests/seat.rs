@@ -9,7 +9,9 @@ fn fresh_table(dir: &tempfile::TempDir) -> Table {
 }
 
 fn ask(table: &mut Table, request: Value) -> Value {
-    let answer = table.receive(&request.to_string());
+    let (reply, answer) = std::sync::mpsc::channel();
+    table.receive(&request.to_string(), reply);
+    let answer = answer.try_recv().expect("The table answers at once");
     serde_json::from_str(&answer).expect("The table answers one JSON line")
 }
 
@@ -26,7 +28,7 @@ fn a_session_claims_a_handed_over_seat_and_reads_the_owners_consequence() {
         .expect("Garrow's seat is handed over");
     let joined = join(&mut table, &credential);
     let identity = joined["identity"].as_str().expect("An identity").to_owned();
-    let mut owner = Console::new("ilse");
+    let mut owner = Console::sit(&mut table, "ilse");
     owner.show(&table);
     owner.enter(&mut table, "/choose 1");
 
@@ -82,14 +84,14 @@ fn a_retried_choice_gets_its_first_answer_and_records_one_consequence() {
     let joined = join(&mut table, &credential);
     let identity = joined["identity"].as_str().unwrap().to_owned();
     let choose = json!({
-        "op": "choose", "identity": identity, "key": "first", "decision": 0, "option": 1,
+        "op": "choose", "identity": identity, "key": "first", "decision": 1, "option": 1,
     });
 
     let first = ask(&mut table, choose.clone());
     let retried = ask(&mut table, choose);
     let another = ask(
         &mut table,
-        json!({"op": "choose", "identity": identity, "key": "second", "decision": 0, "option": 2}),
+        json!({"op": "choose", "identity": identity, "key": "second", "decision": 1, "option": 2}),
     );
     let context = ask(&mut table, json!({"op": "context", "identity": identity}));
 
@@ -162,7 +164,7 @@ fn a_table_kept_before_controls_recorded_their_role_resumes_with_its_seat_handed
     let joined = join(&mut table, "kept");
     let identity = joined["identity"].as_str().unwrap_or_default().to_owned();
     let context = ask(&mut table, json!({"op": "context", "identity": identity}));
-    let shown = Console::new("ilse").show(&table);
+    let shown = Console::sit(&mut table, "ilse").show(&table);
 
     assert_eq!(joined["status"], "joined", "{joined}");
     assert_eq!(context["view"]["pc"], "Garrow Teague", "{context}");

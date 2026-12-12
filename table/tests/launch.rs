@@ -33,7 +33,9 @@ fn the_owner_sees_their_seat_before_typing_and_then_plays_the_decision() {
     let out = play(&["--pc", "ilse"], data.path(), "/choose 1\n/quit\n");
 
     let seat = out.find("You are playing Ilse Varrow.").expect(&out);
-    let hearers = out.find("Who can hear you: Garrow Teague.").expect(&out);
+    let hearers = out
+        .find("Who can hear you: Garrow Teague and the GM.")
+        .expect(&out);
     let question = out
         .find("The ferryman offers to take one passenger across tonight")
         .expect(&out);
@@ -89,7 +91,7 @@ fn the_owner_cannot_play_a_seat_they_handed_over() {
     let said = String::from_utf8(refused.stderr).unwrap();
     assert!(!refused.status.success(), "{said}");
     assert!(
-        said.contains("Ilse Varrow is handed over. Play another PC with --pc."),
+        said.contains("Ilse Varrow is handed over. Play another seat with --seat."),
         "{said}"
     );
 }
@@ -109,7 +111,7 @@ fn handing_over_the_owners_own_pc_is_refused_and_leaves_it_theirs() {
     let said = String::from_utf8(refused.stderr).unwrap();
     assert!(!refused.status.success(), "{said}");
     assert!(
-        said.contains("You play ilse. Hand over another PC."),
+        said.contains("You play ilse. Hand over another seat."),
         "{said}"
     );
     assert!(

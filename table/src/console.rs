@@ -1,21 +1,31 @@
-//! The owner's text interface: one seat that is still the owner's, played by typing.
+//! The owner's text interface: one seat that is still the owner's, a PC or the GM,
+//! played by typing. The seat's view is the one its tools give an agent session; the
+//! owner alone also sees who controls each seat.
 
-use crate::table::{Caller, Table};
+use crate::table::{Caller, Controller, Table};
 
-pub(crate) const HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/stop` to \
-                    end the scene for the party, or `/quit` to leave the table.";
+const PC_HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/seats` to see \
+                       who plays each seat, `/stop` to end the scene for the party, or `/quit` \
+                       to leave the table.";
 
-/// The owner at the console, playing the PC `seat`.
+const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
+                       `/outcome WORDS` to narrate what follows a choice, `/seats` to see who \
+                       plays each seat, `/stop` to end the scene for the party, or `/quit` to \
+                       leave the table.";
+
+/// The owner at the console, playing `seat`.
 pub struct Console {
     seat: String,
     /// How much of the seat's history the owner has been shown.
     shown: usize,
-    /// The revision of the decision the owner was last shown, if one needed them.
+    /// The revision of the open work the owner was last shown, if it was theirs.
     revision: Option<u64>,
 }
 
 impl Console {
-    pub fn new(seat: &str) -> Self {
+    /// The owner sits at the table as `seat`.
+    pub fn sit(table: &mut Table, seat: &str) -> Self {
+        table.sit(seat);
         Self {
             seat: seat.to_owned(),
             shown: 0,
@@ -23,8 +33,17 @@ impl Console {
         }
     }
 
-    /// What the owner sees before typing: anything new at the table, their PC, who hears
-    /// them and what needs their response.
+    /// How to play this seat at the console.
+    pub fn help(&self) -> &'static str {
+        if self.seat == crate::scene::GM {
+            GM_HELP
+        } else {
+            PC_HELP
+        }
+    }
+
+    /// What the owner sees before typing: anything new at the table, whom they play, who
+    /// hears them and what needs their response.
     pub fn show(&mut self, table: &Table) -> String {
         let view = match table.view(Caller::Owner { seat: &self.seat }) {
             Ok(view) => view,
@@ -46,39 +65,95 @@ impl Console {
     }
 
     /// What is new at the table since the owner was last shown it, if anything: what
-    /// other seats did that the owner's PC saw or heard.
+    /// other seats did that the owner's seat saw or heard, or work that became theirs.
     pub fn news(&mut self, table: &Table) -> Option<String> {
-        let seen = table
-            .view(Caller::Owner { seat: &self.seat })
-            .ok()?
-            .history
-            .len();
-        (seen > self.shown).then(|| self.show(table))
+        let view = table.view(Caller::Owner { seat: &self.seat }).ok()?;
+        let revision = view.pending.as_ref().map(|pending| pending.revision);
+        (view.history.len() > self.shown || revision != self.revision).then(|| self.show(table))
     }
 
     /// Act on one line the owner typed: what to print, or `None` when they leave.
     pub fn enter(&mut self, table: &mut Table, line: &str) -> Option<String> {
         let line = line.trim();
         let caller = Caller::Owner { seat: &self.seat };
-        let answer = match line.split_whitespace().collect::<Vec<_>>().as_slice() {
-            ["/quit"] => return None,
-            ["/choose", option] => {
+        let key = crate::key::fresh(16);
+        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        let answer = match (command, rest) {
+            ("/quit", "") => return None,
+            ("/seats", "") => return Some(seats(table)),
+            ("/stop", "") => table.stop(caller, &key),
+            ("/choose", option) => {
                 let Ok(option) = option.parse() else {
                     return Some(format!("{option} is not an option number.\n"));
                 };
                 let Some(revision) = self.revision else {
                     return Some("Nothing needs your response now.\n".to_owned());
                 };
-                table.choose(caller, &crate::key::fresh(16), revision, option)
+                table.choose(caller, &key, revision, option)
             }
-            ["/stop"] => table.stop(caller, &crate::key::fresh(16)),
-            [] => return Some(String::new()),
-            [command, ..] if command.starts_with('/') => return Some(format!("{HELP}\n")),
-            _ => table.speak(caller, &crate::key::fresh(16), self.shown, line),
+            ("/pose" | "/outcome", "") => return Some(format!("{}\n", self.help())),
+            ("/pose", question) => match self.revision {
+                Some(revision) => table.pose(caller, &key, revision, question),
+                None => return Some("Nothing needs your response now.\n".to_owned()),
+            },
+            ("/outcome", words) => match self.revision {
+                Some(revision) => table.narrate_outcome(caller, &key, revision, words),
+                None => return Some("Nothing needs your response now.\n".to_owned()),
+            },
+            ("", "") => return Some(String::new()),
+            (command, _) if command.starts_with('/') => return Some(format!("{}\n", self.help())),
+            _ => table.speak(caller, &key, self.shown, line),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),
             Err(refused) => format!("{}\n", refused.0),
         })
+    }
+}
+
+/// Who plays each seat: the owner's diagnostics, which no seat sees.
+fn seats(table: &Table) -> String {
+    let mut out = String::from("Seats (only you see this):\n");
+    for control in table.controls() {
+        let who = match control.controller {
+            Controller::Console => "you, at this console".to_owned(),
+            Controller::StandIn => "the scene's prepared words, while nobody holds it".to_owned(),
+            Controller::Owner => "yours, not at this console".to_owned(),
+            Controller::Unclaimed { client } => format!(
+                "handed over{}, no session holds it yet",
+                client_name(client.as_deref())
+            ),
+            Controller::Session {
+                client,
+                waiting,
+                silent_seconds,
+            } => {
+                let state = match (waiting, silent_seconds) {
+                    (true, _) => "waiting for the table".to_owned(),
+                    (false, Some(0) | None) => "connected".to_owned(),
+                    (false, Some(seconds)) => format!("connected, silent for {seconds}s"),
+                };
+                format!(
+                    "handed over{}, held by a session: {state}",
+                    client_name(client.as_deref())
+                )
+            }
+        };
+        out.push_str(&format!(
+            "  {}: {who}\n",
+            crate::table::capitalized(control.pc)
+        ));
+    }
+    out
+}
+
+fn client_name(client: Option<&str>) -> String {
+    match client {
+        Some(client) => format!(
+            " to {}",
+            crate::admission::Client::named(client).map_or(client, |client| client.title())
+        ),
+        None => String::new(),
     }
 }

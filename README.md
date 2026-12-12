@@ -17,40 +17,63 @@ You need Ubuntu with `rustup` and a C compiler (`build-essential`). The checkout
 
 ```sh
 cargo build --locked -p campaign-table
-target/debug/campaign-table --pc ilse
+target/debug/campaign-table --seat ilse
 ```
 
-Before you type, the table shows the PC you are playing, who can hear you and the decision that needs your response. Type what your PC says, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. Use `--pc garrow` to play the other PC.
+Before you type, the table shows the seat you are playing, who can hear you and the decision that needs your response. As a PC, type what your PC says, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. Use `--seat garrow` to play the other PC.
 
-The table lives at `$XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite`, or under `~/.local/share` when `XDG_DATA_HOME` is unset. Only you can read it. A later launch resumes the same table, including an open decision. Use `--store PATH` to keep a table elsewhere. A new path starts the scene afresh.
+The GM has a seat too. The GM poses each decision in their own words and narrates what follows the PC's choice; the PC's player chooses. Play it with `--seat gm`: plain text is narration, `/pose QUESTION` poses the open decision and `/outcome WORDS` narrates what follows a choice. The GM's view lists the scene's preparation for the work in hand: the situation, the question and options it prepared, and what follows the option chosen. While nobody holds the GM's seat, that prepared text stands in for the GM at once. `/seats` shows who plays each seat, and only you see it.
+
+The table lives at `$XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite`, or under `~/.local/share` when `XDG_DATA_HOME` is unset. Only you can read it. A later launch resumes the same table, including an open decision. Use `--store PATH` to keep a table elsewhere. A new path starts the scene afresh. A table from before the GM had a seat resumes with its decision open.
 
 ### Hand a seat to an agent session
 
-While the table runs, agent sessions reach it on a local socket beside its store, `original-scene.sock`, which only you can open. Every decision in the original scene is Ilse's, so play Ilse and hand Garrow's seat over:
+While the table runs, agent sessions reach it on a local socket beside its store, `original-scene.sock`, which only you can open. Every decision in the original scene is Ilse's, so play Ilse and hand the GM's and Garrow's seats over:
 
 ```sh
-target/debug/campaign-table --pc ilse --hand-over garrow
+target/debug/campaign-table --seat ilse --hand-over gm --hand-over garrow
 ```
 
-Before your PC's view, the table shows the command that starts the seat's MCP server, such as:
+Before your seat's view, the table shows the command that starts each seat's MCP server, such as:
 
 ```text
 Garrow Teague's seat is handed over. An agent session plays it through this MCP server:
   /path/to/checkout/target/debug/campaign-seat --seat /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
 ```
 
-The server speaks MCP over standard input and output. Its tools are `get_context`, `speak` and `choose_option`, and none of them names a seat. The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. Whatever the agent's PC says or does in your PC's presence appears at your console as it happens. A decision stays open until its seat answers or you `/stop` for the party.
+The server speaks MCP over standard input and output, and none of its tools names a seat. A PC's tools are `get_context`, `speak`, `choose_option` and `wait_for_event`. The GM's are `get_context`, `narrate`, `pose_choice`, `narrate_outcome` and `wait_for_event`. The table, not the tool list, decides what a seat may do. `wait_for_event` returns when something reaches the seat: words or acts in its hearing, or work of its own. Nothing polls, and time passing changes nothing, so the scene goes on as each seat acts, without you prompting each turn. A cancelled wait gets no answer, and the table lets it go.
 
-Until Codex and Claude Code take seats later in the G1 seat trial, a second terminal stands in for the agent session. Run the command the table showed there and paste MCP requests one line at a time. `get_context` shows Garrow's seat, what he has heard and how many lines that is. `speak` puts his words at your console. Its `heard` is the number of lines `get_context` reported, so replace the `1` below with that number:
+The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. When the session's client ends, its server leaves the seat, and the next session may claim it. A decision stays open until its seat answers or you `/stop` for the party.
+
+A second terminal can stand in for an agent session. Run the command the table showed there and paste MCP requests one line at a time. `get_context` shows the seat, what it has heard and how many lines that is. `speak` and `narrate` take that number as `heard`, so replace the `1` below with it:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{}}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"speak","arguments":{"words":"Go, then. I'll keep the horses.","heard":1}}}
 ```
 
-`choose_option` takes `decision`, the number `get_context` shows beside the question that needs the seat's response, and `option`, counted from 1. Take both from `get_context` rather than from an earlier table. Every decision in this scene is Ilse's, so Garrow's seat has none to answer. Sending a request again has no second effect. The same words after the same number of lines are said once, and the same option for the same decision is chosen once. Either way the table repeats its first answer.
+`choose_option`, `pose_choice` and `narrate_outcome` take `decision`, the number `get_context` shows beside the work that needs the seat's response. Take it from `get_context` rather than from an earlier table. Sending a request again has no second effect: the same words after the same number of lines are said once, and the same response to the same decision is made once. Either way the table repeats its first answer.
 
-A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. While the table runs, a server started again in the same Codex or Claude Code session gets its seat back. A server started anywhere else is refused until you restart the table. You cannot play a seat you have handed over at that table. To play its PC again, start another table with `--store PATH`. Later tickets of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) add taking a seat back and the Codex and Claude Code launch profiles with their sign-in and billing checks.
+A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. Naming another client for a seat already handed over gives it a new controller, and the earlier credential and session no longer hold it. You cannot play a seat you have handed over at that table. To play it again, start another table with `--store PATH`. A later ticket of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) adds taking a seat back.
+
+### Play a seat with Claude Code or Codex
+
+Name the client when you hand a seat over: `--hand-over gm=codex --hand-over garrow=claude`. The table then checks each client and shows the command that starts its session for the seat:
+
+```text
+Start its Claude Code session in a terminal of its own:
+  /path/to/checkout/target/debug/campaign-seat --launch /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
+```
+
+Each seat gets a fresh session whose only tools are its seat's, started from a folder of its own for that hand-over. Each client plays from a home of its own beside the table, not your `~/.claude` or `~/.codex`, so no session reads your instructions, memories, hooks, plugins or other tool servers. The session inherits only a short list of your environment variables: no API key, token, gateway or provider switch reaches it.
+
+`target/debug/campaign-table --readiness` checks both clients and says what to do when one is not ready. The launcher runs the same checks and starts nothing unless they pass:
+
+- The client is installed, and its sign-in, as the session sees it, is your subscription: a claude.ai login for Claude Code, a ChatGPT login for Codex. An API key or other sign-in that bills by use is refused. Sign each client's seat home in once with the command the check shows, such as `CLAUDE_CONFIG_DIR=… claude auth login` or `CODEX_HOME=… codex login`.
+- No machine-wide setting routes every session elsewhere: Claude Code's managed settings with an API-key helper, a Console login or billing variables, or any machine-wide Codex configuration.
+- You have confirmed that the account allows no charges past the plan. Neither client shows that setting to a local command, so check it yourself: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then record it with `target/debug/campaign-table --confirm-no-extra-usage claude` or `codex`. Record it again after the client updates.
+
+A lost sign-in or a usage limit stops the session, not the table: the seat's decision stays open, nothing switches to a paid route, and the launcher refuses until the client is signed in again. The checks were written for Claude Code 2.1.346 and codex-cli 0.177.0. Another version is named in the check's result.
 
 ## Preparation and checks
 

@@ -84,7 +84,10 @@ fn the_tools_are_the_ones_this_exchange_needs() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["get_context", "speak", "choose_option"]);
+    assert_eq!(
+        names,
+        ["get_context", "speak", "choose_option", "wait_for_event"]
+    );
 }
 
 #[test]
@@ -93,21 +96,21 @@ fn an_agent_answers_the_decision_and_the_owner_reads_the_consequence_as_the_othe
     let mut table = fresh_table(&dir);
     let credential = table.hand_over("ilse").unwrap();
     let mut agent = Scripted::new(credential, &mut table);
-    let mut owner = Console::new("garrow");
+    let mut owner = Console::sit(&mut table, "garrow");
     owner.show(&table);
 
     let (before, _) = agent.call(&mut table, "get_context", json!({}));
     let (consequence, failed) = agent.call(
         &mut table,
         "choose_option",
-        json!({"decision": 0, "option": 2}),
+        json!({"decision": 1, "option": 2}),
     );
     let (after, _) = agent.call(&mut table, "get_context", json!({}));
     let owner_sees = owner.show(&table);
 
     assert!(before.contains("You are playing Ilse Varrow."), "{before}");
     assert!(
-        before.contains("Who can hear you: Garrow Teague."),
+        before.contains("Who can hear you: Garrow Teague and the GM."),
         "{before}"
     );
     assert!(
@@ -143,7 +146,7 @@ fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
     let mut table = fresh_table(&dir);
     let credential = table.hand_over("garrow").unwrap();
     let mut agent = Scripted::new(credential, &mut table);
-    let mut owner = Console::new("ilse");
+    let mut owner = Console::sit(&mut table, "ilse");
     owner.show(&table);
 
     let said = owner
@@ -157,7 +160,10 @@ fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
     );
     let owner_sees = owner.show(&table);
 
-    assert!(said.contains("Heard by Garrow Teague."), "{said}");
+    assert!(
+        said.contains("Heard by Garrow Teague and the GM."),
+        "{said}"
+    );
     assert!(
         heard.contains("Ilse Varrow: \"Hold the lantern, Garrow. I'll go alone.\""),
         "{heard}"
@@ -176,7 +182,7 @@ fn words_that_follow_more_lines_than_the_seat_has_heard_are_refused_and_unheard(
     let mut table = fresh_table(&dir);
     let credential = table.hand_over("garrow").unwrap();
     let mut agent = Scripted::new(credential, &mut table);
-    let mut owner = Console::new("ilse");
+    let mut owner = Console::sit(&mut table, "ilse");
     owner.show(&table);
 
     let (refused, failed) = agent.call(
@@ -252,7 +258,7 @@ fn a_refused_tool_call_is_a_tool_error_the_model_can_read() {
     let (refused, failed) = agent.call(
         &mut table,
         "choose_option",
-        json!({"decision": 0, "option": 1}),
+        json!({"decision": 1, "option": 1}),
     );
 
     assert!(failed, "{refused}");
@@ -276,7 +282,7 @@ fn a_superseded_controllers_commands_are_refused_without_naming_a_seat() {
     let mut outgoing = Scripted::new(superseded.clone(), &mut table);
     outgoing.call(&mut table, "get_context", json!({}));
     let current = table.hand_over("ilse").unwrap();
-    let mut owner = Console::new("garrow");
+    let mut owner = Console::sit(&mut table, "garrow");
     owner.show(&table);
 
     let (spoken, refused_speech) = outgoing.call(
@@ -307,7 +313,7 @@ fn a_superseded_controllers_commands_are_refused_without_naming_a_seat() {
     assert!(!owner_sees.contains("I'll take the ferry."), "{owner_sees}");
     assert!(!failed, "{incoming}");
     assert!(
-        incoming.contains("Needs your response (decision 0): The ferryman offers"),
+        incoming.contains("Needs your response (decision 1): The ferryman offers"),
         "{incoming}"
     );
 }
