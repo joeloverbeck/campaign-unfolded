@@ -14,16 +14,18 @@ This is the live evidence for [ticket #15](https://github.com/joeloverbeck/campa
 Run one client at a time, with its own table. `CLIENT` below is `claude` or `codex`.
 
 1. `cargo build --locked -p campaign-table`
-2. `target/debug/campaign-table --readiness`. Fix what it reports, then confirm the account allows no charges past the plan: `target/debug/campaign-table --confirm-no-extra-usage CLIENT`.
-3. Start a table of its own, with you as Ilse and the client playing the GM and Garrow:
+2. `scripts/check-clients CLIENT`, the step before any live run. It checks the installed client with the table's launch profile against a stand-in model, spending no quota, and records it only when it passes.
+3. `target/debug/campaign-table --readiness`. Fix what it reports, then confirm the account allows no charges past the plan: `target/debug/campaign-table --confirm-no-extra-usage CLIENT`.
+4. Before a live Claude Code seat run, run `/usage` in your own Claude Code and accept the share of the weekly limit that remains. Development agents and Claude Code seats share one weekly limit.
+5. Start a table of its own, with you as Ilse and the client playing the GM and Garrow:
 
    ```sh
    target/debug/campaign-table --store ~/.local/share/campaign-unfolded/ac08-CLIENT.sqlite \
      --seat ilse --hand-over gm=CLIENT --hand-over garrow=CLIENT
    ```
 
-4. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included.
-5. The GM poses Ilse's first decision. Wait until `/seats` shows both seats `waiting for the table`. Note the decision number and its options.
+6. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included.
+7. The GM poses Ilse's first decision. Wait until `/seats` shows both seats `waiting for the table`. Note the decision number and its options.
 
 Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
 

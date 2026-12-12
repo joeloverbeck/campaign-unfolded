@@ -643,18 +643,15 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
     }
     let store = dir.path().join("share/one.sqlite");
     for client in ["claude", "codex"] {
-        let (confirmed, said) = on_machine(
-            dir.path(),
-            table,
-            &[
-                "--store",
-                store.to_str().unwrap(),
-                "--confirm-no-extra-usage",
-                client,
-            ],
-            "",
-        );
-        assert!(confirmed, "{said}");
+        for record in ["--confirm-no-extra-usage", "--record-client-check"] {
+            let (recorded, said) = on_machine(
+                dir.path(),
+                table,
+                &["--store", store.to_str().unwrap(), record, client],
+                "",
+            );
+            assert!(recorded, "{said}");
+        }
     }
 
     let mut reports = Vec::new();

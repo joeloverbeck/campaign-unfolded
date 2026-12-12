@@ -734,6 +734,11 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
         env!("CARGO_BIN_EXE_campaign-table"),
         &["--confirm-no-extra-usage", "claude"],
     );
+    let (checked, said) = machine.runs(
+        env!("CARGO_BIN_EXE_campaign-table"),
+        &["--record-client-check", "claude"],
+    );
+    assert!(checked, "{said}");
     let (started, failure) = machine.runs(launcher, &["--launch", seat_arg]);
     let folder = std::fs::read_to_string(machine.path("home/session-cwd")).unwrap();
     let folder = PathBuf::from(folder.trim());
@@ -822,6 +827,11 @@ fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no
         env!("CARGO_BIN_EXE_campaign-table"),
         &["--confirm-no-extra-usage", "claude"],
     );
+    let (checked, said) = machine.runs(
+        env!("CARGO_BIN_EXE_campaign-table"),
+        &["--record-client-check", "claude"],
+    );
+    assert!(checked, "{said}");
     let launcher = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
         .args(["--launch", seat.to_str().unwrap()])
         .env("XDG_DATA_HOME", machine.path("share"))
