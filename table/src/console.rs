@@ -9,8 +9,9 @@ use crate::table::{Caller, Controller, Lapse, Table};
 use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
-                       it to one companion alone, `/choose N` to answer with option N, `/stop` \
-                       to end the scene for the party, or `/quit` to leave the table.";
+                       it privately to one companion (the GM hears it too), `/choose N` to \
+                       answer with option N, `/stop` to end the scene for the party, or `/quit` \
+                       to leave the table.";
 
 const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
                        `/outcome WORDS` to narrate what follows a choice, `/stop` to end the \

@@ -4,7 +4,7 @@ use crate::scene::{GM, Pc, Scene};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::path::Path;
 
-const SCHEMA: &str = "3";
+const SCHEMA: &str = "4";
 
 /// The role a PC's seat is played in.
 const PC: &str = "pc";
@@ -134,14 +134,23 @@ impl Store {
                 )));
             }
             (Some(_), Some(SCHEMA)) => {}
-            // Schema 1 recorded no role, and every seat it knew was a PC's.
-            (Some(_), Some("1")) => {
-                transaction.execute_batch(
-                    "ALTER TABLE controls ADD COLUMN role TEXT NOT NULL DEFAULT 'pc';",
+            // Each earlier schema is brought up one step at a time.
+            (Some(_), Some(schema @ ("1" | "2" | "3"))) => {
+                // Schema 1 recorded no role, and every seat it knew was a PC's.
+                if schema == "1" {
+                    transaction.execute_batch(
+                        "ALTER TABLE controls ADD COLUMN role TEXT NOT NULL DEFAULT 'pc';",
+                    )?;
+                }
+                if schema != "3" {
+                    before_the_gm(&transaction)?;
+                }
+                the_gm_hears_confidences(&transaction)?;
+                transaction.execute(
+                    "UPDATE meta SET value = ?1 WHERE key = 'schema'",
+                    params![SCHEMA],
                 )?;
-                before_the_gm(&transaction)?;
             }
-            (Some(_), Some("2")) => before_the_gm(&transaction)?,
             (Some(_), schema) => {
                 return Err(StoreError(format!(
                     "this store's schema {} is not {SCHEMA}, which this table reads",
@@ -446,6 +455,25 @@ fn gained(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// A store from before the GM heard what one PC tells another (owner decision,
+/// 2026-12-12): the GM's seat hears each confidence already told, and the answer recorded
+/// for it, which a retry gets again, says so.
+fn the_gm_hears_confidences(transaction: &Transaction) -> Result<(), StoreError> {
+    transaction.execute(
+        "UPDATE events SET audience = audience || ',' || ?1
+         WHERE speaker IS NOT NULL AND ',' || audience || ',' NOT LIKE '%,' || ?1 || ',%'",
+        params![GM],
+    )?;
+    transaction.execute(
+        "UPDATE requests
+         SET answer = 'Heard privately by ' || substr(answer, 10, length(answer) - 16)
+             || ' and ' || ?1 || '.'
+         WHERE answer LIKE 'Heard by % alone.'",
+        params![crate::scene::GM_NAME],
+    )?;
+    Ok(())
+}
+
 /// A store from before the GM had a seat: the scene's own narration had framed it, and
 /// its open decision was a PC's, with the question the scene prepared. The GM is given a
 /// seat that heard everything so far.
@@ -456,10 +484,6 @@ fn before_the_gm(transaction: &Transaction) -> Result<(), StoreError> {
          ALTER TABLE decision ADD COLUMN chosen INTEGER;
          ALTER TABLE controls ADD COLUMN client TEXT;
          UPDATE events SET audience = audience || ',gm';",
-    )?;
-    transaction.execute(
-        "UPDATE meta SET value = ?1 WHERE key = 'schema'",
-        params![SCHEMA],
     )?;
     transaction.execute(
         "INSERT INTO controls (seat, role, epoch, credential) VALUES (?1, ?1, 0, NULL)",

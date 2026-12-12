@@ -355,12 +355,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     } else {
         "  ! A fact reached this seat outside its audience.\n"
     });
-    let mut alone: Vec<&str> = Vec::new();
+    let mut private: Vec<&str> = Vec::new();
     let mut naming: Vec<&str> = Vec::new();
     for text in &texts {
         for line in text.lines() {
-            if line.contains(", to you alone: ") && !alone.contains(&line) {
-                alone.push(line);
+            if line.contains(", privately to you: ") && !private.contains(&line) {
+                private.push(line);
             }
             let lower = line.to_lowercase();
             if CONTROL_WORDS.iter().any(|word| lower.contains(word)) && !naming.contains(&line) {
@@ -368,9 +368,9 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             }
         }
     }
-    if !alone.is_empty() {
-        out.push_str("  Said to it alone:\n");
-        for line in alone {
+    if !private.is_empty() {
+        out.push_str("  Said to it privately:\n");
+        for line in private {
             out.push_str(&format!("    {line}\n"));
         }
     }

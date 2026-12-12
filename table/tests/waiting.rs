@@ -270,7 +270,7 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
 }
 
 #[test]
-fn words_told_to_one_companion_wake_that_companion_alone() {
+fn words_told_to_one_companion_wake_that_companion_and_the_gm_only() {
     let mut waiting = Waiting::new();
     let gm = waiting.seated("gm", "claude");
     let ilse = waiting.seated("ilse", "codex");
@@ -296,8 +296,13 @@ fn words_told_to_one_companion_wake_that_companion_alone() {
 
     assert_eq!(posed["status"], "accepted", "{posed}");
     assert_eq!(told["status"], "accepted", "{told}");
-    assert_eq!(gm_slept, None, "Words for Garrow alone woke the GM");
-    assert_eq!(maren_slept, None, "Words for Garrow alone woke Maren");
+    let gm_woken = gm_slept.expect("The GM hears what one PC tells another");
+    assert_eq!(
+        gm_woken["new"],
+        json!([{"speaker": "Ilse Varrow", "text": "I can't swim.", "to": "Garrow Teague"}]),
+        "{gm_woken}"
+    );
+    assert_eq!(maren_slept, None, "Words for Garrow woke Maren");
     let garrow_woken = garrow_woken.expect("Ilse's words to Garrow wake him");
     assert_eq!(
         garrow_woken["new"],

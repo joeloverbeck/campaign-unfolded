@@ -286,16 +286,18 @@ fn the_owner_at_a_pc_tells_one_companion_as_a_session_at_that_pc_does() {
         "{owner_sees}"
     );
     assert_eq!(owner_told.trim_end(), session_told);
-    assert_eq!(session_told, "Heard by Ilse Varrow alone.");
+    assert_eq!(session_told, "Heard privately by Ilse Varrow and the GM.");
     assert!(
-        owner_then.contains(&format!("Garrow Teague, to Ilse Varrow alone: \"{words}\"")),
+        owner_then.contains(&format!(
+            "Garrow Teague, privately to Ilse Varrow: \"{words}\""
+        )),
         "{owner_then}"
     );
     let status = |text: &str| text[text.find("You are playing").unwrap()..].to_owned();
     assert_eq!(status(&owner_then), status(&session_then));
     for (ilse, maren) in [(&heard[0], &heard[1]), (&heard[2], &heard[3])] {
         assert!(
-            ilse.contains(&format!("Garrow Teague, to you alone: \"{words}\"")),
+            ilse.contains(&format!("Garrow Teague, privately to you: \"{words}\"")),
             "{ilse}"
         );
         assert!(!ilse.contains("What you know:"), "{ilse}");

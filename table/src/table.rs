@@ -223,7 +223,7 @@ impl Play {
         };
         if companions.is_empty() {
             return Err(Refused(
-                "Only a PC tells a companion something alone.".to_owned(),
+                "Only a PC tells a companion something privately.".to_owned(),
             ));
         }
         let name = name.trim().to_lowercase();
@@ -414,10 +414,13 @@ impl Play {
                     .iter()
                     .any(|member| !event.audience.contains(member))
                     .then(|| {
+                        // The GM hears every PC's private words as the table's referee, so
+                        // they are named for the PC they were said to.
                         let named: Vec<String> = event
                             .audience
                             .iter()
                             .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
+                            .filter(|member| event.speaker.is_none() || member.as_str() != GM)
                             .map(|member| {
                                 if member == seat {
                                     "you".to_owned()
@@ -1209,9 +1212,11 @@ impl Table {
         self.say(caller, key, heard, None, words)
     }
 
-    /// `caller`'s PC says `words` to the companion named `to` alone, following the first
-    /// `heard` lines the seat has heard. The companion learns them as the PC's words; no
-    /// other seat hears them, the GM's included. The same `key` again says nothing more.
+    /// `caller`'s PC says `words` privately to the companion named `to`, following the
+    /// first `heard` lines the seat has heard. The companion learns them as the PC's words.
+    /// The GM's seat hears them too, as the table's referee, so later narration stays
+    /// consistent; no other PC's seat hears them (owner decision, 2026-12-12, in
+    /// docs/foundation/characters-and-knowledge.md). The same `key` again says nothing more.
     pub fn confide(
         &mut self,
         caller: Caller,
@@ -1253,8 +1258,12 @@ impl Table {
                 Some(to) => {
                     let companion = table.play.companion(seat, to)?;
                     (
-                        vec![seat.to_owned(), companion.to_owned()],
-                        format!("Heard by {} alone.", table.play.name(companion)),
+                        vec![seat.to_owned(), companion.to_owned(), GM.to_owned()],
+                        format!(
+                            "Heard privately by {} and {}.",
+                            table.play.name(companion),
+                            table.play.name(GM)
+                        ),
                     )
                 }
                 None => {

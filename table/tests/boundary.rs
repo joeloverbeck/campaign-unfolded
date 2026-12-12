@@ -20,14 +20,14 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const CONFIDENCE: &str = "cut it half through";
 /// In the GM's own fact: why the far bank is lit tonight.
 const GM_FACT: &str = "stolen grain";
-/// What Garrow chooses to tell Ilse alone.
+/// What Garrow chooses to tell Ilse privately; the GM hears it too.
 const CLAIM: &str = "Don't pay him, Ilse. That rope won't hold you.";
 
 /// Who may know each, by the name the table gives its seat.
 const AUDIENCES: [(&str, &[&str]); 3] = [
     (CONFIDENCE, &["Garrow Teague"]),
     (GM_FACT, &["The GM"]),
-    (CLAIM, &["Garrow Teague", "Ilse Varrow"]),
+    (CLAIM, &["Garrow Teague", "Ilse Varrow", "The GM"]),
 ];
 
 /// Words that would tell a seat who or what controls another.
@@ -280,7 +280,7 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
         .iter_mut()
         .map(|agent| agent.calls("get_context", json!({})))
         .collect();
-    // The GM poses Ilse's decision and waits; Garrow tells her something alone.
+    // The GM poses Ilse's decision and waits; Garrow tells her something privately.
     let mut gm = agents.remove(0);
     let mut ilse = agents.remove(0);
     let mut garrow = agents.remove(0);
@@ -298,9 +298,9 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
         "speak",
         json!({"words": CLAIM, "heard": heard, "to": "Ilse Varrow"}),
     );
+    let (mut gm, gm_woken) = gm_waits.join().unwrap();
     owner.types("Nobody crosses until the rain eases.");
     owner.sees("Heard by Ilse Varrow, Garrow Teague and the GM.");
-    let (mut gm, gm_woken) = gm_waits.join().unwrap();
     let after = [
         gm.calls("get_context", json!({})),
         ilse.calls("get_context", json!({})),
@@ -327,20 +327,28 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
 
     assert!(launched[2].contains(CONFIDENCE), "{}", launched[2]);
     assert!(launched[0].contains(GM_FACT), "{}", launched[0]);
-    assert_eq!(told, "Heard by Ilse Varrow alone.");
+    assert_eq!(told, "Heard privately by Ilse Varrow and the GM.");
     assert!(
-        after[1].contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        after[1].contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{}",
         after[1]
     );
     assert!(after[1].contains("Silver, Ilse?"), "{}", after[1]);
     assert!(
-        gm_woken.contains("Nobody crosses until the rain eases."),
-        "{gm_woken}"
+        gm_woken.contains(&format!(
+            "Garrow Teague, privately to Ilse Varrow: \"{CLAIM}\""
+        )),
+        "The GM hears what Garrow told Ilse: {gm_woken}"
     );
-    assert!(!gm_woken.contains(CLAIM), "{gm_woken}");
     assert!(
-        after[2].contains(&format!("Garrow Teague, to Ilse Varrow alone: \"{CLAIM}\"")),
+        after[0].contains("Nobody crosses until the rain eases."),
+        "{}",
+        after[0]
+    );
+    assert!(
+        after[2].contains(&format!(
+            "Garrow Teague, privately to Ilse Varrow: \"{CLAIM}\""
+        )),
         "{}",
         after[2]
     );
@@ -355,10 +363,8 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     for (name, agent) in &fresh {
         let reached = agent.told.join("");
         within_audiences(name, &reached, &AUDIENCES);
-        let claim_kept = reached.contains(CLAIM);
-        assert_eq!(
-            claim_kept,
-            name != "The GM",
+        assert!(
+            reached.contains(CLAIM),
             "{name} after a fresh start: {reached}"
         );
     }
@@ -372,7 +378,7 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     }
     let ilse_report = &reports[1].1;
     assert!(
-        ilse_report.contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        ilse_report.contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{ilse_report}"
     );
     let garrow_report = &reports[2].1;

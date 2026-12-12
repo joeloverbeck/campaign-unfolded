@@ -21,9 +21,9 @@ const SUPERSEDED: &str = "This session no longer controls its seat.";
 const CONFIDENCE: &str = "cut it half through";
 /// In the GM's own fact.
 const GM_FACT: &str = "stolen grain";
-/// What Garrow tells Ilse alone.
+/// What Garrow tells Ilse privately.
 const CLAIM: &str = "Don't trust that rope tonight, Ilse.";
-/// What Garrow tells Maren alone: a confidence between Ilse's companions.
+/// What Garrow tells Maren privately: a confidence between Ilse's companions.
 const SIBLING: &str = "I watched him cut it half through at dusk. Keep it between us.";
 
 /// Words that would tell a seat who or what holds another seat, or its own.
@@ -468,7 +468,7 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     );
     assert!(picked_up.contains("guide rope snaps"), "{picked_up}");
     assert!(
-        picked_up.contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        picked_up.contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{picked_up}"
     );
     assert!(
@@ -692,7 +692,7 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
     );
     // The fresh Ilse: what she heard, Garrow's words to her, and the GM's new question.
     assert!(
-        ilse_picks_up.contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        ilse_picks_up.contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{ilse_picks_up}"
     );
     assert!(
@@ -707,19 +707,27 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
         ilse_picks_up.contains("The rope has parted and the raft swings for the weir."),
         "{ilse_picks_up}"
     );
-    for (name, fresh, kept) in [
-        ("The GM", &fresh_gm, [CONFIDENCE, CLAIM, SIBLING]),
-        ("Ilse Varrow", &fresh_ilse, [CONFIDENCE, GM_FACT, SIBLING]),
+    let gm_told = fresh_gm.everything();
+    for heard in [
+        format!("Garrow Teague, privately to Ilse Varrow: \"{CLAIM}\""),
+        format!("Garrow Teague, privately to Maren Esk: \"{SIBLING}\""),
     ] {
-        let told = fresh.everything();
-        for fact in kept {
-            assert!(
-                !told.contains(fact),
-                "{fact:?} reached {name}'s fresh session:\n{told}"
-            );
-        }
-        names_no_controller(&told);
+        // What the session was told is kept as the bridge sent it: JSON.
+        let sent = serde_json::to_string(&heard).unwrap();
+        assert!(
+            gm_told.contains(&sent[1..sent.len() - 1]),
+            "The fresh GM hears what Garrow told a companion: {heard:?}\n{gm_told}"
+        );
     }
+    names_no_controller(&gm_told);
+    let ilse_told = fresh_ilse.everything();
+    for fact in [CONFIDENCE, GM_FACT, SIBLING] {
+        assert!(
+            !ilse_told.contains(fact),
+            "{fact:?} reached Ilse Varrow's fresh session:\n{ilse_told}"
+        );
+    }
+    names_no_controller(&ilse_told);
     assert!(!pose_failed, "{posed}");
     assert!(!chose_failed, "{chosen}");
     assert_eq!(again, chosen);
