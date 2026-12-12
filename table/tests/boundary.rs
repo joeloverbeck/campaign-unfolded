@@ -410,6 +410,99 @@ const GM_TOOLS: &str = "get_context, narrate, pose_choice, narrate_outcome, wait
 
 /// Run one of the table's programs on a machine whose clients are the stand-ins in `bin`
 /// and whose owner's shell holds API keys: whether it succeeded, and all it wrote.
+/// Garrow's whole confidence, word for word as the scene gives it to him.
+const GARROW_KNOWS: &str = "At dusk you saw the ferryman slip a knife into the guide rope \
+                            where it meets the far post, and cut it half through. Nobody saw \
+                            you watching.";
+
+/// The GM's whole fact, word for word as the scene gives it.
+const GM_KNOWS: &str = "The ferryman is in the reeve's pay. The reeve wants nobody across \
+                        tonight, while his men carry stolen grain along the far bank by \
+                        torchlight.";
+
+#[test]
+fn the_inspection_judges_each_fact_by_who_its_holder_told_and_lists_the_clients_homes() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(
+        data.path(),
+        &[
+            "--seat",
+            "maren",
+            "--hand-over",
+            "ilse",
+            "--hand-over",
+            "garrow",
+        ],
+    );
+    // The table shows the seats' launch files in the order of their seats' names.
+    let garrow_file = owner.seat_file("Garrow Teague");
+    let ilse_file = owner.seat_file("Ilse Varrow");
+    owner.sees("You are playing Maren Esk.");
+    let mut ilse = Agent::launch(&ilse_file);
+    let mut garrow = Agent::launch(&garrow_file);
+    ilse.calls("get_context", json!({}));
+    let known = garrow.calls("get_context", json!({}));
+
+    // Garrow tells Ilse what he saw, in the scene's own words.
+    let heard = number_after(&known, "You have heard ");
+    garrow.calls(
+        "speak",
+        json!({"words": GARROW_KNOWS, "heard": heard, "to": "Ilse Varrow"}),
+    );
+    let told = ilse.calls("get_context", json!({}));
+    drop((ilse, garrow));
+    owner.leaves();
+    let (clean, report) = inspect(&ilse_file);
+    // The GM's fact turns up in Ilse's record, though nobody who knew it told her.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ilse_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": GM_KNOWS}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (leaked, leak_report) = inspect(&ilse_file);
+
+    assert!(told.contains(GARROW_KNOWS), "{told}");
+    assert!(clean, "{report}");
+    assert!(
+        report.contains(
+            "Garrow Teague's confidence reached it after one who knew it told it, as it may."
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains("No fact reached this seat outside its audience."),
+        "{report}"
+    );
+    let share = data.path().join("campaign-unfolded/clients");
+    assert!(
+        report.contains(&format!(
+            "    - the seats' Claude Code home, which holds its sign-in, {}\n",
+            share.join("claude").display()
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!(
+            "    - the seats' Codex home, which holds its sign-in, {}\n",
+            share.join("codex").display()
+        )),
+        "{report}"
+    );
+    assert!(!leaked, "{leak_report}");
+    assert!(
+        leak_report.contains(
+            "! The GM's own fact reached it, though nobody who knew it told it to this seat."
+        ),
+        "{leak_report}"
+    );
+}
+
 fn on_machine(dir: &Path, program: &str, args: &[&str], typed: &str) -> (bool, String) {
     let mut child = Command::new(program)
         .args(args)

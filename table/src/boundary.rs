@@ -11,6 +11,7 @@
 use crate::admission::Session;
 use crate::bridge::Launch;
 use crate::scene::{GM, ORIGINAL};
+use crate::store::Event;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -78,10 +79,12 @@ impl<R: Read> Read for Recorded<R> {
 }
 
 impl<W: Write> Write for Recorded<W> {
+    /// Records `buf` before it goes out, so a session can be told nothing its record
+    /// lacks, even when its server is stopped at once.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let written = self.inner.write(buf)?;
-        self.take(&buf[..written]);
-        Ok(written)
+        self.take(buf);
+        self.inner.write_all(buf)?;
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -275,6 +278,17 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             seats.display()
         ));
     }
+    let host = crate::admission::Host::this(here);
+    for client in [
+        crate::admission::Client::ClaudeCode,
+        crate::admission::Client::Codex,
+    ] {
+        out.push_str(&format!(
+            "    - the seats' {} home, which holds its sign-in, {}\n",
+            client.title(),
+            host.home(client).display()
+        ));
+    }
     out.push_str("    - your own Claude Code and Codex settings, ~/.claude and ~/.codex\n");
 
     let mut texts = Vec::new();
@@ -298,6 +312,14 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         if sessions == 1 { "" } else { "s" },
         if calls == 1 { "" } else { "s" },
     ));
+    let told = told_at_the_table(&store);
+    if told.is_none() {
+        out.push_str(&format!(
+            "  The table's store, {}, could not be read, so each fact is judged by its holder \
+             alone.\n",
+            store.display()
+        ));
+    }
     let mut within_audiences = true;
     for secret in ORIGINAL.secrets {
         let label = if secret.holder == GM {
@@ -309,13 +331,22 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             )
         };
         let reached = texts.iter().any(|text| text.contains(secret.fact));
-        out.push_str(&match (reached, secret.holder == seat.id) {
-            (true, true) => format!("  {label} reached it, as it may.\n"),
-            (false, true) => format!("  {label} has not reached it yet.\n"),
-            (false, false) => format!("  {label} did not reach it.\n"),
-            (true, false) => {
+        let audience = audience(secret, told.as_deref().unwrap_or_default());
+        let holder = secret.holder == seat.id;
+        out.push_str(&match (
+            reached,
+            holder,
+            audience.iter().any(|member| member == seat.id),
+        ) {
+            (true, true, _) => format!("  {label} reached it, as it may.\n"),
+            (true, false, true) => {
+                format!("  {label} reached it after one who knew it told it, as it may.\n")
+            }
+            (false, true, _) => format!("  {label} has not reached it yet.\n"),
+            (false, false, _) => format!("  {label} did not reach it.\n"),
+            (true, false, false) => {
                 within_audiences = false;
-                format!("  ! {label} reached it, though only its holder may know it.\n")
+                format!("  ! {label} reached it, though nobody who knew it told it to this seat.\n")
             }
         });
     }
@@ -355,6 +386,46 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         report: out,
         within_audiences,
     })
+}
+
+/// What was said at the table, in order. `None` when the store at `store` cannot be read.
+fn told_at_the_table(store: &Path) -> Option<Vec<Event>> {
+    let connection =
+        rusqlite::Connection::open_with_flags(store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let mut statement = connection
+        .prepare("SELECT speaker, audience, text FROM events ORDER BY seq")
+        .ok()?;
+    statement
+        .query_map([], |row| {
+            let audience: String = row.get(1)?;
+            Ok(Event {
+                speaker: row.get(0)?,
+                audience: audience.split(',').map(str::to_owned).collect(),
+                text: row.get(2)?,
+            })
+        })
+        .ok()?
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+/// The seats that may know `secret` after what was `told` at the table: its holder, and
+/// whoever heard one of them say it.
+fn audience(secret: &crate::scene::Secret, told: &[Event]) -> Vec<String> {
+    let mut audience = vec![secret.holder.to_owned()];
+    for event in told {
+        // Narration has no speaker: it is the GM's.
+        let speaker = event.speaker.as_deref().unwrap_or(GM);
+        if event.text.contains(secret.fact) && audience.iter().any(|seat| seat == speaker) {
+            for seat in &event.audience {
+                if !audience.contains(seat) {
+                    audience.push(seat.clone());
+                }
+            }
+        }
+    }
+    audience
 }
 
 /// Every string in `value`.
