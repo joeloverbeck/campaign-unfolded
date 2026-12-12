@@ -322,10 +322,10 @@ fn a_claude_code_seat_switches_the_advisor_off() {
     }
 }
 
-/// No session is given the owner's session bus or runtime folder; see the README's
-/// admission section.
+/// No session is given the owner's session bus, runtime folder or display; see the
+/// README's admission section.
 #[test]
-fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
+fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
     let mut machine = Machine::new().confirmed();
     let runtime = machine.home.parent().unwrap().join("run/user/1000");
     std::fs::create_dir_all(&runtime).unwrap();
@@ -335,6 +335,8 @@ fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
             "DBUS_SESSION_BUS_ADDRESS",
             format!("unix:path={}", runtime.join("bus").display()),
         ),
+        ("DISPLAY", ":0".to_owned()),
+        ("WAYLAND_DISPLAY", "wayland-0".to_owned()),
     ] {
         machine
             .host
@@ -358,6 +360,9 @@ fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
             client.name()
         );
         assert!(!own.join("no-session-bus").exists());
+        for display in ["DISPLAY", "WAYLAND_DISPLAY"] {
+            assert_eq!(env_of(&session, display), None, "{}", client.name());
+        }
         for (variable, value) in &session.env {
             assert!(
                 !value
@@ -1498,4 +1503,25 @@ fn a_check_recorded_with_another_launch_profile_is_refused() {
         "{}",
         codex.report()
     );
+}
+
+/// Sessions of one seat share its runtime folder: it is removed when the last of them
+/// ends, never while another still runs in it.
+#[test]
+fn a_seats_runtime_folder_is_removed_when_its_last_session_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("seat-0123abcd");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::write(runtime.join("left-behind"), "").unwrap();
+
+    let first = admission::RuntimeHold::take(&runtime).unwrap();
+    let second = admission::RuntimeHold::take(&runtime).unwrap();
+    first.end();
+    let kept = runtime.exists();
+    second.end();
+
+    assert!(kept, "A session still running in the folder kept it");
+    assert!(!runtime.exists(), "The last session's end removed it");
+    let gone = admission::RuntimeHold::take(&runtime);
+    assert!(gone.is_err(), "A removed folder is not held");
 }

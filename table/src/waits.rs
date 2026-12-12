@@ -68,9 +68,10 @@ impl Call {
     /// had reached it, and nothing needed its response. Words the table accepted, a PC's
     /// in character or the GM's narration, are play, never idle. A refused call is idle
     /// like any other, such as a choice on a stale decision or words after the scene ended.
+    /// A leave is the client ending, not a model's call, and is never idle.
     pub fn idle(&self) -> bool {
         let play = matches!(self.op, Op::Speak | Op::Confide) && self.outcome == "accepted";
-        !play && self.looked && !self.owed && self.unseen == 0
+        self.op != Op::Leave && !play && self.looked && !self.owed && self.unseen == 0
     }
 
     /// How long the table took to answer, in milliseconds.
