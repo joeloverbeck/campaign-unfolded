@@ -661,11 +661,7 @@ impl Table {
             .hand_over(seat, &credential, client)
             .map_err(unavailable)?;
         // The registry frees the seat for the incoming session to claim.
-        if let Some(ended) = self.seats.take_back(&seat, SUPERSEDED)
-            && let Some(wait) = ended.wait
-        {
-            wait.send(refused(SUPERSEDED).to_string());
-        }
+        self.release(seat);
         self.seats.hand_over(&seat);
         self.clients.insert(seat, client.map(str::to_owned));
         if self.console == Some(seat) {
@@ -673,6 +669,35 @@ impl Table {
         }
         self.play.stand_in = self.stand_in();
         Ok(credential)
+    }
+
+    /// The owner takes back `seat`, which they handed over: a new controller epoch begins,
+    /// the owner's. The outgoing session no longer holds the seat, and its credential
+    /// claims nothing. The seat's open work and recorded consequences stay with it.
+    pub fn take_back(&mut self, seat: &str) -> Result<(), Refused> {
+        let seat = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
+        if self.seats.holder(&seat) == Holder::Human {
+            return Err(Refused(format!(
+                "{} is not handed over.",
+                capitalized(self.play.name(seat))
+            )));
+        }
+        self.play.store.take_back(seat).map_err(unavailable)?;
+        self.release(seat);
+        self.clients.remove(seat);
+        self.play.stand_in = self.stand_in();
+        Ok(())
+    }
+
+    /// The shared registry ends the session that holds `seat`, if one does, and the seat
+    /// is the owner's there until it is handed over again. A wait the session held is
+    /// refused, in words that name nobody.
+    fn release(&mut self, seat: &'static str) {
+        if let Some(ended) = self.seats.take_back(&seat, SUPERSEDED)
+            && let Some(wait) = ended.wait
+        {
+            wait.send(refused(SUPERSEDED).to_string());
+        }
     }
 
     /// The seats the owner has handed over, each with the credential of its current
