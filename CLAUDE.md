@@ -4,7 +4,7 @@ Use the [foundation index](docs/foundation/README.md) for the current task. Ever
 
 When a spec needs a new visual direction, complete the [visual direction review](docs/foundation/engineering.md#visual-direction-before-a-spec) with the owner before drafting it.
 
-The owner will run the repository setup skill. The founding scope ends with the published foundations. The next implementation requires a selected spec. Keep books, adaptations, saves, transcripts, credentials and gameplay session folders outside the checkout. See [private data and role isolation](docs/foundation/private-data.md).
+The next implementation requires a selected spec. Keep books, adaptations, saves, transcripts, credentials and gameplay session folders outside the checkout. See [private data and role isolation](docs/foundation/private-data.md).
 
 When handing a local document to the owner, include a clickable link, its absolute path in plain text, and a copyable `xdg-open` command with the path shell-quoted in the first private reply.
 
