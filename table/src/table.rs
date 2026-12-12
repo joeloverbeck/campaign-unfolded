@@ -12,7 +12,7 @@
 //! own. Then the table answers it with what is new. Nothing is asked of a model while it
 //! waits, and time passing changes nothing.
 
-use crate::scene::{GM, GM_NAME, ORIGINAL, Scene, Step};
+use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -84,6 +84,10 @@ pub struct View {
     /// What this seat must answer, if anything.
     pub pending: Option<Decision>,
     pub ended: bool,
+    /// What the seat alone was given to know when the scene began: a PC's confidence, or
+    /// the GM's own facts. What others tell it stays in its history, as their words.
+    #[serde(default)]
+    pub knows: Vec<String>,
     /// The GM's preparation for the work in hand. A PC has none.
     pub notes: Vec<String>,
 }
@@ -92,6 +96,10 @@ pub struct View {
 pub struct Entry {
     /// The PC who spoke, or `None` for narration.
     pub speaker: Option<String>,
+    /// Whom the words were said to, when not to everyone at the table: `you` for the seat
+    /// that sees them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     pub text: String,
 }
 
@@ -191,6 +199,34 @@ impl Play {
             hearers.push(GM_NAME.to_owned());
         }
         hearers
+    }
+
+    /// The companion of the PC `seat` that `name` names, by full or first name.
+    fn companion(&self, seat: &str, name: &str) -> Result<&'static str, Refused> {
+        let companions: Vec<&'static Pc> = match seat {
+            GM => Vec::new(),
+            _ => self.scene.pcs.iter().filter(|pc| pc.id != seat).collect(),
+        };
+        if companions.is_empty() {
+            return Err(Refused(
+                "Only a PC tells a companion something alone.".to_owned(),
+            ));
+        }
+        let name = name.trim().to_lowercase();
+        companions
+            .iter()
+            .find(|pc| {
+                let full = pc.name.to_lowercase();
+                full == name || full.split_whitespace().next() == Some(name.as_str())
+            })
+            .map(|pc| pc.id)
+            .ok_or_else(|| {
+                let names: Vec<String> = companions.iter().map(|pc| pc.name.to_owned()).collect();
+                Refused(format!(
+                    "Name one of your companions: {}.",
+                    crate::render::either(&names)
+                ))
+            })
     }
 
     /// The seat whose response the open work waits for.
@@ -354,16 +390,35 @@ impl Play {
 
     /// What `seat` may see now.
     fn view(&self, seat: &'static str) -> Result<View, StoreError> {
+        let everyone = self.everyone();
         let history = self
             .store
             .events_for(seat)?
             .into_iter()
-            .map(|event| Entry {
-                speaker: event
-                    .speaker
-                    .as_deref()
-                    .map(|seat| self.name(seat).to_owned()),
-                text: event.text,
+            .map(|event| {
+                let to = everyone
+                    .iter()
+                    .any(|member| !event.audience.contains(member))
+                    .then(|| {
+                        let named: Vec<String> = event
+                            .audience
+                            .iter()
+                            .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
+                            .map(|member| match member == seat {
+                                true => "you".to_owned(),
+                                false => self.name(member).to_owned(),
+                            })
+                            .collect();
+                        crate::render::list(&named)
+                    });
+                Entry {
+                    speaker: event
+                        .speaker
+                        .as_deref()
+                        .map(|seat| self.name(seat).to_owned()),
+                    to,
+                    text: event.text,
+                }
             })
             .collect();
         let open = self.step.filter(|_| self.worker() == Some(seat));
@@ -396,6 +451,7 @@ impl Play {
             history,
             pending,
             ended: self.step.is_none(),
+            knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
             notes: if seat == GM { self.notes() } else { Vec::new() },
         })
     }
@@ -479,6 +535,13 @@ enum Request {
         heard: usize,
         words: String,
     },
+    Confide {
+        identity: String,
+        key: String,
+        heard: usize,
+        to: String,
+        words: String,
+    },
     Choose {
         identity: String,
         key: String,
@@ -508,6 +571,7 @@ impl Request {
             | Self::Wait { identity }
             | Self::Leave { identity }
             | Self::Speak { identity, .. }
+            | Self::Confide { identity, .. }
             | Self::Choose { identity, .. }
             | Self::Pose { identity, .. }
             | Self::Outcome { identity, .. } => Some(identity),
@@ -796,6 +860,13 @@ impl Table {
                 heard,
                 words,
             } => accepted(self.speak(session(&identity), &key, heard, &words)),
+            Request::Confide {
+                identity,
+                key,
+                heard,
+                to,
+                words,
+            } => accepted(self.confide(session(&identity), &key, heard, &to, &words)),
             Request::Choose {
                 identity,
                 key,
@@ -1017,6 +1088,32 @@ impl Table {
         heard: usize,
         words: &str,
     ) -> Result<String, Refused> {
+        self.say(caller, key, heard, None, words)
+    }
+
+    /// `caller`'s PC says `words` to the companion named `to` alone, following the first
+    /// `heard` lines the seat has heard. The companion learns them as the PC's words; no
+    /// other seat hears them, the GM's included. The same `key` again says nothing more.
+    pub fn confide(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        heard: usize,
+        to: &str,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.say(caller, key, heard, Some(to), words)
+    }
+
+    /// `caller` says `words` to the companion `to`, or to everyone who hears it.
+    fn say(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        heard: usize,
+        to: Option<&str>,
+        words: &str,
+    ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
             let words = words.trim();
             if words.is_empty() {
@@ -1034,13 +1131,24 @@ impl Table {
                     crate::render::lines(lines)
                 )));
             }
-            let hearers = table.play.hearers(seat);
-            let answer = if hearers.is_empty() {
-                "Nobody heard you.".to_owned()
-            } else {
-                format!("Heard by {}.", crate::render::list(&hearers))
+            let (audience, answer) = match to {
+                Some(to) => {
+                    let companion = table.play.companion(seat, to)?;
+                    (
+                        vec![seat.to_owned(), companion.to_owned()],
+                        format!("Heard by {} alone.", table.play.name(companion)),
+                    )
+                }
+                None => {
+                    let hearers = table.play.hearers(seat);
+                    let answer = if hearers.is_empty() {
+                        "Nobody heard you.".to_owned()
+                    } else {
+                        format!("Heard by {}.", crate::render::list(&hearers))
+                    };
+                    (table.play.everyone(), answer)
+                }
             };
-            let everyone = table.play.everyone();
             table
                 .play
                 .store
@@ -1050,7 +1158,7 @@ impl Table {
                     answer: &answer,
                     events: vec![Event {
                         speaker: (seat != GM).then(|| seat.to_owned()),
-                        audience: everyone,
+                        audience,
                         text: words.to_owned(),
                     }],
                     open: None,

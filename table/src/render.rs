@@ -3,9 +3,11 @@
 use crate::table::{Entry, View};
 
 pub fn entry(entry: &Entry) -> String {
-    match &entry.speaker {
-        Some(speaker) => format!("{speaker}: \"{}\"", entry.text),
-        None => entry.text.clone(),
+    match (&entry.speaker, &entry.to) {
+        (Some(speaker), Some(to)) => format!("{speaker}, to {to} alone: \"{}\"", entry.text),
+        (Some(speaker), None) => format!("{speaker}: \"{}\"", entry.text),
+        (None, Some(to)) => format!("To {to} alone: {}", entry.text),
+        (None, None) => entry.text.clone(),
     }
 }
 
@@ -82,6 +84,15 @@ pub fn list(names: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// One of `names`, in words: `A`, `A or B`, `A, B or C`.
+pub fn either(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
 }
 

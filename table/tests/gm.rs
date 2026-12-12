@@ -340,8 +340,15 @@ fn a_store_from_before_the_gm_had_a_seat_resumes_with_its_decision_open() {
     assert_eq!(view["pending"]["revision"], 0, "{view}");
     assert_eq!(
         view["hearers"],
-        json!(["Garrow Teague", "the GM"]),
+        json!(["Garrow Teague", "Maren Esk", "the GM"]),
         "{view}"
+    );
+    // Maren, whose seat the scene gained since, was at the table all along.
+    let maren = table.hand_over("maren").unwrap();
+    let maren = joined(&mut table, &maren);
+    assert_eq!(
+        context(&mut table, &maren)["history"],
+        json!([{"speaker": null, "text": FRAMING}])
     );
 }
 

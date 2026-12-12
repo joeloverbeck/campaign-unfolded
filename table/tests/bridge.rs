@@ -110,7 +110,7 @@ fn an_agent_answers_the_decision_and_the_owner_reads_the_consequence_as_the_othe
 
     assert!(before.contains("You are playing Ilse Varrow."), "{before}");
     assert!(
-        before.contains("Who can hear you: Garrow Teague and the GM."),
+        before.contains("Who can hear you: Garrow Teague, Maren Esk and the GM."),
         "{before}"
     );
     assert!(
@@ -161,7 +161,7 @@ fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
     let owner_sees = owner.show(&table);
 
     assert!(
-        said.contains("Heard by Garrow Teague and the GM."),
+        said.contains("Heard by Garrow Teague, Maren Esk and the GM."),
         "{said}"
     );
     assert!(
