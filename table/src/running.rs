@@ -1,9 +1,10 @@
 //! The running table: one loop owns the table and answers the owner's console and the
 //! agent seats' socket in the order their input arrives. The socket is
 //! `unfolded-agent-transport`'s; each request line it carries reaches the table through
-//! [`Table::receive`], the same entry point the seat's tools use in process.
+//! [`Table::receive`], the same entry point the seat's tools use in process, with the
+//! reply the table may hold. A held wait whose client hangs up wakes the loop too.
 
-use crate::console::{Console, HELP};
+use crate::console::Console;
 use crate::table::Table;
 use serde_json::json;
 use std::io::{self, BufRead, Write};
@@ -91,7 +92,7 @@ impl Running {
             }
             let _ = typing.send(Arrival::Ended);
         });
-        write!(output, "{}{HELP}\n> ", console.show(table))?;
+        write!(output, "{}{}\n> ", console.show(table), console.help())?;
         output.flush()?;
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
@@ -104,8 +105,9 @@ impl Running {
                 Arrival::Ended => break,
                 Arrival::Requests => {
                     for incoming in self.transport.take() {
-                        incoming.reply.send(table.receive(&incoming.line));
+                        table.receive(&incoming.line, incoming.reply);
                     }
+                    table.tend();
                     if let Some(news) = console.news(table) {
                         write!(output, "\n{news}> ")?;
                     }

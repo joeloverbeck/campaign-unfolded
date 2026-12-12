@@ -1,7 +1,7 @@
 //! `campaign-table`: the owner's text table for the original scene, and the local socket
 //! through which agent sessions play the seats the owner hands over.
 
-use campaign_table::bridge::Launch;
+use campaign_table::bridge::{Launch, Role};
 use campaign_table::{Caller, Console, Running, Table};
 use std::fs::{DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -95,6 +95,10 @@ fn play() -> Result<(), String> {
         Launch {
             socket: socket.clone(),
             credential: seat.credential,
+            role: if seat.gm { Role::Gm } else { Role::Pc },
+            seat: seat.pc.to_owned(),
+            client: seat.client,
+            folder: None,
         }
         .write(&file)?;
         println!(
@@ -104,10 +108,11 @@ fn play() -> Result<(), String> {
             quoted(&file)
         );
     }
+    let mut console = Console::sit(&mut table, &pc);
     running
         .play(
             &mut table,
-            &mut Console::new(&pc),
+            &mut console,
             std::io::BufReader::new(std::io::stdin()),
             std::io::stdout().lock(),
         )

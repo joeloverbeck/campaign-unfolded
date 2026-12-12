@@ -21,9 +21,29 @@ pub fn view(view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, who hears it and what needs its response.
+/// What is new since the seat last looked, then its status.
+pub fn news(new: &[Entry], view: &View) -> String {
+    let mut out = String::new();
+    if !new.is_empty() {
+        out.push_str("New at the table:\n");
+        for line in new {
+            out.push_str(&entry(line));
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(&status(view));
+    out
+}
+
+/// Whom the seat plays, who hears it, what needs its response and, for the GM, its
+/// preparation for that.
 pub fn status(view: &View) -> String {
-    let mut out = format!("You are playing {}.\n", view.pc);
+    let mut out = if view.gm {
+        "You are the GM.\n".to_owned()
+    } else {
+        format!("You are playing {}.\n", view.pc)
+    };
     if view.hearers.is_empty() {
         out.push_str("Nobody can hear you.\n");
     } else {
@@ -41,6 +61,12 @@ pub fn status(view: &View) -> String {
         }
         None if view.ended => out.push_str("The scene has ended.\n"),
         None => out.push_str("Nothing needs your response now.\n"),
+    }
+    if !view.notes.is_empty() {
+        out.push_str("Your preparation:\n");
+        for note in &view.notes {
+            out.push_str(&format!("  - {note}\n"));
+        }
     }
     out
 }

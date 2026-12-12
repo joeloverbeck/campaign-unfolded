@@ -32,10 +32,11 @@ fn serve() -> Result<(), String> {
         _ => return Err(USAGE.to_owned()),
     };
     let launch = Launch::read(&file)?;
-    let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session());
+    let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
+        .playing(launch.role);
     bridge::serve(
         std::io::stdin().lock(),
-        std::io::stdout().lock(),
+        std::io::stdout(),
         &mut bridge,
         &mut Socket(launch.socket),
     )

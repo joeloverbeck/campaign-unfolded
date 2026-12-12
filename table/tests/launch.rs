@@ -33,7 +33,9 @@ fn the_owner_sees_their_seat_before_typing_and_then_plays_the_decision() {
     let out = play(&["--pc", "ilse"], data.path(), "/choose 1\n/quit\n");
 
     let seat = out.find("You are playing Ilse Varrow.").expect(&out);
-    let hearers = out.find("Who can hear you: Garrow Teague.").expect(&out);
+    let hearers = out
+        .find("Who can hear you: Garrow Teague and the GM.")
+        .expect(&out);
     let question = out
         .find("The ferryman offers to take one passenger across tonight")
         .expect(&out);

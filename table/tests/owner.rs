@@ -10,14 +10,14 @@ fn fresh_table(dir: &tempfile::TempDir) -> Table {
 #[test]
 fn before_typing_the_owner_sees_their_pc_who_hears_them_and_what_needs_a_response() {
     let dir = tempfile::tempdir().unwrap();
-    let table = fresh_table(&dir);
-    let mut console = Console::new("ilse");
+    let mut table = fresh_table(&dir);
+    let mut console = Console::sit(&mut table, "ilse");
 
     let shown = console.show(&table);
 
     assert!(shown.contains("You are playing Ilse Varrow."), "{shown}");
     assert!(
-        shown.contains("Who can hear you: Garrow Teague."),
+        shown.contains("Who can hear you: Garrow Teague and the GM."),
         "{shown}"
     );
     assert!(
@@ -46,7 +46,7 @@ fn the_owners_choice_decides_which_consequence_the_table_records() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut table = fresh_table(&dir);
-        let mut console = Console::new("ilse");
+        let mut console = Console::sit(&mut table, "ilse");
         console.show(&table);
 
         let answer = console
@@ -64,13 +64,13 @@ fn the_follow_up_stays_open_across_a_restart_until_the_seat_responds() {
     let dir = tempfile::tempdir().unwrap();
     {
         let mut table = fresh_table(&dir);
-        let mut console = Console::new("ilse");
+        let mut console = Console::sit(&mut table, "ilse");
         console.show(&table);
         console.enter(&mut table, "/choose 1");
     }
 
     let mut table = fresh_table(&dir);
-    let mut console = Console::new("ilse");
+    let mut console = Console::sit(&mut table, "ilse");
     let reopened = console.show(&table);
     let answer = console.enter(&mut table, "/choose 1").unwrap();
     let after = console.show(&table);
@@ -91,7 +91,7 @@ fn the_follow_up_stays_open_across_a_restart_until_the_seat_responds() {
 fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
     let dir = tempfile::tempdir().unwrap();
     let mut table = fresh_table(&dir);
-    let mut console = Console::new("ilse");
+    let mut console = Console::sit(&mut table, "ilse");
     console.show(&table);
     console.enter(&mut table, "/choose 2");
     console.show(&table);

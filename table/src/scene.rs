@@ -1,8 +1,15 @@
 //! The original scene the text table plays. It is invented for this repository and
 //! uses no private or published game material.
 //!
-//! The scene's framing and the consequence of each choice are authored here, in place
-//! of a GM's narration, until a GM seat takes them over.
+//! The scene's framing, each decision's question and the outcome of each choice are the
+//! GM's preparation. A GM seat poses the decisions and narrates what follows in its own
+//! words. While nobody holds the GM's seat, these authored words stand in for it.
+
+/// The GM's seat.
+pub const GM: &str = "gm";
+
+/// How the table names the GM to the players.
+pub const GM_NAME: &str = "the GM";
 
 /// One player character's seat.
 #[derive(Debug)]

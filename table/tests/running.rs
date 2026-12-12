@@ -87,6 +87,24 @@ impl Owner {
         PathBuf::from(self.sees("\n").trim())
     }
 
+    /// Ask who plays each seat until the owner's diagnostics show `text`: the last answer.
+    fn until_seats(&mut self, text: &str) -> String {
+        let started = Instant::now();
+        loop {
+            self.types("/seats");
+            self.sees("Seats (only you see this):");
+            let seats = self.sees("> ");
+            if seats.contains(text) {
+                return seats;
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "The owner never saw {text:?} in:\n{seats}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// The owner leaves the table, which closes.
     fn leaves(mut self) {
         self.types("/quit");
@@ -106,7 +124,7 @@ impl Drop for Owner {
 /// would launch it.
 struct Agent {
     bridge: Child,
-    requests: ChildStdin,
+    requests: Option<ChildStdin>,
     answers: BufReader<ChildStdout>,
     next: u64,
 }
@@ -123,7 +141,7 @@ impl Agent {
             .stderr(Stdio::inherit())
             .spawn()
             .expect("The bridge starts");
-        let requests = bridge.stdin.take().unwrap();
+        let requests = bridge.stdin.take();
         let answers = BufReader::new(bridge.stdout.take().unwrap());
         let mut agent = Self {
             bridge,
@@ -140,21 +158,22 @@ impl Agent {
             }),
         );
         assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
-        writeln!(
-            agent.requests,
-            "{}",
-            json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        )
-        .unwrap();
+        agent.sends(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         agent
+    }
+
+    /// Send one message, answered or not.
+    fn sends(&mut self, message: Value) {
+        let requests = self.requests.as_mut().expect("The bridge's input is open");
+        writeln!(requests, "{message}").unwrap();
+        requests.flush().unwrap();
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
         self.next += 1;
         let message =
             json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
-        writeln!(self.requests, "{message}").unwrap();
-        self.requests.flush().unwrap();
+        self.sends(message);
         let mut line = String::new();
         self.answers.read_line(&mut line).unwrap();
         let answer: Value = serde_json::from_str(&line).expect("One JSON-RPC message a line");
@@ -187,25 +206,25 @@ fn an_agent_seat_and_the_owner_play_the_same_running_table_until_the_party_stops
     let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
     let seat = owner.seat_file("Ilse Varrow");
     owner.sees("You are playing Garrow Teague.");
-    owner.sees("Who can hear you: Ilse Varrow.");
+    owner.sees("Who can hear you: Ilse Varrow and the GM.");
     owner.sees("Nothing needs your response now.");
     let mut agent = Agent::launch(&seat);
 
     let (before, _) = agent.calls("get_context", json!({}));
     let (second, refused_second) = Agent::launch(&seat).calls("get_context", json!({}));
     owner.types("Cross if you must, Ilse. I'll hold the horses.");
-    owner.sees("Heard by Ilse Varrow.");
-    let (consequence, failed) = agent.calls("choose_option", json!({"decision": 0, "option": 1}));
+    owner.sees("Heard by Ilse Varrow and the GM.");
+    let (consequence, failed) = agent.calls("choose_option", json!({"decision": 1, "option": 1}));
     let owner_sees = owner.sees("Halfway across, the guide rope snaps.");
     let (follow_up, _) = agent.calls("get_context", json!({}));
     owner.types("/stop");
     owner.sees("The party stops here.");
-    let (late, refused) = agent.calls("choose_option", json!({"decision": 1, "option": 1}));
+    let (late, refused) = agent.calls("choose_option", json!({"decision": 2, "option": 1}));
     let (after, _) = agent.calls("get_context", json!({}));
 
     assert!(before.contains("You are playing Ilse Varrow."), "{before}");
     assert!(
-        before.contains("Who can hear you: Garrow Teague."),
+        before.contains("Who can hear you: Garrow Teague and the GM."),
         "{before}"
     );
     assert!(
@@ -232,7 +251,7 @@ fn an_agent_seat_and_the_owner_play_the_same_running_table_until_the_party_stops
     );
     assert!(
         follow_up
-            .contains("Needs your response (decision 1): The raft is drifting toward the weir."),
+            .contains("Needs your response (decision 2): The raft is drifting toward the weir."),
         "{follow_up}"
     );
     assert!(refused, "{late}");
@@ -247,7 +266,7 @@ fn the_seat_rejoins_after_the_table_restarts_and_answers_the_follow_up_it_left_o
     let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
     let seat = owner.seat_file("Ilse Varrow");
     let mut agent = Agent::launch(&seat);
-    agent.calls("choose_option", json!({"decision": 0, "option": 2}));
+    agent.calls("choose_option", json!({"decision": 1, "option": 2}));
     owner.sees("torches gather on the far bank");
     owner.leaves();
 
@@ -256,7 +275,7 @@ fn the_seat_rejoins_after_the_table_restarts_and_answers_the_follow_up_it_left_o
     let relaunched = owner.seat_file("Ilse Varrow");
     owner.sees("Nothing needs your response now.");
     let (rejoined, failed) = agent.calls("get_context", json!({}));
-    let (answer, _) = agent.calls("choose_option", json!({"decision": 1, "option": 1}));
+    let (answer, _) = agent.calls("choose_option", json!({"decision": 2, "option": 1}));
     let owner_sees = owner.sees("The scene has ended.");
 
     assert!(unreachable, "{closed}");
@@ -264,7 +283,7 @@ fn the_seat_rejoins_after_the_table_restarts_and_answers_the_follow_up_it_left_o
     assert_eq!(relaunched, seat);
     assert!(!failed, "{rejoined}");
     assert!(
-        rejoined.contains("Needs your response (decision 1): The horn sounds again."),
+        rejoined.contains("Needs your response (decision 2): The horn sounds again."),
         "{rejoined}"
     );
     assert!(
@@ -275,5 +294,171 @@ fn the_seat_rejoins_after_the_table_restarts_and_answers_the_follow_up_it_left_o
         owner_sees.contains("Ilse Varrow acts: Cross on the ferry now."),
         "{owner_sees}"
     );
+    owner.leaves();
+}
+
+/// The decision number in a seat's status, if something needs its response.
+fn needs(text: &str) -> Option<u64> {
+    let at = text.find("Needs your response (decision ")? + "Needs your response (decision ".len();
+    let digits: String = text[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// The GM's preparation note that starts with `label`.
+fn note<'a>(text: &'a str, label: &str) -> &'a str {
+    let at = text
+        .find(label)
+        .unwrap_or_else(|| panic!("No note {label:?} in:\n{text}"))
+        + label.len();
+    text[at..].lines().next().unwrap()
+}
+
+/// A scripted GM: it reads its seat, poses each decision and narrates what follows in
+/// words of its own, and otherwise waits for the table. What each wait returned.
+fn play_gm(mut gm: Agent) -> Vec<String> {
+    let (mut seen, _) = gm.calls("get_context", json!({}));
+    let mut woken = Vec::new();
+    while !seen.contains("The scene has ended.") {
+        if let Some(decision) = needs(&seen) {
+            let (answer, failed) = if seen.contains("Pose the decision to Ilse Varrow.") {
+                let question = note(&seen, "A question for Ilse Varrow: ");
+                gm.calls(
+                    "pose_choice",
+                    json!({"decision": decision, "question": format!("The GM asks: {question}")}),
+                )
+            } else {
+                let follows = note(&seen, "What follows: ");
+                gm.calls(
+                    "narrate_outcome",
+                    json!({"decision": decision, "words": format!("The GM tells: {follows}")}),
+                )
+            };
+            assert!(!failed, "{answer}");
+        }
+        let (returned, failed) = gm.calls("wait_for_event", json!({}));
+        assert!(!failed, "{returned}");
+        woken.push(returned.clone());
+        seen = returned;
+    }
+    woken
+}
+
+/// A scripted PC: it answers each decision with the next of `options` and otherwise
+/// waits for the table. What each wait returned.
+fn play_pc(mut pc: Agent, options: &[u64]) -> Vec<String> {
+    let mut options = options.iter();
+    let (mut seen, _) = pc.calls("get_context", json!({}));
+    let mut woken = Vec::new();
+    while !seen.contains("The scene has ended.") {
+        if let Some(decision) = needs(&seen) {
+            let option = options.next().expect("An option for each decision");
+            let (answer, failed) = pc.calls(
+                "choose_option",
+                json!({"decision": decision, "option": option}),
+            );
+            assert!(!failed, "{answer}");
+        }
+        let (returned, failed) = pc.calls("wait_for_event", json!({}));
+        assert!(!failed, "{returned}");
+        woken.push(returned.clone());
+        seen = returned;
+    }
+    woken
+}
+
+#[test]
+fn an_agent_gm_and_an_agent_pc_play_the_scene_through_on_the_tables_events_alone() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(
+        data.path(),
+        &["--pc", "garrow", "--hand-over", "gm", "--hand-over", "ilse"],
+    );
+    let gm_seat = owner.seat_file("the GM");
+    let ilse_seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Nothing needs your response now.");
+
+    let gm = std::thread::spawn(move || play_gm(Agent::launch(&gm_seat)));
+    let ilse = std::thread::spawn(move || play_pc(Agent::launch(&ilse_seat), &[2, 1]));
+    let owner_sees = owner.sees("The scene has ended.");
+    let gm_woken = gm.join().expect("The GM played through");
+    let ilse_woken = ilse.join().expect("Ilse played through");
+
+    assert!(
+        owner_sees.contains("Ilse Varrow acts: Refuse, and keep watch"),
+        "{owner_sees}"
+    );
+    assert!(
+        owner_sees.contains("The GM tells: Ilse settles beneath the alders to watch."),
+        "{owner_sees}"
+    );
+    assert!(
+        owner_sees.contains("Ilse Varrow acts: Cross on the ferry now."),
+        "{owner_sees}"
+    );
+    assert!(
+        owner_sees.contains("The GM tells: The ferryman grumbles but takes her silver."),
+        "{owner_sees}"
+    );
+    for woken in gm_woken.iter().chain(&ilse_woken) {
+        assert!(
+            woken.contains("New at the table:")
+                || woken.contains("Needs your response")
+                || woken.contains("The scene has ended."),
+            "A wait returned with nothing for its seat:\n{woken}"
+        );
+    }
+    assert!(gm_woken.len() <= 6, "{gm_woken:#?}");
+    assert!(ilse_woken.len() <= 6, "{ilse_woken:#?}");
+    assert!(
+        ilse_woken
+            .iter()
+            .any(|woken| woken.contains("The GM asks: The horn sounds again.")),
+        "{ilse_woken:#?}"
+    );
+    owner.leaves();
+}
+
+#[test]
+fn a_cancelled_wait_gets_no_answer_and_the_table_lets_it_go() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "ilse", "--hand-over", "garrow"]);
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision 1)");
+    let mut agent = Agent::launch(&seat);
+    agent.calls("get_context", json!({}));
+
+    agent.next += 1;
+    let waiting = agent.next;
+    agent.sends(
+        json!({"jsonrpc": "2.0", "id": waiting, "method": "tools/call",
+        "params": {"name": "wait_for_event", "arguments": {}}}),
+    );
+    let held = owner.until_seats("Garrow Teague: handed over, held by a session: waiting");
+    agent.sends(
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": {"requestId": waiting, "reason": "The user stopped it."}}),
+    );
+    let let_go = owner.until_seats("Garrow Teague: handed over, held by a session: connected");
+    owner.types("Garrow, hold the horses.");
+    owner.sees("Heard by Garrow Teague and the GM.");
+    let (heard, _) = agent.calls("get_context", json!({}));
+    let pong = agent.request("ping", json!({}));
+
+    assert!(held.contains("waiting for the table"), "{held}");
+    assert!(let_go.contains("connected"), "{let_go}");
+    assert!(heard.contains("Garrow, hold the horses."), "{heard}");
+    assert_eq!(pong["result"], json!({}));
+    agent.requests = None;
+    let started = Instant::now();
+    while agent.bridge.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "The bridge outlived its input"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     owner.leaves();
 }
