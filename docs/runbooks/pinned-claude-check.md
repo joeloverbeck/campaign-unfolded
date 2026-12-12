@@ -1,0 +1,26 @@
+# Check the pinned Claude Code against a fake model server
+
+This check runs the installed Claude Code with a seat's own launch profile and the real seat server, against a fake model server on 127.0.0.1. It shows what reaches the model and what the client's process opens. It spends no quota and uses none of your sign-ins: a stand-in answers the sign-in check, a dummy key signs the requests, and a proxy that refuses every connection catches anything not sent to the fake server.
+
+| | |
+| --- | --- |
+| **When** | After the Claude Code pin moves, and before each live probe of the seats. |
+| **Needs** | The pinned Claude Code on `PATH`, `strace` and `script` (util-linux). CI has none of them, so the test is ignored unless asked for. |
+| **Burden** | About a minute. Nothing to read unless it fails. |
+
+```sh
+cargo test --locked -p campaign-table --test pinned_claude -- --ignored --nocapture
+```
+
+It passes when:
+
+- every turn of the seat's session offers the model the seat's four tools and nothing else;
+- the system prompt holds the seat's part, and nothing from a file in the owner's home;
+- the model's call to `get_context` reaches the seat server, so the permission profile lets the seat's tools run without asking;
+- `strace` shows the client's processes touched nothing in the owner's home outside the table's data folder, and connected to nothing beyond this machine. Looking at the folders above the data folder, and whether they hold a Git repository, is allowed: finding a path inside the home needs it. Before each session's `HOME` became its seat's folder, Claude Code also listed `~/.claude/skills`, `~/.claude/agents` and the like as project folders above its working folder.
+
+The owner's home in the check is a folder of the test's, holding a shell startup file, Git and GitHub sign-ins and Claude Code instructions that a client could read. The requests, the system prompt and the `strace` log are kept in `target/tmp/pinned-claude-check/`.
+
+The check types the opening into the session once the seat server has listed its tools, as the owner does. Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server connects, so that turn reaches the model with no tools; `MCP_CONNECTION_NONBLOCKING=0`, `alwaysLoad`, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` and naming the server's tools in `--allowedTools` did not make it wait. A newer version may: rerun the check with the prompt given at launch before relying on it.
+
+The fake server signs in with an API key, not a subscription, so a difference between the two routes would not show here. The live probe still confirms the subscription route.
