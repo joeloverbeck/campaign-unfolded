@@ -1,7 +1,8 @@
 //! A scripted caller of the seat-bound MCP tools: JSON-RPC lines in, as Claude Code or
 //! Codex would send them, at the same table the owner's console reaches.
 
-use campaign_table::bridge::Bridge;
+use campaign_table::admission::role_instructions;
+use campaign_table::bridge::{Bridge, Role};
 use campaign_table::{Console, Table};
 use serde_json::{Value, json};
 
@@ -87,6 +88,37 @@ fn the_tools_are_the_ones_this_exchange_needs() {
     assert_eq!(
         names,
         ["get_context", "speak", "choose_option", "wait_for_event"]
+    );
+}
+
+#[test]
+fn a_pcs_session_is_told_the_gm_hears_what_it_says_privately() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+
+    let listed = agent.request(&mut table, "tools/list", json!({}));
+    let speak = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "speak")
+        .unwrap()
+        .to_string();
+    let pc = role_instructions(Role::Pc);
+    let gm = role_instructions(Role::Gm);
+
+    for told in [&speak, &pc] {
+        assert!(told.contains("the GM hears it too"), "{told}");
+        assert!(!told.contains("alone"), "{told}");
+    }
+    assert!(
+        gm.contains(
+            "You hear what one PC tells another privately; the other PCs do not, and the \
+             world's people know it only if the fiction lets them."
+        ),
+        "{gm}"
     );
 }
 

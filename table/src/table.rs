@@ -12,6 +12,7 @@
 //! own. Then the table answers it with what is new. Nothing is asked of a model while it
 //! waits, and time passing changes nothing.
 
+use crate::admission::Client;
 use crate::clock::Clock;
 use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
@@ -161,10 +162,10 @@ pub enum Controller {
     /// The owner, though not at this console now.
     Owner,
     /// Handed over, and no session holds it.
-    Unclaimed { client: Option<String> },
+    Unclaimed { client: Option<Client> },
     /// Held by an agent session.
     Session {
-        client: Option<String>,
+        client: Option<Client>,
         waiting: bool,
         silent_seconds: Option<u64>,
     },
@@ -223,7 +224,7 @@ impl Play {
         };
         if companions.is_empty() {
             return Err(Refused(
-                "Only a PC tells a companion something alone.".to_owned(),
+                "Only a PC tells a companion something privately.".to_owned(),
             ));
         }
         let name = name.trim().to_lowercase();
@@ -414,10 +415,13 @@ impl Play {
                     .iter()
                     .any(|member| !event.audience.contains(member))
                     .then(|| {
+                        // The GM hears every PC's private words as the table's referee, so
+                        // they are named for the PC they were said to.
                         let named: Vec<String> = event
                             .audience
                             .iter()
                             .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
+                            .filter(|member| event.speaker.is_none() || member.as_str() != GM)
                             .map(|member| {
                                 if member == seat {
                                     "you".to_owned()
@@ -607,7 +611,7 @@ pub struct Table {
     /// The seat the owner plays at the console.
     console: Option<&'static str>,
     /// The client chosen for each handed-over seat.
-    clients: HashMap<&'static str, Option<String>>,
+    clients: HashMap<&'static str, Option<Client>>,
     /// The control each session that joined this running table was granted. A session's
     /// authority is its control while that is still its seat's current one.
     granted: Vec<(String, Control)>,
@@ -680,7 +684,7 @@ impl Table {
     /// Hand `seat` over to be played by `client`. A seat already handed over gets a new
     /// controller: the outgoing one's credential and session no longer hold it, and its
     /// open work and recorded consequences stay with the seat.
-    pub fn hand_over_to(&mut self, seat: &str, client: Option<&str>) -> Result<String, Refused> {
+    pub fn hand_over_to(&mut self, seat: &str, client: Option<Client>) -> Result<String, Refused> {
         let seat = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
         let credential = crate::key::fresh(32);
         self.play
@@ -690,7 +694,7 @@ impl Table {
         // The registry frees the seat for the incoming session to claim.
         self.release(seat);
         self.seats.hand_over(&seat);
-        self.clients.insert(seat, client.map(str::to_owned));
+        self.clients.insert(seat, client);
         if self.console == Some(seat) {
             self.console = None;
         }
@@ -739,7 +743,7 @@ impl Table {
         std::iter::once(GM)
             .chain(self.play.scene.pcs.iter().map(|pc| pc.id))
             .map(|seat| {
-                let client = self.clients.get(seat).cloned().flatten();
+                let client = self.clients.get(seat).copied().flatten();
                 let controller = match self.seats.holder(&seat) {
                     Holder::Human if self.console == Some(seat) => Controller::Console,
                     Holder::Human if seat == GM && self.play.stand_in => Controller::StandIn,
@@ -919,7 +923,7 @@ impl Table {
         self.log.cause(Cause::of(seat, "session", Some(&op)));
         let asked = Asked {
             seat,
-            client: self.clients.get(seat).cloned().flatten(),
+            client: self.clients.get(seat).copied().flatten(),
             epoch: control.epoch,
             identity: identity.to_owned(),
             op,
@@ -1209,9 +1213,11 @@ impl Table {
         self.say(caller, key, heard, None, words)
     }
 
-    /// `caller`'s PC says `words` to the companion named `to` alone, following the first
-    /// `heard` lines the seat has heard. The companion learns them as the PC's words; no
-    /// other seat hears them, the GM's included. The same `key` again says nothing more.
+    /// `caller`'s PC says `words` privately to the companion named `to`, following the
+    /// first `heard` lines the seat has heard. The companion learns them as the PC's words.
+    /// The GM's seat hears them too, as the table's referee, so later narration stays
+    /// consistent; no other PC's seat hears them (owner decision, 2026-12-12, in
+    /// docs/foundation/characters-and-knowledge.md). The same `key` again says nothing more.
     pub fn confide(
         &mut self,
         caller: Caller,
@@ -1253,8 +1259,12 @@ impl Table {
                 Some(to) => {
                     let companion = table.play.companion(seat, to)?;
                     (
-                        vec![seat.to_owned(), companion.to_owned()],
-                        format!("Heard by {} alone.", table.play.name(companion)),
+                        vec![seat.to_owned(), companion.to_owned(), GM.to_owned()],
+                        format!(
+                            "Heard privately by {} and {}.",
+                            table.play.name(companion),
+                            table.play.name(GM)
+                        ),
                     )
                 }
                 None => {

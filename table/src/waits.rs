@@ -10,31 +10,30 @@
 //! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
 //! no words of the fiction, no credential and no session identity: sessions are numbered
 //! in the order they first called. A request's name, and the wait it woke, can show that
-//! one PC told another something alone, never what.
+//! one PC told another something privately, never what.
 //!
 //! **What the table cannot see.** Only tool calls reach it. A model turn that calls no
 //! tool, a client's own background requests, retries inside the client, and the
 //! provider's metering are not in these lines. A tool call the seat's MCP server refuses
 //! itself, as one missing an argument, never reaches the table either.
 
+use crate::admission::Client;
 use crate::clock::Clock;
 use crate::table::{Answer, LEFT, SUPERSEDED};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions, Permissions};
+use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One request a seat's session sent the table, and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     pub seat: String,
     /// The client the owner chose for the seat, if one was named.
-    pub client: Option<String>,
+    pub client: Option<Client>,
     /// The seat's controller epoch.
     pub epoch: u64,
     /// The session, numbered in the order sessions first called this running table.
@@ -121,7 +120,7 @@ pub fn read(path: &Path) -> Result<Vec<Call>, String> {
 /// What the table knows of a request as it arrives.
 pub(crate) struct Asked {
     pub seat: &'static str,
-    pub client: Option<String>,
+    pub client: Option<Client>,
     pub epoch: u64,
     pub identity: String,
     pub op: String,
@@ -149,15 +148,7 @@ impl Log {
     /// Keep the diagnostics at `path`, after any kept there before. Only the owner can
     /// read them.
     pub fn open(path: &Path) -> Result<Self, String> {
-        let failed = |error: std::io::Error| format!("cannot keep {}: {error}", path.display());
-        let file = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(failed)?;
-        file.set_permissions(Permissions::from_mode(0o600))
-            .map_err(failed)?;
+        let file = crate::private::append(path)?;
         Ok(Self(Some(Arc::new(Mutex::new(Book {
             file,
             sessions: HashMap::new(),
@@ -201,7 +192,7 @@ impl Log {
                 epoch: asked.epoch,
                 session,
                 op: asked.op,
-                asked: millis(clock.wall()),
+                asked: clock.unix_millis(),
                 answered: 0,
                 looked: asked.looked,
                 owed: asked.owed,
@@ -239,7 +230,7 @@ impl Noted {
     fn finish(&mut self, answer: Option<&str>, hung_up: bool) {
         let mut book = self.book.lock().expect("Not poisoned");
         let call = &mut self.call;
-        call.answered = millis(self.clock.wall());
+        call.answered = self.clock.unix_millis();
         call.held = book.receiving != Some(self.arrived);
         match answer.and_then(|line| serde_json::from_str::<Value>(line).ok()) {
             Some(answer) => {
@@ -290,12 +281,6 @@ impl Drop for Noted {
     }
 }
 
-fn millis(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH).map_or(0, |since| {
-        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-    })
-}
-
 /// What the lines cannot show, in words for the owner.
 pub const UNSEEN: &str = "These lines cannot show a model turn that called no tool, the \
      client's own background requests and retries, a call its MCP server refused before it \
@@ -305,25 +290,20 @@ pub const UNSEEN: &str = "These lines cannot show a model turn that called no to
 /// The calls in words for the owner: by client, then seat, each in the order it was
 /// asked, with what each wait cost.
 pub fn report(calls: &[Call]) -> String {
-    let mut groups: Vec<(&Option<String>, &str, Vec<&Call>)> = Vec::new();
+    let mut groups: Vec<(Option<Client>, &str, Vec<&Call>)> = Vec::new();
     for call in calls {
         match groups
             .iter_mut()
-            .find(|(client, seat, _)| **client == call.client && *seat == call.seat)
+            .find(|(client, seat, _)| *client == call.client && *seat == call.seat)
         {
             Some((_, _, group)) => group.push(call),
-            None => groups.push((&call.client, &call.seat, vec![call])),
+            None => groups.push((call.client, &call.seat, vec![call])),
         }
     }
     groups.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     let mut out = String::from("The seats' waits and calls, by client and seat. Times are UTC.\n");
     for (client, seat, group) in groups {
-        let client = match client.as_deref() {
-            Some("claude") => "Claude Code",
-            Some("codex") => "Codex",
-            Some(other) => other,
-            None => "No client named",
-        };
+        let client = client.map_or("No client named", Client::title);
         out.push_str(&format!("\n{client}, seat {seat}:\n"));
         let mut session = None;
         for call in &group {

@@ -7,14 +7,13 @@ use campaign_table::bridge::{self, Bridge, Launch, Socket};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: campaign-seat --seat FILE
-       campaign-seat --launch FILE
+const USAGE: &str = "usage: campaign-seat --launch FILE
        campaign-seat --resume FILE
        campaign-seat --inspect FILE
+       campaign-seat --seat FILE
 
---seat serves the seat's tools as an MCP server on standard input and output. FILE is the
-launch file the text table wrote when the owner handed the seat over; it names the
-table's socket and the seat's credential.
+FILE is the launch file the text table wrote when the owner handed the seat over; it
+names the table's socket and the seat's credential.
 
 --launch checks the client chosen for the seat and starts its session for the seat, in
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
@@ -29,7 +28,12 @@ type the words shown.
 could reach: how the launcher started the last one, its folder, the tools and words its
 tool server gave, whether any fact of the scene reached it outside its audience, and the
 paths the live check asks the session to try. It fails when a fact reached the seat
-outside its audience.";
+outside its audience.
+
+--seat serves the seat's tools as an MCP server on standard input and output. A client's
+session gets it from the launcher, and it serves no session the launcher did not start.
+For a seat handed over without a client, it is the stand-in you drive by hand in a second
+terminal, and it serves no agent session.";
 
 fn main() -> ExitCode {
     match run() {
@@ -66,14 +70,23 @@ fn run() -> Result<(), String> {
 
 fn serve(file: &std::path::Path) -> Result<(), String> {
     let launch = Launch::read(file)?;
+    let file = std::path::absolute(file)
+        .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
+    let program =
+        std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
+    admission::may_serve(&launch, &file, &program, |name| std::env::var(name).ok())?;
     let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
         .playing(launch.role);
     let mut socket = Socket(launch.socket);
     // The session's conversation is recorded beside its folder, for the owner's checks.
     let served = match &launch.folder {
         Some(folder) => {
-            let (input, output) =
-                boundary::recording(folder, std::io::stdin().lock(), std::io::stdout())?;
+            let (input, output) = boundary::recording(
+                folder,
+                &campaign_table::Clock::system(),
+                std::io::stdin().lock(),
+                std::io::stdout(),
+            )?;
             bridge::serve(
                 std::io::BufReader::new(input),
                 output,
@@ -99,8 +112,6 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let launch = Launch::read(&file)?;
     let client = launch
         .client
-        .as_deref()
-        .and_then(Client::named)
         .ok_or("no client was chosen for this seat; hand it over with =claude or =codex")?;
     let folder = launch
         .folder
@@ -109,16 +120,16 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let data = file.parent().ok_or("the launch file has no folder")?;
     let bridge =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
-    // The launch file is named for its seat: `<table>.<seat>.seat`.
-    let name = file
+    // The launch file is named for its table, seat and controller epoch:
+    // `<table>.<seat>.<epoch>.seat`.
+    let name: String = file
         .file_stem()
-        .and_then(|stem| std::path::Path::new(stem).extension())
-        .map_or_else(
-            || "seat".to_owned(),
-            |seat| seat.to_string_lossy().into_owned(),
-        );
+        .map_or_else(|| "seat".into(), |stem| stem.to_string_lossy())
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
     let seat = Seat {
-        seat: &name,
+        name: &name,
         role: launch.role,
         launch: &file,
         folder: &folder,
@@ -138,7 +149,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             refused.report()
         )
     })?;
-    boundary::started(&folder, &session)?;
+    boundary::started(&folder, &session, &host.clock)?;
     if resuming && client == Client::Codex {
         eprintln!(
             "In the session, type: {}",

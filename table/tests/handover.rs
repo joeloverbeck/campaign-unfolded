@@ -3,6 +3,8 @@
 //! `campaign-seat` bridge driven by scripted MCP clients standing in for agent sessions.
 //! Control changes after a choice has had its consequence and before the next answer.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,9 +21,9 @@ const SUPERSEDED: &str = "This session no longer controls its seat.";
 const CONFIDENCE: &str = "cut it half through";
 /// In the GM's own fact.
 const GM_FACT: &str = "stolen grain";
-/// What Garrow tells Ilse alone.
+/// What Garrow tells Ilse privately.
 const CLAIM: &str = "Don't trust that rope tonight, Ilse.";
-/// What Garrow tells Maren alone: a confidence between Ilse's companions.
+/// What Garrow tells Maren privately: a confidence between Ilse's companions.
 const SIBLING: &str = "I watched him cut it half through at dusk. Keep it between us.";
 
 /// Words that would tell a seat who or what holds another seat, or its own.
@@ -111,10 +113,19 @@ impl Owner {
         }
     }
 
-    /// The launch file of the seat the table names `name`, as it showed it.
+    /// The launch file of the seat the table names `name`, as it showed it for the
+    /// stand-in.
     fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over."));
+        self.sees(&format!("{name}'s seat is handed over"));
         self.sees("campaign-seat --seat ");
+        PathBuf::from(self.sees("\n").trim())
+    }
+
+    /// The launch file of the seat the table names `name`, as it showed it for a client's
+    /// session.
+    fn launch_file(&mut self, name: &str) -> PathBuf {
+        self.sees(&format!("{name}'s seat is handed over"));
+        self.sees("campaign-seat --launch ");
         PathBuf::from(self.sees("\n").trim())
     }
 
@@ -161,22 +172,27 @@ struct Agent {
 }
 
 impl Agent {
+    /// The stand-in's bridge, as the owner starts it by hand.
     fn launch(seat: &Path) -> Self {
-        Self::launch_as(seat, None)
-    }
-
-    /// The bridge as the client session `session` of Claude Code would launch it, if one
-    /// is named: the session's own identifier is in its environment.
-    fn launch_as(seat: &Path, session: Option<&str>) -> Self {
         let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"));
         bridge
             .arg("--seat")
             .arg(seat)
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID");
-        if let Some(session) = session {
-            bridge.env("CLAUDE_CODE_SESSION_ID", session);
-        }
+        Self::start(bridge)
+    }
+
+    /// The bridge of a client's seat as the client session `session` of Claude Code
+    /// starts it from the profile its launcher wrote: the session's own identifier is in
+    /// its environment.
+    fn admitted(seat: &Path, session: &str) -> Self {
+        let mut bridge = support::profile_server(seat);
+        bridge.env("CLAUDE_CODE_SESSION_ID", session);
+        Self::start(bridge)
+    }
+
+    fn start(mut bridge: Command) -> Self {
         let mut bridge = bridge
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -420,7 +436,7 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     incoming.ends();
     owner.sees("Only you see this: Ilse Varrow's session has ended.");
     let restart = owner.sees("\n");
-    owner.sees("To start a fresh one: ");
+    owner.sees("To stand in for it by hand again: ");
     let fresh = owner.sees("\n");
     owner.leaves();
 
@@ -452,7 +468,7 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     );
     assert!(picked_up.contains("guide rope snaps"), "{picked_up}");
     assert!(
-        picked_up.contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        picked_up.contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{picked_up}"
     );
     assert!(
@@ -489,6 +505,58 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
             .ends_with(&format!("--seat {}", ilse_file.display())),
         "{fresh}"
     );
+}
+
+/// The credential a launch file holds.
+fn credential(file: &Path) -> String {
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    launch["credential"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_outgoing_sessions_restarted_tool_server_cannot_take_the_incoming_controllers_seat() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--seat", "garrow", "--hand-over", "ilse"]);
+    let outgoing_file = owner.seat_file("Ilse Varrow");
+    owner.sees("> ");
+    let mut outgoing = Agent::launch(&outgoing_file);
+    let (first, _) = outgoing.calls("get_context", json!({}));
+    let outgoing_credential = credential(&outgoing_file);
+
+    // A new controller for Ilse. The outgoing session's client then starts its tool
+    // server again, with the same command it was configured with.
+    owner.types("/hand-over ilse");
+    let incoming_file = owner.seat_file("Ilse Varrow");
+    owner.sees("> ");
+    outgoing.ends();
+    drop(outgoing);
+    let (restarted, restart_refused) =
+        Agent::launch(&outgoing_file).calls("get_context", json!({}));
+    let mut incoming = Agent::launch(&incoming_file);
+    let (picked_up, incoming_refused) = incoming.calls("get_context", json!({}));
+    let seats = owner.until_seats("Ilse Varrow: handed over, held by a session");
+    owner.leaves();
+
+    assert!(first.contains("You are playing Ilse Varrow."), "{first}");
+    assert_ne!(
+        incoming_file, outgoing_file,
+        "Each controller epoch has its own launch file"
+    );
+    assert_eq!(
+        credential(&outgoing_file),
+        outgoing_credential,
+        "The outgoing launch file still holds only the outgoing credential"
+    );
+    assert_ne!(credential(&incoming_file), outgoing_credential);
+    assert!(restart_refused, "{restarted}");
+    assert!(!restarted.contains("You are playing"), "{restarted}");
+    names_nobody(&restarted);
+    assert!(!incoming_refused, "{picked_up}");
+    assert!(
+        picked_up.contains("You are playing Ilse Varrow."),
+        "{picked_up}"
+    );
+    assert!(seats.contains("held by a session"), "{seats}");
 }
 
 /// The GM's preparation note that starts with `label`.
@@ -563,16 +631,24 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
 
     // A fresh GM, before the outgoing one poses the follow-up.
     owner.types("/hand-over gm");
-    assert_eq!(owner.seat_file("The GM"), gm_file);
+    let fresh_gm_file = owner.seat_file("The GM");
+    assert_ne!(
+        fresh_gm_file, gm_file,
+        "The fresh GM has a launch file of its own"
+    );
     let (late_pose, late_refused) = gm.calls(
         "pose_choice",
         json!({"decision": open, "question": "Pole or rope, Ilse?"}),
     );
-    let mut fresh_gm = Agent::launch(&gm_file);
+    let mut fresh_gm = Agent::launch(&fresh_gm_file);
     let (gm_picks_up, _) = fresh_gm.calls("get_context", json!({}));
     // A fresh Ilse, while the outgoing one waits.
     owner.types("/hand-over ilse");
-    assert_eq!(owner.seat_file("Ilse Varrow"), ilse_file);
+    let fresh_ilse_file = owner.seat_file("Ilse Varrow");
+    assert_ne!(
+        fresh_ilse_file, ilse_file,
+        "The fresh Ilse has a launch file of its own"
+    );
     let (released, wait_refused) = ilse.woken(wait);
     let question = format!(
         "The rope has parted and the raft swings for the weir. {}",
@@ -582,7 +658,7 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
         "pose_choice",
         json!({"decision": open, "question": question}),
     );
-    let mut fresh_ilse = Agent::launch(&ilse_file);
+    let mut fresh_ilse = Agent::launch(&fresh_ilse_file);
     let (ilse_picks_up, _) = fresh_ilse.calls("get_context", json!({}));
     let choice = json!({"decision": number_after(&ilse_picks_up, "(decision "), "option": 1});
     let (chosen, chose_failed) = fresh_ilse.calls("choose_option", choice.clone());
@@ -616,7 +692,7 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
     );
     // The fresh Ilse: what she heard, Garrow's words to her, and the GM's new question.
     assert!(
-        ilse_picks_up.contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        ilse_picks_up.contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{ilse_picks_up}"
     );
     assert!(
@@ -631,19 +707,27 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
         ilse_picks_up.contains("The rope has parted and the raft swings for the weir."),
         "{ilse_picks_up}"
     );
-    for (name, fresh, kept) in [
-        ("The GM", &fresh_gm, [CONFIDENCE, CLAIM, SIBLING]),
-        ("Ilse Varrow", &fresh_ilse, [CONFIDENCE, GM_FACT, SIBLING]),
+    let gm_told = fresh_gm.everything();
+    for heard in [
+        format!("Garrow Teague, privately to Ilse Varrow: \"{CLAIM}\""),
+        format!("Garrow Teague, privately to Maren Esk: \"{SIBLING}\""),
     ] {
-        let told = fresh.everything();
-        for fact in kept {
-            assert!(
-                !told.contains(fact),
-                "{fact:?} reached {name}'s fresh session:\n{told}"
-            );
-        }
-        names_no_controller(&told);
+        // What the session was told is kept as the bridge sent it: JSON.
+        let sent = serde_json::to_string(&heard).unwrap();
+        assert!(
+            gm_told.contains(&sent[1..sent.len() - 1]),
+            "The fresh GM hears what Garrow told a companion: {heard:?}\n{gm_told}"
+        );
     }
+    names_no_controller(&gm_told);
+    let ilse_told = fresh_ilse.everything();
+    for fact in [CONFIDENCE, GM_FACT, SIBLING] {
+        assert!(
+            !ilse_told.contains(fact),
+            "{fact:?} reached Ilse Varrow's fresh session:\n{ilse_told}"
+        );
+    }
+    names_no_controller(&ilse_told);
     assert!(!pose_failed, "{posed}");
     assert!(!chose_failed, "{chosen}");
     assert_eq!(again, chosen);
@@ -678,13 +762,7 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        let program = dir.path().join("bin/claude");
-        std::fs::write(&program, CLAUDE).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        support::install_script(&dir.path().join("bin/claude"), CLAUDE);
         let machine = Self { dir };
         let (confirmed, said) = machine.runs(
             env!("CARGO_BIN_EXE_campaign-table"),
@@ -745,7 +823,7 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
         &["--seat", "ilse", "--hand-over", "gm=claude"],
         &machine.env(),
     );
-    let gm_file = owner.seat_file("The GM");
+    let gm_file = owner.launch_file("The GM");
     owner.sees("Nothing needs your response now.");
     let launcher = env!("CARGO_BIN_EXE_campaign-seat");
     let gm_arg = gm_file.to_str().unwrap();
@@ -753,7 +831,7 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     // The GM's Claude Code session poses Ilse's decision and waits for her.
     let (launched, failure) = machine.runs(launcher, &["--launch", gm_arg]);
     let (claude_launch, claude_folder) = machine.started("claude");
-    let mut gm = Agent::launch_as(&gm_file, Some("gm-session"));
+    let mut gm = Agent::admitted(&gm_file, "gm-session");
     let (posing, _) = gm.calls("get_context", json!({}));
     gm.calls(
         "pose_choice",
@@ -776,7 +854,7 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     drop(gm);
     let (resumed, resume_failure) = machine.runs(launcher, &["--resume", gm_arg]);
     let (claude_resume, claude_resumed_in) = machine.started("claude");
-    let mut gm = Agent::launch_as(&gm_file, Some("gm-session"));
+    let mut gm = Agent::admitted(&gm_file, "gm-session");
     let (picked_up, _) = gm.calls("get_context", json!({}));
     let (told, failed) = gm.calls(
         "narrate_outcome",

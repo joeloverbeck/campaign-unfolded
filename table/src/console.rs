@@ -9,16 +9,19 @@ use crate::table::{Caller, Controller, Lapse, Table};
 use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
-                       it to one companion alone, `/choose N` to answer with option N, `/stop` \
-                       to end the scene for the party, or `/quit` to leave the table.";
+                       it privately to one companion (the GM hears it too), `/choose N` to \
+                       answer with option N, `/stop` to end the scene for the party, or `/quit` \
+                       to leave the table.";
 
 const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
                        `/outcome WORDS` to narrate what follows a choice, `/stop` to end the \
                        scene for the party, or `/quit` to leave the table.";
 
 const SEATS_HELP: &str = "`/seats` shows who plays each seat, `/sit SEAT` plays another of your \
-                          seats here, `/hand-over SEAT[=claude|codex]` gives a seat to an agent \
-                          session, and `/take-back SEAT` plays a seat you handed over here.";
+                          seats here, `/hand-over SEAT=claude` or `=codex` gives a seat to an agent \
+                          session once its client passes its checks, `/hand-over SEAT` gives it to a \
+                          stand-in you drive by hand, and `/take-back SEAT` plays a seat you \
+                          handed over here.";
 
 /// The owner at the console, playing `seat`.
 pub struct Console {
@@ -36,10 +39,14 @@ pub struct Console {
 /// How the owner brings a seat's session back to the table: the commands to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resume {
-    /// Continues the seat's own session, where its client can.
+    /// The client that plays the seat, if it is handed to one.
+    pub client: Option<crate::admission::Client>,
+    /// Continues the seat's own session, where its client can, through the launcher.
     pub same: Option<String>,
-    /// Starts a fresh session for the seat, or its MCP server again.
+    /// Starts a fresh session for the seat, through the launcher.
     pub fresh: Option<String>,
+    /// Starts the seat server again for the stand-in the owner drives by hand.
+    pub by_hand: Option<String>,
 }
 
 impl Console {
@@ -94,11 +101,23 @@ impl Console {
                         "{who}'s session has ended. Its seat and any decision of its own stay \
                          as they are.\n"
                     ));
+                    if let Some(client) = resume.client {
+                        // The table cannot see why a client ended; a usage limit is one cause
+                        // the owner must not answer with a paid route.
+                        out.push_str(&format!(
+                            "  If {} stopped at a usage limit, nothing switched to a paid \
+                             route: go on with the same session once the limit resets.\n",
+                            client.title()
+                        ));
+                    }
                     if let Some(same) = resume.same {
                         out.push_str(&format!("  To go on with the same session: {same}\n"));
                     }
                     if let Some(fresh) = resume.fresh {
                         out.push_str(&format!("  To start a fresh one: {fresh}\n"));
+                    }
+                    if let Some(by_hand) = resume.by_hand {
+                        out.push_str(&format!("  To stand in for it by hand again: {by_hand}\n"));
                     }
                 }
             }
@@ -215,8 +234,9 @@ impl Console {
         })
     }
 
-    /// The owner hands the seat `named`, `SEAT` or `SEAT=CLIENT`, to an agent session: a
-    /// new controller epoch, with its launch file. A seat already handed over gets a
+    /// The owner hands the seat `named`, `SEAT=CLIENT` to an agent session of that client
+    /// or `SEAT` to the stand-in they drive by hand: a new controller epoch, with its
+    /// launch file. A seat already handed over gets a
     /// fresh controller, whose session starts with nothing but what the table tells it.
     fn hands_over(&mut self, table: &mut Table, named: &str) -> String {
         let Some(handing) = &self.handing else {
@@ -229,7 +249,7 @@ impl Console {
             },
             None => (named, None),
         };
-        if let Err(refused) = table.hand_over_to(seat, client.map(Client::name)) {
+        if let Err(refused) = table.hand_over_to(seat, client) {
             return format!("{}\n", refused.0);
         }
         let handed = table.handed_over().ok().into_iter().flatten();
@@ -289,7 +309,7 @@ fn seats(table: &Table) -> String {
             Controller::Owner => "yours, not at this console".to_owned(),
             Controller::Unclaimed { client } => format!(
                 "handed over{}, no session holds it yet",
-                client_name(client.as_deref())
+                client_name(client)
             ),
             Controller::Session {
                 client,
@@ -303,7 +323,7 @@ fn seats(table: &Table) -> String {
                 };
                 format!(
                     "handed over{}, held by a session: {state}",
-                    client_name(client.as_deref())
+                    client_name(client)
                 )
             }
         };
@@ -315,12 +335,9 @@ fn seats(table: &Table) -> String {
     out
 }
 
-fn client_name(client: Option<&str>) -> String {
+fn client_name(client: Option<Client>) -> String {
     match client {
-        Some(client) => format!(
-            " to {}",
-            crate::admission::Client::named(client).map_or(client, |client| client.title())
-        ),
+        Some(client) => format!(" to {}", client.title()),
         None => String::new(),
     }
 }

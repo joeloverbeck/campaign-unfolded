@@ -8,6 +8,7 @@ mod clock;
 mod console;
 pub mod handing;
 mod key;
+pub mod private;
 mod render;
 mod running;
 pub mod scene;

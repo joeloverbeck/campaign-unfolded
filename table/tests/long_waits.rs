@@ -3,6 +3,8 @@
 //! `campaign-seat` bridge driven by a scripted MCP client. The waits here last seconds;
 //! nothing at the table measures them except the owner's diagnostics.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +14,7 @@ use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// No Claude Code or Codex on it: naming a client for a seat runs no real client.
+/// No Claude Code or Codex on it: the clients are the stand-ins a test puts before it.
 const PATH: &str = "/usr/bin:/bin";
 
 /// The owner at a running table: what they type, and everything the table has shown them.
@@ -24,11 +26,11 @@ struct Owner {
 }
 
 impl Owner {
-    fn launch(data: &Path, args: &[&str]) -> Self {
+    /// The table on `machine`, with the owner at its console.
+    fn launch(machine: &Machine, args: &[&str]) -> Self {
         let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
             .args(args)
-            .env("XDG_DATA_HOME", data)
-            .env("PATH", PATH)
+            .envs(machine.env())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -83,11 +85,11 @@ impl Owner {
         }
     }
 
-    /// The file an agent session's bridge is launched with, as the table showed it for
-    /// the seat of `name`.
-    fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over."));
-        self.sees("campaign-seat --seat ");
+    /// The launch file of the seat of `name`, as the table showed it in the command that
+    /// starts its client's session.
+    fn launch_file(&mut self, name: &str) -> PathBuf {
+        self.sees(&format!("{name}'s seat is handed over"));
+        self.sees("campaign-seat --launch ");
         PathBuf::from(self.sees("\n").trim())
     }
 
@@ -123,7 +125,8 @@ impl Drop for Owner {
     }
 }
 
-/// A scripted MCP client running the real bridge for one seat.
+/// A scripted MCP client running the real bridge for one seat, as its client's session
+/// starts it.
 struct Agent {
     bridge: Child,
     requests: Option<ChildStdin>,
@@ -132,12 +135,15 @@ struct Agent {
 }
 
 impl Agent {
-    fn launch(seat: &Path) -> Self {
-        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
-            .arg("--seat")
-            .arg(seat)
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CODEX_THREAD_ID")
+    /// The seat's client session, started on `machine` by its launcher, and its bridge as
+    /// the session starts it from the profile the launcher wrote.
+    fn launch(machine: &Machine, seat: &Path) -> Self {
+        let (launched, failure) = machine.runs(
+            env!("CARGO_BIN_EXE_campaign-seat"),
+            &["--launch", seat.to_str().unwrap()],
+        );
+        assert!(launched, "{failure}");
+        let mut bridge = support::profile_server(seat)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -251,12 +257,11 @@ fn held_seconds(part: &str) -> u64 {
     }
 }
 
-/// Run `campaign-table` once with `args` on the owner's data: what it printed.
-fn table_says(data: &Path, args: &[&str]) -> String {
+/// Run `campaign-table` once with `args` on `machine`: what it printed.
+fn table_says(machine: &Machine, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
         .args(args)
-        .env("XDG_DATA_HOME", data)
-        .env("PATH", PATH)
+        .envs(machine.env())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -270,9 +275,9 @@ fn table_says(data: &Path, args: &[&str]) -> String {
 
 #[test]
 fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_and_seat() {
-    let data = tempfile::tempdir().unwrap();
+    let machine = Machine::confirmed();
     let mut owner = Owner::launch(
-        data.path(),
+        &machine,
         &[
             "--seat",
             "ilse",
@@ -282,11 +287,11 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
             "garrow=claude",
         ],
     );
-    let garrow_seat = owner.seat_file("Garrow Teague");
-    let gm_seat = owner.seat_file("The GM");
+    let garrow_seat = owner.launch_file("Garrow Teague");
+    let gm_seat = owner.launch_file("The GM");
     owner.sees("Nothing needs your response now.");
-    let mut gm = Agent::launch(&gm_seat);
-    let mut garrow = Agent::launch(&garrow_seat);
+    let mut gm = Agent::launch(&machine, &gm_seat);
+    let mut garrow = Agent::launch(&machine, &garrow_seat);
     let (to_pose, _) = gm.calls("get_context", json!({}));
     let decision = needs(&to_pose).expect("The GM poses the first decision");
     gm.calls(
@@ -305,7 +310,7 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
     let (garrow_woken, _) = text(&garrow.answer(garrow_waits));
     owner.leaves();
 
-    let report = table_says(data.path(), &["--waits"]);
+    let report = table_says(&machine, &["--waits"]);
 
     assert!(
         gm_woken.contains("Narrate what follows Ilse Varrow's choice."),
@@ -341,15 +346,15 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
 
 #[test]
 fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision_stays_open() {
-    let data = tempfile::tempdir().unwrap();
+    let machine = Machine::confirmed();
     let mut owner = Owner::launch(
-        data.path(),
+        &machine,
         &["--seat", "ilse", "--hand-over", "garrow=claude"],
     );
-    let seat = owner.seat_file("Garrow Teague");
+    let seat = owner.launch_file("Garrow Teague");
     owner.sees("Needs your response (decision ");
     let deciding = owner.sees("\n");
-    let mut garrow = Agent::launch(&seat);
+    let mut garrow = Agent::launch(&machine, &seat);
     garrow.calls("get_context", json!({}));
     let waiting = garrow.waits();
     owner.until_seats("Garrow Teague: handed over to Claude Code, held by a session: waiting");
@@ -357,11 +362,11 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
 
     let (closed, closed_failed) = text(&garrow.answer(waiting));
     let (unreachable, unreachable_failed) = garrow.calls("wait_for_event", json!({}));
-    let mut owner = Owner::launch(data.path(), &["--seat", "ilse"]);
+    let mut owner = Owner::launch(&machine, &["--seat", "ilse"]);
     owner.sees("Needs your response (decision ");
     let resumed = owner.sees("\n");
     owner.leaves();
-    let report = table_says(data.path(), &["--waits"]);
+    let report = table_says(&machine, &["--waits"]);
 
     assert!(closed.starts_with("The table has closed."), "{closed}");
     assert!(!closed_failed, "{closed}");
@@ -411,28 +416,44 @@ impl Machine {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
         for client in ["claude", "codex"] {
-            let program = dir.path().join("bin").join(client);
-            std::fs::write(&program, CLIENT).unwrap();
-            std::fs::set_permissions(
-                &program,
-                std::os::unix::fs::PermissionsExt::from_mode(0o755),
-            )
-            .unwrap();
+            support::install_script(&dir.path().join("bin").join(client), CLIENT);
         }
         Self { dir }
+    }
+
+    /// A machine whose owner has confirmed both clients allow no charges past the plan.
+    fn confirmed() -> Self {
+        let machine = Self::new();
+        for client in ["claude", "codex"] {
+            let (confirmed, said) = machine.runs(
+                env!("CARGO_BIN_EXE_campaign-table"),
+                &["--confirm-no-extra-usage", client],
+            );
+            assert!(confirmed, "{said}");
+        }
+        machine
     }
 
     fn path(&self, path: &str) -> PathBuf {
         self.dir.path().join(path)
     }
 
+    /// The owner's environment here.
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("XDG_DATA_HOME", self.path("share").display().to_string()),
+            ("HOME", self.path("home").display().to_string()),
+            ("PATH", format!("{}:{PATH}", self.path("bin").display())),
+        ]
+    }
+
     /// Run one of the table's programs here: whether it succeeded, and what it wrote.
     fn runs(&self, program: &str, args: &[&str]) -> (bool, String) {
         let out = Command::new(program)
             .args(args)
-            .env("XDG_DATA_HOME", self.path("share"))
-            .env("HOME", self.path("home"))
-            .env("PATH", format!("{}:{PATH}", self.path("bin").display()))
+            .envs(self.env())
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -479,8 +500,8 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
         assert!(confirmed, "{said}");
     }
     let data = machine.path("share/campaign-unfolded");
-    let garrow = data.join("original-scene.garrow.seat");
-    let gm = data.join("original-scene.gm.seat");
+    let garrow = data.join("original-scene.garrow.1.seat");
+    let gm = data.join("original-scene.gm.1.seat");
 
     let (claude_resumed, claude_said) = machine.runs(seat, &["--resume", garrow.to_str().unwrap()]);
     let (claude_args, claude_folder) = machine.started("claude");
@@ -506,7 +527,7 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
     assert!(
         codex_args
             .windows(2)
-            .any(|pair| pair == ["--profile", "campaign-gm"]),
+            .any(|pair| pair == ["--profile", "campaign-original-scene-gm-1"]),
         "{codex_args:?}"
     );
     assert_eq!(
@@ -522,15 +543,15 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
 
 #[test]
 fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_resume() {
-    let data = tempfile::tempdir().unwrap();
+    let machine = Machine::confirmed();
     let mut owner = Owner::launch(
-        data.path(),
+        &machine,
         &["--seat", "ilse", "--hand-over", "garrow=claude"],
     );
-    let seat = owner.seat_file("Garrow Teague");
+    let seat = owner.launch_file("Garrow Teague");
     owner.sees("Needs your response (decision ");
     let deciding = owner.sees("\n");
-    let mut garrow = Agent::launch(&seat);
+    let mut garrow = Agent::launch(&machine, &seat);
     garrow.calls("get_context", json!({}));
     let waiting = garrow.waits();
     owner.until_seats("Garrow Teague: handed over to Claude Code, held by a session: waiting");
@@ -548,7 +569,7 @@ fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_
     owner.sees("Needs your response (decision ");
     let still = owner.sees("\n");
     owner.leaves();
-    let report = table_says(data.path(), &["--waits"]);
+    let report = table_says(&machine, &["--waits"]);
 
     assert!(
         stopped.contains("Garrow Teague's session stopped waiting for the table."),

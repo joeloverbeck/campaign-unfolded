@@ -91,7 +91,8 @@ fn each_seat_begins_knowing_only_the_facts_given_to_it() {
 const CLAIM: &str = "Don't pay him, Ilse. That rope won't hold you.";
 
 #[test]
-fn a_pc_tells_one_companion_who_learns_the_claim_as_the_speakers_words() {
+fn a_pc_tells_one_companion_privately_who_learns_the_claim_as_the_speakers_words_and_the_gm_hears_it()
+ {
     let dir = tempfile::tempdir().unwrap();
     let mut table = fresh_table(&dir);
     let ids = everyone_seated(&mut table);
@@ -107,7 +108,7 @@ fn a_pc_tells_one_companion_who_learns_the_claim_as_the_speakers_words() {
 
     assert_eq!(
         told,
-        json!({"status": "accepted", "text": "Heard by Ilse Varrow alone."})
+        json!({"status": "accepted", "text": "Heard privately by Ilse Varrow and the GM."})
     );
     let ilse_now = &after[1];
     assert_eq!(
@@ -125,9 +126,17 @@ fn a_pc_tells_one_companion_who_learns_the_claim_as_the_speakers_words() {
         json!([{"speaker": "Garrow Teague", "to": "Ilse Varrow", "text": CLAIM}]),
         "Garrow's own record of what he said, and to whom"
     );
-    for (seat, id) in [(0, gm), (3, maren)] {
-        assert_eq!(after[seat], before[seat], "{id} keeps what it knew");
-    }
+    assert_eq!(
+        after[0]["history"],
+        json!([{"speaker": "Garrow Teague", "to": "Ilse Varrow", "text": CLAIM}]),
+        "The GM hears it, to keep the fiction consistent: {gm}"
+    );
+    assert_eq!(
+        after[0]["knows"], before[0]["knows"],
+        "A claim is not a fact the GM knows"
+    );
+    assert!(!after[0].to_string().contains(CONFIDENCE), "{}", after[0]);
+    assert_eq!(after[3], before[3], "{maren} keeps what it knew");
 }
 
 /// Words that would tell a seat who or what controls another.
@@ -143,7 +152,7 @@ const CONTROL_WORDS: [&str; 8] = [
 ];
 
 #[test]
-fn a_confidence_wakes_only_the_companion_it_was_told_to() {
+fn a_confidence_wakes_only_the_companion_it_was_told_to_and_the_gm() {
     let dir = tempfile::tempdir().unwrap();
     let mut table = fresh_table(&dir);
     let ids = everyone_seated(&mut table);
@@ -167,14 +176,14 @@ fn a_confidence_wakes_only_the_companion_it_was_told_to() {
             "words": CLAIM}),
     );
     let held: Vec<Option<String>> = waits.iter().map(answered).collect();
-    ask(
-        &mut table,
-        json!({"op": "speak", "identity": garrow, "key": "aloud", "heard": 1,
-            "words": "Mind the horses, all of you."}),
-    );
-    let gm_woken = answered(&waits[0]);
 
-    assert_eq!(held[0], None, "The GM's wait holds");
+    let gm_told: Value = serde_json::from_str(held[0].as_ref().expect("The GM is woken")).unwrap();
+    assert_eq!(gm_told["status"], "woken", "{gm_told}");
+    assert_eq!(
+        gm_told["new"],
+        json!([{"speaker": "Garrow Teague", "to": "Maren Esk", "text": CLAIM}])
+    );
+    assert!(!gm_told.to_string().contains(CONFIDENCE), "{gm_told}");
     let maren_told: Value =
         serde_json::from_str(held[1].as_ref().expect("Maren is woken")).unwrap();
     assert_eq!(maren_told["status"], "woken", "{maren_told}");
@@ -182,10 +191,6 @@ fn a_confidence_wakes_only_the_companion_it_was_told_to() {
         maren_told["new"],
         json!([{"speaker": "Garrow Teague", "to": "you", "text": CLAIM}])
     );
-    let gm_told = gm_woken.expect("Words aloud wake the GM");
-    assert!(gm_told.contains("Mind the horses"), "{gm_told}");
-    assert!(!gm_told.contains(CLAIM), "{gm_told}");
-    assert!(!gm_told.contains(CONFIDENCE), "{gm_told}");
 }
 
 #[test]
@@ -258,7 +263,7 @@ fn a_confidence_to_nobody_at_the_table_is_refused_and_reveals_nothing() {
     assert_eq!(refusals[2], refusals[0]);
     assert_eq!(
         refusals[3]["reason"],
-        "Only a PC tells a companion something alone."
+        "Only a PC tells a companion something privately."
     );
     assert_eq!(after, before, "Nothing was said");
     for refusal in &refusals {
@@ -402,9 +407,55 @@ fn after_a_restart_fresh_sessions_know_what_their_seats_knew() {
         }
         let claim = match *seat {
             "ilse" => json!([{"speaker": "Garrow Teague", "to": "you", "text": CLAIM}]),
-            "garrow" => json!([{"speaker": "Garrow Teague", "to": "Ilse Varrow", "text": CLAIM}]),
+            "garrow" | "gm" => {
+                json!([{"speaker": "Garrow Teague", "to": "Ilse Varrow", "text": CLAIM}])
+            }
             _ => json!([]),
         };
         assert_eq!(view["history"], claim, "{seat}: {view}");
     }
+}
+
+#[test]
+fn a_store_kept_while_the_gm_was_left_out_of_confidences_lets_the_gm_hear_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let ids = everyone_seated(&mut table);
+    ask(
+        &mut table,
+        json!({"op": "confide", "identity": ids[2], "key": "tell", "heard": 0,
+            "to": "Ilse Varrow", "words": CLAIM}),
+    );
+    drop(table);
+    // As the third schema kept it: only Garrow and Ilse heard, and his answer said so.
+    let store = rusqlite::Connection::open(dir.path().join("table.sqlite")).unwrap();
+    store
+        .execute_batch(
+            "UPDATE events SET audience = 'garrow,ilse' WHERE speaker = 'garrow';
+             UPDATE requests SET answer = 'Heard by Ilse Varrow alone.' WHERE key = 'tell';
+             UPDATE meta SET value = '3' WHERE key = 'schema';",
+        )
+        .unwrap();
+    drop(store);
+
+    let mut table = fresh_table(&dir);
+    let ids = everyone_seated(&mut table);
+    let gm = context(&mut table, &ids[0]);
+    let maren = context(&mut table, &ids[3]);
+    let retold = ask(
+        &mut table,
+        json!({"op": "confide", "identity": ids[2], "key": "tell", "heard": 0,
+            "to": "Ilse Varrow", "words": CLAIM}),
+    );
+
+    assert_eq!(
+        gm["history"],
+        json!([{"speaker": "Garrow Teague", "to": "Ilse Varrow", "text": CLAIM}]),
+        "{gm}"
+    );
+    assert_eq!(maren["history"], json!([]), "{maren}");
+    assert_eq!(
+        retold,
+        json!({"status": "accepted", "text": "Heard privately by Ilse Varrow and the GM."})
+    );
 }

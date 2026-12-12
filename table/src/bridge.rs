@@ -21,9 +21,7 @@ use crate::table::{Entry, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs::{OpenOptions, Permissions};
 use std::io::{self, BufRead, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,16 +33,19 @@ const KNOWN: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
      your PC, who hears you, what your PC knows and what needs your response. Speak in \
-     character with speak; name one companion in its `to` to say it to them alone. What your \
-     PC knows stays theirs unless they choose to tell it. Answer a decision with \
+     character with speak; name one companion in its `to` to say it to them privately: the \
+     other PCs do not hear it, but the GM hears it too. What your PC knows stays theirs \
+     unless they choose to tell it. Answer a decision with \
      choose_option. When nothing needs you, call wait_for_event: it returns when something \
      reaches your PC.";
 
 const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_context to see \
      the scene, your preparation and what needs your response. Narrate with narrate, pose the \
      open decision to its PC with pose_choice, and narrate what follows a choice with \
-     narrate_outcome. The PCs' players choose what their PCs do. When nothing needs you, call \
-     wait_for_event: it returns when something reaches you.";
+     narrate_outcome. The PCs' players choose what their PCs do. You hear what one PC tells \
+     another privately; the other PCs do not, and the world's people know it only if the \
+     fiction lets them. When nothing needs you, call wait_for_event: it returns when \
+     something reaches you.";
 
 /// What a session is told when the table stops answering: no call of its can do
 /// anything until the table runs again, and it is asked to come back then.
@@ -132,7 +133,7 @@ pub struct Launch {
     pub seat: String,
     /// The client chosen to play the seat, if one was.
     #[serde(default)]
-    pub client: Option<String>,
+    pub client: Option<crate::admission::Client>,
     /// The seat's own folder for its client session, for this controller epoch.
     #[serde(default)]
     pub folder: Option<PathBuf>,
@@ -148,18 +149,8 @@ impl Launch {
 
     /// Write the file at `path`, readable only by the owner.
     pub fn write(&self, path: &Path) -> Result<(), String> {
-        let failed = |error: io::Error| format!("cannot write {}: {error}", path.display());
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(failed)?;
-        file.set_permissions(Permissions::from_mode(0o600))
-            .map_err(failed)?;
         let text = serde_json::to_string(self).expect("A launch is JSON");
-        writeln!(file, "{text}").map_err(failed)
+        crate::private::write(path, &format!("{text}\n"))
     }
 }
 
@@ -598,7 +589,8 @@ fn tools(role: Role) -> Value {
     spoken["properties"]["to"] = json!({
         "type": "string",
         "description": "One companion's name, as get_context lists who hears you, to say \
-                        this to them alone. Leave it out to say it to everyone who hears you.",
+                        this to them privately; the GM hears it too. Leave it out to say it \
+                        to everyone who hears you.",
     });
     match role {
         Role::Pc => json!([
@@ -607,7 +599,7 @@ fn tools(role: Role) -> Value {
                 "name": "speak",
                 "description": "Say something in character. Everyone get_context lists as \
                                 hearing you hears it, unless you name one companion in `to`: \
-                                then they alone hear it.",
+                                then only they hear it of the PCs, and the GM hears it too.",
                 "inputSchema": spoken,
             },
             {

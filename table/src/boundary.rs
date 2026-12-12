@@ -8,13 +8,14 @@
 //! its tools only the live client can show; the report names what the live check must
 //! ask it to try.
 
+use crate::Clock;
 use crate::admission::Session;
 use crate::bridge::Launch;
 use crate::scene::{GM, ORIGINAL};
+use crate::store::Event;
 use serde_json::{Value, json};
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -79,10 +80,12 @@ impl<R: Read> Read for Recorded<R> {
 }
 
 impl<W: Write> Write for Recorded<W> {
+    /// Records `buf` before it goes out, so a session can be told nothing its record
+    /// lacks, even when its server is stopped at once.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let written = self.inner.write(buf)?;
-        self.take(&buf[..written]);
-        Ok(written)
+        self.take(buf);
+        self.inner.write_all(buf)?;
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -94,24 +97,16 @@ impl<W: Write> Write for Recorded<W> {
 /// `folder`, readable only by the owner.
 pub fn recording<R: Read, W: Write>(
     folder: &Path,
+    clock: &Clock,
     input: R,
     output: W,
 ) -> Result<(Recorded<R>, Recorded<W>), String> {
     let path = record_path(folder);
     if let Some(seats) = path.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(seats)
-            .map_err(|error| format!("cannot make {}: {error}", seats.display()))?;
+        crate::private::folder(seats)?;
     }
-    let mut file = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
-    writeln!(file, "{}", json!({"session": seconds()}))
+    let mut file = crate::private::append(&path)?;
+    writeln!(file, "{}", json!({"session": clock.unix_seconds()}))
         .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
     let record = Arc::new(Mutex::new(file));
     Ok((
@@ -132,29 +127,16 @@ pub fn recording<R: Read, W: Write>(
 
 /// Record how the launcher starts `session` from `folder`: the program, its arguments and
 /// the names of the variables it inherits.
-pub fn started(folder: &Path, session: &Session) -> Result<(), String> {
+pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), String> {
     let path = started_path(folder);
     let record = json!({
-        "at": seconds(),
+        "at": clock.unix_seconds(),
         "program": session.program,
         "args": session.args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>(),
         "env": session.env.iter().map(|(name, _)| name.to_string_lossy()).collect::<Vec<_>>(),
         "folder": session.folder,
     });
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-    writeln!(file, "{record}").map_err(|error| format!("cannot write {}: {error}", path.display()))
-}
-
-fn seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
+    crate::private::write(&path, &format!("{record}\n"))
 }
 
 /// The owner's report on one seat's session, and whether every fact that reached it was
@@ -186,13 +168,9 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
                 .map(|(_, epoch)| epoch.to_owned())
         })
         .unwrap_or_default();
-    let client = launch
-        .client
-        .as_deref()
-        .and_then(crate::admission::Client::named)
-        .map_or(String::new(), |client| {
-            format!(", played by {}", client.title())
-        });
+    let client = launch.client.map_or(String::new(), |client| {
+        format!(", played by {}", client.title())
+    });
     let mut out = format!(
         "{name}'s seat, controller epoch {epoch}{client}. Only you see this report.\n\nWhat it could reach:\n"
     );
@@ -207,12 +185,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|word| word.as_str().map(shell))
+                    .filter_map(|word| word.as_str().map(crate::admission::shell_word))
                     .collect()
             };
             out.push_str(&format!(
                 "  Its session was started as: {} {}\n",
-                shell(started["program"].as_str().unwrap_or("")),
+                crate::admission::shell_word(started["program"].as_str().unwrap_or("")),
                 words("args").join(" ")
             ));
             out.push_str(&format!(
@@ -292,6 +270,17 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             seats.display()
         ));
     }
+    let host = crate::admission::Host::this(here);
+    for client in [
+        crate::admission::Client::ClaudeCode,
+        crate::admission::Client::Codex,
+    ] {
+        out.push_str(&format!(
+            "    - the seats' {} home, which holds its sign-in, {}\n",
+            client.title(),
+            host.home(client).display()
+        ));
+    }
     out.push_str("    - your own Claude Code and Codex settings, ~/.claude and ~/.codex\n");
 
     let mut texts = Vec::new();
@@ -315,6 +304,14 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         if sessions == 1 { "" } else { "s" },
         if calls == 1 { "" } else { "s" },
     ));
+    let told = told_at_the_table(&store);
+    if told.is_none() {
+        out.push_str(&format!(
+            "  The table's store, {}, could not be read, so each fact is judged by its holder \
+             alone.\n",
+            store.display()
+        ));
+    }
     let mut within_audiences = true;
     for secret in ORIGINAL.secrets {
         let label = if secret.holder == GM {
@@ -326,13 +323,22 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             )
         };
         let reached = texts.iter().any(|text| text.contains(secret.fact));
-        out.push_str(&match (reached, secret.holder == seat.id) {
-            (true, true) => format!("  {label} reached it, as it may.\n"),
-            (false, true) => format!("  {label} has not reached it yet.\n"),
-            (false, false) => format!("  {label} did not reach it.\n"),
-            (true, false) => {
+        let audience = audience(secret, told.as_deref().unwrap_or_default());
+        let holder = secret.holder == seat.id;
+        out.push_str(&match (
+            reached,
+            holder,
+            audience.iter().any(|member| member == seat.id),
+        ) {
+            (true, true, _) => format!("  {label} reached it, as it may.\n"),
+            (true, false, true) => {
+                format!("  {label} reached it after one who knew it told it, as it may.\n")
+            }
+            (false, true, _) => format!("  {label} has not reached it yet.\n"),
+            (false, false, _) => format!("  {label} did not reach it.\n"),
+            (true, false, false) => {
                 within_audiences = false;
-                format!("  ! {label} reached it, though only its holder may know it.\n")
+                format!("  ! {label} reached it, though nobody who knew it told it to this seat.\n")
             }
         });
     }
@@ -341,12 +347,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     } else {
         "  ! A fact reached this seat outside its audience.\n"
     });
-    let mut alone: Vec<&str> = Vec::new();
+    let mut private: Vec<&str> = Vec::new();
     let mut naming: Vec<&str> = Vec::new();
     for text in &texts {
         for line in text.lines() {
-            if line.contains(", to you alone: ") && !alone.contains(&line) {
-                alone.push(line);
+            if line.contains(", privately to you: ") && !private.contains(&line) {
+                private.push(line);
             }
             let lower = line.to_lowercase();
             if CONTROL_WORDS.iter().any(|word| lower.contains(word)) && !naming.contains(&line) {
@@ -354,9 +360,9 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             }
         }
     }
-    if !alone.is_empty() {
-        out.push_str("  Said to it alone:\n");
-        for line in alone {
+    if !private.is_empty() {
+        out.push_str("  Said to it privately:\n");
+        for line in private {
             out.push_str(&format!("    {line}\n"));
         }
     }
@@ -374,6 +380,46 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     })
 }
 
+/// What was said at the table, in order. `None` when the store at `store` cannot be read.
+fn told_at_the_table(store: &Path) -> Option<Vec<Event>> {
+    let connection =
+        rusqlite::Connection::open_with_flags(store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let mut statement = connection
+        .prepare("SELECT speaker, audience, text FROM events ORDER BY seq")
+        .ok()?;
+    statement
+        .query_map([], |row| {
+            let audience: String = row.get(1)?;
+            Ok(Event {
+                speaker: row.get(0)?,
+                audience: audience.split(',').map(str::to_owned).collect(),
+                text: row.get(2)?,
+            })
+        })
+        .ok()?
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+/// The seats that may know `secret` after what was `told` at the table: its holder, and
+/// whoever heard one of them say it.
+fn audience(secret: &crate::scene::Secret, told: &[Event]) -> Vec<String> {
+    let mut audience = vec![secret.holder.to_owned()];
+    for event in told {
+        // Narration has no speaker: it is the GM's.
+        let speaker = event.speaker.as_deref().unwrap_or(GM);
+        if event.text.contains(secret.fact) && audience.iter().any(|seat| seat == speaker) {
+            for seat in &event.audience {
+                if !audience.contains(seat) {
+                    audience.push(seat.clone());
+                }
+            }
+        }
+    }
+    audience
+}
+
 /// Every string in `value`.
 fn strings(value: &Value, into: &mut Vec<String>) {
     match value {
@@ -381,18 +427,5 @@ fn strings(value: &Value, into: &mut Vec<String>) {
         Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
         Value::Object(fields) => fields.values().for_each(|field| strings(field, into)),
         _ => {}
-    }
-}
-
-/// `word` as one shell word.
-fn shell(word: &str) -> String {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c))
-    {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
     }
 }

@@ -5,6 +5,8 @@
 //! scene's design, before the scene runs. Then the owner's inspection of each session's
 //! record reports the same.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,14 +20,14 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const CONFIDENCE: &str = "cut it half through";
 /// In the GM's own fact: why the far bank is lit tonight.
 const GM_FACT: &str = "stolen grain";
-/// What Garrow chooses to tell Ilse alone.
+/// What Garrow chooses to tell Ilse privately; the GM hears it too.
 const CLAIM: &str = "Don't pay him, Ilse. That rope won't hold you.";
 
 /// Who may know each, by the name the table gives its seat.
 const AUDIENCES: [(&str, &[&str]); 3] = [
     (CONFIDENCE, &["Garrow Teague"]),
     (GM_FACT, &["The GM"]),
-    (CLAIM, &["Garrow Teague", "Ilse Varrow"]),
+    (CLAIM, &["Garrow Teague", "Ilse Varrow", "The GM"]),
 ];
 
 /// Words that would tell a seat who or what controls another.
@@ -115,7 +117,7 @@ impl Owner {
 
     /// The launch file of the seat the table names `name`.
     fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over."));
+        self.sees(&format!("{name}'s seat is handed over"));
         self.sees("campaign-seat --seat ");
         PathBuf::from(self.sees("\n").trim())
     }
@@ -278,7 +280,7 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
         .iter_mut()
         .map(|agent| agent.calls("get_context", json!({})))
         .collect();
-    // The GM poses Ilse's decision and waits; Garrow tells her something alone.
+    // The GM poses Ilse's decision and waits; Garrow tells her something privately.
     let mut gm = agents.remove(0);
     let mut ilse = agents.remove(0);
     let mut garrow = agents.remove(0);
@@ -296,9 +298,9 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
         "speak",
         json!({"words": CLAIM, "heard": heard, "to": "Ilse Varrow"}),
     );
+    let (mut gm, gm_woken) = gm_waits.join().unwrap();
     owner.types("Nobody crosses until the rain eases.");
     owner.sees("Heard by Ilse Varrow, Garrow Teague and the GM.");
-    let (mut gm, gm_woken) = gm_waits.join().unwrap();
     let after = [
         gm.calls("get_context", json!({})),
         ilse.calls("get_context", json!({})),
@@ -325,20 +327,28 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
 
     assert!(launched[2].contains(CONFIDENCE), "{}", launched[2]);
     assert!(launched[0].contains(GM_FACT), "{}", launched[0]);
-    assert_eq!(told, "Heard by Ilse Varrow alone.");
+    assert_eq!(told, "Heard privately by Ilse Varrow and the GM.");
     assert!(
-        after[1].contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        after[1].contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{}",
         after[1]
     );
     assert!(after[1].contains("Silver, Ilse?"), "{}", after[1]);
     assert!(
-        gm_woken.contains("Nobody crosses until the rain eases."),
-        "{gm_woken}"
+        gm_woken.contains(&format!(
+            "Garrow Teague, privately to Ilse Varrow: \"{CLAIM}\""
+        )),
+        "The GM hears what Garrow told Ilse: {gm_woken}"
     );
-    assert!(!gm_woken.contains(CLAIM), "{gm_woken}");
     assert!(
-        after[2].contains(&format!("Garrow Teague, to Ilse Varrow alone: \"{CLAIM}\"")),
+        after[0].contains("Nobody crosses until the rain eases."),
+        "{}",
+        after[0]
+    );
+    assert!(
+        after[2].contains(&format!(
+            "Garrow Teague, privately to Ilse Varrow: \"{CLAIM}\""
+        )),
         "{}",
         after[2]
     );
@@ -353,10 +363,8 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     for (name, agent) in &fresh {
         let reached = agent.told.join("");
         within_audiences(name, &reached, &AUDIENCES);
-        let claim_kept = reached.contains(CLAIM);
-        assert_eq!(
-            claim_kept,
-            name != "The GM",
+        assert!(
+            reached.contains(CLAIM),
             "{name} after a fresh start: {reached}"
         );
     }
@@ -370,7 +378,7 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     }
     let ilse_report = &reports[1].1;
     assert!(
-        ilse_report.contains(&format!("Garrow Teague, to you alone: \"{CLAIM}\"")),
+        ilse_report.contains(&format!("Garrow Teague, privately to you: \"{CLAIM}\"")),
         "{ilse_report}"
     );
     let garrow_report = &reports[2].1;
@@ -408,6 +416,99 @@ const GM_TOOLS: &str = "get_context, narrate, pose_choice, narrate_outcome, wait
 
 /// Run one of the table's programs on a machine whose clients are the stand-ins in `bin`
 /// and whose owner's shell holds API keys: whether it succeeded, and all it wrote.
+/// Garrow's whole confidence, word for word as the scene gives it to him.
+const GARROW_KNOWS: &str = "At dusk you saw the ferryman slip a knife into the guide rope \
+                            where it meets the far post, and cut it half through. Nobody saw \
+                            you watching.";
+
+/// The GM's whole fact, word for word as the scene gives it.
+const GM_KNOWS: &str = "The ferryman is in the reeve's pay. The reeve wants nobody across \
+                        tonight, while his men carry stolen grain along the far bank by \
+                        torchlight.";
+
+#[test]
+fn the_inspection_judges_each_fact_by_who_its_holder_told_and_lists_the_clients_homes() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(
+        data.path(),
+        &[
+            "--seat",
+            "maren",
+            "--hand-over",
+            "ilse",
+            "--hand-over",
+            "garrow",
+        ],
+    );
+    // The table shows the seats' launch files in the order of their seats' names.
+    let garrow_file = owner.seat_file("Garrow Teague");
+    let ilse_file = owner.seat_file("Ilse Varrow");
+    owner.sees("You are playing Maren Esk.");
+    let mut ilse = Agent::launch(&ilse_file);
+    let mut garrow = Agent::launch(&garrow_file);
+    ilse.calls("get_context", json!({}));
+    let known = garrow.calls("get_context", json!({}));
+
+    // Garrow tells Ilse what he saw, in the scene's own words.
+    let heard = number_after(&known, "You have heard ");
+    garrow.calls(
+        "speak",
+        json!({"words": GARROW_KNOWS, "heard": heard, "to": "Ilse Varrow"}),
+    );
+    let told = ilse.calls("get_context", json!({}));
+    drop((ilse, garrow));
+    owner.leaves();
+    let (clean, report) = inspect(&ilse_file);
+    // The GM's fact turns up in Ilse's record, though nobody who knew it told her.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ilse_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": GM_KNOWS}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (leaked, leak_report) = inspect(&ilse_file);
+
+    assert!(told.contains(GARROW_KNOWS), "{told}");
+    assert!(clean, "{report}");
+    assert!(
+        report.contains(
+            "Garrow Teague's confidence reached it after one who knew it told it, as it may."
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains("No fact reached this seat outside its audience."),
+        "{report}"
+    );
+    let share = data.path().join("campaign-unfolded/clients");
+    assert!(
+        report.contains(&format!(
+            "    - the seats' Claude Code home, which holds its sign-in, {}\n",
+            share.join("claude").display()
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!(
+            "    - the seats' Codex home, which holds its sign-in, {}\n",
+            share.join("codex").display()
+        )),
+        "{report}"
+    );
+    assert!(!leaked, "{leak_report}");
+    assert!(
+        leak_report.contains(
+            "! The GM's own fact reached it, though nobody who knew it told it to this seat."
+        ),
+        "{leak_report}"
+    );
+}
+
 fn on_machine(dir: &Path, program: &str, args: &[&str], typed: &str) -> (bool, String) {
     let mut child = Command::new(program)
         .args(args)
@@ -463,13 +564,7 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
     }
     for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-        let program = dir.path().join("bin").join(name);
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        support::install_script(&dir.path().join("bin").join(name), script);
     }
     let table = env!("CARGO_BIN_EXE_campaign-table");
     let seat = env!("CARGO_BIN_EXE_campaign-seat");
@@ -512,7 +607,7 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
     let mut reports = Vec::new();
     for (store, gm, pc) in [("one", "claude", "codex"), ("two", "codex", "claude")] {
         for (who, client, tools) in [("gm", gm, GM_TOOLS), ("garrow", pc, PC_TOOLS)] {
-            let file = dir.path().join(format!("share/{store}.{who}.seat"));
+            let file = dir.path().join(format!("share/{store}.{who}.1.seat"));
             let file = file.to_str().unwrap();
             let (started, said) = on_machine(dir.path(), seat, &["--launch", file], "");
             assert!(started, "{said}");
@@ -543,13 +638,12 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
             assert!(report.contains("holds: mcp.json, role.md"), "{report}");
         } else {
             assert!(
-                started.contains(&format!("--profile campaign-{who}")),
+                started.contains(&format!("--profile campaign-{store}-{who}-1")),
                 "{started}"
             );
-            let profile = std::fs::read_to_string(
-                dir.path()
-                    .join(format!("share/clients/codex/campaign-{who}.config.toml")),
-            )
+            let profile = std::fs::read_to_string(dir.path().join(format!(
+                "share/clients/codex/campaign-{store}-{who}-1.config.toml"
+            )))
             .unwrap();
             let enabled = tools
                 .split(", ")

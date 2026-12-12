@@ -2,6 +2,9 @@
 //! owner's PATH. The stand-ins answer the version and sign-in status calls as the clients
 //! document them, and record how they were started; no real client runs.
 
+mod support;
+
+use campaign_table::Clock;
 use campaign_table::admission::{self, Client, Host, OPENING, Seat};
 use campaign_table::bridge::Role;
 use serde_json::Value;
@@ -28,7 +31,7 @@ esac
 const CODEX: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 case "$1" in
-  --version) echo "codex-cli 0.177.0" ;;
+  --version) cat "$here/codex-version" ;;
   login)
     env > "$HOME/codex-status-env"
     cat "$here/codex-status" >&2
@@ -57,9 +60,7 @@ impl Machine {
             std::fs::create_dir_all(folder).unwrap();
         }
         for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-            let program = bin.join(name);
-            std::fs::write(&program, script).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            support::install_script(&bin.join(name), script);
         }
         let machine = Self {
             host: Host {
@@ -79,6 +80,7 @@ impl Machine {
                 .collect(),
                 root,
                 data,
+                clock: Clock::manual(),
             },
             _dir: dir,
             bin,
@@ -87,6 +89,7 @@ impl Machine {
         machine.set("claude-version", "2.1.346 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
+        machine.set("codex-version", "codex-cli 0.177.0");
         machine.set("codex-status", "Logged in using ChatGPT");
         machine
     }
@@ -119,7 +122,7 @@ impl Machine {
 fn seat<'a>(machine: &'a Machine, launch: &'a Path, folder: &'a Path) -> Seat<'a> {
     let _ = machine;
     Seat {
-        seat: "ilse",
+        name: "ilse",
         role: Role::Pc,
         launch,
         folder,
@@ -395,14 +398,6 @@ fn neither_client_plays_until_the_owner_confirms_no_charges_past_the_plan_for_it
     );
     assert!(confirmed.ready, "{}", confirmed.report());
     assert!(!updated.ready, "{}", updated.report());
-    assert!(
-        updated
-            .found
-            .iter()
-            .any(|note| note.contains("written for Claude Code 2.1.346; 2.2.0 is installed")),
-        "{}",
-        updated.report()
-    );
     assert!(!codex.ready, "Codex was not confirmed: {}", codex.report());
 }
 
@@ -415,4 +410,205 @@ fn a_client_missing_from_path_is_not_ready() {
 
     assert!(!codex.ready);
     assert_eq!(codex.refused, ["Codex is not installed on PATH."]);
+}
+
+#[test]
+fn codex_reports_api_key_sign_in_forced_off_only_once_it_reads_that_in_the_seats_home() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let config = machine.host.data.join("clients/codex/config.toml");
+
+    let unwritten = admission::readiness(Client::Codex, &machine.host);
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+    let written = admission::readiness(Client::Codex, &machine.host);
+    let base = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        base.replace("forced_login_method = \"chatgpt\"\n", ""),
+    )
+    .unwrap();
+    let edited = admission::readiness(Client::Codex, &machine.host);
+
+    let forced = "API-key sign-in is forced off in the seats' Codex home.";
+    assert!(unwritten.ready && written.ready && edited.ready);
+    assert!(
+        !unwritten
+            .found
+            .iter()
+            .any(|found| found.contains("forced off")),
+        "{}",
+        unwritten.report()
+    );
+    assert!(
+        written.found.iter().any(|found| found == forced),
+        "{}",
+        written.report()
+    );
+    assert!(
+        !edited
+            .found
+            .iter()
+            .any(|found| found.contains("forced off")),
+        "{}",
+        edited.report()
+    );
+    assert!(
+        unwritten
+            .found
+            .iter()
+            .any(|found| found == "Signed in with ChatGPT."),
+        "{}",
+        unwritten.report()
+    );
+}
+
+#[test]
+fn claude_code_reports_the_owners_profiles_out_of_reach_only_once_it_finds_its_own_empty() {
+    let machine = Machine::new().confirmed();
+    let owners = machine.home.join(".config/anthropic/configs");
+    std::fs::create_dir_all(&owners).unwrap();
+
+    let empty = admission::readiness(Client::ClaudeCode, &machine.host);
+    let seats = machine.host.data.join("clients/claude/profiles/configs");
+    std::fs::create_dir_all(&seats).unwrap();
+    std::fs::write(seats.join("work.json"), "{}").unwrap();
+    let holding = admission::readiness(Client::ClaudeCode, &machine.host);
+
+    assert!(empty.ready, "{}", empty.report());
+    assert!(
+        empty
+            .found
+            .iter()
+            .any(|found| found.contains("out of the session's reach")),
+        "{}",
+        empty.report()
+    );
+    assert!(!holding.ready, "{}", holding.report());
+    assert!(
+        holding
+            .refused
+            .iter()
+            .any(|why| why.contains("Anthropic profiles")),
+        "{}",
+        holding.report()
+    );
+}
+
+#[test]
+fn the_seats_claude_code_settings_that_could_bill_or_reroute_a_session_are_refused() {
+    let machine = Machine::new().confirmed();
+    let settings = machine.host.data.join("clients/claude/settings.json");
+    let with = |extra: &str| {
+        std::fs::write(
+            &settings,
+            format!(r#"{{"forceLoginMethod": "claudeai", "theme": "dark"{extra}}}"#),
+        )
+        .unwrap();
+        admission::readiness(Client::ClaudeCode, &machine.host)
+    };
+
+    let plain = with("");
+    let refused: Vec<(&str, admission::Readiness)> = [
+        (
+            "env",
+            r#", "env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}"#,
+        ),
+        ("env", r#", "env": {"DISABLE_TELEMETRY": "1"}"#),
+        ("apiKeyHelper", r#", "apiKeyHelper": "/usr/local/bin/key""#),
+        ("hooks", r#", "hooks": {"SessionStart": []}"#),
+        (
+            "statusLine",
+            r#", "statusLine": {"type": "command", "command": "x"}"#,
+        ),
+        (
+            "enabledPlugins",
+            r#", "enabledPlugins": {"helper@market": true}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(key, extra)| (key, with(extra)))
+    .collect();
+    std::fs::write(&settings, r#"{"forceLoginMethod": "console"}"#).unwrap();
+    let console = admission::readiness(Client::ClaudeCode, &machine.host);
+
+    assert!(plain.ready, "{}", plain.report());
+    for (key, ready) in &refused {
+        assert!(!ready.ready, "{key}: {}", ready.report());
+        assert!(
+            ready
+                .refused
+                .iter()
+                .any(|why| why.contains(key) && why.contains(&settings.display().to_string())),
+            "{key}: {}",
+            ready.report()
+        );
+    }
+    assert!(!console.ready, "{}", console.report());
+}
+
+#[test]
+fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can_do() {
+    let machine = Machine::new().confirmed();
+    machine.set("codex-version", "codex-cli 0.177.3");
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let codex = admission::readiness(Client::Codex, &machine.host);
+    let confirmed = admission::confirm_no_extra_usage(Client::Codex, &machine.host);
+    let prepared = admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    );
+    machine.set("codex-version", "codex-cli 0.177.0");
+    let pinned = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!codex.ready, "{}", codex.report());
+    assert_eq!(codex.version.as_deref(), Some("0.177.3"));
+    assert!(
+        codex.refused.iter().any(|why| why
+            == "This table admits Codex 0.177.0 alone, the version its launch profile was \
+                checked with; 0.177.3 is installed."),
+        "{}",
+        codex.report()
+    );
+    assert!(
+        codex
+            .fix
+            .iter()
+            .any(|fix| fix.contains("Install Codex 0.177.0") && fix.contains("live check")),
+        "{}",
+        codex.report()
+    );
+    let refused = confirmed.expect_err("No confirmation for a version the table does not admit");
+    assert!(refused.contains("0.177.3"), "{refused}");
+    assert!(prepared.is_err());
+    assert!(!folder.exists(), "Nothing is written for a refused version");
+    assert!(
+        pinned.ready,
+        "The confirmation for the pinned version still holds: {}",
+        pinned.report()
+    );
+}
+
+#[test]
+fn a_confirmation_is_dated_by_the_tables_clock() {
+    let machine = Machine::new();
+    machine
+        .host
+        .clock
+        .advance(std::time::Duration::from_secs(9 * 24 * 60 * 60));
+
+    admission::confirm_no_extra_usage(Client::ClaudeCode, &machine.host).unwrap();
+
+    let recorded: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(machine.host.data.join("clients/claude/no-extra-usage.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(recorded["seconds"], machine.host.clock.unix_seconds());
 }

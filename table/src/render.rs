@@ -4,7 +4,7 @@ use crate::table::{Entry, View};
 
 pub fn entry(entry: &Entry) -> String {
     match (&entry.speaker, &entry.to) {
-        (Some(speaker), Some(to)) => format!("{speaker}, to {to} alone: \"{}\"", entry.text),
+        (Some(speaker), Some(to)) => format!("{speaker}, privately to {to}: \"{}\"", entry.text),
         (Some(speaker), None) => format!("{speaker}: \"{}\"", entry.text),
         (None, Some(to)) => format!("To {to} alone: {}", entry.text),
         (None, None) => entry.text.clone(),
