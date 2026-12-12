@@ -35,9 +35,10 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
    - calls the Skill tool with `tdd` to build the ticket;
-   - merges the integration branch tip into its own branch before reporting done
+   - merges the integration branch tip into its own branch before reporting done;
+   - waits out a build-hook refusal (the hook names the build it is waiting on), and stops to report on any other hook or permission refusal.
 
-5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
+5. Once an **implementer subagent** completes, merge its branch into the integration branch yourself: a `--no-ff` merge, then the repository's check command at the merge commit, then a push only if it passes. This recipe is the one exception to delegating hands-on work: a merger subagent spends a fresh context on a few commands. Hand a merge that conflicts to a **merger subagent**.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 

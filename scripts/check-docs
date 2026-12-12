@@ -3,6 +3,11 @@
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+# CI pins Lychee 0.24.2 in .github/workflows/check.yml; install the same one locally.
+command -v lychee >/dev/null || {
+    echo "check-docs needs Lychee: cargo install lychee --locked --version 0.24.2" >&2
+    exit 1
+}
 git ls-files -z -- ':(top,glob)*.md' 'docs/*.md' 'art/*.md' \
     ':(exclude)AGENTS.md' ':(exclude)docs/principles/' |
     xargs -0 -r lychee --offline --include-fragments=anchor-only --no-progress --root-dir "$PWD" --
