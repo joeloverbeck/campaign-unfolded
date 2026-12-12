@@ -1,0 +1,320 @@
+//! A decision left open for hours, through the table's request lines and the owner's
+//! seat, on a clock the test moves by hand: time passing changes nothing at the table,
+//! and a wait ends only when something reaches its seat.
+
+use campaign_table::waits::{self, Cause};
+use campaign_table::{Caller, Clock, Table};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
+const THREE_HOURS: Duration = Duration::from_secs(3 * 60 * 60);
+
+const ILSE: Caller = Caller::Owner { seat: "ilse" };
+
+/// A table on a clock that moves only when the test moves it.
+struct Waiting {
+    _dir: tempfile::TempDir,
+    store: PathBuf,
+    /// The owner's diagnostics of the seats' waits and calls.
+    waits: PathBuf,
+    clock: Clock,
+    table: Table,
+}
+
+impl Waiting {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("table.sqlite");
+        let clock = Clock::manual();
+        let mut table = Table::open_with_clock(&store, clock.clone()).expect("The table opens");
+        let waits = dir.path().join("table.waits.jsonl");
+        table
+            .record_waits(&waits)
+            .expect("The diagnostics are kept");
+        Self {
+            _dir: dir,
+            store,
+            waits,
+            clock,
+            table,
+        }
+    }
+
+    fn ask(&mut self, request: Value) -> Value {
+        let answer = self
+            .send(request)
+            .try_recv()
+            .expect("The table answers at once");
+        serde_json::from_str(&answer).expect("The table answers one JSON line")
+    }
+
+    /// Send `request`, whose answer the table may hold.
+    fn send(&mut self, request: Value) -> Receiver<String> {
+        let (reply, answer) = channel();
+        self.table.receive(&request.to_string(), reply);
+        answer
+    }
+
+    /// A session joined to the seat the owner hands over to `client`: its identity.
+    fn seated(&mut self, seat: &str, client: &str) -> String {
+        let credential = self
+            .table
+            .hand_over_to(seat, Some(client))
+            .expect("The seat is handed over");
+        let joined = self.ask(json!({"op": "join", "credential": credential}));
+        joined["identity"]
+            .as_str()
+            .unwrap_or_else(|| panic!("Joined: {joined}"))
+            .to_owned()
+    }
+
+    fn context(&mut self, identity: &str) -> Value {
+        let context = self.ask(json!({"op": "context", "identity": identity}));
+        assert_eq!(context["status"], "context", "{context}");
+        context["view"].clone()
+    }
+
+    fn wait(&mut self, identity: &str) -> Receiver<String> {
+        self.send(json!({"op": "wait", "identity": identity}))
+    }
+
+    /// The owner plays Ilse; Codex plays the GM and Claude Code plays Garrow. The GM has
+    /// posed Ilse's first decision, which is the owner's to answer: the GM's and Garrow's
+    /// sessions, which have read their seats.
+    fn ilse_to_decide() -> (Self, String, String) {
+        let mut waiting = Self::new();
+        let gm = waiting.seated("gm", "codex");
+        let garrow = waiting.seated("garrow", "claude");
+        waiting.table.sit("ilse");
+        let to_pose = waiting.context(&gm);
+        let posed = waiting.ask(json!({"op": "pose", "identity": gm, "key": "pose",
+            "decision": to_pose["pending"]["revision"], "question": "The ferryman waits. Well?"}));
+        assert_eq!(posed["status"], "accepted", "{posed}");
+        waiting.context(&garrow);
+        (waiting, gm, garrow)
+    }
+}
+
+fn answered(answer: &Receiver<String>) -> Option<Value> {
+    match answer.try_recv() {
+        Ok(line) => Some(serde_json::from_str(&line).expect("One JSON line")),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => panic!("The table dropped the wait unanswered"),
+    }
+}
+
+#[test]
+fn a_decision_left_open_for_hours_is_the_same_decision_and_the_table_is_unchanged() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    let before = waiting.table.view(ILSE).expect("Ilse is the owner's");
+    let gm_waits = waiting.wait(&gm);
+    let garrow_waits = waiting.wait(&garrow);
+    let kept = std::fs::read(&waiting.store).unwrap();
+
+    waiting.clock.advance(THREE_HOURS);
+    waiting.table.tend();
+    let after = waiting.table.view(ILSE).expect("Ilse is still the owner's");
+    let kept_after = std::fs::read(&waiting.store).unwrap();
+    let gm_slept = answered(&gm_waits);
+    let garrow_slept = answered(&garrow_waits);
+    let decision = before.pending.as_ref().expect("Ilse must decide").revision;
+    let chosen = waiting.table.choose(ILSE, "after-hours", decision, 1);
+
+    assert_eq!(gm_slept, None, "Time alone woke the GM");
+    assert_eq!(garrow_slept, None, "Time alone woke Garrow");
+    assert_eq!(after, before, "Time alone changed what Ilse sees or may do");
+    assert!(
+        kept_after == kept,
+        "Time alone changed what the table keeps"
+    );
+    assert_eq!(
+        before.pending.as_ref().map(|pending| pending.options.len()),
+        Some(2)
+    );
+    assert!(chosen.is_ok(), "{chosen:?}");
+    let gm_woken = answered(&gm_waits).expect("Ilse's choice wakes the GM");
+    assert_eq!(gm_woken["status"], "woken", "{gm_woken}");
+    assert_eq!(
+        gm_woken["view"]["pending"]["question"], "Narrate what follows Ilse Varrow's choice.",
+        "{gm_woken}"
+    );
+    let garrow_woken = answered(&garrow_waits).expect("Ilse's act wakes Garrow, who sees it");
+    assert_eq!(
+        garrow_woken["new"],
+        json!([{"speaker": null, "text": "Ilse Varrow acts: Pay the ferryman and cross tonight."}]),
+        "{garrow_woken}"
+    );
+}
+
+#[test]
+fn a_question_put_to_one_pc_wakes_that_seat_alone_and_requests_that_change_nothing_wake_nobody() {
+    let mut waiting = Waiting::new();
+    let gm = waiting.seated("gm", "claude");
+    let ilse = waiting.seated("ilse", "codex");
+    let garrow = waiting.seated("garrow", "claude");
+    let to_pose = waiting.context(&gm);
+    waiting.context(&ilse);
+    waiting.context(&garrow);
+    let ilse_waits = waiting.wait(&ilse);
+    let garrow_waits = waiting.wait(&garrow);
+    let pose = json!({"op": "pose", "identity": gm, "key": "pose",
+        "decision": to_pose["pending"]["revision"], "question": "Ilse, the ferryman waits. Well?"});
+
+    let posed = waiting.ask(pose.clone());
+    let ilse_woken = answered(&ilse_waits);
+    let still_garrow = answered(&garrow_waits);
+    let gm_waits = waiting.wait(&gm);
+    // While Ilse decides, requests that change nothing at the table: a retry, reads, a
+    // refused choice, the owner's diagnostics, and hours passing.
+    let retried = waiting.ask(pose);
+    waiting.context(&ilse);
+    let refused = waiting.ask(json!({"op": "choose", "identity": ilse, "key": "c",
+        "decision": 0, "option": 1}));
+    waiting.table.controls();
+    waiting.clock.advance(THREE_HOURS);
+    waiting.table.tend();
+    let gm_slept = answered(&gm_waits);
+    let garrow_slept = answered(&garrow_waits);
+    let spoken = waiting.ask(
+        json!({"op": "speak", "identity": ilse, "key": "s", "heard": 0,
+        "words": "Wait for me on the far bank."}),
+    );
+
+    assert_eq!(posed["status"], "accepted", "{posed}");
+    let ilse_woken = ilse_woken.expect("The question wakes Ilse");
+    assert_eq!(
+        ilse_woken["view"]["pending"]["question"], "Ilse, the ferryman waits. Well?",
+        "{ilse_woken}"
+    );
+    assert_eq!(still_garrow, None, "A question for Ilse alone woke Garrow");
+    assert_eq!(retried, posed, "A retry gets its first answer");
+    assert_eq!(refused["status"], "refused", "{refused}");
+    assert_eq!(gm_slept, None, "Nothing new reached the GM");
+    assert_eq!(garrow_slept, None, "Nothing new reached Garrow");
+    assert_eq!(spoken["status"], "accepted", "{spoken}");
+    for (seat, waits) in [("the GM", &gm_waits), ("Garrow", &garrow_waits)] {
+        let woken = answered(waits).unwrap_or_else(|| panic!("Ilse's words wake {seat}"));
+        assert_eq!(
+            woken["new"],
+            json!([{"speaker": "Ilse Varrow", "text": "Wait for me on the far bank."}]),
+            "{woken}"
+        );
+    }
+}
+
+#[test]
+fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_with_nothing_to_do() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    waiting.context(&garrow);
+    let gm_waits = waiting.wait(&gm);
+    let garrow_waits = waiting.wait(&garrow);
+    waiting.clock.advance(THREE_HOURS);
+    waiting.table.tend();
+    let decision = waiting.table.view(ILSE).unwrap().pending.unwrap().revision;
+    waiting.table.choose(ILSE, "late", decision, 2).unwrap();
+    let gm_woken = answered(&gm_waits).expect("The GM is woken");
+    answered(&garrow_waits).expect("Garrow is woken");
+
+    let calls = waits::read(&waiting.waits).expect("The diagnostics read back");
+    let kept = std::fs::read_to_string(&waiting.waits).unwrap();
+
+    let wait = |seat: &str| {
+        calls
+            .iter()
+            .find(|call| call.seat == seat && call.op == "wait")
+            .unwrap_or_else(|| panic!("No wait of {seat}'s in {calls:#?}"))
+    };
+    let ilse_moved = Some(Cause {
+        seat: "ilse".to_owned(),
+        by: "owner".to_owned(),
+        op: None,
+    });
+    let (gm_wait, garrow_wait) = (wait("gm"), wait("garrow"));
+    assert_eq!(gm_wait.client.as_deref(), Some("codex"));
+    assert_eq!(gm_wait.epoch, 1);
+    assert!(gm_wait.held, "{gm_wait:?}");
+    assert_eq!(gm_wait.answered - gm_wait.asked, 3 * 60 * 60 * 1000);
+    assert_eq!(gm_wait.outcome, "woken");
+    assert_eq!(gm_wait.woken_by, ilse_moved);
+    assert_eq!(gm_wait.new, 1, "Ilse's act");
+    assert_eq!(
+        gm_wait.decision,
+        gm_woken["view"]["pending"]["revision"].as_u64(),
+        "The GM was told its decision"
+    );
+    assert_eq!(garrow_wait.client.as_deref(), Some("claude"));
+    assert_eq!(garrow_wait.answered - garrow_wait.asked, 3 * 60 * 60 * 1000);
+    assert_eq!(garrow_wait.woken_by, ilse_moved);
+    assert_eq!((garrow_wait.new, garrow_wait.decision), (1, None));
+    let idle = |seat: &str| -> Vec<&str> {
+        calls
+            .iter()
+            .filter(|call| call.seat == seat && call.idle())
+            .map(|call| call.op.as_str())
+            .collect()
+    };
+    assert_eq!(
+        idle("garrow"),
+        ["context", "wait"],
+        "Garrow looked again with nothing new, then waited: {calls:#?}"
+    );
+    assert_eq!(idle("gm"), ["wait"], "{calls:#?}");
+    for private in ["ferryman", "Ilse Varrow", gm.as_str(), garrow.as_str()] {
+        assert!(
+            !kept.contains(private),
+            "{private:?} in the diagnostics:\n{kept}"
+        );
+    }
+}
+
+#[test]
+fn words_told_to_one_companion_wake_that_companion_alone() {
+    let mut waiting = Waiting::new();
+    let gm = waiting.seated("gm", "claude");
+    let ilse = waiting.seated("ilse", "codex");
+    let garrow = waiting.seated("garrow", "claude");
+    let maren = waiting.seated("maren", "codex");
+    let to_pose = waiting.context(&gm);
+    for pc in [&ilse, &garrow, &maren] {
+        waiting.context(pc);
+    }
+    let posed = waiting.ask(json!({"op": "pose", "identity": gm, "key": "pose",
+        "decision": to_pose["pending"]["revision"], "question": "Well?"}));
+    let gm_waits = waiting.wait(&gm);
+    let garrow_waits = waiting.wait(&garrow);
+    let maren_waits = waiting.wait(&maren);
+
+    let told = waiting.ask(
+        json!({"op": "confide", "identity": ilse, "key": "c", "heard": 0,
+        "to": "Garrow", "words": "I can't swim."}),
+    );
+    let gm_slept = answered(&gm_waits);
+    let maren_slept = answered(&maren_waits);
+    let garrow_woken = answered(&garrow_waits);
+
+    assert_eq!(posed["status"], "accepted", "{posed}");
+    assert_eq!(told["status"], "accepted", "{told}");
+    assert_eq!(gm_slept, None, "Words for Garrow alone woke the GM");
+    assert_eq!(maren_slept, None, "Words for Garrow alone woke Maren");
+    let garrow_woken = garrow_woken.expect("Ilse's words to Garrow wake him");
+    assert_eq!(
+        garrow_woken["new"],
+        json!([{"speaker": "Ilse Varrow", "text": "I can't swim.", "to": "you"}]),
+        "{garrow_woken}"
+    );
+    let calls = waits::read(&waiting.waits).unwrap();
+    let woken = calls
+        .iter()
+        .find(|call| call.seat == "garrow" && call.op == "wait")
+        .expect("Garrow's wait");
+    assert_eq!(
+        woken.woken_by,
+        Some(Cause {
+            seat: "ilse".to_owned(),
+            by: "session".to_owned(),
+            op: Some("confide".to_owned()),
+        })
+    );
+}

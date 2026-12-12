@@ -97,6 +97,14 @@ Before private party material reaches either client, run the original scene once
 
 These checks start model turns and use your subscription, so they run only when you start them.
 
+### Long waits and interruptions
+
+A decision stays open however long its player takes. While the table waits, the scene, its fiction and everyone's options stay as they are. A waiting session is woken only when something reaches its seat, and nothing asks a model whether anything happened.
+
+If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one. In Codex, type the words shown once it opens. When you leave the table, each waiting session is told to end its turn until it is asked back, rather than calling again.
+
+While it runs, the table keeps your diagnostics of the seats' waits and calls beside its store, in `original-scene.waits.jsonl`. Only you can read the file. `target/debug/campaign-table --waits` reports them by client and seat: when each wait started and ended, what woke it, and every call a seat made with nothing to act on. They hold no words of the fiction and no credential, though they can show that one PC told another something alone. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered. The [two-hour wait run](docs/runbooks/two-hour-wait.md) uses them for each client.
+
 ## Preparation and checks
 
 Use the [party archive inventory](docs/foundation/private-data.md#inspecting-a-private-party-archive) for a spoiler-free readback of an owner-supplied ZIP. Its regression tests run on invented documents with `cargo test --locked --manifest-path tools/party-readback/Cargo.toml`.

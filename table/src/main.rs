@@ -4,7 +4,7 @@
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::bridge::{Launch, Role};
 use campaign_table::scene::ORIGINAL;
-use campaign_table::{Caller, Console, Running, Table};
+use campaign_table::{Caller, Console, Resume, Running, Table, waits};
 use std::fs::{DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,7 @@ fn usage() -> String {
                       [--store PATH]
        campaign-table --readiness [--store PATH]
        campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
+       campaign-table --waits [--store PATH]
 
 Plays the original scene at a text table, as the scene's first PC unless --seat names
 another seat: a PC, or the GM. The table is kept in PATH, by default
@@ -33,7 +34,11 @@ restarts; naming another client starts a new controller epoch for it.
 
 --readiness checks whether Claude Code and Codex may play seats, and says what to do
 when they may not. --confirm-no-extra-usage records that you checked the account allows
-no charges past the plan; neither client shows that setting to the table."
+no charges past the plan; neither client shows that setting to the table.
+
+--waits shows the owner's diagnostics of the seats' waits and calls at that table, by
+client and seat: when each wait started and ended, what woke it, and the calls a seat
+made with nothing to act on. The running table keeps them beside PATH."
     )
 }
 
@@ -53,6 +58,7 @@ fn play() -> Result<(), String> {
     let mut hand_over = Vec::new();
     let mut readiness = false;
     let mut confirm = None;
+    let mut waits = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -71,6 +77,7 @@ fn play() -> Result<(), String> {
                 hand_over.push((held, client));
             }
             "--readiness" => readiness = true,
+            "--waits" => waits = true,
             "--confirm-no-extra-usage" => {
                 let client = args.next().ok_or_else(usage)?;
                 confirm = Some(
@@ -108,6 +115,15 @@ fn play() -> Result<(), String> {
         println!("{}", admission::confirm_no_extra_usage(client, &host)?);
         return Ok(());
     }
+    let kept = store.with_extension("waits.jsonl");
+    if waits {
+        if !kept.exists() {
+            println!("No seat has called the table kept in {}.", store.display());
+            return Ok(());
+        }
+        print!("{}", waits::report(&waits::read(&kept)?));
+        return Ok(());
+    }
     let known = |seat: &str| ORIGINAL.seat(seat).is_some();
     if !known(&seat) {
         return Err(format!("the scene has no seat {seat}\n{}", usage()));
@@ -125,6 +141,7 @@ fn play() -> Result<(), String> {
     let mut table = Table::open(&store).map_err(|error| error.to_string())?;
     std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
+    table.record_waits(&kept)?;
     let handed = table.handed_over().map_err(|refused| refused.0)?;
     for (held, client) in &hand_over {
         let client = client.map(Client::name);
@@ -163,6 +180,7 @@ fn play() -> Result<(), String> {
         || "table".into(),
         |stem| stem.to_string_lossy().into_owned(),
     );
+    let mut resumes = Vec::new();
     for control in handed {
         let file = store.with_extension(format!("{}.seat", control.seat));
         let client = control.client.as_deref().and_then(Client::named);
@@ -193,8 +211,23 @@ fn play() -> Result<(), String> {
                 quoted(&file)
             );
         }
+        let command = |flag: &str| format!("{} {flag} {}", quoted(&bridge), quoted(&file));
+        resumes.push((
+            control.seat,
+            Resume {
+                same: client.map(|_| command("--resume")),
+                fresh: Some(command(if client.is_some() {
+                    "--launch"
+                } else {
+                    "--seat"
+                })),
+            },
+        ));
     }
     let mut console = Console::sit(&mut table, &seat);
+    for (held, resume) in resumes {
+        console.resume_with(held, resume);
+    }
     running
         .play(
             &mut table,

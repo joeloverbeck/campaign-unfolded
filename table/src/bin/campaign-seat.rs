@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: campaign-seat --seat FILE
        campaign-seat --launch FILE
+       campaign-seat --resume FILE
        campaign-seat --inspect FILE
 
 --seat serves the seat's tools as an MCP server on standard input and output. FILE is the
@@ -18,6 +19,11 @@ table's socket and the seat's credential.
 --launch checks the client chosen for the seat and starts its session for the seat, in
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
 the client may not play.
+
+--resume checks the client and continues the seat's own session where it stopped, as
+when its wait was broken or its client closed: the same conversation, in the seat's
+folder, for the same hand-over. Claude Code is asked to return to the table; in Codex,
+type the words shown.
 
 --inspect reports, for your eyes only, what reached the seat's sessions and what they
 could reach: how the launcher started the last one, its folder, the tools and words its
@@ -39,7 +45,8 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag, file] if flag == "--seat" => serve(&PathBuf::from(file)),
-        [flag, file] if flag == "--launch" => launch(&PathBuf::from(file)),
+        [flag, file] if flag == "--launch" => launch(&PathBuf::from(file), false),
+        [flag, file] if flag == "--resume" => launch(&PathBuf::from(file), true),
         [flag, file] if flag == "--inspect" => {
             let inspection = boundary::inspect(&PathBuf::from(file))?;
             print!("{}", inspection.report);
@@ -84,8 +91,9 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
     served.map_err(|error| error.to_string())
 }
 
-/// Check the seat's client and start its session in place of this process.
-fn launch(file: &std::path::Path) -> Result<(), String> {
+/// Check the seat's client and start its session in place of this process: a fresh one,
+/// or the one it last left when `resuming`.
+fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let file = std::path::absolute(file)
         .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
     let launch = Launch::read(&file)?;
@@ -116,7 +124,13 @@ fn launch(file: &std::path::Path) -> Result<(), String> {
         folder: &folder,
         bridge: &bridge,
     };
-    let session = admission::prepare(client, &seat, &Host::this(data)).map_err(|refused| {
+    let host = Host::this(data);
+    let session = if resuming {
+        admission::resume(client, &seat, &host)
+    } else {
+        admission::prepare(client, &seat, &host)
+    };
+    let session = session.map_err(|refused| {
         format!(
             "{} may not play {} now; nothing was started.\n{}",
             client.title(),
@@ -125,6 +139,12 @@ fn launch(file: &std::path::Path) -> Result<(), String> {
         )
     })?;
     boundary::started(&folder, &session)?;
+    if resuming && client == Client::Codex {
+        eprintln!(
+            "In the session, type: {}",
+            campaign_table::admission::RESUMING
+        );
+    }
     use std::os::unix::process::CommandExt;
     let error = session.command().exec();
     Err(format!("cannot start {}: {error}", client.title()))
