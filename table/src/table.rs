@@ -28,6 +28,7 @@ use unfolded_agent_players::seats::{
 };
 
 const STOPPED: &str = "The party stops here.";
+const ENDED: &str = "The scene has ended.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
@@ -1239,6 +1240,11 @@ impl Table {
         words: &str,
     ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
+            // Nothing is said at the table once the scene has ended; the refusal goes to
+            // the seat that spoke alone.
+            if table.play.step.is_none() {
+                return Err(Refused(ENDED.to_owned()));
+            }
             let words = words.trim();
             if words.is_empty() {
                 return Err(Refused("There were no words to say.".to_owned()));

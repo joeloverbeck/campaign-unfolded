@@ -96,8 +96,8 @@ fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
     console.enter(&mut table, "/choose 2");
     console.show(&table);
 
-    console.enter(&mut table, "/stop");
-    let after = console.show(&table);
+    let stopped = console.enter(&mut table, "/stop").unwrap();
+    let after = stopped + &console.show(&table);
     let refused = console.enter(&mut table, "/choose 1").unwrap();
 
     assert!(after.contains("The party stops here."), "{after}");
@@ -106,4 +106,26 @@ fn the_party_can_elect_to_stop_with_the_follow_up_still_open() {
         refused.contains("Nothing needs your response now."),
         "{refused}"
     );
+}
+
+#[test]
+fn the_owner_reads_their_pcs_act_and_what_follows_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let mut console = Console::sit(&mut table, "ilse");
+    console.show(&table);
+
+    // The running table prints the console's answer, then what the owner sees next.
+    let chose = console.enter(&mut table, "/choose 1").unwrap();
+    let chose = chose + &console.show(&table);
+    let stopped = console.enter(&mut table, "/stop").unwrap();
+    let stopped = stopped + &console.show(&table);
+
+    for (read, line) in [
+        (&chose, "Ilse Varrow acts: Pay the ferryman and cross tonight."),
+        (&chose, "Halfway across, the guide rope snaps."),
+        (&stopped, "The party stops here."),
+    ] {
+        assert_eq!(read.matches(line).count(), 1, "{line:?} in:\n{read}");
+    }
 }

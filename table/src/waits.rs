@@ -4,8 +4,9 @@
 //! it: which seat and client, when it was asked and answered, whether the seat had
 //! anything to act on, and how it ended. For a wait the table held, that is when the wait
 //! started and ended and what ended it: what reached the seat and whose move it was, or
-//! that the client stopped waiting. Calls made while the seat had nothing to act on are
-//! what an idle session costs, as far as the table can see.
+//! that the client stopped waiting. Looks and waits made while the seat had nothing to act
+//! on are what an idle session costs, as far as the table can see. Words a seat says are
+//! play, never idle.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
 //! no words of the fiction, no credential and no session identity: sessions are numbered
@@ -64,10 +65,15 @@ pub struct Call {
 }
 
 impl Call {
-    /// Whether the session asked with nothing to act on: it had seen its seat, nothing
-    /// new had reached it, and nothing needed its response.
+    /// Whether the session asked with nothing to act on: it looked at its seat or waited,
+    /// though it had seen its seat, nothing new had reached it, and nothing needed its
+    /// response. Words a seat says, a PC's in character or the GM's narration, are play,
+    /// never idle, whatever needed its response.
     pub fn idle(&self) -> bool {
-        self.looked && !self.owed && self.unseen == 0
+        matches!(self.op.as_str(), "context" | "wait")
+            && self.looked
+            && !self.owed
+            && self.unseen == 0
     }
 
     /// How long the table took to answer, in milliseconds.
