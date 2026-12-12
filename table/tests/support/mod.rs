@@ -74,11 +74,16 @@ pub fn profile_server(launch: &Path) -> Command {
     server
 }
 
-/// The server of Codex's profile, in the clients' home beside `launch`, that runs the
+/// The server of Codex's profile, in the Codex seats' homes beside `launch`, that runs the
 /// seat server for `launch`.
 fn codex_profile(launch: &Path) -> (String, Vec<String>, Vec<(String, String)>) {
-    let home = launch.parent().unwrap().join("clients/codex");
-    for entry in std::fs::read_dir(&home).unwrap() {
+    let home = launch.parent().unwrap().join("clients/codex/seats");
+    let profiles = std::fs::read_dir(&home).unwrap().flat_map(|seat| {
+        std::fs::read_dir(seat.unwrap().path())
+            .into_iter()
+            .flatten()
+    });
+    for entry in profiles {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".config.toml") {
             continue;

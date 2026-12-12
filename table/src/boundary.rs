@@ -200,6 +200,15 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         }
         None => out.push_str("  No session was started for it with campaign-seat --launch.\n"),
     }
+    if launch.client == Some(crate::admission::Client::Codex) {
+        let home = crate::admission::Host::this(file.parent().unwrap_or(Path::new(".")))
+            .seat_home(crate::admission::Client::Codex, file);
+        out.push_str(&format!(
+            "  Its Codex home, which holds its conversations and this seat's later Codex \
+             controllers', is {}\n",
+            home.display()
+        ));
+    }
     let mut held: Vec<String> = std::fs::read_dir(&folder)
         .into_iter()
         .flatten()
@@ -271,16 +280,19 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ));
     }
     let host = crate::admission::Host::this(here);
-    for client in [
-        crate::admission::Client::ClaudeCode,
-        crate::admission::Client::Codex,
-    ] {
-        out.push_str(&format!(
-            "    - the seats' {} home, which holds its sign-in, {}\n",
-            client.title(),
-            host.home(client).display()
-        ));
-    }
+    let (claude, codex) = (
+        host.home(crate::admission::Client::ClaudeCode),
+        host.home(crate::admission::Client::Codex),
+    );
+    out.push_str(&format!(
+        "    - the seats' Claude Code home, which holds its sign-in, {}\n",
+        claude.display()
+    ));
+    out.push_str(&format!(
+        "    - your Codex sign-in for the seats, {}, and the Codex seats' homes, in {}\n",
+        codex.join("auth.json").display(),
+        codex.join("seats").display()
+    ));
     out.push_str("    - your own Claude Code and Codex settings, ~/.claude and ~/.codex\n");
 
     let mut texts = Vec::new();

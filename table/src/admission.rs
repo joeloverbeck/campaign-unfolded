@@ -312,9 +312,21 @@ impl Host {
             .map(|(_, value)| value)
     }
 
-    /// The folder `client` plays seats from.
+    /// The folder `client` plays seats from. For Codex it is the clients' root, which
+    /// keeps the owner's one sign-in; each seat plays from its own home inside it.
     pub fn home(&self, client: Client) -> PathBuf {
         self.data.join("clients").join(client.name())
+    }
+
+    /// The home the session of the seat whose launch file is `launch` plays from. Codex
+    /// gives its model tools that list and read every conversation in its home, so each
+    /// Codex seat has a home of its own, one per table and seat, which that seat's later
+    /// Codex controllers share; Claude Code's seats share the client's.
+    pub fn seat_home(&self, client: Client, launch: &Path) -> PathBuf {
+        match client {
+            Client::ClaudeCode => self.home(client),
+            Client::Codex => self.home(client).join("seats").join(seat_key(launch)),
+        }
     }
 
     /// The client's program, found on the owner's `PATH`.
@@ -330,15 +342,14 @@ impl Host {
     }
 
     /// The environment a session of `client` gets: the allowlist, and the client's own.
-    fn session_env(&self, client: Client) -> Vec<(OsString, OsString)> {
+    fn session_env(&self, client: Client, home: &Path) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = self
             .env
             .iter()
             .filter(|(key, _)| INHERITED.iter().any(|kept| key == kept))
             .cloned()
             .collect();
-        let home = self.home(client);
-        env.push((client.home_variable().into(), home.clone().into()));
+        env.push((client.home_variable().into(), home.into()));
         if client == Client::ClaudeCode {
             for (key, value) in [
                 // No Anthropic profile can take over the billing of a lapsed sign-in.
@@ -446,7 +457,7 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
         ready.refuse(why, None);
         return ready;
     }
-    let env = host.session_env(client);
+    let env = host.session_env(client, &home);
     let run = |args: &[&str]| {
         Command::new(&program)
             .args(args)
@@ -747,6 +758,7 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    seat_sign_ins(ready, &host.home(Client::Codex));
     if text.contains("Logged in using ChatGPT") && out.status.success() {
         ready.found.push("Signed in with ChatGPT.".to_owned());
         // Said only when the home's own configuration says so; the launcher writes it.
@@ -770,6 +782,47 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
             "Codex is not signed in with ChatGPT.".to_owned(),
             Some(login),
         );
+    }
+}
+
+/// Check that every Codex seat's home under `root` is signed in by the owner's one sign-in
+/// in `root`, through a link to it, and by nothing else.
+fn seat_sign_ins(ready: &mut Readiness, root: &Path) {
+    let credential = root.join("auth.json");
+    let mut homes: Vec<PathBuf> = std::fs::read_dir(root.join("seats"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    homes.sort();
+    let mut linked = 0;
+    for home in &homes {
+        let link = home.join("auth.json");
+        match std::fs::read_link(&link) {
+            Ok(target) if target == credential => linked += 1,
+            // A home whose seat has not started yet holds no sign-in.
+            _ if std::fs::symlink_metadata(&link).is_err() => {}
+            _ => ready.refuse(
+                format!(
+                    "The Codex seat's home {} is signed in another way than your one sign-in: \
+                     {} is not a link to {}.",
+                    home.display(),
+                    link.display(),
+                    credential.display()
+                ),
+                Some(format!(
+                    "Remove {}; the launcher links it again to your sign-in.",
+                    link.display()
+                )),
+            ),
+        }
+    }
+    if linked > 0 && linked == homes.len() {
+        ready.found.push(format!(
+            "Every Codex seat's home ({linked}) is signed in by your one sign-in."
+        ));
     }
 }
 
@@ -959,7 +1012,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         refused.refused.push(why);
         refused
     };
-    let home = host.home(client);
+    let home = host.seat_home(client, seat.launch);
     private::folder(seat.folder).map_err(refuse)?;
     // The seat's tool server serves only a session started with this admission.
     let admitted = Admitted {
@@ -969,8 +1022,11 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     };
     let mut args = match client {
         Client::ClaudeCode => claude_profile(seat, &home, &admitted.token),
-        Client::Codex => bundled_models(&program, &host.session_env(client), seat.folder)
-            .and_then(|bundled| codex_profile(seat, &home, &admitted.token, &bundled)),
+        Client::Codex => {
+            let root = host.home(client);
+            bundled_models(&program, &host.session_env(client, &root), seat.folder)
+                .and_then(|bundled| codex_profile(seat, &root, &home, &admitted.token, &bundled))
+        }
     }
     .map_err(refuse)?;
     match (start, client) {
@@ -990,7 +1046,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     Ok(Session {
         program,
         args,
-        env: host.session_env(client),
+        env: host.session_env(client, &home),
         folder: seat.folder.to_owned(),
     })
 }
@@ -1098,11 +1154,17 @@ fn seat_models(bundled: &str) -> Result<String, String> {
 /// one tool server.
 fn codex_profile(
     seat: &Seat,
+    root: &Path,
     home: &Path,
     token: &str,
     bundled: &str,
 ) -> Result<Vec<OsString>, String> {
+    // The root is where the owner signs in and readiness reads the sign-in.
+    private::folder(root)?;
+    private::write(&root.join("config.toml"), CODEX_BASE)?;
+    private::folder(&root.join("seats"))?;
     private::folder(home)?;
+    share_sign_in(root, home)?;
     private::write(&home.join("config.toml"), CODEX_BASE)?;
     let catalog = home.join("seat-models.json");
     private::write(&catalog, &seat_models(bundled)?)?;
@@ -1151,11 +1213,58 @@ fn codex_profile(
     ])
 }
 
+/// The key of the seat whose launch file is `launch`, `<table>.<seat>.<epoch>.seat`:
+/// `<table>.<seat>`, in letters, digits, `.`, `_` and `-`.
+fn seat_key(launch: &Path) -> String {
+    let stem = launch
+        .file_stem()
+        .map_or_else(|| "seat".into(), |stem| stem.to_string_lossy());
+    let seat = match stem.rsplit_once('.') {
+        Some((seat, epoch)) if epoch.bytes().all(|byte| byte.is_ascii_digit()) => seat,
+        _ => &stem,
+    };
+    seat.chars()
+        .enumerate()
+        .map(|(at, c)| match c {
+            '.' if at > 0 => c,
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' => c,
+            _ => '-',
+        })
+        .collect()
+}
+
+/// Sign the Codex home `home` in with the owner's one sign-in in `root`: its `auth.json`
+/// is a link to the root's. Codex 0.177.3 reads through the link, saves a refreshed token
+/// onto the link's target by rename, so the link stays, and commits a refresh under a lock
+/// beside that target, compared with what it read, as for sessions sharing one home
+/// (openai/codex `login/src/auth/storage.rs`, `storage_file.rs`, `storage_commit.rs`).
+/// It does so only for credentials kept in a file: a keyring entry is keyed by the home's
+/// path, hence `cli_auth_credentials_store = "file"`. A home holding anything else there is
+/// refused, never replaced.
+fn share_sign_in(root: &Path, home: &Path) -> Result<(), String> {
+    let link = home.join("auth.json");
+    let credential = root.join("auth.json");
+    match std::fs::read_link(&link) {
+        Ok(target) if target == credential => Ok(()),
+        Err(_) if std::fs::symlink_metadata(&link).is_err() => {
+            std::os::unix::fs::symlink(&credential, &link)
+                .map_err(|error| format!("cannot link {}: {error}", link.display()))
+        }
+        _ => Err(format!(
+            "{} is not a link to the owner's Codex sign-in, {}; remove it to sign the seat in \
+             with that one.",
+            link.display(),
+            credential.display()
+        )),
+    }
+}
+
 /// The seats' Codex home's own configuration: subscription sign-in only, the OpenAI
 /// provider, no shell, web, apps, plugins, subagents or project instructions, and a
 /// read-only sandbox that never asks.
 const CODEX_BASE: &str = "# The seats' Codex home, written by Campaign Unfolded's table.
 forced_login_method = \"chatgpt\"
+cli_auth_credentials_store = \"file\"
 model_provider = \"openai\"
 approval_policy = \"never\"
 sandbox_mode = \"read-only\"
