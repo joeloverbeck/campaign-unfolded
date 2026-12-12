@@ -4,224 +4,15 @@
 
 mod support;
 
+use support::play::{Agent, Owner, PATIENCE};
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-const PATIENCE: Duration = Duration::from_secs(20);
-
-/// The owner at a running table: what they type, and everything the table has shown them.
-struct Owner {
-    table: Child,
-    typing: ChildStdin,
-    shown: Arc<Mutex<String>>,
-    /// How much of what was shown has been read.
-    read: usize,
-}
-
-impl Owner {
-    fn launch(data: &Path, args: &[&str]) -> Self {
-        Self::launch_with(data, args, &[])
-    }
-
-    /// Launch the table with `env` over the owner's environment.
-    fn launch_with(data: &Path, args: &[&str], env: &[(&str, &Path)]) -> Self {
-        let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-            .args(args)
-            .env("XDG_DATA_HOME", data)
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("The table starts");
-        let typing = table.stdin.take().unwrap();
-        let mut output = table.stdout.take().unwrap();
-        let shown = Arc::new(Mutex::new(String::new()));
-        let filling = shown.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 4096];
-            while let Ok(read) = output.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                filling
-                    .lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&chunk[..read]));
-            }
-        });
-        Self {
-            table,
-            typing,
-            shown,
-            read: 0,
-        }
-    }
-
-    fn types(&mut self, line: &str) {
-        writeln!(self.typing, "{line}").unwrap();
-        self.typing.flush().unwrap();
-    }
-
-    /// Wait until the table shows `text` after what was already read: what it showed up
-    /// to and including `text`.
-    fn sees(&mut self, text: &str) -> String {
-        let started = Instant::now();
-        loop {
-            let shown = self.shown.lock().unwrap().clone();
-            if let Some(at) = shown[self.read..].find(text) {
-                let seen = shown[self.read..self.read + at + text.len()].to_owned();
-                self.read += at + text.len();
-                return seen;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The owner never saw {text:?} after:\n{}",
-                &shown[self.read..]
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// The file the stand-in's bridge is launched with, as the table showed it for the
-    /// PC `name`.
-    fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over"));
-        self.sees("campaign-seat --seat ");
-        PathBuf::from(self.sees("\n").trim())
-    }
-
-    /// Ask who plays each seat until the owner's diagnostics show `text`: the last answer.
-    fn until_seats(&mut self, text: &str) -> String {
-        let started = Instant::now();
-        loop {
-            self.types("/seats");
-            self.sees("Seats (only you see this):");
-            let seats = self.sees("> ");
-            if seats.contains(text) {
-                return seats;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The owner never saw {text:?} in:\n{seats}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    /// The owner leaves the table, which closes.
-    fn leaves(mut self) {
-        self.types("/quit");
-        let ended = self.table.wait().unwrap();
-        assert!(ended.success(), "{ended}");
-    }
-}
-
-impl Drop for Owner {
-    fn drop(&mut self) {
-        let _ = self.table.kill();
-        let _ = self.table.wait();
-    }
-}
-
-/// A scripted MCP client running the real bridge for one seat, as Claude Code or Codex
-/// would launch it.
-struct Agent {
-    bridge: Child,
-    requests: Option<ChildStdin>,
-    answers: BufReader<ChildStdout>,
-    next: u64,
-}
-
-impl Agent {
-    /// The stand-in's bridge, as the owner starts it by hand.
-    fn launch(seat: &Path) -> Self {
-        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"));
-        bridge
-            .arg("--seat")
-            .arg(seat)
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CODEX_THREAD_ID");
-        Self::start(bridge)
-    }
-
-    /// The bridge of a client's seat, as its session starts it from the profile its
-    /// launcher wrote.
-    fn admitted(seat: &Path) -> Self {
-        Self::start(support::profile_server(seat))
-    }
-
-    fn start(mut bridge: Command) -> Self {
-        let mut bridge = bridge
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("The bridge starts");
-        let requests = bridge.stdin.take();
-        let answers = BufReader::new(bridge.stdout.take().unwrap());
-        let mut agent = Self {
-            bridge,
-            requests,
-            answers,
-            next: 0,
-        };
-        let initialized = agent.request(
-            "initialize",
-            json!({
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "scripted", "version": "0"}
-            }),
-        );
-        assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
-        agent.sends(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-        agent
-    }
-
-    /// Send one message, answered or not.
-    fn sends(&mut self, message: Value) {
-        let requests = self.requests.as_mut().expect("The bridge's input is open");
-        writeln!(requests, "{message}").unwrap();
-        requests.flush().unwrap();
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        self.next += 1;
-        let message =
-            json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
-        self.sends(message);
-        let mut line = String::new();
-        self.answers.read_line(&mut line).unwrap();
-        let answer: Value = serde_json::from_str(&line).expect("One JSON-RPC message a line");
-        assert_eq!(answer["id"], self.next, "{answer}");
-        answer
-    }
-
-    /// Call `tool`: its text, and whether the tool reported an error.
-    fn calls(&mut self, tool: &str, arguments: Value) -> (String, bool) {
-        let answer = self.request("tools/call", json!({"name": tool, "arguments": arguments}));
-        let result = &answer["result"];
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("Text content: {answer}"))
-            .to_owned();
-        (text, result["isError"] == true)
-    }
-}
-
-impl Drop for Agent {
-    fn drop(&mut self) {
-        let _ = self.bridge.kill();
-        let _ = self.bridge.wait();
-    }
-}
 
 /// A seat file whose bridge reaches the table through a socket that passes every request
 /// on, but loses the table's answer to the first speech and the first choice, as a
@@ -689,6 +480,13 @@ impl Machine {
         ]
     }
 
+    /// The owner's whole environment on this machine, with the table's data folder.
+    fn owners_env(&self) -> Vec<(&'static str, PathBuf)> {
+        let mut env = self.env();
+        env.push(("XDG_DATA_HOME", self.path("share")));
+        env
+    }
+
     /// Run one of the table's programs on this machine: whether it succeeded, and what it
     /// wrote to standard error.
     fn runs(&self, program: &str, args: &[&str]) -> (bool, String) {
@@ -709,15 +507,9 @@ impl Machine {
 #[test]
 fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_decision_open() {
     let machine = Machine::new();
-    let env = machine.env();
-    let env: Vec<(&str, &Path)> = env
-        .iter()
-        .map(|(key, value)| (*key, value.as_path()))
-        .collect();
-    let mut owner = Owner::launch_with(
-        &machine.path("share"),
+    let mut owner = Owner::launch_in(
         &["--seat", "garrow", "--hand-over", "ilse=claude"],
-        &env,
+        machine.owners_env(),
     );
     owner.sees("Claude Code (2.1.346): not ready");
     owner.sees("campaign-table --confirm-no-extra-usage claude");
@@ -748,6 +540,8 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     let (deciding, _) = session.calls("get_context", json!({}));
     // Its sign-in lapses mid-decision: the client stops, and its tool server's input ends.
     session.requests = None;
+    owner.sees("Ilse Varrow's session has ended.");
+    let advice = owner.sees("> ");
     let let_go = owner.until_seats(
         "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
     );
@@ -792,6 +586,30 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
         "{deciding}"
     );
     assert!(let_go.contains("no session holds it yet"), "{let_go}");
+    // The owner is told how to go on after a lost sign-in: sign the seats' home in again,
+    // then resume the same session.
+    let home = machine.path("share/campaign-unfolded/clients/claude");
+    let sign_in = format!(
+        "If it lost its sign-in, sign the seats' home in again: CLAUDE_CONFIG_DIR={} claude \
+         auth login",
+        home.display()
+    );
+    let signing_in = advice
+        .find(&sign_in)
+        .unwrap_or_else(|| panic!("No {sign_in:?} in:\n{advice}"));
+    let resuming = advice
+        .find(&format!("--resume {seat_arg}"))
+        .unwrap_or_else(|| panic!("No --resume in:\n{advice}"));
+    assert!(
+        signing_in < resuming,
+        "Sign in first, then resume:\n{advice}"
+    );
+    assert!(
+        advice.contains(
+            "The launcher's sign-in check cannot tell a sign-in the provider no longer accepts"
+        ),
+        "{advice}"
+    );
     assert!(!relaunched, "{lapsed}");
     assert!(
         lapsed.contains("The seats' Claude Code home is not signed in."),
@@ -810,15 +628,9 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
 fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no_paid_route() {
     let machine = Machine::new();
     std::fs::write(machine.path("bin/limit"), "").unwrap();
-    let env = machine.env();
-    let env: Vec<(&str, &Path)> = env
-        .iter()
-        .map(|(key, value)| (*key, value.as_path()))
-        .collect();
-    let mut owner = Owner::launch_with(
-        &machine.path("share"),
+    let mut owner = Owner::launch_in(
         &["--seat", "garrow", "--hand-over", "ilse=claude"],
-        &env,
+        machine.owners_env(),
     );
     owner.sees("Start its Claude Code session in a terminal of its own:\n");
     let seat = PathBuf::from(owner.sees("\n").trim().split_once("--launch ").unwrap().1);
@@ -889,6 +701,14 @@ fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no
         "Nothing started another session in its place"
     );
     let session_env = std::fs::read_to_string(machine.path("home/session-env")).unwrap();
+    let runtime = session_env
+        .lines()
+        .find_map(|line| line.strip_prefix("XDG_RUNTIME_DIR="))
+        .expect("The session had a runtime folder");
+    assert!(
+        runtime.starts_with("/tmp/seat-") && !Path::new(runtime).exists(),
+        "The launcher left the ended session's runtime folder {runtime}"
+    );
     for paid in [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",

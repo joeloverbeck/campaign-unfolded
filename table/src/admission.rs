@@ -172,8 +172,10 @@ pub const RESUMING: &str = "Return to the table: call get_context.";
 
 /// The owner's environment a session inherits. Everything else is left out: `HOME`, the
 /// XDG base folders and the runtime folder are the session's own instead, the session bus
-/// is none, and `TMPDIR` falls back to the system's.
-const INHERITED: [&str; 14] = [
+/// is none, and `TMPDIR` falls back to the system's. Neither display is inherited: what
+/// the client runs, such as Claude Code's URL-handler setup calling `xprop`, would
+/// otherwise reach the owner's desktop.
+const INHERITED: [&str; 12] = [
     "USER",
     "LOGNAME",
     "PATH",
@@ -186,8 +188,6 @@ const INHERITED: [&str; 14] = [
     "TERM",
     "COLORTERM",
     "TERMINFO",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
 ];
 
 /// The session bus a session is given: a socket in its runtime folder that nothing listens
@@ -283,6 +283,17 @@ impl Client {
             Self::ClaudeCode => "claude auth login",
             Self::Codex => "codex login",
         }
+    }
+
+    /// The command that signs in the seats' home of the table whose private data folder
+    /// is `data`, as the owner types it.
+    pub fn sign_in(self, data: &Path) -> String {
+        format!(
+            "{}={} {}",
+            self.home_variable(),
+            shell_word(data.join("clients").join(self.name()).display()),
+            self.login()
+        )
     }
 
     /// Its entry in the integration manifest.
@@ -677,10 +688,8 @@ fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Res
         claude_settings(ready, &settings, Settings::Seats);
     }
     let login = format!(
-        "Sign the seats' home in with your Claude subscription (not the Console): \
-         CLAUDE_CONFIG_DIR={} {}",
-        shell_word(home.display()),
-        Client::ClaudeCode.login()
+        "Sign the seats' home in with your Claude subscription (not the Console): {}",
+        Client::ClaudeCode.sign_in(&host.data)
     );
     let status = match status {
         Ok(out) => serde_json::from_slice::<Value>(&out.stdout).ok(),
@@ -884,9 +893,8 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
         }
     }
     let login = format!(
-        "Sign the seats' home in with ChatGPT: CODEX_HOME={} {}",
-        shell_word(host.home(Client::Codex).display()),
-        Client::Codex.login()
+        "Sign the seats' home in with ChatGPT: {}",
+        Client::Codex.sign_in(&host.data)
     );
     let Ok(out) = status else {
         ready.refuse("Codex's sign-in status could not be read.".to_owned(), None);
@@ -1279,6 +1287,14 @@ impl Session {
             .envs(self.env.iter().map(|(key, value)| (key, value)))
             .current_dir(&self.folder);
         command
+    }
+
+    /// The session's own runtime folder, in the machine's `/tmp`.
+    pub fn runtime(&self) -> Option<PathBuf> {
+        self.env
+            .iter()
+            .find(|(key, _)| key == "XDG_RUNTIME_DIR")
+            .map(|(_, value)| PathBuf::from(value))
     }
 }
 

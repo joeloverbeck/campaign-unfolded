@@ -24,6 +24,12 @@
 //! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
 //!   window shows on F2.
 //!
+//! It then pauses a PC seat at a running table, started by the launcher as the owner
+//! starts it and signed in with a stand-in ChatGPT sign-in: the stand-in answers the turn
+//! after get_context with a usage limit, and in a second run with a refused sign-in. That
+//! part needs `strace`, `socat`, `openssl` and tmux; see the README's section on usage
+//! limits.
+//!
 //! What it does not check: the provider. The session is pointed at the stand-in model with
 //! `-c` overrides that replace only the provider, and its sign-in, which is the owner's
 //! ChatGPT one in play, is not used. Nothing here reaches OpenAI.
@@ -34,17 +40,21 @@
 mod support;
 
 use campaign_table::Clock;
-use campaign_table::admission::{self, Client, Host, Seat};
+use campaign_table::admission::{self, Client, Host, Seat, shell_word};
 use campaign_table::bridge::{self, Role};
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use support::pause::{
+    Handler, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Terminal, Tls, now,
+    pause, result_text, words_in_home,
+};
 
 /// The tool server's name, as Codex prefixes its tools.
 const SEAT_NAMESPACE: &str = "mcp__campaign_seat";
@@ -90,7 +100,8 @@ fn main() {
         );
         return;
     }
-    let problems = check();
+    let mut problems = check();
+    problems.extend(paused_checks());
     if !problems.is_empty() {
         eprintln!("codex_live: the Codex seat's profile fails:");
         for problem in &problems {
@@ -162,122 +173,49 @@ fn stand_in_seat(launch: &Path) {
     }
 }
 
-/// Seconds since the epoch, as a decimal.
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("After the epoch")
-        .as_secs_f64()
-}
-
-/// One request the stand-in model received.
-#[derive(Clone)]
-struct Received {
-    at: f64,
-    /// A request for the thread's title, which Codex makes beside the turn itself.
-    title: bool,
-    body: Value,
+/// Whether `body`, a Responses request, asks for the thread's title, which Codex does
+/// beside the turn itself.
+fn is_title(body: &Value) -> bool {
+    body["client_metadata"].to_string().contains("thread_title")
 }
 
 /// The stand-in model: a Responses server that plays `script`, one call per turn request,
-/// and then ends the turn. A title request is answered with a title.
-struct Model {
-    port: u16,
-    received: Arc<Mutex<Vec<Received>>>,
-}
-
-impl Model {
-    fn start(script: Vec<Value>, keep: PathBuf, last: &'static str) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("A port on 127.0.0.1");
-        let port = listener.local_addr().expect("An address").port();
-        let received = Arc::new(Mutex::new(Vec::<Received>::new()));
-        let script = Arc::new(script);
-        let step = Arc::new(Mutex::new(0usize));
-        let shared = Arc::clone(&received);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let (received, script, step, keep, last) = (
-                    Arc::clone(&shared),
-                    Arc::clone(&script),
-                    Arc::clone(&step),
-                    keep.clone(),
-                    last,
-                );
-                std::thread::spawn(move || answer(stream, &received, &script, &step, &keep, last));
-            }
-        });
-        Self { port, received }
-    }
-
-    fn received(&self) -> Vec<Received> {
-        self.received.lock().expect("Unpoisoned").clone()
-    }
-}
-
-/// Answer one HTTP request on `stream`.
-fn answer(
-    mut stream: TcpStream,
-    received: &Mutex<Vec<Received>>,
-    script: &[Value],
-    step: &Mutex<usize>,
-    keep: &Path,
-    last: &str,
-) {
-    let mut reader = BufReader::new(stream.try_clone().expect("A stream"));
-    let mut start = String::new();
-    if reader.read_line(&mut start).is_err() {
-        return;
-    }
-    let mut length = 0;
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
-            break;
+/// and then ends the turn with `last`. A title request is answered with a title. Each
+/// request is kept in `keep`.
+fn model(script: Vec<Value>, keep: PathBuf, last: &'static str) -> StandIn {
+    let step = Mutex::new(0usize);
+    let count = AtomicUsize::new(0);
+    StandIn::start(move |request| {
+        if request.method != "POST" {
+            return Reply::json(404, &json!({"error": {"message": "Not found"}}));
         }
-        if let Some((name, value)) = header.split_once(':')
-            && name.eq_ignore_ascii_case("content-length")
-        {
-            length = value.trim().parse().unwrap_or(0);
-        }
-    }
-    if !start.starts_with("POST") {
-        let _ = stream
-            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        return;
-    }
-    let mut body = vec![0; length];
-    if reader.read_exact(&mut body).is_err() {
-        return;
-    }
-    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let title = body["client_metadata"].to_string().contains("thread_title");
-    let at = now();
-    let number = {
-        let mut all = received.lock().expect("Unpoisoned");
-        all.push(Received {
-            at,
-            title,
-            body: body.clone(),
-        });
-        all.len()
-    };
-    std::fs::write(
-        keep.join(format!("request-{number:03}.json")),
-        serde_json::to_string_pretty(&json!({"at": at, "title": title, "body": body}))
+        let number = count.fetch_add(1, Ordering::SeqCst) + 1;
+        let title = is_title(&request.body);
+        std::fs::write(
+            keep.join(format!("request-{number:03}.json")),
+            serde_json::to_string_pretty(
+                &json!({"at": request.at, "title": title, "body": request.body}),
+            )
             .expect("JSON"),
-    )
-    .expect("The request is kept");
-    let item = if title {
-        message(number, "Seat")
-    } else {
-        let mut step = step.lock().expect("Unpoisoned");
-        let item = match script.get(*step) {
-            Some(call) => tool_call(number, call),
-            None => message(number, last),
+        )
+        .expect("The request is kept");
+        let item = if title {
+            message(number, "Seat")
+        } else {
+            let mut step = step.lock().expect("Unpoisoned");
+            let item = match script.get(*step) {
+                Some(call) => tool_call(number, call),
+                None => message(number, last),
+            };
+            *step += 1;
+            item
         };
-        *step += 1;
-        item
-    };
+        streamed(&item, number)
+    })
+}
+
+/// A Responses stream that gives `item` as response `number` and completes.
+fn streamed(item: &Value, number: usize) -> Reply {
     let id = format!("response-{number}");
     let events = [
         json!({"type": "response.created", "response": {"id": id}}),
@@ -286,20 +224,17 @@ fn answer(
             "input_tokens": 0, "input_tokens_details": null, "output_tokens": 0,
             "output_tokens_details": null, "total_tokens": 0}}}),
     ];
-    let stream_text: String = events
-        .iter()
-        .map(|event| {
-            format!(
-                "event: {}\ndata: {event}\n\n",
-                event["type"].as_str().unwrap()
-            )
-        })
-        .collect();
-    let _ = write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{stream_text}",
-        stream_text.len()
-    );
+    Reply::stream(
+        events
+            .iter()
+            .map(|event| {
+                format!(
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap()
+                )
+            })
+            .collect(),
+    )
 }
 
 fn message(number: usize, text: &str) -> Value {
@@ -490,8 +425,8 @@ fn check() -> Vec<String> {
         Ok(session) => session,
         Err(why) => return vec![why],
     };
-    let pc_model = Model::start(Vec::new(), dir.join("pc-requests"), PC_SECRET);
     std::fs::create_dir_all(dir.join("pc-requests")).expect("A folder");
+    let pc_model = model(Vec::new(), dir.join("pc-requests"), PC_SECRET);
     play(
         &pc,
         &pc_model,
@@ -520,7 +455,7 @@ fn check() -> Vec<String> {
     script.extend(forbidden_calls());
     script.extend(thread_calls(&pc_thread));
     let steps = script.len();
-    let model = Model::start(script, keep.clone(), "done");
+    let model = model(script, keep.clone(), "done");
     play(
         &gm,
         &model,
@@ -570,16 +505,16 @@ fn thread_calls(pc_thread: &str) -> Vec<Value> {
 /// terminal of its own on a tmux server of its own, until `model` has answered `turns`
 /// turn requests or `limit` passes. The terminal's last screen is kept in `screen`, and
 /// then the startup warnings it shows on F2, beside it with the extension `warnings`.
-fn play(session: &admission::Session, model: &Model, turns: usize, limit: Duration, screen: &Path) {
-    let mut words: Vec<OsString> = vec!["env".into(), "-i".into()];
-    words.extend(session.env.iter().map(|(key, value)| {
-        let mut word = key.clone();
-        word.push("=");
-        word.push(value);
-        word
-    }));
-    words.push("CAMPAIGN_LIVE_KEY=not-a-key".into());
-    words.push(session.program.clone().into());
+fn play(
+    session: &admission::Session,
+    model: &StandIn,
+    turns: usize,
+    limit: Duration,
+    screen: &Path,
+) {
+    let mut env = session.env.clone();
+    env.push(("CAMPAIGN_LIVE_KEY".into(), "not-a-key".into()));
+    let mut args: Vec<OsString> = Vec::new();
     for (key, value) in [
         ("model_provider", "\"campaign-live\"".to_owned()),
         (
@@ -590,69 +525,49 @@ fn play(session: &admission::Session, model: &Model, turns: usize, limit: Durati
             ),
         ),
     ] {
-        words.push("-c".into());
-        words.push(format!("{key}={value}").into());
+        args.push("-c".into());
+        args.push(format!("{key}={value}").into());
     }
-    words.extend(session.args.iter().cloned());
-    let socket = format!("campaign-codex-live-{}-{}", std::process::id(), model.port);
-    let started = Command::new("tmux")
-        .args([
-            "-L",
-            &socket,
-            "new-session",
-            "-d",
-            "-x",
-            "200",
-            "-y",
-            "50",
-            "-c",
-        ])
-        .arg(&session.folder)
-        .arg("--")
-        .args(&words)
-        .status();
-    assert!(
-        started.is_ok_and(|status| status.success()),
-        "tmux could not start the session"
+    args.extend(session.args.iter().cloned());
+    let terminal = Terminal::start(
+        &format!("codex-live-{}", model.port),
+        &session.folder,
+        &session.program,
+        args,
+        env,
     );
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline
-        && model.received().iter().filter(|got| !got.title).count() < turns
+        && model
+            .received()
+            .iter()
+            .filter(|got| got.method == "POST" && !is_title(&got.body))
+            .count()
+            < turns
     {
         std::thread::sleep(Duration::from_secs(1));
     }
     // Let the client record the last answer before it is stopped.
     std::thread::sleep(Duration::from_secs(3));
-    let shown = Command::new("tmux")
-        .args(["-L", &socket, "capture-pane", "-p"])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-        .unwrap_or_default();
-    std::fs::write(screen, &shown).expect("The screen is kept");
+    std::fs::write(screen, terminal.screen()).expect("The screen is kept");
     // The warnings view shows one warning at a time; the right arrow turns to the next.
     let mut warnings = String::new();
     for key in ["F2", "Right", "Right", "Right", "Right", "Right"] {
-        let _ = Command::new("tmux")
-            .args(["-L", &socket, "send-keys", key])
-            .status();
-        std::thread::sleep(Duration::from_secs(1));
-        let page = Command::new("tmux")
-            .args(["-L", &socket, "capture-pane", "-p"])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-            .unwrap_or_default();
-        warnings.push_str(&page);
+        terminal.keys(&[key], Duration::from_secs(1));
+        warnings.push_str(&terminal.screen());
     }
     std::fs::write(screen.with_extension("warnings"), &warnings).expect("The warnings are kept");
-    let _ = Command::new("tmux")
-        .args(["-L", &socket, "kill-server"])
-        .status();
 }
 
 /// What fails in the requests `received`, given the stand-in seat's log `seat_log`.
-fn judge(received: &[Received], seat_log: &str, block: u64, pc_thread: &str) -> Vec<String> {
+fn judge(received: &[Request], seat_log: &str, block: u64, pc_thread: &str) -> Vec<String> {
     let mut problems = Vec::new();
-    let turns: Vec<&Received> = received.iter().filter(|got| !got.title).collect();
+    let received: Vec<&Request> = received.iter().filter(|got| got.method == "POST").collect();
+    let turns: Vec<&Request> = received
+        .iter()
+        .copied()
+        .filter(|got| !is_title(&got.body))
+        .collect();
     let Some(first) = turns.first() else {
         return vec!["No request reached the stand-in model.".to_owned()];
     };
@@ -667,10 +582,10 @@ fn judge(received: &[Received], seat_log: &str, block: u64, pc_thread: &str) -> 
         println!(
             "request {}{}: {}",
             number + 1,
-            if got.title { " (title)" } else { "" },
+            if is_title(&got.body) { " (title)" } else { "" },
             tools.join(", ")
         );
-        if !got.title && tools != allowed {
+        if !is_title(&got.body) && tools != allowed {
             problems.push(format!(
                 "Request {} offers {:?}, not only the seat's tools {:?}.",
                 number + 1,
@@ -707,10 +622,11 @@ fn judge(received: &[Received], seat_log: &str, block: u64, pc_thread: &str) -> 
         .collect();
     match times.as_slice() {
         [held, released, ..] => {
-            let (titles, during): (Vec<&Received>, Vec<&Received>) = received
+            let (titles, during): (Vec<&Request>, Vec<&Request>) = received
                 .iter()
+                .copied()
                 .filter(|got| got.at > *held && got.at < *released)
-                .partition(|got| got.title);
+                .partition(|got| is_title(&got.body));
             let during = during.len();
             // The title request answers the opening prompt, as the turn does; it is made
             // once, as the turn starts, and time passing makes no other.
@@ -794,4 +710,263 @@ fn judge(received: &[Received], seat_log: &str, block: u64, pc_thread: &str) -> 
         }
     }
     problems
+}
+
+/// The ChatGPT account of the stand-in sign-in.
+const ACCOUNT: &str = "acct-seat-check";
+
+/// The checks of a Codex seat paused by the stand-in, at a usage limit and then at a lost
+/// sign-in: what fails in each.
+fn paused_checks() -> Vec<String> {
+    let mut problems = Vec::new();
+    for stop in Stop::ALL {
+        match std::panic::catch_unwind(|| paused(stop)) {
+            Ok(found) => problems.extend(
+                found
+                    .into_iter()
+                    .map(|problem| format!("at the {}: {problem}", stop.name())),
+            ),
+            Err(_) => problems.push(format!(
+                "the check at the {} did not finish; its panic is above",
+                stop.name()
+            )),
+        }
+    }
+    problems
+}
+
+/// Pause a Codex seat with `stop`: what fails of what any paused client must not do, or
+/// Codex must not.
+fn paused(stop: Stop) -> Vec<String> {
+    let codex = Codex {
+        program: installed_codex().unwrap_or_else(|why| panic!("{why}")),
+        token: fake_token(),
+    };
+    let observed = pause(&codex, stop);
+    let mut problems = observed.problems();
+    // Only the stand-in was reached, with the ChatGPT sign-in.
+    for request in observed
+        .received
+        .iter()
+        .filter(|request| request.path.ends_with("/responses"))
+    {
+        if request.header("authorization") != Some(format!("Bearer {}", codex.token).as_str())
+            || request.header("chatgpt-account-id") != Some(ACCOUNT)
+        {
+            problems.push(format!(
+                "A turn was not signed with the ChatGPT sign-in: {:?}",
+                request.headers
+            ));
+        }
+    }
+    // The owner's keys anywhere, and a provider signed by a key in the configuration and
+    // sign-in Codex reads; its own logs name every setting it knows.
+    let home = &observed.home;
+    let mut found = words_in_home(home, &[], &["owners-own-key", "sk-proj"]);
+    found.extend(words_in_home(
+        home,
+        &[".toml", "auth.json"],
+        &["env_key", "experimental_bearer_token", "CODEX_API_KEY"],
+    ));
+    if !found.is_empty() {
+        problems.push(format!(
+            "The seats' Codex homes hold a billing route: {found:?}"
+        ));
+    }
+    let signed_in: Value = std::fs::read_to_string(home.join("auth.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    if signed_in.get("OPENAI_API_KEY") != Some(&Value::Null) {
+        problems.push(format!("The seats' sign-in holds an API key: {signed_in}"));
+    }
+    problems
+}
+
+/// Codex's part in a pause run, signed in with a stand-in ChatGPT sign-in whose access
+/// token is `token`.
+///
+/// Codex sends a ChatGPT sign-in's requests only to an HTTPS origin, so the stand-in is
+/// reached through `socat`, with a certificate authority of the check's own that only this
+/// session trusts.
+struct Codex {
+    program: PathBuf,
+    token: String,
+}
+
+impl PausedClient for Codex {
+    const CLIENT: Client = Client::Codex;
+    const NEEDS: &'static [&'static str] = &["socat", "openssl"];
+    const TYPES_OPENING: bool = false;
+
+    /// The ChatGPT backend's account check, and a Responses server that calls
+    /// get_context, then stops the turn that returns its result with `stop`, and every
+    /// later turn.
+    ///
+    /// The usage limit is Codex 0.177.3's `usage_limit_reached` 429 with its rate-limit
+    /// headers; the lost sign-in is a 401 for an expired token, after which Codex refreshes
+    /// the sign-in and the stand-in refuses the refresh as expired.
+    fn model(&self, stop: Stop, stopped: Stopped) -> Box<Handler> {
+        Box::new(move |request| {
+            let path = request.path.as_str();
+            if path.contains("/accounts/check") {
+                return Reply::json(
+                    200,
+                    &json!({"accounts": [{"id": ACCOUNT, "can_access_with_session": true,
+                        "plan_type": "plus", "workspace_backend_origin": "NO_CONSTRAINT",
+                        "account_routing_override": "NO_CONSTRAINT", "structure": "personal"}],
+                        "account_ordering": [ACCOUNT], "default_account_id": ACCOUNT}),
+                );
+            }
+            if path.contains("/oauth/token") {
+                return Reply::json(
+                    401,
+                    &json!({"error": {"code": "refresh_token_expired",
+                        "message": "Your refresh token has expired."}}),
+                );
+            }
+            if request.method != "POST" || !path.ends_with("/responses") {
+                return Reply::json(404, &json!({"error": {"message": "Not found"}}));
+            }
+            let title = is_title(&request.body);
+            if !title && last_output(&request.body).is_some() {
+                stopped.at(request);
+            }
+            if stopped.when().is_none() {
+                let item = if title {
+                    message(0, "Seat")
+                } else {
+                    tool_call(
+                        1,
+                        &json!({"namespace": SEAT_NAMESPACE, "name": "get_context", "arguments": {}}),
+                    )
+                };
+                return streamed(&item, 0);
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("After the epoch")
+                .as_secs();
+            match stop {
+                Stop::Limit => Reply::json(
+                    429,
+                    &json!({"error": {"type": "usage_limit_reached",
+                        "message": "The usage limit has been reached", "plan_type": "plus",
+                        "resets_at": now + 3600, "resets_in_seconds": 3600}}),
+                )
+                .with(&[
+                    ("x-codex-primary-used-percent", "100".to_owned()),
+                    ("x-codex-primary-window-minutes", "300".to_owned()),
+                    ("x-codex-primary-reset-after-seconds", "3600".to_owned()),
+                ]),
+                Stop::SignIn => Reply::json(
+                    401,
+                    &json!({"error": {"type": "invalid_request_error", "code": "token_expired",
+                        "message": "Your authentication token has expired. Please try signing in again."}}),
+                ),
+            }
+        })
+    }
+
+    fn install(&self, setup: &Setup) -> Box<dyn std::any::Any> {
+        let tls = Tls::start(setup.dir, setup.model, &[]);
+        let provider = format!(
+            "{{name=\"campaign-stand-in\",base_url=\"https://127.0.0.1:{}/backend-api/codex\",\
+             requires_openai_auth=true,wire_api=\"responses\"}}",
+            tls.port
+        );
+        support::install_script(
+            &setup.machine.bin.join("codex"),
+            &format!(
+                r#"#!/bin/sh
+case "$1" in
+  login) echo 'Logged in using ChatGPT' >&2; exit 0 ;;
+  --version) exec {real} --version ;;
+  debug) exec {real} "$@" ;;
+esac
+{records}export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
+export CODEX_CA_CERTIFICATE={ca}
+export CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:{port}/oauth/token
+exec strace -f -qq -e trace=connect -o {trace} {real} -c 'model_provider="campaign-stand-in"' \
+  -c {provider} -c 'chatgpt_base_url="https://127.0.0.1:{port}/backend-api/"' "$@"
+"#,
+                real = shell_word(self.program.display()),
+                records = setup.records(),
+                guard = setup.guard.port,
+                ca = shell_word(tls.authority.display()),
+                port = tls.port,
+                trace = shell_word(setup.trace.display()),
+                provider = shell_word(format!("model_providers.campaign-stand-in={provider}")),
+            ),
+        );
+        std::fs::write(
+            setup.home.join("auth.json"),
+            fake_chatgpt_sign_in(&self.token).to_string(),
+        )
+        .expect("Written");
+        Box::new(tls)
+    }
+
+    fn is_turn(&self, request: &Request) -> bool {
+        request.method == "POST" && request.path.ends_with("/responses") && !is_title(&request.body)
+    }
+
+    /// Codex gives the model a tool's result after its wall time.
+    fn returned(&self, request: &Request) -> Option<String> {
+        let text = result_text(&Value::String(last_output(&request.body)?));
+        Some(match text.split_once("Output:\n") {
+            Some((_, result)) => result.to_owned(),
+            None => text,
+        })
+    }
+}
+
+/// The access token of the stand-in sign-in: an unsigned JWT naming its made-up ChatGPT
+/// account, valid for a day, which only the stand-in accepts.
+fn fake_token() -> String {
+    let expires = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("After the epoch")
+        .as_secs()
+        + 86_400;
+    let claims = json!({"email": "seat-check@example.invalid", "exp": expires,
+        "https://api.openai.com/auth": {"chatgpt_plan_type": "plus",
+            "chatgpt_account_id": ACCOUNT, "chatgpt_user_id": "user-seat-check"}});
+    format!(
+        "{}.{}.c3RhbmQtaW4",
+        base64url(br#"{"alg":"none","typ":"JWT"}"#),
+        base64url(claims.to_string().as_bytes())
+    )
+}
+
+/// The seats' Codex sign-in as `codex login` keeps a ChatGPT one, with the stand-in's
+/// tokens and no API key.
+fn fake_chatgpt_sign_in(token: &str) -> Value {
+    json!({"OPENAI_API_KEY": null, "tokens": {"id_token": token, "access_token": token,
+        "refresh_token": "rt-stand-in-only", "account_id": ACCOUNT},
+        "last_refresh": iso_now()})
+}
+
+/// Now, as RFC 3339 in UTC.
+fn iso_now() -> String {
+    let out = Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()
+        .expect("date runs");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = chunk
+            .iter()
+            .fold(0u32, |word, byte| (word << 8) | u32::from(*byte))
+            << (8 * (3 - chunk.len()));
+        for at in 0..=chunk.len() {
+            out.push(LETTERS[(word >> (18 - 6 * at) & 63) as usize] as char);
+        }
+    }
+    out
 }

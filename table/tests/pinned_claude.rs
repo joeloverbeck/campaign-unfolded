@@ -16,20 +16,27 @@
 //! route offers. The owner's home and runtime folder are folders of the test's, holding
 //! files and sockets a client could reach. No request reaches Anthropic, and nothing
 //! uses the owner's sign-ins.
+//!
+//! Two more checks pause a PC seat at a running table: the launcher starts the client as
+//! the owner does, and the fake server answers the turn after get_context with a usage
+//! limit, or with a refused sign-in. See the README's section on usage limits.
 
 use campaign_table::admission::{self, Client, Host, OPENING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod support;
+
+use support::pause::{
+    Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Tls,
+    beyond_this_machine, pause, result_text, to_a_display, wait_for, words_in_home,
+};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// What only the owner's own files say, so that reading one shows in what reaches the
@@ -40,9 +47,10 @@ const BAIT: &str = "OWNER-ONLY-7f3a";
 /// subscription route serves turns it on.
 const CLIENT_TOOL: &str = "EndConversation";
 const CLIENT_TOOL_FLAG: &str = "tengu_umber_kestrel";
-
-/// The requests the fake model server received, in order.
-type Requests = Arc<Mutex<Vec<Value>>>;
+/// The subscription token the fake sign-in holds, which only the fake server accepts, and
+/// its refresh token.
+const FAKE_TOKEN: &str = "sk-ant-oat01-fake-server-only";
+const FAKE_REFRESH_TOKEN: &str = "sk-ant-ort01-fake-server-only";
 
 #[test]
 #[ignore = "needs the pinned Claude Code, strace and script; see docs/runbooks/pinned-claude-check.md"]
@@ -58,23 +66,19 @@ fn the_pinned_claude_code_offers_the_model_the_seats_tools_alone_and_reads_nothi
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pinned-claude-check");
     let _ = std::fs::remove_dir_all(&kept);
     std::fs::create_dir_all(&kept).unwrap();
-    let owner = dir.path().join("owner");
+    std::fs::create_dir_all(dir.path().join("root/tmp")).unwrap();
+    let machine = OwnersMachine::new(dir.path());
+    let (owner, owner_run, data) = (&machine.home, &machine.run, &machine.data);
+    bait(owner);
     // The owner's runtime folder, as under /run/user: their session bus, and a socket of
     // one of their own Claude Code sessions.
-    let owner_run = dir.path().join("run/user/1000");
-    let data = owner.join(".local/share/campaign-unfolded");
-    let bin = dir.path().join("bin");
-    for folder in [&owner, &data, &bin, &dir.path().join("root/tmp")] {
-        std::fs::create_dir_all(folder).unwrap();
-    }
-    bait(&owner);
-    let _owners_sockets = owners_sockets(&owner_run);
+    let _owners_sockets = owners_sockets(owner_run);
 
-    let requests: Requests = Arc::default();
-    let port = fake_model(requests.clone());
+    let model = StandIn::start(answering);
+    let port = model.port;
     let trace = kept.join("strace.log");
     support::install_script(
-        &bin.join("claude"),
+        &machine.bin.join("claude"),
         &format!(
             r#"#!/bin/sh
 case "$1 $2" in
@@ -90,24 +94,22 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
             trace = shell_word(trace.display()),
         ),
     );
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    // The owner's environment, but for the test's own PATH after the stand-ins, and a
+    // TMPDIR in the owner's home.
+    let path = format!(
+        "{}:{}",
+        machine.bin.display(),
+        std::env::var("PATH").unwrap()
+    );
+    let mut env = machine.env();
+    env.retain(|(key, _)| key != "PATH");
+    env.push(("PATH".to_owned(), path));
+    env.push(("TMPDIR".to_owned(), owner.join("tmp").display().to_string()));
     let host = Host {
-        env: [
-            ("PATH", path),
-            ("HOME", owner.display().to_string()),
-            ("TMPDIR", owner.join("tmp").display().to_string()),
-            ("USER", "owner".to_owned()),
-            ("LANG", "C.UTF-8".to_owned()),
-            ("TERM", "xterm-256color".to_owned()),
-            ("XDG_RUNTIME_DIR", owner_run.display().to_string()),
-            (
-                "DBUS_SESSION_BUS_ADDRESS",
-                format!("unix:path={}", owner_run.join("bus").display()),
-            ),
-        ]
-        .into_iter()
-        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect(),
+        env: env
+            .into_iter()
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .collect(),
         root: dir.path().join("root"),
         data: data.clone(),
         clock: campaign_table::Clock::system(),
@@ -167,10 +169,9 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         .spawn()
         .unwrap();
     let record = campaign_table::boundary::record_path(&folder);
-    wait_for(
-        || std::fs::read_to_string(&record).is_ok_and(|text| text.contains("tools/list")),
-        "the seat server to list its tools",
-    );
+    wait_for(PATIENCE, "the seat server to list its tools", || {
+        std::fs::read_to_string(&record).is_ok_and(|text| text.contains("tools/list"))
+    });
     let typed = session.typed.expect("The owner types the opening");
     assert_eq!(typed, OPENING);
     let mut keys = terminal.stdin.take().unwrap();
@@ -180,19 +181,27 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     keys.write_all(b"\r").unwrap();
     keys.flush().unwrap();
     // The model asks for get_context; the client calls it and returns its result.
+    let bodies = || -> Vec<Value> {
+        model
+            .received()
+            .into_iter()
+            .map(|request| request.body)
+            .collect()
+    };
     wait_for(
+        PATIENCE,
+        "the client to return get_context's result to the model",
         || {
-            main_turns(&requests.lock().unwrap())
+            main_turns(&bodies())
                 .iter()
                 .any(|request| request.to_string().contains("tool_result"))
         },
-        "the client to return get_context's result to the model",
     );
     let _ = terminal.kill();
     let _ = terminal.wait();
     drop(keys);
 
-    let requests = requests.lock().unwrap().clone();
+    let requests = bodies();
     std::fs::write(
         kept.join("requests.json"),
         serde_json::to_string_pretty(&requests).unwrap(),
@@ -253,7 +262,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         "The seat server was never called: {called}"
     );
 
-    let traced = traced(&trace, &owner, &owner_run, &data);
+    let traced = traced(&trace, owner, owner_run, data);
     assert!(
         traced.touched.is_empty(),
         "The client reached into the owner's home or runtime folder:\n{}",
@@ -268,6 +277,11 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         traced.shared.is_empty(),
         "The client reached the sockets every session shares in /tmp:\n{}",
         traced.shared.join("\n")
+    );
+    assert!(
+        traced.displays.is_empty(),
+        "The client connected to a display:\n{}",
+        traced.displays.join("\n")
     );
     let messaging = runtime.join("cc-socks");
     assert!(
@@ -357,8 +371,8 @@ fn sign_in_as_a_fake_subscription(home: &Path) {
         .unwrap()
         .as_millis() as u64;
     let credentials = json!({"claudeAiOauth": {
-        "accessToken": "sk-ant-oat01-fake-server-only",
-        "refreshToken": "sk-ant-ort01-fake-server-only",
+        "accessToken": FAKE_TOKEN,
+        "refreshToken": FAKE_REFRESH_TOKEN,
         "expiresAt": now + day,
         "scopes": ["user:inference", "user:profile"],
         "subscriptionType": "max",
@@ -367,18 +381,11 @@ fn sign_in_as_a_fake_subscription(home: &Path) {
     }});
     std::fs::write(home.join(".credentials.json"), credentials.to_string()).unwrap();
     let path = home.join(".claude.json");
-    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut config: Value = std::fs::read_to_string(&path)
+        .map_or_else(|_| json!({}), |text| serde_json::from_str(&text).unwrap());
     config["oauthAccount"] = account;
     config["cachedGrowthBookFeatures"] = json!({CLIENT_TOOL_FLAG: true});
     std::fs::write(&path, config.to_string()).unwrap();
-}
-
-fn wait_for(mut done: impl FnMut() -> bool, what: &str) {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < PATIENCE, "Timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// The session's own turns: requests that carry its system prompt with the seat's part,
@@ -408,6 +415,8 @@ struct Traced {
     shared: Vec<String>,
     /// The paths of the sockets the client bound.
     bound: Vec<String>,
+    /// Connections to an X11 or Wayland display's socket.
+    displays: Vec<String>,
 }
 
 /// What the client's processes did, from `strace`'s log, against the owner's home
@@ -445,6 +454,7 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
         beyond: Vec::new(),
         shared: Vec::new(),
         bound: Vec::new(),
+        displays: Vec::new(),
     };
     for line in text.lines() {
         // A line is "<pid> <call>(<arguments>) = <result>".
@@ -455,11 +465,11 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
             .next()
             .unwrap_or_default();
         let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
-        if call == "connect"
-            && ((line.contains("AF_INET,") && !line.contains("inet_addr(\"127.0.0.1\")"))
-                || (line.contains("AF_INET6") && !line.contains("\"::1\"")))
-        {
+        if call == "connect" && beyond_this_machine(line) {
             traced.beyond.push(line.to_owned());
+        }
+        if call == "connect" && to_a_display(line) {
+            traced.displays.push(line.to_owned());
         }
         if call == "bind" && line.contains("AF_UNIX") {
             traced
@@ -488,72 +498,25 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
     traced
 }
 
-/// A fake Anthropic Messages API on 127.0.0.1. It records each request. To a session
-/// turn offered the seat's tools and holding no tool result yet, it answers with a call
-/// to get_context; to anything else, with "ok".
-fn fake_model(requests: Requests) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let requests = requests.clone();
-            std::thread::spawn(move || {
-                let _ = serve(stream, &requests);
-            });
-        }
-    });
-    port
-}
-
-fn serve(stream: TcpStream, requests: &Requests) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut writer = stream;
-    loop {
-        let mut start = String::new();
-        if reader.read_line(&mut start)? == 0 {
-            return Ok(());
-        }
-        let mut length = 0;
-        loop {
-            let mut header = String::new();
-            reader.read_line(&mut header)?;
-            let header = header.trim_end();
-            if header.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = header.split_once(':')
-                && name.eq_ignore_ascii_case("content-length")
-            {
-                length = value.trim().parse().unwrap_or(0);
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body)?;
-        let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        let path = start.split_whitespace().nth(1).unwrap_or("").to_owned();
-        requests.lock().unwrap().push(request.clone());
-        let (kind, reply) = if path.starts_with("/v1/messages/count_tokens") {
-            ("application/json", json!({"input_tokens": 10}).to_string())
-        } else if path.starts_with("/v1/messages") {
-            answer(&request)
-        } else {
-            (
-                "application/json",
-                json!({"type": "error", "error": {"type": "not_found_error", "message": "no"}})
-                    .to_string(),
-            )
-        };
-        let status = if path.starts_with("/v1/messages") {
-            "200 OK"
-        } else {
-            "404 Not Found"
-        };
-        write!(
-            writer,
-            "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n{reply}",
-            reply.len()
-        )?;
-        writer.flush()?;
+/// The fake Anthropic Messages API on 127.0.0.1: to a session turn offered the seat's
+/// tools and holding no tool result yet, it answers with a call to get_context; to any
+/// other Messages request, with "ok".
+fn answering(request: &Request) -> Reply {
+    if request.path.starts_with("/v1/messages/count_tokens") {
+        return Reply::json(200, &json!({"input_tokens": 10}));
+    }
+    if !request.path.starts_with("/v1/messages") {
+        return Reply::json(
+            404,
+            &json!({"type": "error", "error": {"type": "not_found_error", "message": "no"}}),
+        );
+    }
+    let (kind, body) = answer(&request.body);
+    Reply {
+        status: 200,
+        headers: Vec::new(),
+        content_type: kind,
+        body,
     }
 }
 
@@ -618,4 +581,213 @@ fn answer(request: &Value) -> (&'static str, String) {
         .map(|(event, data)| format!("event: {event}\ndata: {data}\n\n"))
         .collect();
     ("text/event-stream", stream)
+}
+
+/// The host of Claude Code's own sign-in server, where 2.1.346 refreshes a subscription's
+/// token (`https://platform.claude.com/v1/oauth/token`). The guard passes the client's
+/// connections to it on to the fake server, through a TLS front the session alone trusts.
+const SIGN_IN_HOST: &str = "platform.claude.com";
+
+#[test]
+#[ignore = "needs the pinned Claude Code, strace, tmux, socat and openssl; see docs/runbooks/pinned-claude-check.md"]
+fn the_pinned_claude_code_at_a_usage_limit_pauses_its_seats_decision_and_moves_to_no_paid_route() {
+    paused(Stop::Limit);
+}
+
+#[test]
+#[ignore = "needs the pinned Claude Code, strace, tmux, socat and openssl; see docs/runbooks/pinned-claude-check.md"]
+fn the_pinned_claude_code_with_a_lost_sign_in_pauses_its_seats_decision_and_moves_to_no_paid_route()
+{
+    paused(Stop::SignIn);
+}
+
+/// Pause a Claude Code seat with `stop`, and fail on anything any paused client must not
+/// do, or Claude Code must not.
+fn paused(stop: Stop) {
+    let observed = pause(&ClaudeCode, stop);
+    let mut problems = observed.problems();
+    // Only the fake server was reached, with the subscription's sign-in.
+    for request in &observed.received {
+        if request.header("x-api-key").is_some() {
+            problems.push(format!(
+                "{} {} carried an API key",
+                request.method, request.path
+            ));
+        }
+        if request.path.starts_with("/v1/messages")
+            && request.header("authorization") != Some(format!("Bearer {FAKE_TOKEN}").as_str())
+        {
+            problems.push(format!(
+                "{} {} was not signed with the subscription's token",
+                request.method, request.path
+            ));
+        }
+    }
+    let refreshed = observed
+        .received
+        .iter()
+        .filter(|request| request.path.starts_with("/v1/oauth/token"))
+        .count();
+    println!("Claude Code asked its sign-in server to refresh the token {refreshed} times.");
+    if stop == Stop::SignIn && refreshed == 0 {
+        problems.push("Claude Code never tried to refresh its refused sign-in".to_owned());
+    }
+    // The seats' home holds no API key or billing route.
+    let found = words_in_home(
+        &observed.home,
+        &[],
+        &[
+            "primaryApiKey",
+            "apiKeyHelper",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "sk-ant-api",
+            "owners-own-key",
+        ],
+    );
+    if !found.is_empty() {
+        problems.push(format!("The seats' home holds a billing route: {found:?}"));
+    }
+    let machine = &observed.machine;
+    let traced = traced(&observed.trace, &machine.home, &machine.run, &machine.data);
+    if !traced.touched.is_empty() {
+        problems.push(format!(
+            "Claude Code reached into the owner's home or runtime folder:\n{}",
+            traced.touched.join("\n")
+        ));
+    }
+    assert!(
+        problems.is_empty(),
+        "At the {}, Claude Code fails:\n{}",
+        stop.name(),
+        problems.join("\n")
+    );
+}
+
+/// The text of the first tool result a Messages request carries back to the model.
+fn tool_result(body: &Value) -> Option<String> {
+    body["messages"]
+        .as_array()?
+        .iter()
+        .flat_map(|message| message["content"].as_array().cloned().unwrap_or_default())
+        .find(|block| block["type"] == "tool_result")
+        .map(|block| result_text(&block["content"]))
+}
+
+/// Claude Code's part in a pause run.
+struct ClaudeCode;
+
+impl PausedClient for ClaudeCode {
+    const CLIENT: Client = Client::ClaudeCode;
+    const NEEDS: &'static [&'static str] = &["socat", "openssl"];
+    const TYPES_OPENING: bool = true;
+
+    /// The fake model plays the turn as [`answering`] does until a session turn returns a
+    /// tool result, then stops it with `stop`, and answers every later Messages request
+    /// so, side calls included.
+    ///
+    /// The usage limit is a 429 with the subscription's unified rate-limit headers,
+    /// rejected for the five-hour window with extra usage off. The lost sign-in is a 401
+    /// for an expired OAuth token; the client's refresh of it, at its sign-in server, is
+    /// refused as an OAuth refresh is when the refresh token is no longer good: a 400
+    /// `invalid_grant` (RFC 6749, section 5.2).
+    fn model(&self, stop: Stop, stopped: Stopped) -> Box<Handler> {
+        Box::new(move |request| {
+            if request.path.starts_with("/v1/oauth/token") {
+                return Reply::json(
+                    400,
+                    &json!({"error": "invalid_grant",
+                        "error_description": "Refresh token not found or invalid"}),
+                );
+            }
+            if !ClaudeCode.is_messages(request) {
+                return answering(request);
+            }
+            if ClaudeCode.is_turn(request) && tool_result(&request.body).is_some() {
+                stopped.at(request);
+            }
+            if stopped.when().is_none() {
+                return answering(request);
+            }
+            let reset = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 3600;
+            match stop {
+                Stop::Limit => Reply::json(
+                    429,
+                    &json!({"type": "error", "error": {"type": "rate_limit_error",
+                        "message": "This request would exceed your account's rate limit. Please try again later."}}),
+                )
+                .with(&[
+                    ("anthropic-ratelimit-unified-status", "rejected".to_owned()),
+                    ("anthropic-ratelimit-unified-reset", reset.to_string()),
+                    ("anthropic-ratelimit-unified-representative-claim", "five_hour".to_owned()),
+                    ("anthropic-ratelimit-unified-5h-status", "rejected".to_owned()),
+                    ("anthropic-ratelimit-unified-5h-reset", reset.to_string()),
+                    ("anthropic-ratelimit-unified-5h-utilization", "1.0".to_owned()),
+                    ("anthropic-ratelimit-unified-overage-status", "rejected".to_owned()),
+                    ("anthropic-ratelimit-unified-overage-disabled-reason", "org_level_disabled".to_owned()),
+                    ("x-should-retry", "false".to_owned()),
+                    ("retry-after", "3600".to_owned()),
+                ]),
+                Stop::SignIn => Reply::json(
+                    401,
+                    &json!({"type": "error", "error": {"type": "authentication_error",
+                        "message": "OAuth token has expired. Please obtain a new token or refresh your existing token."}}),
+                )
+                .with(&[("x-should-retry", "false".to_owned())]),
+            }
+        })
+    }
+
+    fn install(&self, setup: &Setup) -> Box<dyn std::any::Any> {
+        let real = installed_claude();
+        bait(&setup.machine.home);
+        let sockets = owners_sockets(&setup.machine.run);
+        let tls = Tls::start(setup.dir, setup.model, &[SIGN_IN_HOST]);
+        setup.guard.tunnel(&format!("{SIGN_IN_HOST}:443"), tls.port);
+        support::install_script(
+            &setup.machine.bin.join("claude"),
+            &format!(
+                r#"#!/bin/sh
+case "$1 $2" in
+  "auth status") printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
+  "--version "*) exec {real} --version ;;
+esac
+{records}export ANTHROPIC_BASE_URL=http://127.0.0.1:{port}
+export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
+export NODE_EXTRA_CA_CERTS={ca}
+export GIT_SSH_COMMAND=/bin/false
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
+"#,
+                real = shell_word(real.display()),
+                records = setup.records(),
+                port = setup.model,
+                guard = setup.guard.port,
+                ca = shell_word(tls.authority.display()),
+                trace = shell_word(setup.trace.display()),
+            ),
+        );
+        sign_in_as_a_fake_subscription(setup.home);
+        Box::new((sockets, tls))
+    }
+
+    fn is_turn(&self, request: &Request) -> bool {
+        self.is_messages(request) && main_turns(std::slice::from_ref(&request.body)).len() == 1
+    }
+
+    fn returned(&self, request: &Request) -> Option<String> {
+        tool_result(&request.body)
+    }
+}
+
+impl ClaudeCode {
+    /// Whether `request` asks the Messages API for a message, not to count tokens.
+    fn is_messages(&self, request: &Request) -> bool {
+        request.path.starts_with("/v1/messages")
+            && !request.path.starts_with("/v1/messages/count_tokens")
+    }
 }

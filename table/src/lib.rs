@@ -11,6 +11,7 @@ mod key;
 pub mod private;
 mod render;
 mod running;
+pub mod runtime;
 pub mod scene;
 mod store;
 mod table;

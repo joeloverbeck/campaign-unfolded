@@ -362,6 +362,31 @@ fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
 }
 
 #[test]
+fn a_session_leaving_its_seat_when_its_client_ends_is_not_an_idle_call() {
+    let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
+
+    let left = waiting.ask(json!({"op": "leave", "identity": garrow}));
+
+    assert_ne!(left["status"], "refused", "{left}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.seat == "garrow" && call.op == Op::Leave),
+        "The leave is in the diagnostics: {calls:#?}"
+    );
+    let report = waits::report(&calls);
+    let garrow_part = &report[report
+        .find("Claude Code, seat garrow")
+        .unwrap_or_else(|| panic!("No Garrow in:\n{report}"))..];
+    let garrow_part = garrow_part.split("\n\n").next().unwrap();
+    assert!(
+        garrow_part.contains("Idle calls besides held waits: none."),
+        "{garrow_part}"
+    );
+}
+
+#[test]
 fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_that_spoke() {
     let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
     waiting.table.stop(ILSE, "stop").expect("The party stops");

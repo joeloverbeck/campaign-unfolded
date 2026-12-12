@@ -21,8 +21,12 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo "2.1.346 (Claude Code)" ;;
-  auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
-  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/claude-args"; env > "$(dirname "$0")/../home/claude-env"; pwd > "$(dirname "$0")/../home/claude-cwd"; echo started >> "$(dirname "$0")/../home/claude-starts" ;;
+  auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR"
+     if [ -e "$(dirname "$0")/vanish" ]; then
+       printf '#!/nonexistent/interpreter\n' > "$0.next"; chmod 755 "$0.next"; mv -f "$0.next" "$0"
+     fi ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/claude-args"; env > "$(dirname "$0")/../home/claude-env"; pwd > "$(dirname "$0")/../home/claude-cwd"; echo started >> "$(dirname "$0")/../home/claude-starts"
+     if [ -d "$XDG_RUNTIME_DIR" ]; then echo present > "$(dirname "$0")/../home/claude-runtime"; fi ;;
 esac
 "#;
 
@@ -339,10 +343,10 @@ fn a_seat_handed_to_a_client_is_offered_only_through_its_launcher_and_a_stand_in
     }
 }
 
-/// The launcher gives each seat's sessions a runtime folder in the machine's real `/tmp`.
-/// A test's machine removes the ones its sessions were given, so a test run leaves none.
+/// The launcher gives each seat's sessions a runtime folder in the machine's real `/tmp`,
+/// and removes it once its session ends.
 #[test]
-fn a_test_machine_leaves_no_runtime_folder_of_its_sessions_in_tmp() {
+fn the_launcher_leaves_no_runtime_folder_of_an_ended_session_in_tmp() {
     let machine = Machine::new();
     let mut owner = machine.table(&["--seat", "garrow", "--hand-over", "ilse=claude"]);
     owner.sees("Start its Claude Code session in a terminal of its own:\n");
@@ -360,10 +364,43 @@ fn a_test_machine_leaves_no_runtime_folder_of_its_sessions_in_tmp() {
             .expect("The session has a runtime folder"),
     );
     assert!(runtime.starts_with("/tmp"), "{}", runtime.display());
-    assert!(runtime.is_dir(), "{}", runtime.display());
+    let existed = std::fs::read_to_string(machine.path("home/claude-runtime"));
+    assert_eq!(
+        existed.ok().as_deref(),
+        Some("present\n"),
+        "{} existed while the session ran",
+        runtime.display()
+    );
+    assert!(!runtime.exists(), "{} is left in /tmp", runtime.display());
+}
 
-    drop(machine);
+/// A client the launcher checked but then cannot start, as when it is replaced meanwhile
+/// by one that cannot run, leaves no runtime folder behind either.
+#[test]
+fn the_launcher_removes_the_runtime_folder_of_a_session_whose_client_could_not_start() {
+    let machine = Machine::new();
+    let mut owner = machine.table(&["--seat", "garrow", "--hand-over", "ilse=claude"]);
+    owner.sees("Start its Claude Code session in a terminal of its own:\n");
+    let file = owner.sees("\n");
+    let file = file.trim().split_once("campaign-seat --launch ").unwrap().1;
+    owner.sees("Nothing needs your response now.");
+    let launcher = env!("CARGO_BIN_EXE_campaign-seat");
+    // A first session shows which runtime folder the seat's sessions are given.
+    let (launched, failure) = machine.runs(launcher, &["--launch", file]);
+    assert!(launched, "{failure}");
+    let env = std::fs::read_to_string(machine.path("home/claude-env")).unwrap();
+    let runtime = PathBuf::from(
+        env.lines()
+            .find_map(|line| line.strip_prefix("XDG_RUNTIME_DIR="))
+            .expect("The session has a runtime folder"),
+    );
 
+    std::fs::write(machine.path("bin/vanish"), "").unwrap();
+    let (started, said) = machine.runs(launcher, &["--launch", file]);
+    owner.leaves();
+
+    assert!(!started, "{said}");
+    assert!(said.contains("cannot start Claude Code"), "{said}");
     assert!(!runtime.exists(), "{} is left in /tmp", runtime.display());
 }
 
