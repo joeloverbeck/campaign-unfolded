@@ -44,8 +44,8 @@ pub fn news(new: &[Entry], view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, who hears it, what needs its response and, for the GM, its
-/// preparation for that.
+/// Whom the seat plays, who hears it, what it alone was given to know, what needs its
+/// response and, for the GM, its preparation for that.
 pub fn status(view: &View) -> String {
     let mut out = if view.gm {
         "You are the GM.\n".to_owned()
@@ -56,6 +56,12 @@ pub fn status(view: &View) -> String {
         out.push_str("Nobody can hear you.\n");
     } else {
         out.push_str(&format!("Who can hear you: {}.\n", list(&view.hearers)));
+    }
+    if !view.knows.is_empty() {
+        out.push_str("What you know:\n");
+        for fact in &view.knows {
+            out.push_str(&format!("  - {fact}\n"));
+        }
     }
     match &view.pending {
         Some(decision) => {
