@@ -1,0 +1,120 @@
+//! The running table: one loop owns the table and answers the owner's console and the
+//! agent seats' socket in the order their input arrives. The socket is
+//! `unfolded-agent-transport`'s; each request line it carries reaches the table through
+//! [`Table::receive`], the same entry point the seat's tools use in process.
+
+use crate::console::{Console, HELP};
+use crate::table::Table;
+use serde_json::json;
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+use std::sync::{Arc, mpsc};
+use unfolded_agent_transport::socket::Unclaimable;
+use unfolded_agent_transport::{Protocol, Transport, Unopened, Waker};
+
+/// What wakes the loop.
+enum Arrival {
+    /// A line the owner typed.
+    Typed(String),
+    /// The owner's input ended.
+    Ended,
+    /// Requests have arrived on the socket.
+    Requests,
+}
+
+/// The table's words where the transport answers for it.
+struct Words;
+
+impl Protocol for Words {
+    fn players(&self) -> &str {
+        "Agent seats"
+    }
+
+    fn closed(&self) -> String {
+        json!({"status": "refused", "reason": "The table has closed."}).to_string()
+    }
+}
+
+/// The table's socket for agent seats, while it is open.
+pub struct Running {
+    transport: Transport,
+    arrivals: mpsc::Receiver<Arrival>,
+    sender: mpsc::Sender<Arrival>,
+}
+
+impl Running {
+    /// Claim `socket`, a path only the owner reaches, for agent seats.
+    pub fn open(socket: &Path) -> Result<Self, String> {
+        let (sender, arrivals) = mpsc::channel();
+        let waking = sender.clone();
+        let waker: Waker = Arc::new(move || {
+            let _ = waking.send(Arrival::Requests);
+        });
+        let transport =
+            Transport::open(socket, Words, Some(waker)).map_err(|unopened| match unopened {
+                Unopened::Unclaimed(unclaimed)
+                    if matches!(unclaimed.cause(), Unclaimable::Answered) =>
+                {
+                    format!(
+                        "a table already runs at {}; play there or quit it first",
+                        socket.display()
+                    )
+                }
+                other => other.to_string(),
+            })?;
+        Ok(Self {
+            transport,
+            arrivals,
+            sender,
+        })
+    }
+
+    /// Play until the owner leaves or their input ends: the owner types `input` at
+    /// `console` and reads `output`, while agent seats' requests are answered as they
+    /// arrive. What the agents do that the owner's PC sees or hears is shown at once.
+    pub fn play(
+        self,
+        table: &mut Table,
+        console: &mut Console,
+        input: impl BufRead + Send + 'static,
+        mut output: impl Write,
+    ) -> io::Result<()> {
+        let typing = self.sender;
+        std::thread::spawn(move || {
+            for line in input.lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if typing.send(Arrival::Typed(line)).is_err() {
+                    return;
+                }
+            }
+            let _ = typing.send(Arrival::Ended);
+        });
+        write!(output, "{}{HELP}\n> ", console.show(table))?;
+        output.flush()?;
+        while let Ok(arrival) = self.arrivals.recv() {
+            match arrival {
+                Arrival::Typed(line) => {
+                    let Some(answer) = console.enter(table, &line) else {
+                        break;
+                    };
+                    write!(output, "{answer}{}> ", console.show(table))?;
+                }
+                Arrival::Ended => break,
+                Arrival::Requests => {
+                    for incoming in self.transport.take() {
+                        incoming.reply.send(table.receive(&incoming.line));
+                    }
+                    if let Some(news) = console.news(table) {
+                        write!(output, "\n{news}> ")?;
+                    }
+                }
+            }
+            output.flush()?;
+        }
+        writeln!(output)?;
+        self.transport.close();
+        Ok(())
+    }
+}

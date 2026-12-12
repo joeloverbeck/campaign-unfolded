@@ -38,6 +38,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unfolded-agent-players",
+ "unfolded-agent-transport",
 ]
 
 [[package]]
@@ -429,16 +430,25 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "unfolded-agent-players"
 version = "0.1.0"
-source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80#ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80"
+source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=266c58db60523cdf6a2d6e875abedcac7576b50f#266c58db60523cdf6a2d6e875abedcac7576b50f"
 dependencies = [
  "serde_json",
  "unfolded-seat-client",
 ]
 
 [[package]]
+name = "unfolded-agent-transport"
+version = "0.1.0"
+source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=266c58db60523cdf6a2d6e875abedcac7576b50f#266c58db60523cdf6a2d6e875abedcac7576b50f"
+dependencies = [
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "unfolded-seat-client"
 version = "0.1.0"
-source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80#ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80"
+source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=266c58db60523cdf6a2d6e875abedcac7576b50f#266c58db60523cdf6a2d6e875abedcac7576b50f"
 dependencies = [
  "anyhow",
  "libc",
@@ -450,7 +460,7 @@ dependencies = [
 [[package]]
 name = "unfolded-seat-protocol"
 version = "0.1.0"
-source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80#ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80"
+source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=266c58db60523cdf6a2d6e875abedcac7576b50f#266c58db60523cdf6a2d6e875abedcac7576b50f"
 dependencies = [
  "serde",
  "serde_json",

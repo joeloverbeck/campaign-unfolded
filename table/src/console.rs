@@ -1,9 +1,8 @@
 //! The owner's text interface: one seat that is still the owner's, played by typing.
 
 use crate::table::{Caller, Table};
-use std::io::{self, BufRead, Write};
 
-const HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/stop` to \
+pub(crate) const HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/stop` to \
                     end the scene for the party, or `/quit` to leave the table.";
 
 /// The owner at the console, playing the PC `seat`.
@@ -46,6 +45,17 @@ impl Console {
         out
     }
 
+    /// What is new at the table since the owner was last shown it, if anything: what
+    /// other seats did that the owner's PC saw or heard.
+    pub fn news(&mut self, table: &Table) -> Option<String> {
+        let seen = table
+            .view(Caller::Owner { seat: &self.seat })
+            .ok()?
+            .history
+            .len();
+        (seen > self.shown).then(|| self.show(table))
+    }
+
     /// Act on one line the owner typed: what to print, or `None` when they leave.
     pub fn enter(&mut self, table: &mut Table, line: &str) -> Option<String> {
         let line = line.trim();
@@ -70,25 +80,5 @@ impl Console {
             Ok(text) => format!("{text}\n"),
             Err(refused) => format!("{}\n", refused.0),
         })
-    }
-
-    /// Play at the console: show the table, read one line, act on it, until the owner
-    /// leaves or the input ends.
-    pub fn run(
-        &mut self,
-        table: &mut Table,
-        input: impl BufRead,
-        mut output: impl Write,
-    ) -> io::Result<()> {
-        write!(output, "{}{HELP}\n> ", self.show(table))?;
-        output.flush()?;
-        for line in input.lines() {
-            let Some(answer) = self.enter(table, &line?) else {
-                break;
-            };
-            write!(output, "{answer}{}> ", self.show(table))?;
-            output.flush()?;
-        }
-        writeln!(output)
     }
 }

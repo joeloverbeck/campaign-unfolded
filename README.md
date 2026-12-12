@@ -4,7 +4,7 @@ A traditional tabletop RPG for Ubuntu, designed for a human player who wants to 
 
 The first target is a bounded expedition to **Weatherstone** using **Forbidden Lands, first edition**. A retreat can end the expedition. Its consequences carry into the next adventure. The application is public and the owner supplies the books and campaign privately.
 
-**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console. Agent seats are not yet reachable from Codex or Claude Code.
+**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console, and an agent session can play a seat the owner hands over through a seat-bound MCP server. Codex and Claude Code have not yet played at it.
 
 - For the intended experience and scope, read [Product and scope](docs/foundation/product.md).
 - To design a change, open the [foundation index](docs/foundation/README.md) and [Unfolded reuse policy](docs/foundation/engineering.md).
@@ -13,17 +13,42 @@ The first target is a bounded expedition to **Weatherstone** using **Forbidden L
 
 ## Play the original scene
 
-You need Ubuntu with `rustup` and a C compiler (`build-essential`). The checkout's `rust-toolchain.toml` selects Rust 1.100.0. The scene is original and needs no private input. From the checkout, run:
+You need Ubuntu with `rustup` and a C compiler (`build-essential`). The checkout's `rust-toolchain.toml` selects Rust 1.100.0. The scene is original and needs no private input. From the checkout, build the table and its seat server, then start the table:
 
 ```sh
-cargo run --locked -p campaign-table -- --pc ilse
+cargo build --locked -p campaign-table
+target/debug/campaign-table --pc ilse
 ```
 
 Before you type, the table shows the PC you are playing, who can hear you and the decision that needs your response. Type what your PC says, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. Use `--pc garrow` to play the other PC.
 
 The table lives at `$XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite`, or under `~/.local/share` when `XDG_DATA_HOME` is unset. Only you can read it. A later launch resumes the same table, including an open decision. Use `--store PATH` to keep a table elsewhere. A new path starts the scene afresh.
 
-The seat-bound MCP tools (`get_context`, `speak` and `choose_option`) and a seat claim through `unfolded-agent-players` are exercised in the workspace tests through the table's in-process entry point. Codex and Claude Code sessions cannot join a running table yet. Its local socket waits for the shared transport to be separated from Bevy upstream.
+### Hand a seat to an agent session
+
+While the table runs, agent sessions reach it on a local socket beside its store, `original-scene.sock`, which only you can open. To play Garrow and hand Ilse's seat over:
+
+```sh
+target/debug/campaign-table --pc garrow --hand-over ilse
+```
+
+Before your PC's view, the table shows the command that starts the seat's MCP server, such as:
+
+```text
+Ilse Varrow's seat is handed over. An agent session plays it through this MCP server:
+  /path/to/checkout/target/debug/campaign-seat --seat /home/you/.local/share/campaign-unfolded/original-scene.ilse.seat
+```
+
+The server speaks MCP over standard input and output. Its tools are `get_context`, `speak` and `choose_option`, and none of them names a seat. The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. Whatever the agent's PC says or does in your PC's presence appears at your console as it happens. A decision stays open until its seat answers or you `/stop` for the party.
+
+To play the seat yourself as a scripted caller, run the command the table showed in a second terminal and paste MCP requests one line at a time:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"choose_option","arguments":{"decision":0,"option":2}}}
+```
+
+A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. While the table runs, a server started again in the same Codex or Claude Code session gets its seat back. A server started anywhere else is refused until you restart the table. You cannot play a seat you have handed over. Later tickets of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) add taking a seat back and the Codex and Claude Code launch profiles with their sign-in and billing checks.
 
 ## Preparation and checks
 
