@@ -30,6 +30,35 @@
 //! (authentication, settings, CLI reference, environment variables, MCP) and the
 //! openai/codex source (login status, config layering, `forced_login_method`, MCP server
 //! configuration, global `AGENTS.md`).
+//!
+//! The seats' model and effort, read on 2026-12-12 for Claude Code 2.1.346 and
+//! codex-cli 0.177.3. Claude Code: `claude --help` (`--model` takes an alias such as
+//! `opus` or a full name; `--effort` takes low, medium, high, xhigh or max, for the
+//! session) and code.claude.com/docs/en/model-config (the `opus` alias; effort is taken
+//! first from `CLAUDE_CODE_EFFORT_LEVEL`, which no session inherits, then a level picked
+//! in the session, then `--effort`, then settings, and Opus defaults to medium). Codex:
+//! `codex --help` and `codex resume --help` (`--profile` layers
+//! `$CODEX_HOME/<name>.config.toml` on the home's own configuration; no flag sets effort,
+//! and `-c` is deprecated in favour of configuration), learn.chatgpt.com/docs/config-file/
+//! config-reference (`model`; `model_reasoning_effort`, one of the levels the model
+//! advertises) and openai/codex at rust-v0.177.3 (`ConfigToml.model` and
+//! `.model_reasoning_effort`; models.json lists `gpt-6.2-sol` with `high` among its
+//! levels and `low` as its default).
+//!
+//! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
+//! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
+//! `--version`, `--profile`, `-C/--cd`, `resume --last` and `login status`, as the
+//! table uses them; at rust-v0.177.3 the source still reads every key the profile
+//! writes, with the same values (`forced_login_method`, `model_provider`,
+//! `approval_policy`, `sandbox_mode`, `web_search`, `project_doc_max_bytes`,
+//! `developer_instructions`, `model`, `model_reasoning_effort`, the `[features]` keys
+//! `shell_tool`, `unified_exec`, `apps`, `plugins`, `image_generation` and `multi_agent`,
+//! `[agents] enabled`, and each tool server's `command`, `args`, `env`, `required`,
+//! `startup_timeout_sec`, `tool_timeout_sec`, `default_tools_approval_mode` and
+//! `enabled_tools`); and rust-v0.177.0...rust-v0.177.3 changes no CLI, configuration,
+//! feature, tool or MCP source, only the model catalog (GPT-6.3 Astra added;
+//! `gpt-6.2-sol` keeps its levels), streaming, context estimates, audio and release
+//! builds. The first live run confirms it.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -40,11 +69,37 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 /// The integration manifest (AGENT-05): the one version of each client whose launch
-/// profile this admission was written and checked with. Any other version is refused, so
-/// a client update cannot silently change how a seat's session runs or bills; the pin
-/// moves only after a live check of the new version with its launch profile.
-pub const PINNED: [(Client, &str); 2] =
-    [(Client::ClaudeCode, "2.1.346"), (Client::Codex, "0.177.0")];
+/// profile this admission was written and checked with, and the model and effort that
+/// profile sets for every seat's session, so that no client's default chooses them. Any
+/// other version is refused, so a client update cannot silently change how a seat's
+/// session runs or bills; the pin moves only after a live check of the new version with
+/// its launch profile.
+pub const PINNED: [Pin; 2] = [
+    Pin {
+        client: Client::ClaudeCode,
+        version: "2.1.346",
+        model: "opus",
+        effort: "high",
+    },
+    Pin {
+        client: Client::Codex,
+        version: "0.177.3",
+        model: "gpt-6.2-sol",
+        effort: "high",
+    },
+];
+
+/// One client's entry in the integration manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pin {
+    pub client: Client,
+    /// The one version the table admits.
+    pub version: &'static str,
+    /// The model every seat's session plays on, as the client's launch profile names it.
+    pub model: &'static str,
+    /// The reasoning effort every seat's session plays at, as the profile names it.
+    pub effort: &'static str,
+}
 
 /// The one tool server a seat's session has.
 const SERVER: &str = "campaign-seat";
@@ -161,18 +216,17 @@ impl Client {
         }
     }
 
-    /// The version the integration manifest pins.
-    pub fn pinned(self) -> &'static str {
+    /// Its entry in the integration manifest.
+    pub fn pin(self) -> Pin {
         PINNED
-            .iter()
-            .find(|(client, _)| *client == self)
-            .map(|(_, version)| *version)
+            .into_iter()
+            .find(|pin| pin.client == self)
             .expect("Every client is pinned")
     }
 
     /// Why `version` may not play, and what the owner can do, unless it is the pinned one.
     fn unpinned(self, version: &str) -> Option<(String, String)> {
-        let pinned = self.pinned();
+        let pinned = self.pin().version;
         (version != pinned).then(|| {
             (
                 format!(
@@ -398,6 +452,13 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
     let version = ready.version.clone().unwrap_or_default();
     if let Some((why, fix)) = client.unpinned(&version) {
         ready.refuse(why, Some(fix));
+    } else {
+        // For the owner alone: no seat is told what plays it.
+        let pin = client.pin();
+        ready.found.push(format!(
+            "Every seat's session plays on {} at {} effort.",
+            pin.model, pin.effort
+        ));
     }
     match client {
         Client::ClaudeCode => claude(&mut ready, host, &home, &run(&["auth", "status"])),
@@ -905,7 +966,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
 }
 
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
-/// start it with nothing else, before its first prompt.
+/// start it with nothing else on the pinned model and effort, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(&home.join("profiles"))?;
     settings_file(
@@ -926,7 +987,12 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
     )?;
     let role = seat.folder.join("role.md");
     private::write(&role, &role_instructions(seat.role))?;
+    let pin = Client::ClaudeCode.pin();
     Ok([
+        "--model",
+        pin.model,
+        "--effort",
+        pin.effort,
         "--strict-mcp-config",
         "--mcp-config",
         &mcp.to_string_lossy(),
@@ -947,7 +1013,8 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
     .collect())
 }
 
-/// Codex's profile for `seat`, layered on the seats' home's own configuration.
+/// Codex's profile for `seat`, layered on the seats' home's own configuration: the pinned
+/// model and effort, the seat's part and its one tool server.
 fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(home)?;
     private::write(&home.join("config.toml"), CODEX_BASE)?;
@@ -962,8 +1029,11 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
         .iter()
         .map(|name| toml_string(name))
         .collect();
+    let pin = Client::Codex.pin();
     let text = format!(
         "# One seat's session, written by Campaign Unfolded's table.\n\
+         model = {}\n\
+         model_reasoning_effort = {}\n\
          developer_instructions = {}\n\n\
          [mcp_servers.{SERVER}]\n\
          command = {}\n\
@@ -974,6 +1044,8 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
          tool_timeout_sec = {TOOL_TIMEOUT_SECONDS}\n\
          default_tools_approval_mode = \"approve\"\n\
          enabled_tools = [{}]\n",
+        toml_string(pin.model),
+        toml_string(pin.effort),
         toml_string(&role_instructions(seat.role)),
         toml_string(&seat.bridge.to_string_lossy()),
         toml_string(&seat.launch.to_string_lossy()),

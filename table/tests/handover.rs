@@ -838,12 +838,18 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
         json!({"decision": number_after(&posing, "(decision "), "question": "Silver for the crossing, Ilse?"}),
     );
     let wait = gm.waits();
-    owner.until_seats("The GM: handed over to Claude Code, held by a session: waiting");
+    owner.until_seats(
+        "The GM: handed over to Claude Code on opus at high effort, held by a session: waiting",
+    );
     // Its client interrupts the wait; the same session waits again.
     gm.cancels(wait);
-    owner.until_seats("The GM: handed over to Claude Code, held by a session: connected");
+    owner.until_seats(
+        "The GM: handed over to Claude Code on opus at high effort, held by a session: connected",
+    );
     let wait = gm.waits();
-    owner.until_seats("The GM: handed over to Claude Code, held by a session: waiting");
+    owner.until_seats(
+        "The GM: handed over to Claude Code on opus at high effort, held by a session: waiting",
+    );
     owner.types("/choose 1");
     owner.sees("Ilse Varrow acts: Pay the ferryman and cross tonight.");
     let (woken, _) = gm.woken(wait);

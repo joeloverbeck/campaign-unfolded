@@ -405,7 +405,7 @@ esac
 /// Codex's stand-in, likewise.
 const CODEX: &str = r#"#!/bin/sh
 case "$1" in
-  --version) echo "codex-cli 0.177.0" ;;
+  --version) echo "codex-cli 0.177.3" ;;
   login) echo "Logged in using ChatGPT" >&2 ;;
 esac
 "#;

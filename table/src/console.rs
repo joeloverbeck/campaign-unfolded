@@ -335,9 +335,18 @@ fn seats(table: &Table) -> String {
     out
 }
 
+/// The client a seat is handed to, with the model and effort its launch profile pins.
 fn client_name(client: Option<Client>) -> String {
     match client {
-        Some(client) => format!(" to {}", client.title()),
+        Some(client) => {
+            let pin = client.pin();
+            format!(
+                " to {} on {} at {} effort",
+                client.title(),
+                pin.model,
+                pin.effort
+            )
+        }
         None => String::new(),
     }
 }

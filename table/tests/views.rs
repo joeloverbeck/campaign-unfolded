@@ -8,9 +8,12 @@ use campaign_table::{Console, Table};
 use serde_json::{Value, json};
 
 /// Words that would tell a seat who or what controls it.
-const CONTROL_WORDS: [&str; 12] = [
+const CONTROL_WORDS: [&str; 15] = [
     "claude",
     "codex",
+    "opus",
+    "gpt-6.2-sol",
+    "effort",
     "anthropic",
     "openai",
     "chatgpt",
@@ -149,7 +152,9 @@ fn the_owner_at_a_pc_sees_and_may_choose_what_a_session_at_that_pc_is_told() {
     assert_eq!(session_refused, "There is no option 3. Choose from 1 to 2.");
     assert_eq!(owner_chose.trim_end(), session_chose);
     assert!(
-        diagnostics.contains("Garrow Teague: handed over to Claude Code, held by a session"),
+        diagnostics.contains(
+            "Garrow Teague: handed over to Claude Code on opus at high effort, held by a session"
+        ),
         "{diagnostics}"
     );
     assert!(
