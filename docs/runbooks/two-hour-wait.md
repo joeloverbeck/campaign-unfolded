@@ -7,7 +7,7 @@ This is the live evidence for [ticket #15](https://github.com/joeloverbeck/campa
 | **Decision** | Whether a client holds a seat's wait for two hours or more, wakes it on the table's events and spends no model call while it waits. #15 is accepted for each client separately. |
 | **Why live** | The tests show the table's side with an injected clock and short real waits: an open decision does not change, and only a relevant event ends a wait. Only a real client shows whether its waiting model resumes, and what it spends. |
 | **Burden** | Per client, about 6½ hours elapsed and 20 minutes of the owner's attention: setup, three moves, reading the report. Two sessions play, each woken a few times in each cycle. |
-| **Stop** | Stop that client's run at its first failure: a wait that ends with no event, a model turn while a wait is held, a changed decision, a sign-in or usage prompt that offers a paid route, or a usage limit. Record what happened and how far the run got. |
+| **Stop** | Stop that client's run at its first failure: a wait that ends with no event, a model turn while a wait is held, a changed decision, a lost sign-in, a usage limit, or anything that would charge past the plan without your consent. A warning that offers credits or extra usage is not a failure while extra usage is off: decline it, record when it appeared and what it offered, and go on. Record what happened and how far the run got. |
 
 ## Set up one client
 
