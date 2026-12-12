@@ -753,12 +753,12 @@ esac
 /// A machine whose Claude Code is the stand-in, confirmed by the owner to allow no
 /// charges past the plan.
 struct Machine {
-    dir: tempfile::TempDir,
+    dir: support::Scratch,
 }
 
 impl Machine {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = support::Scratch::new();
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }

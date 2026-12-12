@@ -612,7 +612,7 @@ fn files_under(folder: &Path) -> Vec<(PathBuf, String)> {
 
 #[test]
 fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_scenes_facts() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = support::Scratch::new();
     for folder in ["bin", "home", "share"] {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
     }

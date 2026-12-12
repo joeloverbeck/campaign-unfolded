@@ -54,6 +54,7 @@ const BUNDLED_MODELS: &str = r#"{"models": [
 
 struct Machine {
     _dir: tempfile::TempDir,
+    _root: tempfile::TempDir,
     bin: PathBuf,
     home: PathBuf,
     host: Host,
@@ -67,8 +68,9 @@ impl Machine {
         let bin = dir.path().join("bin");
         let home = dir.path().join("home");
         let data = dir.path().join("data");
-        let root = dir.path().join("root");
-        for folder in [&bin, &home, &data, &root.join("tmp")] {
+        let stand_in = support::stand_in_root();
+        let root = stand_in.path().to_owned();
+        for folder in [&bin, &home, &data] {
             std::fs::create_dir_all(folder).unwrap();
         }
         for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
@@ -100,6 +102,7 @@ impl Machine {
                 clock: Clock::manual(),
             },
             _dir: dir,
+            _root: stand_in,
             bin,
             home,
         };
@@ -424,6 +427,37 @@ fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
             runtimes.push((folder, runtime));
         }
     }
+}
+
+/// Only Claude Code keeps a messaging socket in a session's runtime folder, so only a
+/// Claude Code seat is refused a runtime folder too deep to hold one; see the README's
+/// admission section.
+#[test]
+fn only_a_claude_code_seat_needs_a_runtime_folder_that_holds_its_messaging_socket() {
+    let mut machine = Machine::new().confirmed();
+    // A machine whose temporary folder is so deep that no socket path in it fits.
+    let deep = machine.host.root.join("a".repeat(104));
+    std::fs::create_dir_all(deep.join("tmp")).unwrap();
+    machine.host.root = deep;
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let codex = admission::prepare(Client::Codex, &seat, &machine.host);
+    let claude = admission::prepare(Client::ClaudeCode, &seat, &machine.host);
+
+    let codex = codex.unwrap_or_else(|refused| panic!("{}", refused.report()));
+    let runtime = PathBuf::from(env_of(&codex, "XDG_RUNTIME_DIR").unwrap());
+    assert!(
+        runtime.starts_with(&machine.host.root),
+        "{}",
+        runtime.display()
+    );
+    assert_eq!(mode(&runtime), 0o700, "{}", runtime.display());
+    let report = claude.unwrap_err().report();
+    assert!(
+        report.contains("is too deep for a session's runtime folder"),
+        "{report}"
+    );
 }
 
 /// A seat's runtime folder lies in the machine's shared `/tmp`, so one that someone else

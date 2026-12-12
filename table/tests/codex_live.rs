@@ -31,6 +31,8 @@
 //! The test binary is also the stand-in seat server: the profile starts the bridge with
 //! `--seat LAUNCH`, and the check names this binary as the bridge.
 
+mod support;
+
 use campaign_table::Clock;
 use campaign_table::admission::{self, Client, Host, Seat};
 use campaign_table::bridge::{self, Role};
@@ -416,14 +418,16 @@ fn check() -> Vec<String> {
         "codex_live: requests and logs are kept in {}",
         dir.display()
     );
-    let (bin, home, data, root, keep) = (
+    // The machine's root, whose `tmp` holds the seats' runtime folders: as short as the
+    // real one, which the scratch folder need not be.
+    let root = support::stand_in_root();
+    let (bin, home, data, keep) = (
         dir.join("bin"),
         dir.join("home"),
         dir.join("data"),
-        dir.join("root"),
         dir.join("requests"),
     );
-    for folder in [&bin, &home, &data, &root.join("tmp"), &keep] {
+    for folder in [&bin, &home, &data, &keep] {
         std::fs::create_dir_all(folder).expect("A folder");
     }
     // The pinned Codex itself, but for its sign-in status: the seats' home here is a
@@ -449,7 +453,7 @@ fn check() -> Vec<String> {
         .into_iter()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
         .collect(),
-        root,
+        root: root.path().to_owned(),
         data: data.clone(),
         clock: Clock::system(),
     };
