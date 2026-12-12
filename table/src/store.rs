@@ -282,6 +282,16 @@ impl Store {
         Ok(())
     }
 
+    /// Start a new controller epoch for `seat`, held by the owner: no credential holds it.
+    pub fn take_back(&mut self, seat: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE controls SET epoch = epoch + 1, credential = NULL, client = NULL
+             WHERE seat = ?1",
+            [seat],
+        )?;
+        Ok(())
+    }
+
     /// The answer recorded for `seat`'s request `key`, if the table accepted it.
     pub fn recorded(&self, seat: &str, key: &str) -> Result<Option<String>, StoreError> {
         Ok(self

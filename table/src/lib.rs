@@ -6,6 +6,7 @@ pub mod boundary;
 pub mod bridge;
 mod clock;
 mod console;
+pub mod handing;
 mod key;
 mod render;
 mod running;

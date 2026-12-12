@@ -2,12 +2,12 @@
 //! through which agent sessions play the seats the owner hands over.
 
 use campaign_table::admission::{self, Client, Host};
-use campaign_table::bridge::{Launch, Role};
+use campaign_table::handing::Handing;
 use campaign_table::scene::ORIGINAL;
-use campaign_table::{Caller, Console, Resume, Running, Table, waits};
+use campaign_table::{Caller, Console, Running, Table, waits};
 use std::fs::{DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// How to run the table, naming the scene's seats.
@@ -30,7 +30,8 @@ the scene's prepared words stand in for the GM.
 --hand-over SEAT hands that seat to an agent session and shows the command that starts
 the session's MCP server. With =claude or =codex it also checks that client and shows the
 command that starts its session for the seat. A seat stays handed over when the table
-restarts; naming another client starts a new controller epoch for it.
+restarts; naming another client starts a new controller epoch for it. While the table
+runs, /hand-over, /take-back and /sit at the console change who plays a seat.
 
 --readiness checks whether Claude Code and Codex may play seats, and says what to do
 when they may not. --confirm-no-extra-usage records that you checked the account allows
@@ -160,11 +161,7 @@ fn play() -> Result<(), String> {
     let bridge = std::env::current_exe()
         .map_err(|error| format!("cannot find campaign-seat: {error}"))?
         .with_file_name("campaign-seat");
-    let unbuilt = if bridge.exists() {
-        ""
-    } else {
-        "  (Build it first with `cargo build --locked -p campaign-table`.)\n"
-    };
+    let handing = Handing::new(&store, &socket, &bridge);
     let handed = table.handed_over().map_err(|refused| refused.0)?;
     let mut checked = Vec::new();
     for client in handed
@@ -173,61 +170,15 @@ fn play() -> Result<(), String> {
     {
         if !checked.contains(&client) {
             checked.push(client);
-            println!("{}", admission::readiness(client, &host).report());
+            println!("{}", handing.readiness(client));
         }
-    }
-    let stem = store.file_stem().map_or_else(
-        || "table".into(),
-        |stem| stem.to_string_lossy().into_owned(),
-    );
-    let mut resumes = Vec::new();
-    for control in handed {
-        let file = store.with_extension(format!("{}.seat", control.seat));
-        let client = control.client.as_deref().and_then(Client::named);
-        Launch {
-            socket: socket.clone(),
-            credential: control.credential,
-            role: if control.gm { Role::Gm } else { Role::Pc },
-            seat: control.pc.to_owned(),
-            client: client.map(|client| client.name().to_owned()),
-            folder: Some(
-                folder
-                    .join(format!("{stem}.seats"))
-                    .join(format!("{}-{}", control.seat, control.epoch)),
-            ),
-        }
-        .write(&file)?;
-        println!(
-            "{}'s seat is handed over. An agent session plays it through this MCP server:\n  {} --seat {}\n{unbuilt}",
-            campaign_table::capitalized(control.pc),
-            quoted(&bridge),
-            quoted(&file)
-        );
-        if let Some(client) = client {
-            println!(
-                "Start its {} session in a terminal of its own:\n  {} --launch {}\n",
-                client.title(),
-                quoted(&bridge),
-                quoted(&file)
-            );
-        }
-        let command = |flag: &str| format!("{} {flag} {}", quoted(&bridge), quoted(&file));
-        resumes.push((
-            control.seat,
-            Resume {
-                same: client.map(|_| command("--resume")),
-                fresh: Some(command(if client.is_some() {
-                    "--launch"
-                } else {
-                    "--seat"
-                })),
-            },
-        ));
     }
     let mut console = Console::sit(&mut table, &seat);
-    for (held, resume) in resumes {
-        console.resume_with(held, resume);
+    for control in handed {
+        print!("{}", handing.announce(&control)?);
+        console.resume_with(control.seat, handing.resume(&control));
     }
+    let mut console = console.handing(handing);
     running
         .play(
             &mut table,
@@ -236,10 +187,6 @@ fn play() -> Result<(), String> {
             std::io::stdout().lock(),
         )
         .map_err(|error| error.to_string())
-}
-
-fn quoted(path: &Path) -> String {
-    admission::shell_word(path)
 }
 
 /// Campaign Unfolded's private data folder.

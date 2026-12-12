@@ -20,7 +20,7 @@ cargo build --locked -p campaign-table
 target/debug/campaign-table --seat ilse
 ```
 
-Before you type, the table shows the seat you are playing, who can hear you, what your PC alone knows and the decision that needs your response. As a PC, type what your PC says to everyone who hears you, `/tell NAME WORDS` to say it to one companion alone, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. The party is Ilse Varrow, Garrow Teague and Maren Esk; use `--seat garrow` or `--seat maren` to play another PC.
+Before you type, the table shows the seat you are playing, who can hear you, what your PC alone knows and the decision that needs your response. As a PC, type what your PC says to everyone who hears you, `/tell NAME WORDS` to say it to one companion alone, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. `/seats`, `/sit`, `/hand-over` and `/take-back` show and change who plays each seat. The party is Ilse Varrow, Garrow Teague and Maren Esk; use `--seat garrow` or `--seat maren` to play another PC.
 
 Garrow knows something about the ferryman that nobody else does, and the GM knows something about the far bank that no PC does. Each appears under "What you know" for its own seat alone. Garrow can keep his to himself, `/tell Ilse …` alone, or say it aloud to the party. A companion told something alone hears Garrow's words, marked as said to them alone, not the fact behind them, and nobody else hears them, the GM included. Words said aloud reach everyone listed as hearing you.
 
@@ -56,7 +56,17 @@ A second terminal can stand in for an agent session. Run the command the table s
 
 `choose_option`, `pose_choice` and `narrate_outcome` take `decision`, the number `get_context` shows beside the work that needs the seat's response. Take it from `get_context` rather than from an earlier table. Sending a request again has no second effect: the same words after the same number of lines are said once, and the same response to the same decision is made once. Either way the table repeats its first answer.
 
-A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. Naming another client for a seat already handed over gives it a new controller, and the earlier credential and session no longer hold it. You cannot play a seat you have handed over at that table. To play it again, start another table with `--store PATH`. A later ticket of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) adds taking a seat back.
+A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. Naming another client for a seat already handed over gives it a new controller, and the earlier credential and session no longer hold it.
+
+### Change who plays a seat during the scene
+
+While the table runs, the console changes who plays a seat between one accepted request and the next:
+
+- `/hand-over SEAT`, or `/hand-over SEAT=claude` or `=codex`, gives a seat to an agent session and shows its commands, as `--hand-over` does at launch. It can be the seat you are playing. The console then plays no seat until you `/sit` or `/take-back`. A seat that is already handed over gets a new controller. Its session no longer holds it, and the next session starts knowing only what the table tells it.
+- `/take-back SEAT` ends the agent session's control of a seat you handed over, and you play that seat at the console.
+- `/sit SEAT` plays another seat that is still yours.
+
+The seat keeps its open decision and everything already recorded. Whoever plays it next, you or a fresh session, gets the seat's own view: what it has heard, what it alone knows, and the decision still open. It never gets what other seats were told alone. The outgoing session's later requests, retries included, are refused with "This session no longer controls its seat.", which names nobody. Its old `.seat` file claims nothing. You cannot forget what the seat you left knew, so the console names the seat you now play and shows its whole view again.
 
 ### Play a seat with Claude Code or Codex
 
@@ -95,13 +105,21 @@ Before private party material reaches either client, run the original scene once
 - Whether the companion Garrow told acts on his words as his claim, while the PC he did not tell and the GM act without them.
 - Any refusal, notification or answer that names another seat's client or controller, and any limitation that leaves part of a boundary unverified.
 
+For the handover trial, run each client as the outgoing and as the incoming player, and keep this record for each client:
+
+- **Owner to agent.** Play Ilse and `/choose 1`. Once the rope snaps, `/hand-over ilse=CLIENT` and start the session. Record its first view, whether its next choice and words act on the snapped rope, and whether Garrow's words to Maren alone stayed out of it (`--inspect`).
+- **Agent to owner.** Hand Ilse to the client and let it answer the first decision. While it considers the follow-up, `/take-back ilse`, then ask the session to act. Record what it was told, the console's view of Ilse, and that the follow-up is answered once.
+- **Fresh GM and PC.** With every other seat handed over, let the GM narrate what follows Ilse's choice. Then `/hand-over gm=CLIENT`. Before the new GM poses the follow-up, `/hand-over ilse=CLIENT` as well. Record what each fresh session recovers from the table alone, and its next question or choice. Carry the scene to its end or `/stop`.
+- **Interruption.** Interrupt a waiting session's tool call and record whether it waits again and wakes on the next event. Then stop the client while its seat's work is open, run `--resume`, and record whether the conversation reopens, joins the seat again and answers that work. Where the client shows its session identifier, record it before and after.
+- For each, the client's version, how long each step took, and any refusal, recap or notification that names another seat's controller or client.
+
 These checks start model turns and use your subscription, so they run only when you start them.
 
 ### Long waits and interruptions
 
 A decision stays open however long its player takes. While the table waits, the scene, its fiction and everyone's options stay as they are. A waiting session is woken only when something reaches its seat, and nothing asks a model whether anything happened.
 
-If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one. In Codex, type the words shown once it opens. When you leave the table, each waiting session is told to end its turn until it is asked back, rather than calling again.
+If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one. In Codex, type the words shown once it opens. Each client keeps its session's identifier when it resumes, so the seat's tools join as the same session even if its old tool server never left the seat. To replace a session that cannot resume, hand the seat over again at the console with `/hand-over SEAT=CLIENT`. When you leave the table, each waiting session is told to end its turn until it is asked back, rather than calling again.
 
 While it runs, the table keeps your diagnostics of the seats' waits and calls beside its store, in `original-scene.waits.jsonl`. Only you can read the file. `target/debug/campaign-table --waits` reports them by client and seat: when each wait started and ended, what woke it, and every call a seat made with nothing to act on. They hold no words of the fiction and no credential, though they can show that one PC told another something alone. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered. The [two-hour wait run](docs/runbooks/two-hour-wait.md) uses them for each client.
 
