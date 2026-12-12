@@ -29,7 +29,8 @@ the scene's prepared words stand in for the GM.
 --hand-over SEAT hands that seat to an agent session and shows the command that starts
 the session's MCP server. With =claude or =codex it also checks that client and shows the
 command that starts its session for the seat. A seat stays handed over when the table
-restarts; naming another client starts a new controller epoch for it.
+restarts; naming another client starts a new controller epoch for it. While the table
+runs, /hand-over, /take-back and /sit at the console change who plays a seat.
 
 --readiness checks whether Claude Code and Codex may play seats, and says what to do
 when they may not. --confirm-no-extra-usage records that you checked the account allows

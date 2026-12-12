@@ -399,11 +399,11 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     let mut incoming = Agent::launch(&ilse_file);
     let (picked_up, _) = incoming.calls("get_context", json!({}));
     let decision = number_after(&picked_up, "(decision ");
-    // The incoming player reads the rope's fate and Garrow's warning, and chooses for Ilse.
+    // The incoming player acts on the rope's fate, and keeps Garrow's warning to herself.
     let heard = number_after(&picked_up, "You have heard ");
     let (said, _) = incoming.calls(
         "speak",
-        json!({"words": "Garrow was right about that rope. Pole for the bank!", "heard": heard}),
+        json!({"words": "The rope's gone. I'm poling for the bank!", "heard": heard}),
     );
     let choice = json!({"decision": decision, "option": 1});
     let (chosen, chose_failed) = incoming.calls("choose_option", choice.clone());
@@ -460,7 +460,7 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     assert!(!again_failed, "{again}");
     assert_eq!(again, chosen);
     assert!(
-        ended.contains("Ilse Varrow: \"Garrow was right about that rope. Pole for the bank!\""),
+        ended.contains("Ilse Varrow: \"The rope's gone. I'm poling for the bank!\""),
         "{ended}"
     );
     assert!(
