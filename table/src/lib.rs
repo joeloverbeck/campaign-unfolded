@@ -3,6 +3,7 @@
 
 pub mod admission;
 pub mod bridge;
+mod clock;
 mod console;
 mod key;
 mod render;
@@ -10,7 +11,9 @@ mod running;
 pub mod scene;
 mod store;
 mod table;
+pub mod waits;
 
+pub use clock::Clock;
 pub use console::Console;
 pub use running::Running;
 pub use store::{HandedOver, StoreError};

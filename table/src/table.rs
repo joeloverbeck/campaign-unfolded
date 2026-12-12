@@ -12,8 +12,10 @@
 //! own. Then the table answers it with what is new. Nothing is asked of a model while it
 //! waits, and time passing changes nothing.
 
+use crate::clock::Clock;
 use crate::scene::{GM, GM_NAME, ORIGINAL, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
+use crate::waits::{Asked, Cause, Log};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -26,7 +28,8 @@ use unfolded_agent_players::seats::{
 
 const STOPPED: &str = "The party stops here.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
-const SUPERSEDED: &str = "This session no longer controls its seat.";
+pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
+pub(crate) const LEFT: &str = "This session left its seat.";
 
 /// Where the answer to one request goes. The table answers most requests at once, and
 /// holds a wait's until something reaches its seat.
@@ -530,12 +533,20 @@ pub struct Table {
     /// The control each session that joined this running table was granted. A session's
     /// authority is its control while that is still its seat's current one.
     granted: Vec<(String, Control)>,
+    clock: Clock,
+    /// The owner's diagnostics of the seats' waits and calls.
+    log: Log,
 }
 
 impl Table {
     /// Open the table stored at `path`, starting the original scene when it is new.
     /// Nothing happens at it until the owner sits or a seat's session asks.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
+        Self::open_with_clock(path, Clock::system())
+    }
+
+    /// Open the table stored at `path`, telling the time by `clock`.
+    pub fn open_with_clock(path: &Path, clock: Clock) -> Result<Self, StoreError> {
         let scene = &ORIGINAL;
         let store = Store::open(path, scene)?;
         let open = store.open_work()?;
@@ -567,6 +578,8 @@ impl Table {
             console: None,
             clients,
             granted: Vec::new(),
+            clock,
+            log: Log::default(),
         })
     }
 
@@ -616,7 +629,7 @@ impl Table {
 
     /// Who controls each seat: for the owner's diagnostics, never for a seat.
     pub fn controls(&self) -> Vec<SeatControl> {
-        let now = Instant::now();
+        let now = self.clock.now();
         std::iter::once(GM)
             .chain(self.play.scene.pcs.iter().map(|pc| pc.id))
             .map(|seat| {
@@ -668,9 +681,12 @@ impl Table {
     /// scene's words do any GM work they stand in for, and answer every wait that
     /// something has reached.
     pub fn tend(&mut self) {
-        let now = Instant::now();
+        let now = self.clock.now();
         self.seats.end_hung_up(|reply| reply.hung_up(), now);
         self.play.stand_in = self.stand_in();
+        if self.play.stand_in && self.play.worker() == Some(GM) {
+            self.log.cause(Cause::of(GM, "stand-in", None));
+        }
         // A store that cannot be written leaves the work open, for the next request.
         let _ = self.play.stand_in_now();
         self.tell(now);
@@ -729,8 +745,12 @@ impl Table {
                 reply.send(json!({"status": "unseated", "reason": UNSEATED}).to_string());
                 return;
             }
-            self.seats.heard(identity, Instant::now());
+            self.seats.heard(identity, self.clock.now());
         }
+        let reply = match request.identity() {
+            Some(identity) => self.noting(identity, line, reply),
+            None => reply,
+        };
         match request {
             Request::Wait { identity } => self.wait(&identity, reply),
             request => {
@@ -749,6 +769,40 @@ impl Table {
             }
         }
         self.tend();
+        self.log.received();
+    }
+
+    /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
+    pub fn record_waits(&mut self, path: &Path) -> Result<(), String> {
+        self.log = Log::open(path)?;
+        Ok(())
+    }
+
+    /// `reply` to the request `line` from the session `identity`, noted in the owner's
+    /// diagnostics with what its seat had in hand as it arrived.
+    fn noting(&self, identity: &str, line: &str, reply: Box<dyn Answer>) -> Box<dyn Answer> {
+        let Some(control) = self.grant(identity).filter(|_| self.log.keeping()) else {
+            return reply;
+        };
+        let seat = control.seat;
+        let op = serde_json::from_str::<serde_json::Value>(line)
+            .ok()
+            .and_then(|request| request["op"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let shown = self.shown.get(identity).copied();
+        let heard = self.play.view(seat).map_or(0, |view| view.history.len());
+        self.log.cause(Cause::of(seat, "session", Some(&op)));
+        let asked = Asked {
+            seat,
+            client: self.clients.get(seat).cloned().flatten(),
+            epoch: control.epoch,
+            identity: identity.to_owned(),
+            op,
+            looked: shown.is_some(),
+            owed: self.play.worker() == Some(seat),
+            unseen: heard.saturating_sub(shown.unwrap_or(0)),
+        };
+        self.log.note(asked, reply, &self.clock)
     }
 
     /// Whether the session `identity` has been shown everything its seat has seen.
@@ -784,7 +838,7 @@ impl Table {
                 if let Some(ended) = self.seats.leave(&identity)
                     && let Some(wait) = ended.wait
                 {
-                    wait.send(refused("This session left its seat.").to_string());
+                    wait.send(refused(LEFT).to_string());
                 }
                 self.shown.remove(&identity);
                 self.granted.retain(|(granted, _)| *granted != identity);
@@ -841,7 +895,7 @@ impl Table {
         };
         match self
             .seats
-            .wait(identity, reply, None, pending, Instant::now())
+            .wait(identity, reply, None, pending, self.clock.now())
         {
             Waiting::Held { replaced } => {
                 if let Some(older) = replaced {
@@ -872,7 +926,7 @@ impl Table {
             identity: None,
             session,
         };
-        let identity = match self.seats.claim(&control.seat, joining, Instant::now()) {
+        let identity = match self.seats.claim(&control.seat, joining, self.clock.now()) {
             Ok(identity) => identity,
             Err(ClaimRefused::Held) => return refused("Another session holds this seat."),
             // The registry recognised the session that holds this very seat: its bridge
@@ -1084,6 +1138,9 @@ impl Table {
         act: impl FnOnce(&mut Self, &'static str) -> Result<(), Refused>,
     ) -> Result<String, Refused> {
         let seat = self.seat_of(caller)?;
+        if let Caller::Owner { .. } = caller {
+            self.log.cause(Cause::of(seat, "owner", None));
+        }
         if let Some(answer) = self.play.store.recorded(seat, key).map_err(unavailable)? {
             return Ok(answer);
         }
