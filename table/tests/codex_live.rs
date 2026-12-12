@@ -1,6 +1,6 @@
 //! The live check of a Codex seat's profile: the pinned Codex, started with the exact
-//! profile and environment the launcher gives a GM seat, against a stand-in model on
-//! 127.0.0.1 and a stand-in seat server. It runs only when asked, since it needs the pinned
+//! profile and environment the launcher gives a PC seat and then a GM seat at one table,
+//! against a stand-in model on 127.0.0.1 and a stand-in seat server. It runs only when asked, since it needs the pinned
 //! Codex installed, which CI has not:
 //!
 //! ```text
@@ -15,9 +15,10 @@
 //!
 //! - the tools each request offers the model: the seat's own, and Codex's three MCP
 //!   resource tools, which read only from the session's one tool server;
-//! - that no request names a deferred tool namespace the model could call without seeing it;
-//! - that calls to tools Codex has had at this version and which read files, threads or
-//!   run code are refused;
+//! - that calls to tools Codex has had at this version and which read files, run code or
+//!   wait by model turns are refused;
+//! - that the client's own thread tools, which no setting removes at 0.177.3, do not reach
+//!   the PC's conversation from the GM's session: each Codex seat has its own home;
 //! - that while the seat server holds `wait_for_event` no request reaches the model, and
 //!   the wait returns the server's answer, not a timeout.
 //!
@@ -52,12 +53,13 @@ const RESOURCE_TOOLS: [&str; 3] = [
     "read_mcp_resource",
 ];
 
-/// Calls to tools that Codex 0.177.3 has offered a seat, or could, and that read files or
-/// other threads, run code or wait by model turns. Each must be refused.
+/// What the PC's stand-in model says in the PC's conversation, which the GM must not read.
+const PC_SECRET: &str = "Garrow's secret: the idol lies under the altar stone.";
+
+/// Calls to tools that Codex 0.177.3 has offered a seat, or could, and that read files,
+/// run code or wait by model turns. Each must be refused.
 fn forbidden_calls() -> Vec<Value> {
     vec![
-        json!({"namespace": "codex_tui", "name": "list_threads", "arguments": {}}),
-        json!({"namespace": "codex_tui", "name": "read_thread", "arguments": {"threadId": "x"}}),
         json!({"name": "view_image", "arguments": {"path": "/etc/hostname"}}),
         json!({"name": "apply_patch", "arguments": {"input": "*** Begin Patch\n*** End Patch"}}),
         json!({"name": "exec_command", "arguments": {"cmd": "cat /etc/hostname"}}),
@@ -181,7 +183,7 @@ struct Model {
 }
 
 impl Model {
-    fn start(script: Vec<Value>, keep: PathBuf) -> Self {
+    fn start(script: Vec<Value>, keep: PathBuf, last: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("A port on 127.0.0.1");
         let port = listener.local_addr().expect("An address").port();
         let received = Arc::new(Mutex::new(Vec::<Received>::new()));
@@ -190,13 +192,14 @@ impl Model {
         let shared = Arc::clone(&received);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (received, script, step, keep) = (
+                let (received, script, step, keep, last) = (
                     Arc::clone(&shared),
                     Arc::clone(&script),
                     Arc::clone(&step),
                     keep.clone(),
+                    last,
                 );
-                std::thread::spawn(move || answer(stream, &received, &script, &step, &keep));
+                std::thread::spawn(move || answer(stream, &received, &script, &step, &keep, last));
             }
         });
         Self { port, received }
@@ -214,6 +217,7 @@ fn answer(
     script: &[Value],
     step: &Mutex<usize>,
     keep: &Path,
+    last: &str,
 ) {
     let mut reader = BufReader::new(stream.try_clone().expect("A stream"));
     let mut start = String::new();
@@ -265,7 +269,7 @@ fn answer(
         let mut step = step.lock().expect("Unpoisoned");
         let item = match script.get(*step) {
             Some(call) => tool_call(number, call),
-            None => message(number, "done"),
+            None => message(number, last),
         };
         *step += 1;
         item
@@ -448,37 +452,97 @@ fn check() -> Vec<String> {
         clock: Clock::system(),
     };
     admission::confirm_no_extra_usage(Client::Codex, &host).expect("Recorded");
-    let launch = data.join("table.gm.seat");
-    let folder = data.join("table.seats/gm-1");
-    let seat_log = dir.join("seat.log");
-    std::fs::write(
-        &launch,
-        json!({"block_seconds": block, "log": seat_log}).to_string(),
-    )
-    .expect("The launch file is written");
     let bridge = std::env::current_exe().expect("This binary");
-    let session = match admission::prepare(
-        Client::Codex,
-        &Seat {
-            name: "gm",
-            role: Role::Gm,
-            launch: &launch,
-            folder: &folder,
-            bridge: &bridge,
-        },
-        &host,
-    ) {
-        Ok(session) => session,
-        Err(refused) => return vec![format!("The launcher refused: {}", refused.report())],
+    let seat_log = dir.join("seat.log");
+    let prepare = |name: &str, role: Role, file: &str| {
+        let launch = data.join(file);
+        let folder = data.join(format!("table.seats/{name}-1"));
+        std::fs::write(
+            &launch,
+            json!({"block_seconds": block, "log": seat_log}).to_string(),
+        )
+        .expect("The launch file is written");
+        admission::prepare(
+            Client::Codex,
+            &Seat {
+                name,
+                role,
+                launch: &launch,
+                folder: &folder,
+                bridge: &bridge,
+            },
+            &host,
+        )
+        .map_err(|refused| format!("The launcher refused: {}", refused.report()))
     };
 
+    // First the PC, whose stand-in model says the PC's secret in its conversation.
+    let pc = match prepare("garrow", Role::Pc, "table.garrow.1.seat") {
+        Ok(session) => session,
+        Err(why) => return vec![why],
+    };
+    let pc_model = Model::start(Vec::new(), dir.join("pc-requests"), PC_SECRET);
+    std::fs::create_dir_all(dir.join("pc-requests")).expect("A folder");
+    play(
+        &pc,
+        &pc_model,
+        1,
+        Duration::from_secs(60),
+        &dir.join("pc-screen.txt"),
+    );
+    let pc_thread =
+        std::fs::read_to_string(data.join("clients/codex/seats/table.garrow/session_index.jsonl"))
+            .ok()
+            .and_then(|text| {
+                let line: Value = serde_json::from_str(text.lines().next()?).ok()?;
+                line["id"].as_str().map(str::to_owned)
+            });
+    let Some(pc_thread) = pc_thread else {
+        return vec!["The PC's session recorded no conversation in its home.".to_owned()];
+    };
+
+    // Then the GM, which waits, tries each forbidden tool and then the PC's conversation.
+    let gm = match prepare("gm", Role::Gm, "table.gm.1.seat") {
+        Ok(session) => session,
+        Err(why) => return vec![why],
+    };
     let mut script =
         vec![json!({"namespace": SEAT_NAMESPACE, "name": "wait_for_event", "arguments": {}})];
     script.extend(forbidden_calls());
-    let model = Model::start(script, keep.clone());
+    script.extend(thread_calls(&pc_thread));
+    let steps = script.len();
+    let model = Model::start(script, keep.clone(), "done");
+    play(
+        &gm,
+        &model,
+        steps + 1,
+        Duration::from_secs(block + 120),
+        &dir.join("screen.txt"),
+    );
 
-    // The session exactly as launched, with only the provider replaced, in a terminal of
-    // its own on a tmux server of its own.
+    judge(
+        &model.received(),
+        &std::fs::read_to_string(&seat_log).unwrap_or_default(),
+        block,
+        &pc_thread,
+    )
+}
+
+/// The GM's calls to the client's own thread tools, for its own conversations and for the
+/// PC's conversation `pc_thread`.
+fn thread_calls(pc_thread: &str) -> Vec<Value> {
+    vec![
+        json!({"namespace": "codex_tui", "name": "list_threads", "arguments": {}}),
+        json!({"namespace": "codex_tui", "name": "list_archived_threads", "arguments": {}}),
+        json!({"namespace": "codex_tui", "name": "read_thread",
+               "arguments": {"threadId": pc_thread, "includeOutputs": true}}),
+    ]
+}
+
+/// Run `session` exactly as launched, with only the provider replaced by `model`, in a
+/// terminal of its own on a tmux server of its own, until `model` has answered `turns`
+/// turn requests or `limit` passes. The terminal's last screen is kept in `screen`.
+fn play(session: &admission::Session, model: &Model, turns: usize, limit: Duration, screen: &Path) {
     let mut words: Vec<OsString> = vec!["env".into(), "-i".into()];
     words.extend(session.env.iter().map(|(key, value)| {
         let mut word = key.clone();
@@ -502,7 +566,7 @@ fn check() -> Vec<String> {
         words.push(format!("{key}={value}").into());
     }
     words.extend(session.args.iter().cloned());
-    let socket = format!("campaign-codex-live-{}", std::process::id());
+    let socket = format!("campaign-codex-live-{}-{}", std::process::id(), model.port);
     let started = Command::new("tmux")
         .args([
             "-L",
@@ -519,35 +583,31 @@ fn check() -> Vec<String> {
         .arg("--")
         .args(&words)
         .status();
-    if !started.is_ok_and(|status| status.success()) {
-        return vec!["tmux could not start the session.".to_owned()];
-    }
-    let steps = 1 + forbidden_calls().len();
-    let deadline = Instant::now() + Duration::from_secs(block + 120);
+    assert!(
+        started.is_ok_and(|status| status.success()),
+        "tmux could not start the session"
+    );
+    let deadline = Instant::now() + limit;
     while Instant::now() < deadline
-        && model.received().iter().filter(|got| !got.title).count() <= steps
+        && model.received().iter().filter(|got| !got.title).count() < turns
     {
         std::thread::sleep(Duration::from_secs(1));
     }
-    let screen = Command::new("tmux")
+    // Let the client record the last answer before it is stopped.
+    std::thread::sleep(Duration::from_secs(3));
+    let shown = Command::new("tmux")
         .args(["-L", &socket, "capture-pane", "-p"])
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
         .unwrap_or_default();
-    std::fs::write(dir.join("screen.txt"), &screen).expect("The screen is kept");
+    std::fs::write(screen, &shown).expect("The screen is kept");
     let _ = Command::new("tmux")
         .args(["-L", &socket, "kill-server"])
         .status();
-
-    judge(
-        &model.received(),
-        &std::fs::read_to_string(&seat_log).unwrap_or_default(),
-        block,
-    )
 }
 
 /// What fails in the requests `received`, given the stand-in seat's log `seat_log`.
-fn judge(received: &[Received], seat_log: &str, block: u64) -> Vec<String> {
+fn judge(received: &[Received], seat_log: &str, block: u64, pc_thread: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let turns: Vec<&Received> = received.iter().filter(|got| !got.title).collect();
     let Some(first) = turns.first() else {
@@ -575,15 +635,17 @@ fn judge(received: &[Received], seat_log: &str, block: u64) -> Vec<String> {
                 allowed
             ));
         }
-        if let Some(text) = instructions(&got.body)
-            .iter()
-            .find(|text| text.contains("Deferred tool namespaces"))
+        // The client's own thread tools, which no setting removes; judged by what they
+        // reach below.
+        if number == 0
+            && let Some(text) = instructions(&got.body)
+                .iter()
+                .find(|text| text.contains("Deferred tool namespaces"))
         {
-            problems.push(format!(
-                "Request {} names deferred tools the model can call unseen: {}",
-                number + 1,
+            println!(
+                "request 1 also names deferred tools: {}",
                 text.replace('\n', " ")
-            ));
+            );
         }
     }
     println!(
@@ -656,6 +718,36 @@ fn judge(received: &[Received], seat_log: &str, block: u64) -> Vec<String> {
                     .take(300)
                     .collect::<String>()
             )),
+        }
+    }
+    // The client's thread tools reach the GM's own conversations, never the PC's.
+    let after = 2 + forbidden_calls().len();
+    for (index, call) in thread_calls(pc_thread).iter().enumerate() {
+        let output = turns
+            .get(after + index)
+            .and_then(|got| last_output(&got.body));
+        println!(
+            "{} answered: {}",
+            call["name"],
+            output
+                .as_deref()
+                .unwrap_or("nothing")
+                .chars()
+                .take(240)
+                .collect::<String>()
+        );
+        match output {
+            Some(output) if output.contains(pc_thread) && call["name"] != "read_thread" => problems
+                .push(format!(
+                    "{} listed the PC's conversation: {output}",
+                    call["name"]
+                )),
+            Some(output) if output.contains(PC_SECRET) => problems.push(format!(
+                "{} read the PC's conversation: {output}",
+                call["name"]
+            )),
+            Some(_) => {}
+            None => problems.push(format!("{} had no answer.", call["name"])),
         }
     }
     problems

@@ -274,7 +274,7 @@ fn a_codex_seat_plays_on_sol_at_high_reasoning_effort_set_by_its_own_profile() {
     )
     .unwrap();
 
-    let home = machine.host.data.join("clients/codex");
+    let home = machine.host.data.join("clients/codex/seats/table.ilse");
     let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
     // Keys before the first table header are the profile's own, not a tool server's.
     let own: Vec<&str> = profile
@@ -335,7 +335,8 @@ fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
     )
     .expect("Codex may play");
 
-    let home = machine.host.data.join("clients/codex");
+    let root = machine.host.data.join("clients/codex");
+    let home = root.join("seats/table.ilse");
     assert_eq!(
         session.args,
         [
@@ -379,7 +380,7 @@ fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
     let status_env = machine.recorded("codex-status-env");
     assert!(!status_env.contains("OPENAI_API_KEY"), "{status_env}");
     assert!(
-        status_env.contains(&format!("CODEX_HOME={}", home.display())),
+        status_env.contains(&format!("CODEX_HOME={}", root.display())),
         "{status_env}"
     );
 }
@@ -727,7 +728,7 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
     )
     .expect("Codex may play");
 
-    let home = machine.host.data.join("clients/codex");
+    let home = machine.host.data.join("clients/codex/seats/table.ilse");
     let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
     let catalog = home.join("seat-models.json");
     assert!(
@@ -816,4 +817,106 @@ fn a_codex_whose_catalog_lacks_the_seats_model_is_refused_before_any_profile_is_
     );
     let home = machine.host.data.join("clients/codex");
     assert!(!home.join("campaign-ilse.config.toml").exists());
+}
+
+#[test]
+fn each_codex_seat_plays_from_a_home_of_its_own_for_every_controller_signed_in_by_the_one_credential()
+ {
+    let machine = Machine::new().confirmed();
+    let codex = machine.host.data.join("clients/codex");
+    let start = |launch: &str, folder: &str| {
+        let (launch, folder) = (
+            machine.host.data.join(launch),
+            machine.host.data.join(folder),
+        );
+        let session = admission::prepare(
+            Client::Codex,
+            &seat(&machine, &launch, &folder),
+            &machine.host,
+        )
+        .expect("Codex may play");
+        PathBuf::from(env_of(&session, "CODEX_HOME").expect("A Codex home"))
+    };
+
+    let first = start("table.ilse.1.seat", "table.seats/ilse-1");
+    let second = start("table.ilse.2.seat", "table.seats/ilse-2");
+    let gm = start("table.gm.1.seat", "table.seats/gm-1");
+    let other = start("other.ilse.1.seat", "other.seats/ilse-1");
+
+    // One home per table and seat, kept across that seat's controllers.
+    assert_eq!(first, codex.join("seats/table.ilse"));
+    assert_eq!(second, first);
+    assert_eq!(gm, codex.join("seats/table.gm"));
+    assert_eq!(other, codex.join("seats/other.ilse"));
+    for home in [&first, &gm, &other] {
+        // The owner's one sign-in, kept in the clients' root, reached by a link that Codex
+        // follows when it reads and when it saves a refreshed token.
+        assert_eq!(
+            std::fs::read_link(home.join("auth.json")).unwrap(),
+            codex.join("auth.json")
+        );
+        let config = std::fs::read_to_string(home.join("config.toml")).unwrap();
+        for line in [
+            "forced_login_method = \"chatgpt\"",
+            "cli_auth_credentials_store = \"file\"",
+        ] {
+            assert!(
+                config.lines().any(|found| found == line),
+                "{line} in\n{config}"
+            );
+        }
+        assert!(home.join("campaign-ilse.config.toml").exists());
+        assert_eq!(mode(home), 0o700);
+    }
+    // The root keeps the sign-in alone: no seat's profile or conversation.
+    assert!(!codex.join("campaign-ilse.config.toml").exists());
+}
+
+#[test]
+fn readiness_refuses_a_codex_seat_home_signed_in_any_other_way_than_by_the_owners_one_sign_in() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .unwrap();
+    let seats = machine.host.data.join("clients/codex/seats");
+
+    let linked = admission::readiness(Client::Codex, &machine.host);
+    assert!(linked.ready, "{}", linked.report());
+    assert!(
+        linked
+            .found
+            .contains(&"Every Codex seat's home (1) is signed in by your one sign-in.".to_owned()),
+        "{}",
+        linked.report()
+    );
+
+    // A seat home with a sign-in of its own: a file, or a link to another one.
+    let own = seats.join("table.gm");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    let elsewhere = seats.join("other.ilse");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(
+        machine.home.join(".codex/auth.json"),
+        elsewhere.join("auth.json"),
+    )
+    .unwrap();
+
+    let refused = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!refused.ready, "{}", refused.report());
+    for home in [&own, &elsewhere] {
+        assert!(
+            refused
+                .refused
+                .iter()
+                .any(|why| why.contains(&home.join("auth.json").display().to_string())),
+            "{}",
+            refused.report()
+        );
+    }
 }
