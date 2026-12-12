@@ -385,3 +385,137 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
         "{report}"
     );
 }
+
+/// Stand-ins for Claude Code and Codex on the owner's PATH: they answer the version and
+/// sign-in status calls as each client documents them, and record how a session was
+/// started. They start no model turn.
+const CLIENT: &str = r#"#!/bin/sh
+name=$(basename "$0")
+case "$1 $2" in
+  "--version ") [ "$name" = claude ] && echo "2.1.346 (Claude Code)" || echo "codex-cli 0.177.0" ;;
+  "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+  "login status") echo "Logged in using ChatGPT" ;;
+  *) printf '%s\n' "$@" > "$HOME/$name-args"; pwd > "$HOME/$name-cwd" ;;
+esac
+"#;
+
+/// A machine with both clients' stand-ins signed in.
+struct Machine {
+    dir: tempfile::TempDir,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["bin", "home", "share"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for client in ["claude", "codex"] {
+            let program = dir.path().join("bin").join(client);
+            std::fs::write(&program, CLIENT).unwrap();
+            std::fs::set_permissions(
+                &program,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        Self { dir }
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.dir.path().join(path)
+    }
+
+    /// Run one of the table's programs here: whether it succeeded, and what it wrote.
+    fn runs(&self, program: &str, args: &[&str]) -> (bool, String) {
+        let out = Command::new(program)
+            .args(args)
+            .env("XDG_DATA_HOME", self.path("share"))
+            .env("HOME", self.path("home"))
+            .env("PATH", format!("{}:{PATH}", self.path("bin").display()))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    /// How the stand-in for `client` was last started: its arguments, and its folder.
+    fn started(&self, client: &str) -> (Vec<String>, PathBuf) {
+        let args = std::fs::read_to_string(self.path(&format!("home/{client}-args"))).unwrap();
+        let cwd = std::fs::read_to_string(self.path(&format!("home/{client}-cwd"))).unwrap();
+        (
+            args.lines().map(str::to_owned).collect(),
+            PathBuf::from(cwd.trim()),
+        )
+    }
+}
+
+#[test]
+fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
+    let machine = Machine::new();
+    let table = env!("CARGO_BIN_EXE_campaign-table");
+    let seat = env!("CARGO_BIN_EXE_campaign-seat");
+    let (played, shown) = machine.runs(
+        table,
+        &[
+            "--seat",
+            "ilse",
+            "--hand-over",
+            "garrow=claude",
+            "--hand-over",
+            "gm=codex",
+        ],
+    );
+    assert!(played, "{shown}");
+    for client in ["claude", "codex"] {
+        let (confirmed, said) = machine.runs(table, &["--confirm-no-extra-usage", client]);
+        assert!(confirmed, "{said}");
+    }
+    let data = machine.path("share/campaign-unfolded");
+    let garrow = data.join("original-scene.garrow.seat");
+    let gm = data.join("original-scene.gm.seat");
+
+    let (claude_resumed, claude_said) = machine.runs(seat, &["--resume", garrow.to_str().unwrap()]);
+    let (claude_args, claude_folder) = machine.started("claude");
+    let (codex_resumed, codex_said) = machine.runs(seat, &["--resume", gm.to_str().unwrap()]);
+    let (codex_args, codex_folder) = machine.started("codex");
+
+    assert!(claude_resumed, "{claude_said}");
+    assert!(claude_folder.ends_with("original-scene.seats/garrow-1"));
+    assert!(
+        claude_args.contains(&"--continue".to_owned()),
+        "{claude_args:?}"
+    );
+    assert_eq!(
+        claude_args.last().map(String::as_str),
+        Some("Return to the table: call get_context."),
+        "{claude_args:?}"
+    );
+    let mcp = claude_folder.join("mcp.json").display().to_string();
+    assert!(claude_args.contains(&mcp), "{claude_args:?}");
+    assert!(codex_resumed, "{codex_said}");
+    assert!(codex_folder.ends_with("original-scene.seats/gm-1"));
+    assert_eq!(codex_args[..2], ["resume", "--last"], "{codex_args:?}");
+    assert!(
+        codex_args
+            .windows(2)
+            .any(|pair| pair == ["--profile", "campaign-gm"]),
+        "{codex_args:?}"
+    );
+    assert_eq!(
+        codex_args.last().map(PathBuf::from),
+        Some(codex_folder.clone()),
+        "Codex resumes with no prompt, which it could read as a session's name: {codex_args:?}"
+    );
+    assert!(
+        codex_said.contains("Return to the table: call get_context."),
+        "The owner is told what to type: {codex_said}"
+    );
+}

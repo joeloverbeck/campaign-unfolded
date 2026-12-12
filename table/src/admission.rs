@@ -49,6 +49,10 @@ const TOOL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 /// What a seat's session is first asked.
 pub const OPENING: &str = "Take your seat at the table: call get_context.";
 
+/// What a seat's session is asked when it is brought back to the table after its wait
+/// was broken.
+pub const RESUMING: &str = "Return to the table: call get_context.";
+
 /// The owner's environment a session inherits. Everything else is left out.
 const INHERITED: [&str; 18] = [
     "HOME",
@@ -677,6 +681,25 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
         env: host.session_env(client),
         folder: seat.folder.to_owned(),
     })
+}
+
+/// `seat`'s session for `client` as it last left it: its conversation in the seat's own
+/// folder, of this controller epoch, continued with the same profile. Claude Code is
+/// asked to return to the table. Codex opens where it stopped, with no prompt, since
+/// `codex resume --last` could read one as the name of a session; the owner asks it to
+/// return.
+pub fn resume(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readiness> {
+    let mut session = prepare(client, seat, host)?;
+    session.args.pop();
+    match client {
+        Client::ClaudeCode => session.args.extend(["--continue".into(), RESUMING.into()]),
+        Client::Codex => {
+            session
+                .args
+                .splice(0..0, [OsString::from("resume"), "--last".into()]);
+        }
+    }
+    Ok(session)
 }
 
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
