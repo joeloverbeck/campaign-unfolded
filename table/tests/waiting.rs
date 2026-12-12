@@ -268,3 +268,53 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
         );
     }
 }
+
+#[test]
+fn words_told_to_one_companion_wake_that_companion_alone() {
+    let mut waiting = Waiting::new();
+    let gm = waiting.seated("gm", "claude");
+    let ilse = waiting.seated("ilse", "codex");
+    let garrow = waiting.seated("garrow", "claude");
+    let maren = waiting.seated("maren", "codex");
+    let to_pose = waiting.context(&gm);
+    for pc in [&ilse, &garrow, &maren] {
+        waiting.context(pc);
+    }
+    let posed = waiting.ask(json!({"op": "pose", "identity": gm, "key": "pose",
+        "decision": to_pose["pending"]["revision"], "question": "Well?"}));
+    let gm_waits = waiting.wait(&gm);
+    let garrow_waits = waiting.wait(&garrow);
+    let maren_waits = waiting.wait(&maren);
+
+    let told = waiting.ask(
+        json!({"op": "confide", "identity": ilse, "key": "c", "heard": 0,
+        "to": "Garrow", "words": "I can't swim."}),
+    );
+    let gm_slept = answered(&gm_waits);
+    let maren_slept = answered(&maren_waits);
+    let garrow_woken = answered(&garrow_waits);
+
+    assert_eq!(posed["status"], "accepted", "{posed}");
+    assert_eq!(told["status"], "accepted", "{told}");
+    assert_eq!(gm_slept, None, "Words for Garrow alone woke the GM");
+    assert_eq!(maren_slept, None, "Words for Garrow alone woke Maren");
+    let garrow_woken = garrow_woken.expect("Ilse's words to Garrow wake him");
+    assert_eq!(
+        garrow_woken["new"],
+        json!([{"speaker": "Ilse Varrow", "text": "I can't swim.", "to": "you"}]),
+        "{garrow_woken}"
+    );
+    let calls = waits::read(&waiting.waits).unwrap();
+    let woken = calls
+        .iter()
+        .find(|call| call.seat == "garrow" && call.op == "wait")
+        .expect("Garrow's wait");
+    assert_eq!(
+        woken.woken_by,
+        Some(Cause {
+            seat: "ilse".to_owned(),
+            by: "session".to_owned(),
+            op: Some("confide".to_owned()),
+        })
+    );
+}

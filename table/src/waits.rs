@@ -9,7 +9,8 @@
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
 //! no words of the fiction, no credential and no session identity: sessions are numbered
-//! in the order they first called.
+//! in the order they first called. A request's name, and the wait it woke, can show that
+//! one PC told another something alone, never what.
 //!
 //! **What the table cannot see.** Only tool calls reach it. A model turn that calls no
 //! tool, a client's own background requests, retries inside the client, and the
@@ -429,6 +430,7 @@ fn tool(call: &Call) -> String {
         "wait" => "wait_for_event",
         "speak" if gm => "narrate",
         "speak" => "speak",
+        "confide" => "speak, to one companion",
         "choose" => "choose_option",
         "pose" => "pose_choice",
         "outcome" => "narrate_outcome",
