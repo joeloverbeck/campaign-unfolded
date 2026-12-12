@@ -37,7 +37,7 @@ pub fn status(view: &View) -> String {
         Some(decision) => {
             out.push_str(&format!(
                 "Needs your response (decision {}): {}\n",
-                decision.decision, decision.question
+                decision.revision, decision.question
             ));
             for (number, option) in decision.options.iter().enumerate() {
                 out.push_str(&format!("  {}. {option}\n", number + 1));

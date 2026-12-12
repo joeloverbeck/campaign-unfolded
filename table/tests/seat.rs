@@ -1,5 +1,5 @@
 //! A seat held by an agent session, through the table's request lines: the seam the
-//! local socket will serve.
+//! local socket serves.
 
 use campaign_table::{Console, Table};
 use serde_json::{Value, json};

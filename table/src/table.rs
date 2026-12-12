@@ -52,8 +52,8 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
-    /// The revision a choice must name.
-    pub decision: u64,
+    /// The revision a choice must name: the decision's number as a seat sees it.
+    pub revision: u64,
     pub question: String,
     pub options: Vec<String>,
 }
@@ -418,7 +418,7 @@ impl Table {
             .step
             .filter(|step| step.seat == pc.id)
             .map(|step| Decision {
-                decision: play.revision,
+                revision: play.revision,
                 question: step.question.to_owned(),
                 options: step
                     .options
@@ -436,50 +436,47 @@ impl Table {
         })
     }
 
-    /// `caller`'s seat answers the decision at revision `decision` with `option`, counted
-    /// from 1: the consequence the table recorded. The same `key` again gets the same
-    /// answer and records nothing more.
+    /// `caller`'s seat answers the decision at `revision` with `option`, counted from 1:
+    /// the consequence the table recorded. The same `key` again gets the same answer and
+    /// records nothing more.
     pub fn choose(
         &mut self,
         caller: Caller,
         key: &str,
-        decision: u64,
+        revision: u64,
         option: usize,
     ) -> Result<String, Refused> {
-        let pc = self.seat_of(caller)?;
-        if let Some(answer) = self.play.store.recorded(pc.id, key).map_err(unavailable)? {
-            return Ok(answer);
-        }
-        let choice = Choice {
-            option,
-            key: key.to_owned(),
-        };
-        match caller {
-            Caller::Owner { .. } => {
-                if decision != self.play.revision {
-                    return Err(stale());
-                }
-                self.play.check(pc.id, &choice).map_err(Refused)?;
-                self.play.commit(pc.id, &choice).map_err(Refused)?;
-            }
-            Caller::Session { identity } => {
-                match self
-                    .seats
-                    .submit(identity, decision, choice, &mut self.play)
-                {
-                    Submitted::Applied => {}
-                    Submitted::Held => {
-                        return Err(Refused("The table could not apply that now.".to_owned()));
+        self.once(caller, key, |table, pc| {
+            let choice = Choice {
+                option,
+                key: key.to_owned(),
+            };
+            match caller {
+                Caller::Owner { .. } => {
+                    if revision != table.play.revision {
+                        return Err(stale());
                     }
-                    Submitted::Refused(Refusal::Stale { .. }) => return Err(stale()),
-                    Submitted::Refused(Refusal::Game(reason)) => return Err(Refused(reason)),
-                    Submitted::Refused(Refusal::Unseated) => {
-                        return Err(Refused("This session holds no seat.".to_owned()));
+                    table.play.check(pc.id, &choice).map_err(Refused)?;
+                    table.play.commit(pc.id, &choice).map_err(Refused)
+                }
+                Caller::Session { identity } => {
+                    match table
+                        .seats
+                        .submit(identity, revision, choice, &mut table.play)
+                    {
+                        Submitted::Applied => Ok(()),
+                        Submitted::Held => {
+                            Err(Refused("The table could not apply that now.".to_owned()))
+                        }
+                        Submitted::Refused(Refusal::Stale { .. }) => Err(stale()),
+                        Submitted::Refused(Refusal::Game(reason)) => Err(Refused(reason)),
+                        Submitted::Refused(Refusal::Unseated) => {
+                            Err(Refused("This session holds no seat.".to_owned()))
+                        }
                     }
                 }
             }
-        }
-        self.recorded(pc.id, key)
+        })
     }
 
     /// `caller`'s PC says `words` to everyone who hears it, following the first `heard`
@@ -492,83 +489,95 @@ impl Table {
         heard: usize,
         words: &str,
     ) -> Result<String, Refused> {
-        let pc = self.seat_of(caller)?;
-        if let Some(answer) = self.play.store.recorded(pc.id, key).map_err(unavailable)? {
-            return Ok(answer);
-        }
-        let words = words.trim();
-        if words.is_empty() {
-            return Err(Refused("There were no words to say.".to_owned()));
-        }
-        let lines = self
-            .play
-            .store
-            .events_for(pc.id)
-            .map_err(unavailable)?
-            .len();
-        if heard > lines {
-            return Err(Refused(format!(
-                "You have heard {}. Look at the table again.",
-                crate::render::lines(lines)
-            )));
-        }
-        let hearers = self.play.hearers(pc.id);
-        let answer = if hearers.is_empty() {
-            "Nobody heard you.".to_owned()
-        } else {
-            format!("Heard by {}.", crate::render::list(&hearers))
-        };
-        self.play
-            .store
-            .commit(&Change {
-                seat: pc.id,
-                key,
-                answer: &answer,
-                events: vec![Event {
-                    speaker: Some(pc.id.to_owned()),
-                    audience: self.play.everyone(),
-                    text: words.to_owned(),
-                }],
-                decision: None,
-            })
-            .map_err(unavailable)?;
-        self.recorded(pc.id, key)
+        self.once(caller, key, |table, pc| {
+            let words = words.trim();
+            if words.is_empty() {
+                return Err(Refused("There were no words to say.".to_owned()));
+            }
+            let lines = table
+                .play
+                .store
+                .events_for(pc.id)
+                .map_err(unavailable)?
+                .len();
+            if heard > lines {
+                return Err(Refused(format!(
+                    "You have heard {}. Look at the table again.",
+                    crate::render::lines(lines)
+                )));
+            }
+            let hearers = table.play.hearers(pc.id);
+            let answer = if hearers.is_empty() {
+                "Nobody heard you.".to_owned()
+            } else {
+                format!("Heard by {}.", crate::render::list(&hearers))
+            };
+            let everyone = table.play.everyone();
+            table
+                .play
+                .store
+                .commit(&Change {
+                    seat: pc.id,
+                    key,
+                    answer: &answer,
+                    events: vec![Event {
+                        speaker: Some(pc.id.to_owned()),
+                        audience: everyone,
+                        text: words.to_owned(),
+                    }],
+                    decision: None,
+                })
+                .map_err(unavailable)
+        })
     }
 
     /// The party elects to stop: the scene ends with its open decision unanswered. Only the
     /// owner, for the party, ends the scene.
     pub fn stop(&mut self, caller: Caller, key: &str) -> Result<String, Refused> {
+        self.once(caller, key, |table, pc| {
+            if table.play.step.is_none() {
+                return Err(Refused("The scene has already ended.".to_owned()));
+            }
+            let revision = table.play.revision + 1;
+            let everyone = table.play.everyone();
+            table
+                .play
+                .store
+                .commit(&Change {
+                    seat: pc.id,
+                    key,
+                    answer: STOPPED,
+                    events: vec![Event {
+                        speaker: None,
+                        audience: everyone,
+                        text: STOPPED.to_owned(),
+                    }],
+                    decision: Some((revision, None)),
+                })
+                .map_err(unavailable)?;
+            table.play.revision = revision;
+            table.play.step = None;
+            Ok(())
+        })
+    }
+
+    /// Carry out `caller`'s request `key` once, through `act`, which records it: the
+    /// answer the table recorded. A request the table accepted before gets that answer
+    /// again, and `act` does not run.
+    fn once(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        act: impl FnOnce(&mut Self, &'static Pc) -> Result<(), Refused>,
+    ) -> Result<String, Refused> {
         let pc = self.seat_of(caller)?;
         if let Some(answer) = self.play.store.recorded(pc.id, key).map_err(unavailable)? {
             return Ok(answer);
         }
-        if self.play.step.is_none() {
-            return Err(Refused("The scene has already ended.".to_owned()));
-        }
-        let revision = self.play.revision + 1;
+        act(self, pc)?;
         self.play
             .store
-            .commit(&Change {
-                seat: pc.id,
-                key,
-                answer: STOPPED,
-                events: vec![Event {
-                    speaker: None,
-                    audience: self.play.everyone(),
-                    text: STOPPED.to_owned(),
-                }],
-                decision: Some((revision, None)),
-            })
-            .map_err(unavailable)?;
-        self.play.revision = revision;
-        self.play.step = None;
-        self.recorded(pc.id, key)
-    }
-
-    fn recorded(&self, seat: &str, key: &str) -> Result<String, Refused> {
-        self.play
-            .store
-            .recorded(seat, key)
+            .recorded(pc.id, key)
             .map_err(unavailable)?
             .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))
     }
