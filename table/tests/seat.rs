@@ -132,3 +132,42 @@ fn the_session_holding_a_seat_gets_its_identity_back_when_its_bridge_starts_agai
     assert_eq!(other_seat["status"], "refused", "{other_seat}");
     assert_eq!(other_session["status"], "refused", "{other_session}");
 }
+
+#[test]
+fn a_table_kept_before_controls_recorded_their_role_resumes_with_its_seat_handed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("table.sqlite");
+    // A table as the first schema kept it: the follow-up open and Garrow handed over.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE events (seq INTEGER PRIMARY KEY, speaker TEXT,
+                 audience TEXT NOT NULL, text TEXT NOT NULL);
+             CREATE TABLE decision (id INTEGER PRIMARY KEY CHECK (id = 1),
+                 revision INTEGER NOT NULL, step TEXT);
+             CREATE TABLE controls (seat TEXT PRIMARY KEY, epoch INTEGER NOT NULL,
+                 credential TEXT);
+             CREATE TABLE requests (seat TEXT NOT NULL, key TEXT NOT NULL,
+                 answer TEXT NOT NULL, PRIMARY KEY (seat, key));
+             INSERT INTO meta VALUES ('schema', '1'), ('scene', 'hollins-reach/1');
+             INSERT INTO events (speaker, audience, text)
+                 VALUES (NULL, 'ilse,garrow', 'Rain has swollen the river.');
+             INSERT INTO decision VALUES (1, 1, 'horn');
+             INSERT INTO controls VALUES ('ilse', 0, NULL), ('garrow', 1, 'kept');",
+        )
+        .unwrap();
+
+    let mut table = Table::open(&path).expect("The kept table opens");
+    let joined = join(&mut table, "kept");
+    let identity = joined["identity"].as_str().unwrap_or_default().to_owned();
+    let context = ask(&mut table, json!({"op": "context", "identity": identity}));
+    let shown = Console::new("ilse").show(&table);
+
+    assert_eq!(joined["status"], "joined", "{joined}");
+    assert_eq!(context["view"]["pc"], "Garrow Teague", "{context}");
+    assert!(
+        shown.contains("Needs your response (decision 1): The horn sounds again."),
+        "{shown}"
+    );
+}

@@ -261,3 +261,53 @@ fn a_refused_tool_call_is_a_tool_error_the_model_can_read() {
         "{refused}"
     );
 }
+
+/// Whether `text` names either PC of the scene.
+fn names_a_seat(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("ilse") || text.contains("garrow")
+}
+
+#[test]
+fn a_superseded_controllers_commands_are_refused_without_naming_a_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let superseded = table.hand_over("ilse").unwrap();
+    let mut outgoing = Scripted::new(superseded.clone(), &mut table);
+    outgoing.call(&mut table, "get_context", json!({}));
+    let current = table.hand_over("ilse").unwrap();
+    let mut owner = Console::new("garrow");
+    owner.show(&table);
+
+    let (spoken, refused_speech) = outgoing.call(
+        &mut table,
+        "speak",
+        json!({"words": "I'll take the ferry.", "heard": 1}),
+    );
+    let (looked, refused_look) = outgoing.call(&mut table, "get_context", json!({}));
+    let (joined, refused_join) =
+        Scripted::new(superseded.clone(), &mut table).call(&mut table, "get_context", json!({}));
+    let (incoming, failed) =
+        Scripted::new(current, &mut table).call(&mut table, "get_context", json!({}));
+    let owner_sees = owner.show(&table);
+    drop(table);
+    let mut table = fresh_table(&dir);
+    let (restarted, refused_restarted) =
+        Scripted::new(superseded, &mut table).call(&mut table, "get_context", json!({}));
+
+    for (refusal, refused) in [
+        (&spoken, refused_speech),
+        (&looked, refused_look),
+        (&joined, refused_join),
+        (&restarted, refused_restarted),
+    ] {
+        assert!(refused, "{refusal}");
+        assert!(!names_a_seat(refusal), "{refusal}");
+    }
+    assert!(!owner_sees.contains("I'll take the ferry."), "{owner_sees}");
+    assert!(!failed, "{incoming}");
+    assert!(
+        incoming.contains("Needs your response (decision 0): The ferryman offers"),
+        "{incoming}"
+    );
+}

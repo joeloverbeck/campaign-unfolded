@@ -12,5 +12,5 @@ mod table;
 
 pub use console::Console;
 pub use running::Running;
-pub use store::StoreError;
-pub use table::{Caller, Choice, Decision, Entry, HandedOver, Refused, Table, View};
+pub use store::{HandedOver, StoreError};
+pub use table::{Caller, Choice, Decision, Entry, Refused, Table, View};

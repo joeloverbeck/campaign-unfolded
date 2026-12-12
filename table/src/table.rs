@@ -3,7 +3,7 @@
 //! reach it through the same entry points.
 
 use crate::scene::{ORIGINAL, Pc, Scene, Step};
-use crate::store::{Change, Event, Store, StoreError};
+use crate::store::{Change, Control, Event, HandedOver, Store, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
@@ -14,6 +14,7 @@ use unfolded_agent_players::seats::{
 
 const STOPPED: &str = "The party stops here.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
+const SUPERSEDED: &str = "This session no longer controls its seat.";
 
 /// Who sent a request, as the table knows it.
 #[derive(Clone, Copy, Debug)]
@@ -62,16 +63,6 @@ pub struct Decision {
 pub struct Choice {
     pub option: usize,
     pub key: String,
-}
-
-/// A seat the owner has handed over.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HandedOver {
-    pub seat: &'static str,
-    /// The PC's name.
-    pub pc: &'static str,
-    /// What its controller presents to claim it.
-    pub credential: String,
 }
 
 /// The scene as it stands, and its store.
@@ -220,6 +211,9 @@ type Holders = Seats<&'static str, Choice, ()>;
 pub struct Table {
     play: Play,
     seats: Holders,
+    /// The control each session that joined this running table was granted. A session's
+    /// authority is its control while that is still its seat's current one.
+    granted: Vec<(String, Control)>,
 }
 
 impl Table {
@@ -237,10 +231,8 @@ impl Table {
             None => None,
         };
         let mut seats = Holders::new(scene.pcs.iter().map(|pc| pc.id));
-        for (seat, _) in store.handed_over()? {
-            if let Some(pc) = scene.pc(&seat) {
-                seats.hand_over(&pc.id);
-            }
+        for handed in store.handed_over()? {
+            seats.hand_over(&handed.seat);
         }
         Ok(Self {
             play: Play {
@@ -250,18 +242,23 @@ impl Table {
                 step,
             },
             seats,
+            granted: Vec::new(),
         })
     }
 
     /// The owner hands `seat` over: a new controller epoch begins, and its credential is
-    /// what an agent session presents to claim the seat.
+    /// what an agent session presents to claim the seat. A seat already handed over gets
+    /// a new controller: the outgoing one's credential and session no longer hold it, and
+    /// its open decision and recorded consequences stay with the seat.
     pub fn hand_over(&mut self, seat: &str) -> Result<String, Refused> {
-        let pc = self.owners(seat)?;
+        let pc = self.play.scene.pc(seat).ok_or_else(|| no_seat(seat))?;
         let credential = crate::key::fresh(32);
         self.play
             .store
             .hand_over(pc.id, &credential)
             .map_err(unavailable)?;
+        // The registry frees the seat for the incoming session to claim.
+        let _ = self.seats.take_back(&pc.id, SUPERSEDED);
         self.seats.hand_over(&pc.id);
         Ok(credential)
     }
@@ -269,27 +266,12 @@ impl Table {
     /// The seats the owner has handed over, each with the credential of its current
     /// controller epoch: what an agent session's bridge is launched with.
     pub fn handed_over(&self) -> Result<Vec<HandedOver>, Refused> {
-        let handed = self.play.store.handed_over().map_err(unavailable)?;
-        Ok(handed
-            .into_iter()
-            .filter_map(|(seat, credential)| {
-                let pc = self.play.scene.pc(&seat)?;
-                Some(HandedOver {
-                    seat: pc.id,
-                    pc: pc.name,
-                    credential,
-                })
-            })
-            .collect())
+        self.play.store.handed_over().map_err(unavailable)
     }
 
-    /// The seat `seat`, while it is still the owner's.
-    fn owners(&self, seat: &str) -> Result<&'static Pc, Refused> {
-        let pc = self
-            .play
-            .scene
-            .pc(seat)
-            .ok_or_else(|| Refused(format!("This scene has no seat {seat}.")))?;
+    /// The PC whose seat is `seat`, while that seat is still the owner's.
+    fn owned_pc(&self, seat: &str) -> Result<&'static Pc, Refused> {
+        let pc = self.play.scene.pc(seat).ok_or_else(|| no_seat(seat))?;
         match self.seats.holder(&pc.id) {
             Holder::Human => Ok(pc),
             _ => Err(Refused(format!("{} is handed over.", pc.name))),
@@ -302,11 +284,10 @@ impl Table {
             return refused("The table did not understand that request.").to_string();
         };
         if let Some(identity) = request.identity()
-            && self.seats.seat(identity).is_none()
-            && self.seats.ended(identity).is_none()
+            && self.grant(identity).is_none()
         {
-            // The registry is the running table's alone: after a restart it knows no
-            // session, and the bridge joins again with its seat's credential.
+            // Sessions are the running table's alone: after a restart it knows none, and
+            // the bridge joins again with its seat's credential.
             return json!({"status": "unseated", "reason": UNSEATED}).to_string();
         }
         let answer = match request {
@@ -352,51 +333,69 @@ impl Table {
         answer.to_string()
     }
 
+    /// A session presents `credential` and is granted the control it carries, while that
+    /// is its seat's current control.
     fn join(&mut self, credential: &str, session: Option<&str>) -> serde_json::Value {
-        let handed = match self.play.store.handed_over() {
-            Ok(handed) => handed,
+        let control = match self.play.store.control(credential) {
+            Ok(Some(control)) => control,
+            Ok(None) => return refused("That credential holds no seat at this table."),
             Err(error) => return refused(&unavailable(error).0),
-        };
-        let Some(pc) = handed
-            .iter()
-            .find(|(_, held_by)| held_by == credential)
-            .and_then(|(seat, _)| self.play.scene.pc(seat))
-        else {
-            return refused("That credential holds no seat at this table.");
         };
         let joining = Joining {
             identity: None,
             session,
         };
-        match self.seats.claim(&pc.id, joining, Instant::now()) {
-            Ok(identity) => json!({"status": "joined", "identity": identity}),
-            Err(ClaimRefused::Held) => refused("Another session holds this seat."),
+        let identity = match self.seats.claim(&control.seat, joining, Instant::now()) {
+            Ok(identity) => identity,
+            Err(ClaimRefused::Held) => return refused("Another session holds this seat."),
             // The registry recognised the session that holds this very seat: its bridge
             // started again and lost the identity, which it gets back.
-            Err(ClaimRefused::SameSession(seat)) if seat == pc.id => {
-                match self.seats.holder(&pc.id) {
-                    Holder::Session(identity) => json!({"status": "joined", "identity": identity}),
-                    _ => refused("This session already holds a seat."),
+            Err(ClaimRefused::SameSession(seat)) if seat == control.seat => {
+                match self.seats.holder(&control.seat) {
+                    Holder::Session(identity) => identity,
+                    _ => return refused("This session already holds a seat."),
                 }
             }
             Err(ClaimRefused::Holds(_) | ClaimRefused::SameSession(_)) => {
-                refused("This session already holds a seat.")
+                return refused("This session already holds a seat.");
             }
-            Err(_) => refused("That seat is not handed over."),
-        }
+            Err(_) => return refused("That seat is not handed over."),
+        };
+        self.granted.retain(|(granted, _)| *granted != identity);
+        self.granted.push((identity.clone(), control));
+        json!({"status": "joined", "identity": identity})
     }
 
+    /// The control granted to the session `identity`, if it joined this running table.
+    fn grant(&self, identity: &str) -> Option<&Control> {
+        self.granted
+            .iter()
+            .find(|(granted, _)| granted == identity)
+            .map(|(_, control)| control)
+    }
+
+    /// The PC `caller` acts for. A session acts for its seat only while the control it was
+    /// granted, seat, role and epoch, is the seat's current one.
     fn seat_of(&self, caller: Caller) -> Result<&'static Pc, Refused> {
         match caller {
-            Caller::Owner { seat } => self.owners(seat),
+            Caller::Owner { seat } => self.owned_pc(seat),
             Caller::Session { identity } => {
-                let seat = self.seats.seat(identity).copied().ok_or_else(|| {
-                    Refused(self.seats.ended(identity).map_or_else(
-                        || UNSEATED.to_owned(),
-                        |reason| format!("This session's seat was ended: {reason}"),
-                    ))
-                })?;
-                Ok(self.play.scene.pc(seat).expect("A seat of the scene"))
+                let granted = self
+                    .grant(identity)
+                    .ok_or_else(|| Refused(UNSEATED.to_owned()))?;
+                let current = self
+                    .play
+                    .store
+                    .control_of(granted.seat)
+                    .map_err(unavailable)?;
+                if *granted != current {
+                    return Err(Refused(SUPERSEDED.to_owned()));
+                }
+                Ok(self
+                    .play
+                    .scene
+                    .pc(granted.seat)
+                    .expect("A seat of the scene"))
             }
         }
     }
@@ -592,4 +591,8 @@ fn accepted(answer: Result<String, Refused>) -> serde_json::Value {
 
 fn unavailable(error: StoreError) -> Refused {
     Refused(format!("The table cannot answer now: {error}"))
+}
+
+fn no_seat(seat: &str) -> Refused {
+    Refused(format!("This scene has no seat {seat}."))
 }
