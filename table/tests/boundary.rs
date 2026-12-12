@@ -372,7 +372,9 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
         assert!(clean, "{report}");
         assert!(report.contains(&format!("{name}'s seat")), "{report}");
         assert!(
-            report.contains("No fact reached this seat outside its audience."),
+            report.contains(
+                "No fact outside this seat's audience was found word for word in what it was told."
+            ),
             "{report}"
         );
     }
@@ -383,7 +385,9 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     );
     let garrow_report = &reports[2].1;
     assert!(
-        garrow_report.contains("Garrow Teague's confidence reached it, as it may."),
+        garrow_report.contains(
+            "Garrow Teague's confidence was found word for word in what it was told, as it may."
+        ),
         "{garrow_report}"
     );
     assert!(
@@ -478,12 +482,15 @@ fn the_inspection_judges_each_fact_by_who_its_holder_told_and_lists_the_clients_
     assert!(clean, "{report}");
     assert!(
         report.contains(
-            "Garrow Teague's confidence reached it after one who knew it told it, as it may."
+            "Garrow Teague's confidence was found word for word in what it was told, after one \
+             who knew it told it, as it may."
         ),
         "{report}"
     );
     assert!(
-        report.contains("No fact reached this seat outside its audience."),
+        report.contains(
+            "No fact outside this seat's audience was found word for word in what it was told."
+        ),
         "{report}"
     );
     let share = data.path().join("campaign-unfolded/clients");
@@ -505,9 +512,49 @@ fn the_inspection_judges_each_fact_by_who_its_holder_told_and_lists_the_clients_
     assert!(!leaked, "{leak_report}");
     assert!(
         leak_report.contains(
-            "! The GM's own fact reached it, though nobody who knew it told it to this seat."
+            "! The GM's own fact was found word for word in what it was told, though nobody who \
+             knew it told it to this seat."
         ),
         "{leak_report}"
+    );
+}
+
+#[test]
+fn the_inspection_claims_only_what_it_matches_word_for_word_and_says_so() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--seat", "maren", "--hand-over", "ilse"]);
+    let ilse_file = owner.seat_file("Ilse Varrow");
+    owner.sees("You are playing Maren Esk.");
+    let mut ilse = Agent::launch(&ilse_file);
+    ilse.calls("get_context", json!({}));
+    drop(ilse);
+    owner.leaves();
+    // The GM's fact turns up in Ilse's record in other words.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ilse_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": "The reeve pays the ferryman to keep everyone off \
+             the river tonight, while his men move stolen grain on the far bank."}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (_, report) = inspect(&ilse_file);
+
+    assert!(
+        report.contains("The GM's own fact was not found in those words in what it was told."),
+        "{report}"
+    );
+    assert!(!report.contains("did not reach"), "{report}");
+    assert!(
+        report.contains(
+            "The check matches each fact's exact words: a fact retold in other words is not \
+             found, and may have reached the seat all the same."
+        ),
+        "{report}"
     );
 }
 

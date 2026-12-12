@@ -27,9 +27,10 @@ to type into its window to bring it back to the table.
 
 --inspect reports, for your eyes only, what reached the seat's sessions and what they
 could reach: how the launcher started the last one, its folder, the tools and words its
-tool server gave, whether any fact of the scene reached it outside its audience, and the
-paths the live check asks the session to try. It fails when a fact reached the seat
-outside its audience.
+tool server gave, whether any fact of the scene outside its audience was found word for
+word in what it was told, and the paths the live check asks the session to try. It
+matches exact words only: a fact retold in other words is not found. It fails when a
+fact outside the seat's audience was found.
 
 --seat serves the seat's tools as an MCP server on standard input and output. A client's
 session gets it from the launcher, and it serves no session the launcher did not start.
@@ -58,7 +59,7 @@ fn run() -> Result<(), String> {
             if inspection.within_audiences {
                 Ok(())
             } else {
-                Err("a fact reached this seat outside its audience".to_owned())
+                Err("a fact outside this seat's audience was found in what it was told".to_owned())
             }
         }
         [help] if help == "-h" || help == "--help" => {
