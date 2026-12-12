@@ -38,6 +38,8 @@ pub struct Console {
 /// How the owner brings a seat's session back to the table: the commands to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resume {
+    /// The client that plays the seat, if it is handed to one.
+    pub client: Option<crate::admission::Client>,
     /// Continues the seat's own session, where its client can, through the launcher.
     pub same: Option<String>,
     /// Starts a fresh session for the seat, through the launcher.
@@ -98,6 +100,15 @@ impl Console {
                         "{who}'s session has ended. Its seat and any decision of its own stay \
                          as they are.\n"
                     ));
+                    if let Some(client) = resume.client {
+                        // The table cannot see why a client ended; a usage limit is one cause
+                        // the owner must not answer with a paid route.
+                        out.push_str(&format!(
+                            "  If {} stopped at a usage limit, nothing switched to a paid \
+                             route: go on with the same session once the limit resets.\n",
+                            client.title()
+                        ));
+                    }
                     if let Some(same) = resume.same {
                         out.push_str(&format!("  To go on with the same session: {same}\n"));
                     }

@@ -607,7 +607,8 @@ fn a_cancelled_wait_gets_no_answer_and_the_table_lets_it_go() {
 
 /// Claude Code's stand-in on the owner's PATH: it answers the version and sign-in status
 /// calls from files beside it, as `claude` documents them, and records how a session was
-/// started. It starts no model turn.
+/// started. A session started while `limit` is beside it runs until `reached` appears
+/// there, then stops at a simulated usage limit. It starts no model turn.
 const CLAUDE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 case "$1" in
@@ -616,7 +617,13 @@ case "$1" in
     printf '{"loggedIn": %s, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' \
       "$(cat "$here/logged-in")" "$CLAUDE_CONFIG_DIR"
     [ "$(cat "$here/logged-in")" = true ] ;;
-  *) printf '%s\n' "$@" > "$HOME/session-args"; env > "$HOME/session-env"; pwd > "$HOME/session-cwd" ;;
+  *) printf '%s\n' "$@" > "$HOME/session-args"; env > "$HOME/session-env"; pwd > "$HOME/session-cwd"
+     echo started >> "$HOME/session-starts"
+     if [ -e "$here/limit" ]; then
+       while [ ! -e "$here/reached" ]; do sleep 0.02; done
+       echo "Claude usage limit reached. Your limit resets at 3pm." >&2
+       exit 1
+     fi ;;
 esac
 "#;
 
@@ -764,5 +771,92 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
         "The decision waits, unchanged: {resumed}"
     );
     assert!(!resumed.contains("acts:"), "{resumed}");
+    owner.leaves();
+}
+
+#[test]
+fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no_paid_route() {
+    let machine = Machine::new();
+    std::fs::write(machine.path("bin/limit"), "").unwrap();
+    let env = machine.env();
+    let env: Vec<(&str, &Path)> = env
+        .iter()
+        .map(|(key, value)| (*key, value.as_path()))
+        .collect();
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &["--seat", "garrow", "--hand-over", "ilse=claude"],
+        &env,
+    );
+    owner.sees("Start its Claude Code session in a terminal of its own:\n");
+    let seat = PathBuf::from(owner.sees("\n").trim().split_once("--launch ").unwrap().1);
+    owner.sees("Nothing needs your response now.");
+    let (recorded, _) = machine.runs(
+        env!("CARGO_BIN_EXE_campaign-table"),
+        &["--confirm-no-extra-usage", "claude"],
+    );
+    let launcher = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
+        .args(["--launch", seat.to_str().unwrap()])
+        .env("XDG_DATA_HOME", machine.path("share"))
+        .envs(machine.env())
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while !machine.path("home/session-starts").exists() {
+        assert!(started.elapsed() < PATIENCE, "The session never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut session = Agent::admitted(&seat);
+    let (deciding, _) = session.calls("get_context", json!({}));
+
+    // The client reaches its usage limit and stops, and its tool server's input ends.
+    std::fs::write(machine.path("bin/reached"), "").unwrap();
+    let stopped = launcher.wait_with_output().unwrap();
+    session.requests = None;
+    let told = owner.sees("stay as they are.");
+    let advice = owner.sees("> ");
+    let seats =
+        owner.until_seats("Ilse Varrow: handed over to Claude Code, no session holds it yet");
+    let (after, _) = Agent::admitted(&seat).calls("get_context", json!({}));
+
+    assert!(recorded);
+    assert!(!stopped.status.success());
+    assert!(
+        String::from_utf8_lossy(&stopped.stderr).contains("Claude usage limit reached."),
+        "The owner sees the client's own words in its terminal"
+    );
+    assert!(
+        deciding.contains("Needs your response (decision 1)"),
+        "{deciding}"
+    );
+    assert_eq!(after, deciding, "The table is as the session left it");
+    assert!(
+        told.contains("Only you see this: Ilse Varrow's session has ended."),
+        "{told}"
+    );
+    assert!(
+        advice.contains(
+            "If Claude Code stopped at a usage limit, nothing switched to a paid route: go \
+             on with the same session once the limit resets."
+        ),
+        "{advice}"
+    );
+    assert!(advice.contains("--resume"), "{advice}");
+    assert!(seats.contains("no session holds it yet"), "{seats}");
+    let starts = std::fs::read_to_string(machine.path("home/session-starts")).unwrap();
+    assert_eq!(
+        starts, "started\n",
+        "Nothing started another session in its place"
+    );
+    let session_env = std::fs::read_to_string(machine.path("home/session-env")).unwrap();
+    for paid in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+    ] {
+        assert!(!session_env.contains(paid), "{paid}: {session_env}");
+    }
     owner.leaves();
 }

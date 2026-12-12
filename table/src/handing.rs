@@ -58,7 +58,8 @@ impl Handing {
             )
         };
         match client {
-            Some(_) => Resume {
+            Some(client) => Resume {
+                client: Some(client),
                 same: Some(command("--resume")),
                 fresh: Some(command("--launch")),
                 by_hand: None,
