@@ -402,7 +402,7 @@ case "$1 $2" in
   "--version ") [ "$name" = claude ] && echo "2.1.346 (Claude Code)" || echo "codex-cli 0.177.3" ;;
   "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
   "login status") echo "Logged in using ChatGPT" ;;
-  *) printf '%s\n' "$@" > "$HOME/$name-args"; pwd > "$HOME/$name-cwd" ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/$name-args"; pwd > "$(dirname "$0")/../home/$name-cwd" ;;
 esac
 "#;
 

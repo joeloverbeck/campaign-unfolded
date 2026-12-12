@@ -1,7 +1,7 @@
 //! `campaign-seat`: the stdio MCP server through which one agent session plays one
 //! handed-over seat at the running table, and the launcher that starts that session.
 
-use campaign_table::admission::{self, Client, Host, Seat};
+use campaign_table::admission::{self, Host, Seat};
 use campaign_table::boundary;
 use campaign_table::bridge::{self, Bridge, Launch, Socket};
 use std::path::PathBuf;
@@ -17,12 +17,12 @@ names the table's socket and the seat's credential.
 
 --launch checks the client chosen for the seat and starts its session for the seat, in
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
-the client may not play.
+the client may not play. Codex is asked to take its seat; in Claude Code, type the words
+shown once the session shows its prompt.
 
 --resume checks the client and continues the seat's own session where it stopped, as
 when its wait was broken or its client closed: the same conversation, in the seat's
-folder, for the same hand-over. Claude Code is asked to return to the table; in Codex,
-type the words shown.
+folder, for the same hand-over. Type the words shown to bring it back to the table.
 
 --inspect reports, for your eyes only, what reached the seat's sessions and what they
 could reach: how the launcher started the last one, its folder, the tools and words its
@@ -150,11 +150,8 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
         )
     })?;
     boundary::started(&folder, &session, &host.clock)?;
-    if resuming && client == Client::Codex {
-        eprintln!(
-            "In the session, type: {}",
-            campaign_table::admission::RESUMING
-        );
+    if let Some(words) = session.typed {
+        eprintln!("When the session shows its prompt, type: {words}");
     }
     use std::os::unix::process::CommandExt;
     let error = session.command().exec();

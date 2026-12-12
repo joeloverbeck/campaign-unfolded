@@ -22,7 +22,7 @@ const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo "2.1.346 (Claude Code)" ;;
   auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
-  *) printf '%s\n' "$@" > "$HOME/claude-args"; env > "$HOME/claude-env"; pwd > "$HOME/claude-cwd"; echo started >> "$HOME/claude-starts" ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/claude-args"; env > "$(dirname "$0")/../home/claude-env"; pwd > "$(dirname "$0")/../home/claude-cwd"; echo started >> "$(dirname "$0")/../home/claude-starts" ;;
 esac
 "#;
 

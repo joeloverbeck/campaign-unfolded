@@ -7,7 +7,20 @@
 //! instructions, memories, hooks, plugins or tool servers, and the home holds its own
 //! subscription sign-in, which the owner makes once. Each seat's session gets a folder of
 //! its own for its controller epoch, and a profile whose only tool server is that seat's
-//! bridge.
+//! bridge. That folder is also the session's `HOME`, with its XDG folders inside, so
+//! neither the client nor anything it runs reads the owner's shell startup files, Git or
+//! GitHub sign-ins, or other configuration; the launcher's own checks of a client run
+//! from a home beside the client's, such as `clients/claude-home`.
+//!
+//! **What reaches the model.** Measured on 2026-12-12 with Claude Code 2.1.346 against a
+//! fake model server (`tests/pinned_claude.rs`): a prompt given at launch is sent before
+//! the seat's tool server connects, so that turn offers the model no tools, and neither
+//! `MCP_CONNECTION_NONBLOCKING=0`, `alwaysLoad`, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` nor
+//! naming the server's tools makes it wait. So a Claude Code session opens with no prompt
+//! and the owner types it. Every later turn offers the seat's tools, with a placeholder of
+//! the client's own unless tool search is off. `--tools ""`, `--permission-mode dontAsk`
+//! with the `mcp__campaign-seat` rule, `--strict-mcp-config` and
+//! `--disable-slash-commands` remove none of the seat's tools.
 //!
 //! **What is checked before play.** That the client is installed; that its sign-in, as the
 //! session would see it, is the owner's subscription and nothing billed by use; that no
@@ -118,9 +131,10 @@ pub const OPENING: &str = "Take your seat at the table: call get_context.";
 /// was broken.
 pub const RESUMING: &str = "Return to the table: call get_context.";
 
-/// The owner's environment a session inherits. Everything else is left out.
-const INHERITED: [&str; 18] = [
-    "HOME",
+/// The owner's environment a session inherits. Everything else is left out: `HOME` and
+/// the XDG base folders are the client's own instead, and `TMPDIR` falls back to the
+/// system's.
+const INHERITED: [&str; 16] = [
     "USER",
     "LOGNAME",
     "PATH",
@@ -137,7 +151,15 @@ const INHERITED: [&str; 18] = [
     "DBUS_SESSION_BUS_ADDRESS",
     "DISPLAY",
     "WAYLAND_DISPLAY",
-    "TMPDIR",
+];
+
+/// The XDG base folders a client's process gets inside its own home, where the XDG Base
+/// Directory specification puts them under `HOME`.
+const XDG_FOLDERS: [(&str, &str); 4] = [
+    ("XDG_CONFIG_HOME", ".config"),
+    ("XDG_DATA_HOME", ".local/share"),
+    ("XDG_STATE_HOME", ".local/state"),
+    ("XDG_CACHE_HOME", ".cache"),
 ];
 
 /// Variables that choose who a request bills or where it goes: named when the owner's
@@ -293,6 +315,14 @@ impl Host {
         self.data.join("clients").join(client.name())
     }
 
+    /// The home `client` runs from for the launcher's own checks of it, beside the folder
+    /// it plays seats from. A seat's session runs from its seat's folder instead.
+    pub fn process_home(&self, client: Client) -> PathBuf {
+        self.data
+            .join("clients")
+            .join(format!("{}-home", client.name()))
+    }
+
     /// The client's program, found on the owner's `PATH`.
     fn program(&self, client: Client) -> Option<PathBuf> {
         let path = self.var("PATH")?;
@@ -305,8 +335,17 @@ impl Host {
             })
     }
 
-    /// The environment a session of `client` gets: the allowlist, and the client's own.
-    fn session_env(&self, client: Client) -> Vec<(OsString, OsString)> {
+    /// The environment a process of `client` gets when it runs from `own`: the allowlist,
+    /// and the client's own.
+    ///
+    /// `own` is the process's `HOME`, with its XDG folders inside it, so neither the
+    /// client nor anything it runs reads the owner's shell startup files, Git or GitHub
+    /// sign-ins, or other configuration. A seat's session runs from its seat's folder,
+    /// which is its working folder too: Claude Code looks for project settings, skills
+    /// and ignore files in each folder above its working folder up to `HOME`, so a `HOME`
+    /// elsewhere would let it look into the owner's home above the table's data. Git
+    /// looks no higher than `own`.
+    fn session_env(&self, client: Client, own: &Path) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = self
             .env
             .iter()
@@ -315,6 +354,13 @@ impl Host {
             .collect();
         let home = self.home(client);
         env.push((client.home_variable().into(), home.clone().into()));
+        env.push(("HOME".into(), own.into()));
+        for (variable, folder) in XDG_FOLDERS {
+            env.push((variable.into(), own.join(folder).into()));
+        }
+        if let Some(above) = own.parent() {
+            env.push(("GIT_CEILING_DIRECTORIES".into(), above.into()));
+        }
         if client == Client::ClaudeCode {
             for (key, value) in [
                 // No Anthropic profile can take over the billing of a lapsed sign-in.
@@ -328,6 +374,14 @@ impl Host {
                 ("DISABLE_AUTOUPDATER", "1".into()),
                 // A wait stays in the turn that called it, however long it takes.
                 ("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0".into()),
+                // With tool search on, the client offers the model a placeholder tool of
+                // its own beside the seat's.
+                ("ENABLE_TOOL_SEARCH", "false".into()),
+                // No plugin marketplace registers itself in the seats' home.
+                (
+                    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
+                    "1".into(),
+                ),
             ] {
                 env.push((key.into(), value));
             }
@@ -418,11 +472,12 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
         return ready;
     };
     // A client home that does not exist is an error to Codex, not a sign-in to report.
-    if let Err(why) = private::folder(&home) {
+    let own = host.process_home(client);
+    if let Err(why) = private::folder(&home).and_then(|()| private::folder(&own)) {
         ready.refuse(why, None);
         return ready;
     }
-    let env = host.session_env(client);
+    let env = host.session_env(client, &own);
     let run = |args: &[&str]| {
         Command::new(&program)
             .args(args)
@@ -626,7 +681,7 @@ enum Settings {
     /// The machine's managed settings, which no session can escape.
     Managed,
     /// The seats' home's own settings, which every session loads. The table writes only
-    /// `forceLoginMethod` there.
+    /// `forceLoginMethod` and `theme` there.
     Seats,
 }
 
@@ -638,8 +693,9 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
         Settings::Managed => format!("Machine-wide settings in {shown}"),
         Settings::Seats => format!("The seats' Claude Code settings in {shown}"),
     };
-    let fix = (whose == Settings::Seats)
-        .then(|| format!("Remove it from {shown}; the table writes only forceLoginMethod there."));
+    let fix = (whose == Settings::Seats).then(|| {
+        format!("Remove it from {shown}; the table writes only forceLoginMethod and theme there.")
+    });
     if file
         .file_name()
         .is_some_and(|name| name == "managed-mcp.json")
@@ -865,6 +921,9 @@ pub struct Session {
     pub args: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
     pub folder: PathBuf,
+    /// What the owner types into the session once it shows its prompt, when the client
+    /// is not given it at launch.
+    pub typed: Option<&'static str>,
 }
 
 impl Session {
@@ -943,15 +1002,24 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         Client::Codex => codex_profile(seat, &home, &admitted.token),
     }
     .map_err(refuse)?;
-    match (start, client) {
-        (Start::Fresh, _) => args.push(OPENING.into()),
+    // Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server
+    // has connected, so that turn would reach the model with no tools: the owner types
+    // it once the session shows its prompt.
+    let typed = match (start, client) {
+        (Start::Fresh, Client::ClaudeCode) => Some(OPENING),
+        (Start::Fresh, Client::Codex) => {
+            args.push(OPENING.into());
+            None
+        }
         (Start::Resumed, Client::ClaudeCode) => {
-            args.extend(["--continue".into(), RESUMING.into()]);
+            args.push("--continue".into());
+            Some(RESUMING)
         }
         (Start::Resumed, Client::Codex) => {
             args.splice(0..0, [OsString::from("resume"), "--last".into()]);
+            Some(RESUMING)
         }
-    }
+    };
     private::write(
         &admission_path(seat.folder),
         &serde_json::to_string(&admitted).expect("JSON"),
@@ -960,8 +1028,9 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     Ok(Session {
         program,
         args,
-        env: host.session_env(client),
+        env: host.session_env(client, seat.folder),
         folder: seat.folder.to_owned(),
+        typed,
     })
 }
 
@@ -973,6 +1042,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         &home.join("settings.json"),
         &json!({"forceLoginMethod": "claudeai"}),
     )?;
+    first_run_answered(home, seat.folder)?;
     let mcp = seat.folder.join("mcp.json");
     let server = json!({
         "type": "stdio",
@@ -1115,9 +1185,10 @@ pub fn shell_word(word: impl std::fmt::Display) -> String {
     }
 }
 
-/// Merge `wanted` into the JSON settings file at `path`, keeping what else it has. The
-/// file is read and replaced under its lock, so launchers running at once keep each
-/// other's changes.
+/// Merge `wanted` into the JSON settings file at `path`, keeping what else it has, and
+/// choose a colour theme unless the owner has, so the session asks for none. The file is
+/// read and replaced under its lock, so launchers running at once keep each other's
+/// changes.
 fn settings_file(path: &Path, wanted: &Value) -> Result<(), String> {
     private::update(path, |text| {
         let mut settings = text
@@ -1127,7 +1198,37 @@ fn settings_file(path: &Path, wanted: &Value) -> Result<(), String> {
         for (key, value) in wanted.as_object().expect("An object") {
             settings[key] = value.clone();
         }
+        if settings.get("theme").is_none() {
+            settings["theme"] = json!("dark");
+        }
         Ok(serde_json::to_string_pretty(&settings).expect("JSON"))
+    })
+}
+
+/// Answer Claude Code's first-run questions in the seats' home `home`, in its own
+/// `.claude.json`: the welcome steps are done, and the seat's `folder` is trusted, so the
+/// session starts at its prompt. The file also holds Claude Code's own state and sign-in,
+/// which is kept; one that cannot be read is left alone and the session is not started.
+fn first_run_answered(home: &Path, folder: &Path) -> Result<(), String> {
+    let path = home.join(".claude.json");
+    private::update(&path, |text| {
+        let mut config = match text {
+            None => json!({}),
+            Some(text) => serde_json::from_str::<Value>(&text)
+                .ok()
+                .filter(Value::is_object)
+                .ok_or_else(|| format!("cannot read Claude Code's state in {}", path.display()))?,
+        };
+        config["hasCompletedOnboarding"] = json!(true);
+        if !config["projects"].is_object() {
+            config["projects"] = json!({});
+        }
+        let project = &mut config["projects"][folder.to_string_lossy().as_ref()];
+        if !project.is_object() {
+            *project = json!({});
+        }
+        project["hasTrustDialogAccepted"] = json!(true);
+        Ok(serde_json::to_string_pretty(&config).expect("JSON"))
     })
 }
 

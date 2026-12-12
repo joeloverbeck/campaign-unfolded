@@ -746,7 +746,7 @@ const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo "2.1.346 (Claude Code)" ;;
   auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
-  *) printf '%s\n' "$@" > "$HOME/claude-args"; pwd > "$HOME/claude-folder" ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/claude-args"; pwd > "$(dirname "$0")/../home/claude-folder" ;;
 esac
 "#;
 

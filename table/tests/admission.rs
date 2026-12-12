@@ -5,7 +5,7 @@
 mod support;
 
 use campaign_table::Clock;
-use campaign_table::admission::{self, Client, Host, OPENING, Seat};
+use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat};
 use campaign_table::bridge::Role;
 use serde_json::Value;
 use std::ffi::OsString;
@@ -13,17 +13,18 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Claude Code's stand-in: its sign-in comes from files beside it, and it reports the
-/// configuration directory it was given, as `claude auth status` does.
+/// configuration directory it was given, as `claude auth status` does. It records how it
+/// was started beside itself, not in a home it was given.
 const CLAUDE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 case "$1" in
   --version) cat "$here/claude-version" ;;
   auth)
-    env > "$HOME/claude-status-env"
+    env > "$here/claude-status-env"
     printf '{"loggedIn": %s, "authMethod": "%s", "apiProvider": "firstParty", "subscriptionType": "max", "configDirectory": "%s"}\n' \
       "$(cat "$here/claude-logged-in")" "$(cat "$here/claude-method")" "$CLAUDE_CONFIG_DIR"
     [ "$(cat "$here/claude-logged-in")" = true ] ;;
-  *) printf '%s\n' "$@" > "$HOME/claude-args"; env > "$HOME/claude-env"; pwd > "$HOME/claude-cwd" ;;
+  *) printf '%s\n' "$@" > "$here/claude-args"; env > "$here/claude-env"; pwd > "$here/claude-cwd" ;;
 esac
 "#;
 
@@ -33,10 +34,10 @@ here=$(dirname "$0")
 case "$1" in
   --version) cat "$here/codex-version" ;;
   login)
-    env > "$HOME/codex-status-env"
+    env > "$here/codex-status-env"
     cat "$here/codex-status" >&2
     [ "$(cat "$here/codex-status")" != "Not logged in" ] ;;
-  *) printf '%s\n' "$@" > "$HOME/codex-args"; env > "$HOME/codex-env" ;;
+  *) printf '%s\n' "$@" > "$here/codex-args"; env > "$here/codex-env" ;;
 esac
 "#;
 
@@ -74,6 +75,11 @@ impl Machine {
                     ),
                     ("OPENAI_API_KEY", "sk-not-a-key".to_owned()),
                     ("CODEX_HOME", home.join(".codex").display().to_string()),
+                    ("TMPDIR", home.join("tmp").display().to_string()),
+                    (
+                        "XDG_CONFIG_HOME",
+                        home.join(".config").display().to_string(),
+                    ),
                 ]
                 .into_iter()
                 .map(|(key, value)| (OsString::from(key), OsString::from(value)))
@@ -106,7 +112,7 @@ impl Machine {
     }
 
     fn recorded(&self, file: &str) -> String {
-        std::fs::read_to_string(self.home.join(file))
+        std::fs::read_to_string(self.bin.join(file))
             .unwrap_or_else(|_| panic!("The stand-in recorded no {file}"))
     }
 
@@ -175,7 +181,6 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
             "{wanted:?} in {args:?}"
         );
     }
-    assert_eq!(args.last().map(String::as_str), Some(OPENING));
     let mcp: Value =
         serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap()).unwrap();
     let servers = mcp["mcpServers"].as_object().unwrap();
@@ -219,6 +224,110 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
         ),
         "{report}"
     );
+}
+
+/// Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server has
+/// connected, so that first turn reaches the model with no tools. Measured against a fake
+/// model server (`tests/pinned_claude.rs`): no setting makes it wait. A prompt typed once
+/// the session shows its prompt reaches the model with the seat's tools.
+#[test]
+fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let fresh = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let codex = admission::prepare(Client::Codex, &seat, &machine.host).unwrap();
+    let codex_resumed = admission::resume(Client::Codex, &seat, &machine.host).unwrap();
+
+    for session in [&fresh, &resumed] {
+        for words in [OPENING, RESUMING] {
+            assert!(
+                !session.args.iter().any(|arg| arg == words),
+                "{words:?} in {:?}",
+                session.args
+            );
+        }
+    }
+    assert_eq!(
+        fresh.args.last(),
+        Some(&folder.join("role.md").into_os_string())
+    );
+    assert_eq!(
+        resumed.args.last().map(OsString::as_os_str),
+        Some(std::ffi::OsStr::new("--continue"))
+    );
+    assert_eq!(fresh.typed, Some(OPENING));
+    assert_eq!(resumed.typed, Some(RESUMING));
+    // Codex takes its opening at launch; only its resumed session is asked by hand.
+    assert_eq!(codex.args.last(), Some(&OsString::from(OPENING)));
+    assert_eq!(codex.typed, None);
+    assert_eq!(codex_resumed.typed, Some(RESUMING));
+}
+
+#[test]
+fn a_claude_code_seat_is_offered_its_tools_without_tool_search() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let session = admission::prepare(
+        Client::ClaudeCode,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .unwrap();
+
+    // With tool search on, the client adds a placeholder tool of its own beside the
+    // seat's four.
+    assert_eq!(
+        env_of(&session, "ENABLE_TOOL_SEARCH").as_deref(),
+        Some("false")
+    );
+}
+
+#[test]
+fn a_claude_code_seat_starts_past_first_run_prompts_with_no_plugin_marketplace() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let home = machine.host.data.join("clients/claude");
+    // What Claude Code itself keeps in the seats' home: its sign-in and other folders.
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"oauthAccount": {"emailAddress": "kept"}, "projects": {"/elsewhere": {"kept": true}}}"#,
+    )
+    .unwrap();
+
+    let session = admission::prepare(
+        Client::ClaudeCode,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .unwrap();
+
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(config["hasCompletedOnboarding"], true, "{config}");
+    let trusted = &config["projects"][folder.to_str().unwrap()]["hasTrustDialogAccepted"];
+    assert_eq!(trusted, true, "{config}");
+    assert_eq!(config["oauthAccount"]["emailAddress"], "kept", "{config}");
+    assert_eq!(config["projects"]["/elsewhere"]["kept"], true, "{config}");
+    assert_eq!(mode(&home.join(".claude.json")), 0o600);
+    let settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["theme"], "dark", "{settings}");
+    assert_eq!(settings["forceLoginMethod"], "claudeai", "{settings}");
+    assert_eq!(
+        env_of(
+            &session,
+            "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"
+        )
+        .as_deref(),
+        Some("1")
+    );
+    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
+    assert!(ready.ready, "{}", ready.report());
 }
 
 #[test]
@@ -370,6 +479,60 @@ fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
         status_env.contains(&format!("CODEX_HOME={}", home.display())),
         "{status_env}"
     );
+}
+
+#[test]
+fn each_clients_processes_run_from_homes_of_their_own_never_the_owners() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let owners = machine.home.display().to_string();
+
+    for client in Client::ALL {
+        let session =
+            admission::prepare(client, &seat(&machine, &launch, &folder), &machine.host).unwrap();
+
+        // A session's home is its seat's own folder, which is also where it runs, so no
+        // folder of the owner's lies between where it runs and its home.
+        for (variable, wanted) in [
+            ("HOME", folder.clone()),
+            ("XDG_CONFIG_HOME", folder.join(".config")),
+            ("XDG_DATA_HOME", folder.join(".local/share")),
+            ("XDG_STATE_HOME", folder.join(".local/state")),
+            ("XDG_CACHE_HOME", folder.join(".cache")),
+            (
+                "GIT_CEILING_DIRECTORIES",
+                folder.parent().unwrap().to_owned(),
+            ),
+        ] {
+            assert_eq!(
+                env_of(&session, variable),
+                Some(wanted.display().to_string()),
+                "{variable} for {}",
+                client.name()
+            );
+        }
+        assert_eq!(session.folder, folder);
+        for (variable, value) in &session.env {
+            assert!(
+                !value.to_string_lossy().contains(&owners),
+                "{} gives the session {variable:?}={value:?}, in the owner's home",
+                client.name()
+            );
+        }
+        // The launcher's checks run the client from a home beside the client's own.
+        let own = machine
+            .host
+            .data
+            .join(format!("clients/{}-home", client.name()));
+        assert_eq!(mode(&own), 0o700);
+        let status_env = machine.recorded(&format!("{}-status-env", client.name()));
+        let wanted = format!("HOME={}", own.display());
+        assert!(
+            status_env.lines().any(|line| line == wanted),
+            "{status_env}"
+        );
+        assert!(!status_env.contains(&owners), "{status_env}");
+    }
 }
 
 #[test]
