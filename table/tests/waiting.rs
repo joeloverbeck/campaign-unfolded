@@ -3,7 +3,7 @@
 //! and a wait ends only when something reaches its seat.
 
 use campaign_table::admission::Client;
-use campaign_table::waits::{self, Cause};
+use campaign_table::waits::{self, Cause, Op};
 use campaign_table::{Caller, Clock, Table};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -224,7 +224,7 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
     let wait = |seat: &str| {
         calls
             .iter()
-            .find(|call| call.seat == seat && call.op == "wait")
+            .find(|call| call.seat == seat && call.op == Op::Wait)
             .unwrap_or_else(|| panic!("No wait of {seat}'s in {calls:#?}"))
     };
     let ilse_moved = Some(Cause {
@@ -249,19 +249,19 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
     assert_eq!(garrow_wait.answered - garrow_wait.asked, 3 * 60 * 60 * 1000);
     assert_eq!(garrow_wait.woken_by, ilse_moved);
     assert_eq!((garrow_wait.new, garrow_wait.decision), (1, None));
-    let idle = |seat: &str| -> Vec<&str> {
+    let idle = |seat: &str| -> Vec<Op> {
         calls
             .iter()
             .filter(|call| call.seat == seat && call.idle())
-            .map(|call| call.op.as_str())
+            .map(|call| call.op)
             .collect()
     };
     assert_eq!(
         idle("garrow"),
-        ["context", "wait"],
+        [Op::Context, Op::Wait],
         "Garrow looked again with nothing new, then waited: {calls:#?}"
     );
-    assert_eq!(idle("gm"), ["wait"], "{calls:#?}");
+    assert_eq!(idle("gm"), [Op::Wait], "{calls:#?}");
     for private in ["ferryman", "Ilse Varrow", gm.as_str(), garrow.as_str()] {
         assert!(
             !kept.contains(private),
@@ -313,14 +313,116 @@ fn words_told_to_one_companion_wake_that_companion_and_the_gm_only() {
     let calls = waits::read(&waiting.waits).unwrap();
     let woken = calls
         .iter()
-        .find(|call| call.seat == "garrow" && call.op == "wait")
+        .find(|call| call.seat == "garrow" && call.op == Op::Wait)
         .expect("Garrow's wait");
     assert_eq!(
         woken.woken_by,
         Some(Cause {
             seat: "ilse".to_owned(),
             by: "session".to_owned(),
-            op: Some("confide".to_owned()),
+            op: Some(Op::Confide),
         })
     );
+}
+
+#[test]
+fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    let heard = lines(&waiting.context(&garrow));
+    let gm_waits = waiting.wait(&gm);
+
+    let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "aloud",
+        "heard": heard, "words": "Pay him, Ilse. I'll watch the rope."}));
+    let told = waiting.ask(json!({"op": "confide", "identity": garrow, "key": "aside",
+        "heard": heard + 1, "to": "Ilse", "words": "Keep your knife close."}));
+    waiting.context(&garrow);
+
+    assert_eq!(said["status"], "accepted", "{said}");
+    assert_eq!(told["status"], "accepted", "{told}");
+    drop(gm_waits);
+    let calls = waits::read(&waiting.waits).unwrap();
+    let idle: Vec<Op> = calls
+        .iter()
+        .filter(|call| call.seat == "garrow" && call.idle())
+        .map(|call| call.op)
+        .collect();
+    assert_eq!(
+        idle,
+        [Op::Context, Op::Context],
+        "Only Garrow's looks again with nothing new to see were idle: {calls:#?}"
+    );
+    let report = waits::report(&calls);
+    let garrow_part = &report[report
+        .find("Claude Code, seat garrow")
+        .unwrap_or_else(|| panic!("No Garrow in:\n{report}"))..];
+    assert!(
+        garrow_part.contains("Idle calls besides held waits: 2 (get_context, get_context)."),
+        "{garrow_part}"
+    );
+}
+
+#[test]
+fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_that_spoke() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    waiting.table.stop(ILSE, "stop").expect("The party stops");
+    let heard = lines(&waiting.context(&garrow));
+    let gm_before = waiting.context(&gm);
+    let ilse_before = waiting.table.view(ILSE).unwrap();
+
+    let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
+        "heard": heard, "words": "Wait, we can still cross."}));
+    let told = waiting.ask(
+        json!({"op": "confide", "identity": garrow, "key": "late-aside",
+        "heard": heard, "to": "Ilse", "words": "Come back tomorrow."}),
+    );
+    let narrated = waiting.ask(json!({"op": "speak", "identity": gm, "key": "epilogue",
+        "heard": 0, "words": "The river runs on."}));
+
+    for answer in [&said, &told, &narrated] {
+        assert_eq!(answer["status"], "refused", "{answer}");
+        assert_eq!(answer["reason"], "The scene has ended.", "{answer}");
+    }
+    assert_eq!(
+        waiting.context(&gm),
+        gm_before,
+        "Refused words reached the GM"
+    );
+    assert_eq!(
+        waiting.table.view(ILSE).unwrap(),
+        ilse_before,
+        "Refused words reached Ilse"
+    );
+    let garrow_after = waiting.context(&garrow);
+    assert_eq!(lines(&garrow_after), heard, "{garrow_after}");
+}
+
+#[test]
+fn a_refused_call_made_with_nothing_to_act_on_is_still_an_idle_call() {
+    let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
+    // A choice on a decision that is not Garrow's to make, then words after the scene ended.
+    let stale = waiting.ask(json!({"op": "choose", "identity": garrow, "key": "stale",
+        "decision": 0, "option": 1}));
+    waiting.table.stop(ILSE, "stop").expect("The party stops");
+    let heard = lines(&waiting.context(&garrow));
+    let late = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
+        "heard": heard, "words": "Wait, we can still cross."}));
+
+    assert_eq!(stale["status"], "refused", "{stale}");
+    assert_eq!(late["status"], "refused", "{late}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    let idle: Vec<Op> = calls
+        .iter()
+        .filter(|call| call.seat == "garrow" && call.idle())
+        .map(|call| call.op)
+        .collect();
+    assert_eq!(
+        idle,
+        [Op::Choose, Op::Speak],
+        "Garrow's refused choice and refused words had nothing to act on: {calls:#?}"
+    );
+}
+
+/// How many lines a seat's view holds.
+fn lines(view: &Value) -> usize {
+    view["history"].as_array().map_or(0, Vec::len)
 }

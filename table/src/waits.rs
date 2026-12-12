@@ -5,7 +5,8 @@
 //! anything to act on, and how it ended. For a wait the table held, that is when the wait
 //! started and ended and what ended it: what reached the seat and whose move it was, or
 //! that the client stopped waiting. Calls made while the seat had nothing to act on are
-//! what an idle session costs, as far as the table can see.
+//! what an idle session costs, as far as the table can see. Words the table accepts from a
+//! seat are play, never idle; a refused call is counted.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
 //! no words of the fiction, no credential and no session identity: sessions are numbered
@@ -38,8 +39,7 @@ pub struct Call {
     pub epoch: u64,
     /// The session, numbered in the order sessions first called this running table.
     pub session: u64,
-    /// The request: `wait` for `wait_for_event`, `context` for `get_context`, and so on.
-    pub op: String,
+    pub op: Op,
     /// When the table received it and when it answered, in milliseconds since the Unix
     /// epoch.
     pub asked: u64,
@@ -64,15 +64,57 @@ pub struct Call {
 }
 
 impl Call {
-    /// Whether the session asked with nothing to act on: it had seen its seat, nothing
-    /// new had reached it, and nothing needed its response.
+    /// Whether the session asked with nothing to act on: it had seen its seat, nothing new
+    /// had reached it, and nothing needed its response. Words the table accepted, a PC's
+    /// in character or the GM's narration, are play, never idle. A refused call is idle
+    /// like any other, such as a choice on a stale decision or words after the scene ended.
     pub fn idle(&self) -> bool {
-        self.looked && !self.owed && self.unseen == 0
+        let play = matches!(self.op, Op::Speak | Op::Confide) && self.outcome == "accepted";
+        !play && self.looked && !self.owed && self.unseen == 0
     }
 
     /// How long the table took to answer, in milliseconds.
     pub fn lasted(&self) -> u64 {
         self.answered.saturating_sub(self.asked)
+    }
+}
+
+/// A request a seat's session sent the table, named in the diagnostics as it is in the
+/// request line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Op {
+    /// `get_context`.
+    Context,
+    /// `wait_for_event`.
+    Wait,
+    /// The seat's MCP server left: its client ended.
+    Leave,
+    /// `speak`, or the GM's `narrate`.
+    Speak,
+    /// `speak` to one companion.
+    Confide,
+    /// `choose_option`.
+    Choose,
+    /// `pose_choice`.
+    Pose,
+    /// `narrate_outcome`.
+    Outcome,
+}
+
+impl Op {
+    /// The name the request line gives it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Context => "context",
+            Self::Wait => "wait",
+            Self::Leave => "leave",
+            Self::Speak => "speak",
+            Self::Confide => "confide",
+            Self::Choose => "choose",
+            Self::Pose => "pose",
+            Self::Outcome => "outcome",
+        }
     }
 }
 
@@ -84,16 +126,16 @@ pub struct Cause {
     /// `owner` at the console, `session` for an agent's, or `stand-in` for the scene's
     /// prepared words in the GM's place.
     pub by: String,
-    /// A session's request, as [`Call::op`] names it.
-    pub op: Option<String>,
+    /// A session's request.
+    pub op: Option<Op>,
 }
 
 impl Cause {
-    pub(crate) fn of(seat: &str, by: &str, op: Option<&str>) -> Self {
+    pub(crate) fn of(seat: &str, by: &str, op: Option<Op>) -> Self {
         Self {
             seat: seat.to_owned(),
             by: by.to_owned(),
-            op: op.map(str::to_owned),
+            op,
         }
     }
 }
@@ -123,7 +165,7 @@ pub(crate) struct Asked {
     pub client: Option<Client>,
     pub epoch: u64,
     pub identity: String,
-    pub op: String,
+    pub op: Op,
     pub looked: bool,
     pub owed: bool,
     pub unseen: usize,
@@ -368,7 +410,7 @@ fn line(call: &Call) -> String {
 fn summary(group: &[&Call]) -> String {
     let held: Vec<&&Call> = group
         .iter()
-        .filter(|call| call.op == "wait" && call.held)
+        .filter(|call| call.op == Op::Wait && call.held)
         .collect();
     let woken = held.iter().filter(|call| call.outcome == "woken");
     let long = woken
@@ -405,17 +447,16 @@ fn summary(group: &[&Call]) -> String {
 /// The tool a call came from.
 fn tool(call: &Call) -> String {
     let gm = call.seat == crate::scene::GM;
-    match call.op.as_str() {
-        "context" => "get_context",
-        "wait" => "wait_for_event",
-        "speak" if gm => "narrate",
-        "speak" => "speak",
-        "confide" => "speak, to one companion",
-        "choose" => "choose_option",
-        "pose" => "pose_choice",
-        "outcome" => "narrate_outcome",
-        "leave" => "(its MCP server left: the client ended)",
-        other => other,
+    match call.op {
+        Op::Context => "get_context",
+        Op::Wait => "wait_for_event",
+        Op::Speak if gm => "narrate",
+        Op::Speak => "speak",
+        Op::Confide => "speak, to one companion",
+        Op::Choose => "choose_option",
+        Op::Pose => "pose_choice",
+        Op::Outcome => "narrate_outcome",
+        Op::Leave => "(its MCP server left: the client ended)",
     }
     .to_owned()
 }
@@ -427,7 +468,7 @@ fn cause(cause: Option<&Cause>) -> String {
             "stand-in" => "the scene's prepared words for the GM".to_owned(),
             _ => format!(
                 "{seat}'s session{}",
-                op.as_ref().map_or(String::new(), |op| format!(" ({op})"))
+                op.map_or(String::new(), |op| format!(" ({})", op.name()))
             ),
         },
         None => "something the table did not note".to_owned(),

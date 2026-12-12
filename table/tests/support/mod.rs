@@ -13,9 +13,13 @@ use std::process::Command;
 /// never holds the installed file open for writing. A process it forks while another
 /// test writes would inherit that open file, and running the script would then fail with
 /// "Text file busy" until the forked process let it go.
+///
+/// Whenever it runs, the stand-in first adds its runtime folder to the list beside it
+/// that a [`Scratch`] removes them by.
 pub fn install_script(path: &Path, script: &str) {
     let source = path.with_extension("source");
-    std::fs::write(&source, script).unwrap();
+    let (shebang, body) = script.split_once('\n').expect("A script with a #! line");
+    std::fs::write(&source, format!("{shebang}\n{RECORD_RUNTIME}{body}")).unwrap();
     let installed = Command::new("install")
         .args(["-m", "755"])
         .arg(&source)
@@ -126,4 +130,54 @@ fn codex_profile(launch: &Path) -> (String, Vec<String>, Vec<(String, String)>) 
         home.display(),
         launch.display()
     )
+}
+
+/// A stand-in for the machine's root, `/`, as admission sees it: a folder of the test's own
+/// in the real `/tmp`, holding a `tmp` folder. A seat's runtime folder lies in the root's
+/// `tmp`, and it is as short as a real one only when the root is short, whatever the
+/// test's `TMPDIR`; see the README's admission section. Dropping it removes the folder and
+/// every runtime folder in it.
+pub fn stand_in_root() -> tempfile::TempDir {
+    let root = tempfile::Builder::new()
+        .prefix("cu-")
+        .tempdir_in("/tmp")
+        .expect("A stand-in root in /tmp");
+    std::fs::create_dir(root.path().join("tmp")).expect("The stand-in root's /tmp");
+    root
+}
+
+/// The line each stand-in client starts with: it adds the runtime folder it was given to
+/// `runtime-folders` beside it.
+const RECORD_RUNTIME: &str = "if [ -n \"$XDG_RUNTIME_DIR\" ]; then \
+    echo \"$XDG_RUNTIME_DIR\" >> \"$(dirname \"$0\")/runtime-folders\"; fi\n";
+
+/// A test's scratch folder, whose stand-in clients are in its `bin`. The launcher gives a
+/// seat's sessions a runtime folder in the machine's real `/tmp`, `/tmp/seat-` and a short
+/// name (see the README's admission section); dropping the scratch folder removes those its
+/// stand-ins were given, then the folder itself.
+pub struct Scratch(tempfile::TempDir);
+
+impl Scratch {
+    pub fn new() -> Self {
+        Self(tempfile::tempdir().expect("A scratch folder"))
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let list = self.path().join("bin/runtime-folders");
+        for line in std::fs::read_to_string(list).unwrap_or_default().lines() {
+            let folder = Path::new(line);
+            if folder.parent() == Some(Path::new("/tmp"))
+                && line.starts_with("/tmp/seat-")
+                && folder.is_dir()
+            {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+    }
 }

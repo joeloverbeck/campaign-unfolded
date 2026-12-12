@@ -54,6 +54,7 @@ const BUNDLED_MODELS: &str = r#"{"models": [
 
 struct Machine {
     _dir: tempfile::TempDir,
+    _root: tempfile::TempDir,
     bin: PathBuf,
     home: PathBuf,
     host: Host,
@@ -67,8 +68,9 @@ impl Machine {
         let bin = dir.path().join("bin");
         let home = dir.path().join("home");
         let data = dir.path().join("data");
-        let root = dir.path().join("root");
-        for folder in [&bin, &home, &data, &root] {
+        let stand_in = support::stand_in_root();
+        let root = stand_in.path().to_owned();
+        for folder in [&bin, &home, &data] {
             std::fs::create_dir_all(folder).unwrap();
         }
         for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
@@ -100,6 +102,7 @@ impl Machine {
                 clock: Clock::manual(),
             },
             _dir: dir,
+            _root: stand_in,
             bin,
             home,
         };
@@ -296,6 +299,187 @@ fn a_claude_code_seat_is_offered_its_tools_without_tool_search() {
     assert_eq!(
         env_of(&session, "ENABLE_TOOL_SEARCH").as_deref(),
         Some("false")
+    );
+}
+
+/// The subscription route's `advisor`, which only the client's switch turns off; see the
+/// README's admission section. `EndConversation`, which nothing removes, is observed by
+/// the pinned check (`tests/pinned_claude.rs`).
+#[test]
+fn a_claude_code_seat_switches_the_advisor_off() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let fresh = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
+
+    for session in [&fresh, &resumed] {
+        assert_eq!(
+            env_of(session, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL").as_deref(),
+            Some("1")
+        );
+    }
+}
+
+/// No session is given the owner's session bus or runtime folder; see the README's
+/// admission section.
+#[test]
+fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
+    let mut machine = Machine::new().confirmed();
+    let runtime = machine.home.parent().unwrap().join("run/user/1000");
+    std::fs::create_dir_all(&runtime).unwrap();
+    for (key, value) in [
+        ("XDG_RUNTIME_DIR", runtime.display().to_string()),
+        (
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", runtime.join("bus").display()),
+        ),
+    ] {
+        machine
+            .host
+            .env
+            .push((OsString::from(key), OsString::from(value)));
+    }
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    for client in Client::ALL {
+        let session =
+            admission::prepare(client, &seat(&machine, &launch, &folder), &machine.host).unwrap();
+        let own = PathBuf::from(env_of(&session, "XDG_RUNTIME_DIR").unwrap());
+
+        assert_eq!(
+            env_of(&session, "DBUS_SESSION_BUS_ADDRESS"),
+            Some(format!(
+                "unix:path={}",
+                own.join("no-session-bus").display()
+            )),
+            "{}",
+            client.name()
+        );
+        assert!(!own.join("no-session-bus").exists());
+        for (variable, value) in &session.env {
+            assert!(
+                !value
+                    .to_string_lossy()
+                    .contains(&runtime.display().to_string()),
+                "{} gives the session {variable:?}={value:?}, in the owner's runtime folder",
+                client.name()
+            );
+        }
+        let status_env = machine.recorded(&format!("{}-status-env", client.name()));
+        assert!(
+            !status_env.contains(&runtime.display().to_string()),
+            "{status_env}"
+        );
+    }
+    let settings: Value = serde_json::from_str(
+        &std::fs::read_to_string(machine.host.data.join("clients/claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["crossSessionInbound"], "refuse", "{settings}");
+    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
+    assert!(ready.ready, "{}", ready.report());
+}
+
+/// A runtime folder of the seat's own, short enough to hold Claude Code's messaging socket,
+/// which a seat's folder can be too deep for; see the README's admission section.
+#[test]
+fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
+    let machine = Machine::new().confirmed();
+    let launch = machine.launch_file();
+    let deep = "the-ferry-crossing-at-the-weir-on-a-wet-night-2026-12-12.seats/garrow-1";
+    let folders = [machine.folder(), machine.host.data.join(deep)];
+    let mut runtimes: Vec<(&Path, PathBuf)> = Vec::new();
+
+    for client in Client::ALL {
+        for folder in &folders {
+            let session =
+                admission::prepare(client, &seat(&machine, &launch, folder), &machine.host)
+                    .unwrap();
+            let runtime = PathBuf::from(env_of(&session, "XDG_RUNTIME_DIR").unwrap());
+            let socket = runtime.join("cc-socks/4194304.sock");
+
+            let meta = std::fs::symlink_metadata(&runtime).unwrap();
+            assert!(meta.is_dir(), "{}", runtime.display());
+            assert_eq!(mode(&runtime), 0o700, "{}", runtime.display());
+            assert_eq!(
+                std::os::unix::fs::MetadataExt::uid(&meta),
+                std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(folder).unwrap())
+            );
+            assert!(
+                socket.as_os_str().len() < 104,
+                "{} is too long for a socket path",
+                socket.display()
+            );
+            assert!(!runtime.starts_with(folder), "{}", runtime.display());
+            for (other, theirs) in &runtimes {
+                assert_eq!(
+                    *other == folder.as_path(),
+                    *theirs == runtime,
+                    "{} for {} and {} for {}",
+                    runtime.display(),
+                    folder.display(),
+                    theirs.display(),
+                    other.display()
+                );
+            }
+            runtimes.push((folder, runtime));
+        }
+    }
+}
+
+/// Only Claude Code keeps a messaging socket in a session's runtime folder, so only a
+/// Claude Code seat is refused a runtime folder too deep to hold one; see the README's
+/// admission section.
+#[test]
+fn only_a_claude_code_seat_needs_a_runtime_folder_that_holds_its_messaging_socket() {
+    let mut machine = Machine::new().confirmed();
+    // A machine whose temporary folder is so deep that no socket path in it fits.
+    let deep = machine.host.root.join("a".repeat(104));
+    std::fs::create_dir_all(deep.join("tmp")).unwrap();
+    machine.host.root = deep;
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let codex = admission::prepare(Client::Codex, &seat, &machine.host);
+    let claude = admission::prepare(Client::ClaudeCode, &seat, &machine.host);
+
+    let codex = codex.unwrap_or_else(|refused| panic!("{}", refused.report()));
+    let runtime = PathBuf::from(env_of(&codex, "XDG_RUNTIME_DIR").unwrap());
+    assert!(
+        runtime.starts_with(&machine.host.root),
+        "{}",
+        runtime.display()
+    );
+    assert_eq!(mode(&runtime), 0o700, "{}", runtime.display());
+    let report = claude.unwrap_err().report();
+    assert!(
+        report.contains("is too deep for a session's runtime folder"),
+        "{report}"
+    );
+}
+
+/// A seat's runtime folder lies in the machine's shared `/tmp`, so one that someone else
+/// could open is never used.
+#[test]
+fn a_runtime_folder_others_can_open_is_refused() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+    let first = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let runtime = PathBuf::from(env_of(&first, "XDG_RUNTIME_DIR").unwrap());
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refused = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap_err();
+
+    let report = refused.report();
+    assert!(
+        report.contains(&format!(
+            "{} is not a folder only you can open",
+            runtime.display()
+        )),
+        "{report}"
     );
 }
 

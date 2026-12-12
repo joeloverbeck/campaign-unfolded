@@ -20,7 +20,9 @@
 //! and the owner types it. Every later turn offers the seat's tools, with a placeholder of
 //! the client's own unless tool search is off. `--tools ""`, `--permission-mode dontAsk`
 //! with the `mcp__campaign-seat` rule, `--strict-mcp-config` and
-//! `--disable-slash-commands` remove none of the seat's tools.
+//! `--disable-slash-commands` remove none of the seat's tools. What the subscription route
+//! adds, `EndConversation`, the `advisor` and the account's email address, and why each
+//! session has a runtime folder of its own, are in the README's admission section.
 //!
 //! **What is checked before play.** That the client is installed; that its sign-in, as the
 //! session would see it, is the owner's subscription and nothing billed by use; that no
@@ -168,10 +170,10 @@ pub const OPENING: &str = "Take your seat at the table: call get_context.";
 /// was broken.
 pub const RESUMING: &str = "Return to the table: call get_context.";
 
-/// The owner's environment a session inherits. Everything else is left out: `HOME` and
-/// the XDG base folders are the client's own instead, and `TMPDIR` falls back to the
-/// system's.
-const INHERITED: [&str; 16] = [
+/// The owner's environment a session inherits. Everything else is left out: `HOME`, the
+/// XDG base folders and the runtime folder are the session's own instead, the session bus
+/// is none, and `TMPDIR` falls back to the system's.
+const INHERITED: [&str; 14] = [
     "USER",
     "LOGNAME",
     "PATH",
@@ -184,11 +186,19 @@ const INHERITED: [&str; 16] = [
     "TERM",
     "COLORTERM",
     "TERMINFO",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
     "DISPLAY",
     "WAYLAND_DISPLAY",
 ];
+
+/// The session bus a session is given: a socket in its runtime folder that nothing listens
+/// on.
+const NO_SESSION_BUS: &str = "no-session-bus";
+
+/// The longest messaging socket Claude Code 2.1.346 keeps in a session's runtime folder: a
+/// process number of up to seven digits. A runtime folder whose socket path would be this
+/// long or longer is not used; see the README's admission section.
+const MESSAGING_SOCKET: &str = "cc-socks/4194304.sock";
+const SOCKET_PATH_MAX: usize = 104;
 
 /// The XDG base folders a client's process gets inside its own home, where the XDG Base
 /// Directory specification puts them under `HOME`.
@@ -394,7 +404,16 @@ impl Host {
     /// and ignore files in each folder above its working folder up to `HOME`, so a `HOME`
     /// elsewhere would let it look into the owner's home above the table's data. Git
     /// looks no higher than `own`.
-    fn session_env(&self, client: Client, home: &Path, own: &Path) -> Vec<(OsString, OsString)> {
+    ///
+    /// `runtime` is the process's runtime folder, where its session bus address points at
+    /// a socket nothing listens on.
+    fn session_env(
+        &self,
+        client: Client,
+        home: &Path,
+        own: &Path,
+        runtime: &Path,
+    ) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = self
             .env
             .iter()
@@ -409,6 +428,13 @@ impl Host {
         if let Some(above) = own.parent() {
             env.push(("GIT_CEILING_DIRECTORIES".into(), above.into()));
         }
+        // Not the owner's runtime folder or session bus: see the README's admission
+        // section.
+        env.push(("XDG_RUNTIME_DIR".into(), runtime.into()));
+        env.push((
+            "DBUS_SESSION_BUS_ADDRESS".into(),
+            format!("unix:path={}", runtime.join(NO_SESSION_BUS).display()).into(),
+        ));
         if client == Client::ClaudeCode {
             for (key, value) in [
                 // No Anthropic profile can take over the billing of a lapsed sign-in.
@@ -425,6 +451,9 @@ impl Host {
                 // With tool search on, the client offers the model a placeholder tool of
                 // its own beside the seat's.
                 ("ENABLE_TOOL_SEARCH", "false".into()),
+                // The subscription route's `advisor` tool: see the README's admission
+                // section.
+                ("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1".into()),
                 // No plugin marketplace registers itself in the seats' home.
                 (
                     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
@@ -525,7 +554,7 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
         ready.refuse(why, None);
         return ready;
     }
-    let env = host.session_env(client, &home, &own);
+    let env = host.session_env(client, &home, &own, &own);
     let run = |args: &[&str]| {
         Command::new(&program)
             .args(args)
@@ -767,7 +796,7 @@ enum Settings {
     /// The machine's managed settings, which no session can escape.
     Managed,
     /// The seats' home's own settings, which every session loads. The table writes only
-    /// `forceLoginMethod` and `theme` there.
+    /// `forceLoginMethod`, `crossSessionInbound` and `theme` there.
     Seats,
 }
 
@@ -780,7 +809,10 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
         Settings::Seats => format!("The seats' Claude Code settings in {shown}"),
     };
     let fix = (whose == Settings::Seats).then(|| {
-        format!("Remove it from {shown}; the table writes only forceLoginMethod and theme there.")
+        format!(
+            "Remove it from {shown}; the table writes only forceLoginMethod, \
+             crossSessionInbound and theme there."
+        )
     });
     if file
         .file_name()
@@ -1115,7 +1147,8 @@ fn profile_in(client: Client, scratch: &Path) -> Result<Profile, String> {
         }
         text.push_str(&format!("{name} environment:\n"));
         let home = host.seat_home(client, &launch);
-        for (key, value) in host.session_env(client, &home, &folder) {
+        // The runtime folder is named for the seat's folder: see `runtime_folder`.
+        for (key, value) in host.session_env(client, &home, &folder, Path::new("<runtime>")) {
             text.push_str(&format!(
                 "  {}={}\n",
                 key.to_string_lossy(),
@@ -1309,13 +1342,15 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         token: crate::key::fresh(32),
     };
     let mut args = write_profile(client, seat, host, &admitted.token, || {
+        let own = host.process_home(client);
         bundled_models(
             &program,
-            &host.session_env(client, &host.home(client), &host.process_home(client)),
+            &host.session_env(client, &host.home(client), &own, &own),
             seat.folder,
         )
     })
     .map_err(refuse)?;
+    let runtime = runtime_folder(client, host, seat.folder).map_err(refuse)?;
     let typed = started(client, start, &mut args);
     private::write(
         &admission_path(seat.folder),
@@ -1325,10 +1360,55 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     Ok(Session {
         program,
         args,
-        env: host.session_env(client, &home, seat.folder),
+        env: host.session_env(client, &home, seat.folder, &runtime),
         folder: seat.folder.to_owned(),
         typed,
     })
+}
+
+/// The runtime folder of the sessions `client` plays the seat whose folder is `seat` in: a
+/// folder in the machine's `/tmp` named for the seat's folder, that only the owner can
+/// open. For Claude Code it must be short enough that Claude Code keeps its messaging
+/// socket there: a seat's folder can be too deep for that socket's path, see the README's
+/// admission section. Codex keeps no such socket. A folder of that name that is not the
+/// owner's alone is refused, never used.
+fn runtime_folder(client: Client, host: &Host, seat: &Path) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let name: String = Sha256::digest(seat.as_os_str().as_encoded_bytes())
+        .iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let folder = host.root.join("tmp").join(format!("seat-{name}"));
+    if client == Client::ClaudeCode
+        && folder.join(MESSAGING_SOCKET).as_os_str().len() >= SOCKET_PATH_MAX
+    {
+        return Err(format!(
+            "{} is too deep for a session's runtime folder: Claude Code's messaging socket \
+             would not fit there.",
+            folder.display()
+        ));
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(format!("cannot make {}: {error}", folder.display()));
+        }
+        _ => {}
+    }
+    let owner = std::fs::metadata(&host.data)
+        .map_err(|error| format!("cannot read {}: {error}", host.data.display()))?
+        .uid();
+    let meta = std::fs::symlink_metadata(&folder)
+        .map_err(|error| format!("cannot read {}: {error}", folder.display()))?;
+    if !meta.is_dir() || meta.uid() != owner || meta.permissions().mode() & 0o777 != 0o700 {
+        return Err(format!(
+            "{} is not a folder only you can open, so no session uses it as its runtime \
+             folder. Remove it and start again.",
+            folder.display()
+        ));
+    }
+    Ok(folder)
 }
 
 /// Write `seat`'s profile for `client` into its home and folder, and give the arguments
@@ -1376,9 +1456,10 @@ fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'s
 /// start it with nothing else on the pinned model and effort, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(&home.join("profiles"))?;
+    // Messages from other Claude Code sessions: see the README's admission section.
     settings_file(
         &home.join("settings.json"),
-        &json!({"forceLoginMethod": "claudeai"}),
+        &json!({"forceLoginMethod": "claudeai", "crossSessionInbound": "refuse"}),
     )?;
     first_run_answered(home, seat.folder)?;
     let mcp = seat.folder.join("mcp.json");

@@ -16,7 +16,7 @@ use crate::admission::Client;
 use crate::clock::Clock;
 use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
-use crate::waits::{Asked, Cause, Log};
+use crate::waits::{Asked, Cause, Log, Op};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -28,6 +28,7 @@ use unfolded_agent_players::seats::{
 };
 
 const STOPPED: &str = "The party stops here.";
+const ENDED: &str = "The scene has ended.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
@@ -185,6 +186,11 @@ struct Play {
 }
 
 impl Play {
+    /// Whether the scene has ended: its history is closed, and later play is a new scene.
+    fn ended(&self) -> bool {
+        self.step.is_none()
+    }
+
     fn everyone(&self) -> Vec<String> {
         std::iter::once(GM)
             .chain(self.scene.pcs.iter().map(|pc| pc.id))
@@ -471,7 +477,7 @@ impl Play {
             hearers: self.hearers(seat),
             history,
             pending,
-            ended: self.step.is_none(),
+            ended: self.ended(),
             knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
             notes: if seat == GM { self.notes() } else { Vec::new() },
         })
@@ -597,6 +603,21 @@ impl Request {
             | Self::Pose { identity, .. }
             | Self::Outcome { identity, .. } => Some(identity),
         }
+    }
+
+    /// The request, as the owner's diagnostics name it, once its session has joined.
+    fn op(&self) -> Option<Op> {
+        Some(match self {
+            Self::Join { .. } => return None,
+            Self::Context { .. } => Op::Context,
+            Self::Wait { .. } => Op::Wait,
+            Self::Leave { .. } => Op::Leave,
+            Self::Speak { .. } => Op::Speak,
+            Self::Confide { .. } => Op::Confide,
+            Self::Choose { .. } => Op::Choose,
+            Self::Pose { .. } => Op::Pose,
+            Self::Outcome { .. } => Op::Outcome,
+        })
     }
 }
 
@@ -861,9 +882,9 @@ impl Table {
             }
             self.seats.heard(identity, self.clock.now());
         }
-        let reply = match request.identity() {
-            Some(identity) => self.noting(identity, line, reply),
-            None => reply,
+        let reply = match (request.identity(), request.op()) {
+            (Some(identity), Some(op)) => self.noting(identity, op, reply),
+            _ => reply,
         };
         match request {
             Request::Wait { identity } => self.wait(&identity, reply),
@@ -907,20 +928,16 @@ impl Table {
         Ok(())
     }
 
-    /// `reply` to the request `line` from the session `identity`, noted in the owner's
+    /// `reply` to the request `op` from the session `identity`, noted in the owner's
     /// diagnostics with what its seat had in hand as it arrived.
-    fn noting(&self, identity: &str, line: &str, reply: Box<dyn Answer>) -> Box<dyn Answer> {
+    fn noting(&self, identity: &str, op: Op, reply: Box<dyn Answer>) -> Box<dyn Answer> {
         let Some(control) = self.grant(identity).filter(|_| self.log.keeping()) else {
             return reply;
         };
         let seat = control.seat;
-        let op = serde_json::from_str::<serde_json::Value>(line)
-            .ok()
-            .and_then(|request| request["op"].as_str().map(str::to_owned))
-            .unwrap_or_default();
         let shown = self.shown.get(identity).copied();
         let heard = self.play.view(seat).map_or(0, |view| view.history.len());
-        self.log.cause(Cause::of(seat, "session", Some(&op)));
+        self.log.cause(Cause::of(seat, "session", Some(op)));
         let asked = Asked {
             seat,
             client: self.clients.get(seat).copied().flatten(),
@@ -1239,6 +1256,11 @@ impl Table {
         words: &str,
     ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
+            // Nothing is said at the table once the scene has ended; the refusal goes to
+            // the seat that spoke alone.
+            if table.play.ended() {
+                return Err(Refused(ENDED.to_owned()));
+            }
             let words = words.trim();
             if words.is_empty() {
                 return Err(Refused("There were no words to say.".to_owned()));
@@ -1299,8 +1321,8 @@ impl Table {
     /// owner, for the party, ends the scene.
     pub fn stop(&mut self, caller: Caller, key: &str) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
-            if table.play.step.is_none() {
-                return Err(Refused("The scene has already ended.".to_owned()));
+            if table.play.ended() {
+                return Err(Refused(ENDED.to_owned()));
             }
             let events = vec![table.play.narration(STOPPED)];
             table
