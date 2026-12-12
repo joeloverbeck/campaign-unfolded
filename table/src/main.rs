@@ -2,21 +2,29 @@
 //! through which agent sessions play the seats the owner hands over.
 
 use campaign_table::bridge::Launch;
+use campaign_table::scene::ORIGINAL;
 use campaign_table::{Caller, Console, Running, Table};
 use std::fs::{DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: campaign-table [--pc ilse|garrow] [--hand-over ilse|garrow] [--store PATH]
+/// How to run the table, naming the scene's PCs.
+fn usage() -> String {
+    let pcs: Vec<&str> = ORIGINAL.pcs.iter().map(|pc| pc.id).collect();
+    let pcs = pcs.join("|");
+    format!(
+        "usage: campaign-table [--pc {pcs}] [--hand-over {pcs}] [--store PATH]
 
-Plays the original scene at a text table. The table is kept in PATH, by default
+Plays the original scene at a text table, as the scene's first PC unless --pc names
+another. The table is kept in PATH, by default
 $XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite, and resumes from it. While it
 runs, agent seats reach it on a socket beside PATH.
 
 --hand-over SEAT hands that PC's seat to an agent session and shows the command that
-starts the session's MCP server. A seat stays handed over when the table restarts.";
+starts the session's MCP server. A seat stays handed over when the table restarts."
+    )
+}
 
 fn main() -> ExitCode {
     match play() {
@@ -29,24 +37,24 @@ fn main() -> ExitCode {
 }
 
 fn play() -> Result<(), String> {
-    let mut pc = "ilse".to_owned();
+    let mut pc = ORIGINAL.pcs[0].id.to_owned();
     let mut store = None;
     let mut hand_over = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--pc" => pc = args.next().ok_or(USAGE)?,
-            "--store" => store = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
-            "--hand-over" => hand_over.push(args.next().ok_or(USAGE)?),
+            "--pc" => pc = args.next().ok_or_else(usage)?,
+            "--store" => store = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
+            "--hand-over" => hand_over.push(args.next().ok_or_else(usage)?),
             "-h" | "--help" => {
-                println!("{USAGE}");
+                println!("{}", usage());
                 return Ok(());
             }
-            _ => return Err(USAGE.to_owned()),
+            _ => return Err(usage()),
         }
     }
-    if campaign_table::scene::ORIGINAL.pc(&pc).is_none() {
-        return Err(format!("the scene has no PC {pc}\n{USAGE}"));
+    if ORIGINAL.pc(&pc).is_none() {
+        return Err(format!("the scene has no PC {pc}\n{}", usage()));
     }
     if hand_over.contains(&pc) {
         return Err(format!("You play {pc}. Hand over another PC."));

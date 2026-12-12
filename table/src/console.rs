@@ -11,7 +11,7 @@ pub struct Console {
     /// How much of the seat's history the owner has been shown.
     shown: usize,
     /// The revision of the decision the owner was last shown, if one needed them.
-    decision: Option<u64>,
+    revision: Option<u64>,
 }
 
 impl Console {
@@ -19,7 +19,7 @@ impl Console {
         Self {
             seat: seat.to_owned(),
             shown: 0,
-            decision: None,
+            revision: None,
         }
     }
 
@@ -39,7 +39,7 @@ impl Console {
             out.push('\n');
         }
         self.shown = view.history.len();
-        self.decision = view.pending.as_ref().map(|pending| pending.decision);
+        self.revision = view.pending.as_ref().map(|pending| pending.revision);
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         out
@@ -66,15 +66,15 @@ impl Console {
                 let Ok(option) = option.parse() else {
                     return Some(format!("{option} is not an option number.\n"));
                 };
-                let Some(decision) = self.decision else {
+                let Some(revision) = self.revision else {
                     return Some("Nothing needs your response now.\n".to_owned());
                 };
-                table.choose(caller, &crate::key::fresh(16), decision, option)
+                table.choose(caller, &crate::key::fresh(16), revision, option)
             }
             ["/stop"] => table.stop(caller, &crate::key::fresh(16)),
             [] => return Some(String::new()),
             [command, ..] if command.starts_with('/') => return Some(format!("{HELP}\n")),
-            _ => table.speak(caller, &crate::key::fresh(16), line),
+            _ => table.speak(caller, &crate::key::fresh(16), self.shown, line),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),
