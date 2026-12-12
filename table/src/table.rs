@@ -404,9 +404,12 @@ impl Play {
                             .audience
                             .iter()
                             .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
-                            .map(|member| match member == seat {
-                                true => "you".to_owned(),
-                                false => self.name(member).to_owned(),
+                            .map(|member| {
+                                if member == seat {
+                                    "you".to_owned()
+                                } else {
+                                    self.name(member).to_owned()
+                                }
                             })
                             .collect();
                         crate::render::list(&named)
