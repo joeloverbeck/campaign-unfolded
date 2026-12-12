@@ -402,11 +402,12 @@ case "$1" in
 esac
 "#;
 
-/// Codex's stand-in, likewise.
+/// Codex's stand-in, likewise, with the model catalog it ships.
 const CODEX: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo "codex-cli 0.177.3" ;;
   login) echo "Logged in using ChatGPT" >&2 ;;
+  debug) echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
 esac
 "#;
 
@@ -495,8 +496,9 @@ fn the_inspection_judges_each_fact_by_who_its_holder_told_and_lists_the_clients_
     );
     assert!(
         report.contains(&format!(
-            "    - the seats' Codex home, which holds its sign-in, {}\n",
-            share.join("codex").display()
+            "    - your Codex sign-in for the seats, {}, and the Codex seats' homes, in {}\n",
+            share.join("codex/auth.json").display(),
+            share.join("codex/seats").display()
         )),
         "{report}"
     );
@@ -542,11 +544,15 @@ fn on_machine(dir: &Path, program: &str, args: &[&str], typed: &str) -> (bool, S
     )
 }
 
-/// Every file under `folder`, with its text.
+/// Every file under `folder`, with its text. A link is not followed: what it names is
+/// found where it lies, as a Codex seat's sign-in is in the clients' root.
 fn files_under(folder: &Path) -> Vec<(PathBuf, String)> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
+        if path.is_symlink() {
+            continue;
+        }
         if path.is_dir() {
             found.extend(files_under(&path));
         } else {
@@ -641,10 +647,22 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
                 started.contains(&format!("--profile campaign-{store}-{who}-1")),
                 "{started}"
             );
-            let profile = std::fs::read_to_string(dir.path().join(format!(
-                "share/clients/codex/campaign-{store}-{who}-1.config.toml"
-            )))
-            .unwrap();
+            // Its own Codex home, for this table and seat, which Codex reads its
+            // conversations from.
+            let home = dir
+                .path()
+                .join(format!("share/clients/codex/seats/{store}.{who}"));
+            assert!(
+                report.contains(&format!(
+                    "  Its Codex home, which holds its conversations and this seat's later Codex \
+                     controllers', is {}\n",
+                    home.display()
+                )),
+                "{report}"
+            );
+            let profile =
+                std::fs::read_to_string(home.join(format!("campaign-{store}-{who}-1.config.toml")))
+                    .unwrap();
             let enabled = tools
                 .split(", ")
                 .map(|tool| format!("\"{tool}\""))

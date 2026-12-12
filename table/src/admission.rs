@@ -72,6 +72,30 @@
 //! feature, tool or MCP source, only the model catalog (GPT-6.3 Astra added;
 //! `gpt-6.2-sol` keeps its levels), streaming, context estimates, audio and release
 //! builds. The first live run confirms it.
+//!
+//! The live isolation probe of 2026-12-12 (#14) found that profile left the Codex seat's
+//! model in code mode: one JavaScript `exec` tool with `view_image`, `apply_patch` and the
+//! MCP resource tools inside it, `wait`, `clock.sleep` and the async user-message tools
+//! beside it, and the client's own `codex_tui` thread tools; and a held `wait_for_event`
+//! polled by a model turn about every 10 s. Read in openai/codex at rust-v0.177.3:
+//! `core/src/tools/mod.rs` (`requested_tool_mode`: the model catalog's `tool_mode`
+//! overrides the `code_mode` features, and `gpt-6.2-sol` ships `code_mode_only` in
+//! `models-manager/models.json`); `model-provider/src/provider.rs` (a configured
+//! `model_catalog_json` makes a static catalog that no refresh replaces, for the OpenAI
+//! provider too); `core/src/tools/spec_plan.rs` (`apply_patch` comes from the catalog's
+//! `apply_patch_tool_type`, `clock`, `request_user_input_async` and
+//! `send_message_to_user_async` from its `experimental_supported_tools`, tool search, which
+//! hides tool servers' tools behind it, from `supports_search_tool`; `view_image`,
+//! `sleep_tool`, `goals` and `shell_snapshot` are features; `request_user_input` is
+//! `[tools.experimental_request_user_input]`; the MCP resource tools come with any tool
+//! server); and `tui/src/dynamic_tools_mcp.rs`, `app_server_session.rs` and
+//! `dynamic_tools.rs` (the interactive client always adds its `codex_tui` thread tools:
+//! as a tool server of all thirteen, or, when a configured server already has that name,
+//! as six deferred ones, `list_threads`, `list_archived_threads`, `read_thread`,
+//! `wait_threads`, `set_thread_title` and `set_thread_archived`; no setting removes
+//! them). `codex debug models --bundled` prints the catalog the program ships. The opt-in
+//! check `table/tests/codex_live.rs` runs the pinned Codex with this profile against a
+//! stand-in model and records what each request offers.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -310,7 +334,8 @@ impl Host {
             .map(|(_, value)| value)
     }
 
-    /// The folder `client` plays seats from.
+    /// The folder `client` plays seats from. For Codex it is the clients' root, which
+    /// keeps the owner's one sign-in; each seat plays from its own home inside it.
     pub fn home(&self, client: Client) -> PathBuf {
         self.data.join("clients").join(client.name())
     }
@@ -321,6 +346,17 @@ impl Host {
         self.data
             .join("clients")
             .join(format!("{}-home", client.name()))
+    }
+
+    /// The home the session of the seat whose launch file is `launch` plays from. Codex
+    /// gives its model tools that list and read every conversation in its home, so each
+    /// Codex seat has a home of its own, one per table and seat, which that seat's later
+    /// Codex controllers share; Claude Code's seats share the client's.
+    pub fn seat_home(&self, client: Client, launch: &Path) -> PathBuf {
+        match client {
+            Client::ClaudeCode => self.home(client),
+            Client::Codex => self.home(client).join("seats").join(seat_key(launch)),
+        }
     }
 
     /// The client's program, found on the owner's `PATH`.
@@ -335,8 +371,8 @@ impl Host {
             })
     }
 
-    /// The environment a process of `client` gets when it runs from `own`: the allowlist,
-    /// and the client's own.
+    /// The environment a process of `client` gets when it plays from the client home
+    /// `home` and runs from `own`: the allowlist, and the client's own.
     ///
     /// `own` is the process's `HOME`, with its XDG folders inside it, so neither the
     /// client nor anything it runs reads the owner's shell startup files, Git or GitHub
@@ -345,15 +381,14 @@ impl Host {
     /// and ignore files in each folder above its working folder up to `HOME`, so a `HOME`
     /// elsewhere would let it look into the owner's home above the table's data. Git
     /// looks no higher than `own`.
-    fn session_env(&self, client: Client, own: &Path) -> Vec<(OsString, OsString)> {
+    fn session_env(&self, client: Client, home: &Path, own: &Path) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = self
             .env
             .iter()
             .filter(|(key, _)| INHERITED.iter().any(|kept| key == kept))
             .cloned()
             .collect();
-        let home = self.home(client);
-        env.push((client.home_variable().into(), home.clone().into()));
+        env.push((client.home_variable().into(), home.into()));
         env.push(("HOME".into(), own.into()));
         for (variable, folder) in XDG_FOLDERS {
             env.push((variable.into(), own.join(folder).into()));
@@ -477,7 +512,7 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
         ready.refuse(why, None);
         return ready;
     }
-    let env = host.session_env(client, &own);
+    let env = host.session_env(client, &home, &own);
     let run = |args: &[&str]| {
         Command::new(&program)
             .args(args)
@@ -747,13 +782,18 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
 
 /// Codex's sign-in and machine-wide settings.
 fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
-    for file in ["etc/codex/managed_config.toml", "etc/codex/config.toml"] {
+    // Requirements can also name another model catalog or switch tools back on.
+    for file in [
+        "etc/codex/managed_config.toml",
+        "etc/codex/config.toml",
+        "etc/codex/requirements.toml",
+    ] {
         let file = host.root.join(file);
         if file.exists() {
             ready.refuse(
                 format!(
                     "Machine-wide Codex settings in {} apply to every session, and the table \
-                     cannot check where they route it.",
+                     cannot check where they route it or which tools they give it.",
                     file.display()
                 ),
                 None,
@@ -774,6 +814,7 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    seat_sign_ins(ready, &host.home(Client::Codex));
     if text.contains("Logged in using ChatGPT") && out.status.success() {
         ready.found.push("Signed in with ChatGPT.".to_owned());
         // Said only when the home's own configuration says so; the launcher writes it.
@@ -797,6 +838,47 @@ fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
             "Codex is not signed in with ChatGPT.".to_owned(),
             Some(login),
         );
+    }
+}
+
+/// Check that every Codex seat's home under `root` is signed in by the owner's one sign-in
+/// in `root`, through a link to it, and by nothing else.
+fn seat_sign_ins(ready: &mut Readiness, root: &Path) {
+    let credential = root.join("auth.json");
+    let mut homes: Vec<PathBuf> = std::fs::read_dir(root.join("seats"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    homes.sort();
+    let mut linked = 0;
+    for home in &homes {
+        let link = home.join("auth.json");
+        match std::fs::read_link(&link) {
+            Ok(target) if target == credential => linked += 1,
+            // A home whose seat has not started yet holds no sign-in.
+            _ if std::fs::symlink_metadata(&link).is_err() => {}
+            _ => ready.refuse(
+                format!(
+                    "The Codex seat's home {} is signed in another way than your one sign-in: \
+                     {} is not a link to {}.",
+                    home.display(),
+                    link.display(),
+                    credential.display()
+                ),
+                Some(format!(
+                    "Remove {}; the launcher links it again to your sign-in.",
+                    link.display()
+                )),
+            ),
+        }
+    }
+    if linked > 0 && linked == homes.len() {
+        ready.found.push(format!(
+            "Every Codex seat's home ({linked}) is signed in by your one sign-in."
+        ));
     }
 }
 
@@ -989,7 +1071,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         refused.refused.push(why);
         refused
     };
-    let home = host.home(client);
+    let home = host.seat_home(client, seat.launch);
     private::folder(seat.folder).map_err(refuse)?;
     // The seat's tool server serves only a session started with this admission.
     let admitted = Admitted {
@@ -999,7 +1081,15 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     };
     let mut args = match client {
         Client::ClaudeCode => claude_profile(seat, &home, &admitted.token),
-        Client::Codex => codex_profile(seat, &home, &admitted.token),
+        Client::Codex => {
+            let root = host.home(client);
+            bundled_models(
+                &program,
+                &host.session_env(client, &root, &host.process_home(client)),
+                seat.folder,
+            )
+            .and_then(|bundled| codex_profile(seat, &root, &home, &admitted.token, &bundled))
+        }
     }
     .map_err(refuse)?;
     // Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server
@@ -1028,7 +1118,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
     Ok(Session {
         program,
         args,
-        env: host.session_env(client, seat.folder),
+        env: host.session_env(client, &home, seat.folder),
         folder: seat.folder.to_owned(),
         typed,
     })
@@ -1083,11 +1173,75 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
     .collect())
 }
 
+/// The model catalog the Codex program `program` ships with, read as a session started
+/// with `env` would read it, from `folder`. No model turn starts.
+fn bundled_models(
+    program: &Path,
+    env: &[(OsString, OsString)],
+    folder: &Path,
+) -> Result<String, String> {
+    let out = Command::new(program)
+        .args(["debug", "models", "--bundled"])
+        .env_clear()
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|why| format!("Codex's model catalog could not be read: {why}"))?;
+    if !out.status.success() {
+        return Err("Codex did not give its model catalog.".to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The seats' model catalog, from `bundled`, the pinned Codex's own: the pinned model alone,
+/// whose tools the session calls directly. Codex otherwise runs that model's tools through
+/// code mode, whose script runner reaches local files and whose waits poll with model
+/// turns, and adds tools of the model's own; the catalog, not the configuration, decides
+/// those.
+fn seat_models(bundled: &str) -> Result<String, String> {
+    let pin = Client::Codex.pin();
+    let mut model = serde_json::from_str::<Value>(bundled)
+        .ok()
+        .and_then(|catalog| {
+            catalog["models"]
+                .as_array()?
+                .iter()
+                .find(|model| model["slug"] == pin.model)
+                .cloned()
+        })
+        .ok_or_else(|| {
+            format!(
+                "Codex {}'s model catalog has no {}, the model every seat plays on.",
+                pin.version, pin.model
+            )
+        })?;
+    model["tool_mode"] = json!("direct");
+    model["apply_patch_tool_type"] = Value::Null;
+    model["supports_search_tool"] = json!(false);
+    model["experimental_supported_tools"] = json!([]);
+    Ok(serde_json::to_string(&json!({"models": [model]})).expect("JSON"))
+}
+
 /// Codex's profile for `seat`, layered on the seats' home's own configuration: the pinned
-/// model and effort, the seat's part and its one tool server.
-fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
+/// model and effort, the seats' model catalog made from `bundled`, the seat's part and its
+/// one tool server.
+fn codex_profile(
+    seat: &Seat,
+    root: &Path,
+    home: &Path,
+    token: &str,
+    bundled: &str,
+) -> Result<Vec<OsString>, String> {
+    // The root is where the owner signs in and readiness reads the sign-in.
+    private::folder(root)?;
+    private::write(&root.join("config.toml"), CODEX_BASE)?;
+    private::folder(&root.join("seats"))?;
     private::folder(home)?;
+    share_sign_in(root, home)?;
     private::write(&home.join("config.toml"), CODEX_BASE)?;
+    let catalog = home.join("seat-models.json");
+    private::write(&catalog, &seat_models(bundled)?)?;
     if !forces_chatgpt(home) {
         return Err(format!(
             "cannot force ChatGPT sign-in in {}",
@@ -1104,6 +1258,7 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
         "# One seat's session, written by Campaign Unfolded's table.\n\
          model = {}\n\
          model_reasoning_effort = {}\n\
+         model_catalog_json = {}\n\
          developer_instructions = {}\n\n\
          [mcp_servers.{SERVER}]\n\
          command = {}\n\
@@ -1116,6 +1271,7 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
          enabled_tools = [{}]\n",
         toml_string(pin.model),
         toml_string(pin.effort),
+        toml_string(&catalog.to_string_lossy()),
         toml_string(&role_instructions(seat.role)),
         toml_string(&seat.bridge.to_string_lossy()),
         toml_string(&seat.launch.to_string_lossy()),
@@ -1131,11 +1287,58 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
     ])
 }
 
+/// The key of the seat whose launch file is `launch`, `<table>.<seat>.<epoch>.seat`:
+/// `<table>.<seat>`, in letters, digits, `.`, `_` and `-`.
+fn seat_key(launch: &Path) -> String {
+    let stem = launch
+        .file_stem()
+        .map_or_else(|| "seat".into(), |stem| stem.to_string_lossy());
+    let seat = match stem.rsplit_once('.') {
+        Some((seat, epoch)) if epoch.bytes().all(|byte| byte.is_ascii_digit()) => seat,
+        _ => &stem,
+    };
+    seat.chars()
+        .enumerate()
+        .map(|(at, c)| match c {
+            '.' if at > 0 => c,
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' => c,
+            _ => '-',
+        })
+        .collect()
+}
+
+/// Sign the Codex home `home` in with the owner's one sign-in in `root`: its `auth.json`
+/// is a link to the root's. Codex 0.177.3 reads through the link, saves a refreshed token
+/// onto the link's target by rename, so the link stays, and commits a refresh under a lock
+/// beside that target, compared with what it read, as for sessions sharing one home
+/// (openai/codex `login/src/auth/storage.rs`, `storage_file.rs`, `storage_commit.rs`).
+/// It does so only for credentials kept in a file: a keyring entry is keyed by the home's
+/// path, hence `cli_auth_credentials_store = "file"`. A home holding anything else there is
+/// refused, never replaced.
+fn share_sign_in(root: &Path, home: &Path) -> Result<(), String> {
+    let link = home.join("auth.json");
+    let credential = root.join("auth.json");
+    match std::fs::read_link(&link) {
+        Ok(target) if target == credential => Ok(()),
+        Err(_) if std::fs::symlink_metadata(&link).is_err() => {
+            std::os::unix::fs::symlink(&credential, &link)
+                .map_err(|error| format!("cannot link {}: {error}", link.display()))
+        }
+        _ => Err(format!(
+            "{} is not a link to the owner's Codex sign-in, {}; remove it to sign the seat in \
+             with that one.",
+            link.display(),
+            credential.display()
+        )),
+    }
+}
+
 /// The seats' Codex home's own configuration: subscription sign-in only, the OpenAI
 /// provider, no shell, web, apps, plugins, subagents or project instructions, and a
 /// read-only sandbox that never asks.
 const CODEX_BASE: &str = "# The seats' Codex home, written by Campaign Unfolded's table.
 forced_login_method = \"chatgpt\"
+cli_auth_credentials_store = \"file\"
 model_provider = \"openai\"
 approval_policy = \"never\"
 sandbox_mode = \"read-only\"
@@ -1149,8 +1352,21 @@ apps = false
 plugins = false
 image_generation = false
 multi_agent = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
 
 [agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = \"false\"
 enabled = false
 ";
 

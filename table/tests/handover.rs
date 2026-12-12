@@ -874,15 +874,26 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     assert!(launched, "{failure}");
     assert!(resumed, "{resume_failure}");
     // Claude Code continues the seat folder's last conversation, with the same profile.
+    // It is given no prompt at launch or on resuming: the owner types the line shown.
     assert_eq!(claude_resumed_in, claude_folder);
-    let opening = "Take your seat at the table: call get_context.\n";
-    assert!(claude_launch.ends_with(opening), "{claude_launch}");
-    assert_eq!(
-        claude_resume,
-        format!(
-            "{}--continue\nReturn to the table: call get_context.\n",
-            claude_launch.strip_suffix(opening).unwrap()
-        )
+    assert!(
+        !claude_launch.contains("call get_context"),
+        "{claude_launch}"
+    );
+    assert_eq!(claude_resume, format!("{claude_launch}--continue\n"));
+    assert!(
+        failure.contains(
+            "Claude Code starts idle. Type this line into its window: \
+             Take your seat at the table: call get_context."
+        ),
+        "{failure}"
+    );
+    assert!(
+        resume_failure.contains(
+            "Claude Code starts idle. Type this line into its window: \
+             Return to the table: call get_context."
+        ),
+        "{resume_failure}"
     );
     // The same session, joining again, finds the GM's work where its tool server left it.
     assert!(
