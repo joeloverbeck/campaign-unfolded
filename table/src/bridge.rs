@@ -4,11 +4,19 @@
 //! 2.0) and sends the table one request line per tool call through a [`Gateway`]. It
 //! holds the seat's credential, given when it is launched, and never a tool argument:
 //! no tool names a seat. It joins the table on its first tool call, through the shared
-//! seat registry, and presents the identity the registry gave on every later request.
+//! seat registry, and presents the identity the registry gave on every later request,
+//! joining again when a restarted table no longer knows it. The running table is reached
+//! on its socket ([`Socket`]); the [`Launch`] file the table wrote names both.
 
 use crate::table::{Table, View};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::fs::{OpenOptions, Permissions};
 use std::io::{self, BufRead, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use unfolded_agent_players::client::{self, Unanswered};
 
 /// The MCP revision answered when a client asks for one this bridge does not know.
 const LATEST: &str = "2025-11-25";
@@ -27,6 +35,63 @@ pub trait Gateway {
 impl Gateway for Table {
     fn ask(&mut self, line: &str) -> Result<String, String> {
         Ok(self.receive(line))
+    }
+}
+
+/// The running table, reached on its socket. Each request is one connection, as
+/// `unfolded-agent-players`' client makes it.
+pub struct Socket(pub PathBuf);
+
+impl Gateway for Socket {
+    fn ask(&mut self, line: &str) -> Result<String, String> {
+        let answer =
+            client::request(&self.0, line, || Ok::<(), Infallible>(())).map_err(|unanswered| {
+                match unanswered {
+                    Unanswered::NotListening(_) => "it is not running".to_owned(),
+                    other => other.to_string(),
+                }
+            })?;
+        let mut line = Vec::new();
+        answer
+            .write_to(&mut line)
+            .map_err(|error| error.to_string())?;
+        String::from_utf8(line)
+            .map(|line| line.trim_end().to_owned())
+            .map_err(|_| "its answer was not text".to_owned())
+    }
+}
+
+/// What a seat's bridge is launched with: where the table listens and the credential of
+/// the seat's controller epoch. The table writes it, readable only by the owner, when it
+/// hands the seat over.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launch {
+    pub socket: PathBuf,
+    pub credential: String,
+}
+
+impl Launch {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        serde_json::from_str(&text)
+            .map_err(|_| format!("{} is not a seat's launch file", path.display()))
+    }
+
+    /// Write the file at `path`, readable only by the owner.
+    pub fn write(&self, path: &Path) -> Result<(), String> {
+        let failed = |error: io::Error| format!("cannot write {}: {error}", path.display());
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(failed)?;
+        file.set_permissions(Permissions::from_mode(0o600))
+            .map_err(failed)?;
+        let text = serde_json::to_string(self).expect("A launch is JSON");
+        writeln!(file, "{text}").map_err(failed)
     }
 }
 
@@ -100,18 +165,14 @@ impl Bridge {
         if !matches!(tool, "get_context" | "speak" | "choose_option") {
             return None;
         }
-        let identity = match self.join(gateway) {
-            Ok(identity) => identity,
-            Err(reason) => return Some(tool_result(&reason, true)),
-        };
         let key = crate::key::fresh(16);
         let request = match tool {
-            "get_context" => json!({"op": "context", "identity": identity}),
+            "get_context" => json!({"op": "context"}),
             "speak" => {
                 let Some(words) = arguments["words"].as_str() else {
                     return Some(tool_result("speak needs your words.", true));
                 };
-                json!({"op": "speak", "identity": identity, "key": key, "words": words})
+                json!({"op": "speak", "key": key, "words": words})
             }
             _ => {
                 let (Some(decision), Some(option)) =
@@ -122,13 +183,10 @@ impl Bridge {
                         true,
                     ));
                 };
-                json!({
-                    "op": "choose", "identity": identity, "key": key,
-                    "decision": decision, "option": option,
-                })
+                json!({"op": "choose", "key": key, "decision": decision, "option": option})
             }
         };
-        let answer = match ask(gateway, &request) {
+        let answer = match self.ask_as_seat(gateway, request) {
             Ok(answer) => answer,
             Err(reason) => return Some(tool_result(&reason, true)),
         };
@@ -140,6 +198,24 @@ impl Bridge {
             Some("accepted") => tool_result(answer["text"].as_str().unwrap_or(""), false),
             _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
         })
+    }
+
+    /// Send `request` as this session, joining the table first if it has not. A table
+    /// that no longer knows the session, as after it restarted, is joined again with the
+    /// seat's credential and asked once more, with the same key.
+    fn ask_as_seat(
+        &mut self,
+        gateway: &mut impl Gateway,
+        mut request: Value,
+    ) -> Result<Value, String> {
+        request["identity"] = json!(self.join(gateway)?);
+        let answer = ask(gateway, &request)?;
+        if answer["status"] != "unseated" {
+            return Ok(answer);
+        }
+        self.identity = None;
+        request["identity"] = json!(self.join(gateway)?);
+        ask(gateway, &request)
     }
 
     /// This session's identity, joining the table first if it has not.

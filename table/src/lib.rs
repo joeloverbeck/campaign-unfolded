@@ -5,10 +5,12 @@ pub mod bridge;
 mod console;
 mod key;
 mod render;
+mod running;
 pub mod scene;
 mod store;
 mod table;
 
 pub use console::Console;
+pub use running::Running;
 pub use store::StoreError;
-pub use table::{Caller, Choice, Decision, Entry, Refused, Table, View};
+pub use table::{Caller, Choice, Decision, Entry, HandedOver, Refused, Table, View};

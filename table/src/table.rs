@@ -13,6 +13,7 @@ use unfolded_agent_players::seats::{
 };
 
 const STOPPED: &str = "The party stops here.";
+const UNSEATED: &str = "This session holds no seat. Join again.";
 
 /// Who sent a request, as the table knows it.
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +62,16 @@ pub struct Decision {
 pub struct Choice {
     pub option: usize,
     pub key: String,
+}
+
+/// A seat the owner has handed over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandedOver {
+    pub seat: &'static str,
+    /// The PC's name.
+    pub pc: &'static str,
+    /// What its controller presents to claim it.
+    pub credential: String,
 }
 
 /// The scene as it stands, and its store.
@@ -189,7 +200,20 @@ enum Request {
     },
 }
 
-/// The seats' runtime holders. A wait's reply has no transport yet.
+impl Request {
+    /// The session a request comes from, once it has joined.
+    fn identity(&self) -> Option<&str> {
+        match self {
+            Self::Join { .. } => None,
+            Self::Context { identity }
+            | Self::Speak { identity, .. }
+            | Self::Choose { identity, .. } => Some(identity),
+        }
+    }
+}
+
+/// The seats' runtime holders. The table answers every request at once, so no wait is
+/// held and a wait's reply is nothing.
 type Holders = Seats<&'static str, Choice, ()>;
 
 pub struct Table {
@@ -241,6 +265,23 @@ impl Table {
         Ok(credential)
     }
 
+    /// The seats the owner has handed over, each with the credential of its current
+    /// controller epoch: what an agent session's bridge is launched with.
+    pub fn handed_over(&self) -> Result<Vec<HandedOver>, Refused> {
+        let handed = self.play.store.handed_over().map_err(unavailable)?;
+        Ok(handed
+            .into_iter()
+            .filter_map(|(seat, credential)| {
+                let pc = self.play.scene.pc(&seat)?;
+                Some(HandedOver {
+                    seat: pc.id,
+                    pc: pc.name,
+                    credential,
+                })
+            })
+            .collect())
+    }
+
     /// The seat `seat`, while it is still the owner's.
     fn owners(&self, seat: &str) -> Result<&'static Pc, Refused> {
         let pc = self
@@ -256,13 +297,23 @@ impl Table {
 
     /// Answer one request line from a seat's tools with one JSON line.
     pub fn receive(&mut self, line: &str) -> String {
-        let answer = match serde_json::from_str::<Request>(line) {
-            Err(_) => refused("The table did not understand that request."),
-            Ok(Request::Join {
+        let Ok(request) = serde_json::from_str::<Request>(line) else {
+            return refused("The table did not understand that request.").to_string();
+        };
+        if let Some(identity) = request.identity()
+            && self.seats.seat(identity).is_none()
+            && self.seats.ended(identity).is_none()
+        {
+            // The registry is the running table's alone: after a restart it knows no
+            // session, and the bridge joins again with its seat's credential.
+            return json!({"status": "unseated", "reason": UNSEATED}).to_string();
+        }
+        let answer = match request {
+            Request::Join {
                 credential,
                 session,
-            }) => self.join(&credential, session.as_deref()),
-            Ok(Request::Context { identity }) => {
+            } => self.join(&credential, session.as_deref()),
+            Request::Context { identity } => {
                 match self.view(Caller::Session {
                     identity: &identity,
                 }) {
@@ -270,23 +321,23 @@ impl Table {
                     Err(Refused(reason)) => refused(&reason),
                 }
             }
-            Ok(Request::Speak {
+            Request::Speak {
                 identity,
                 key,
                 words,
-            }) => accepted(self.speak(
+            } => accepted(self.speak(
                 Caller::Session {
                     identity: &identity,
                 },
                 &key,
                 &words,
             )),
-            Ok(Request::Choose {
+            Request::Choose {
                 identity,
                 key,
                 decision,
                 option,
-            }) => accepted(self.choose(
+            } => accepted(self.choose(
                 Caller::Session {
                     identity: &identity,
                 },
@@ -317,6 +368,14 @@ impl Table {
         match self.seats.claim(&pc.id, joining, Instant::now()) {
             Ok(identity) => json!({"status": "joined", "identity": identity}),
             Err(ClaimRefused::Held) => refused("Another session holds this seat."),
+            // The registry recognised the session that holds this very seat: its bridge
+            // started again and lost the identity, which it gets back.
+            Err(ClaimRefused::SameSession(seat)) if seat == pc.id => {
+                match self.seats.holder(&pc.id) {
+                    Holder::Session(identity) => json!({"status": "joined", "identity": identity}),
+                    _ => refused("This session already holds a seat."),
+                }
+            }
             Err(ClaimRefused::Holds(_) | ClaimRefused::SameSession(_)) => {
                 refused("This session already holds a seat.")
             }
@@ -330,7 +389,7 @@ impl Table {
             Caller::Session { identity } => {
                 let seat = self.seats.seat(identity).copied().ok_or_else(|| {
                     Refused(self.seats.ended(identity).map_or_else(
-                        || "This session holds no seat. Join again.".to_owned(),
+                        || UNSEATED.to_owned(),
                         |reason| format!("This session's seat was ended: {reason}"),
                     ))
                 })?;

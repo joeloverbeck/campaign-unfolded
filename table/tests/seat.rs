@@ -106,3 +106,29 @@ fn a_retried_choice_gets_its_first_answer_and_records_one_consequence() {
     );
     assert!(!history.contains("torches gather"), "{history}");
 }
+
+#[test]
+fn the_session_holding_a_seat_gets_its_identity_back_when_its_bridge_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let ilse = table.hand_over("ilse").unwrap();
+    let garrow = table.hand_over("garrow").unwrap();
+    let session = "CLAUDE_CODE_SESSION_ID=one";
+    let join_as = |table: &mut Table, credential: &str, session: &str| {
+        ask(
+            table,
+            json!({"op": "join", "credential": credential, "session": session}),
+        )
+    };
+    let first = join_as(&mut table, &ilse, session);
+
+    let again = join_as(&mut table, &ilse, session);
+    let other_seat = join_as(&mut table, &garrow, session);
+    let other_session = join_as(&mut table, &ilse, "CLAUDE_CODE_SESSION_ID=two");
+
+    assert_eq!(first["status"], "joined", "{first}");
+    assert_eq!(again["status"], "joined", "{again}");
+    assert_eq!(again["identity"], first["identity"]);
+    assert_eq!(other_seat["status"], "refused", "{other_seat}");
+    assert_eq!(other_session["status"], "refused", "{other_session}");
+}

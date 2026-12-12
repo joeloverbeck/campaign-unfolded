@@ -69,3 +69,90 @@ fn the_table_is_kept_privately_outside_the_checkout_and_resumes() {
         "{resumed}"
     );
 }
+
+#[test]
+fn the_owner_cannot_play_a_seat_they_handed_over() {
+    let data = tempfile::tempdir().unwrap();
+    play(
+        &["--pc", "garrow", "--hand-over", "ilse"],
+        data.path(),
+        "/quit\n",
+    );
+
+    let refused = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .args(["--pc", "ilse"])
+        .env("XDG_DATA_HOME", data.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+
+    let said = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success(), "{said}");
+    assert!(
+        said.contains("Ilse Varrow is handed over. Play another PC with --pc."),
+        "{said}"
+    );
+}
+
+#[test]
+fn handing_over_the_owners_own_pc_is_refused_and_leaves_it_theirs() {
+    let data = tempfile::tempdir().unwrap();
+    let refused = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .args(["--pc", "ilse", "--hand-over", "ilse"])
+        .env("XDG_DATA_HOME", data.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+
+    let still_hers = play(&["--pc", "ilse"], data.path(), "/quit\n");
+
+    let said = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success(), "{said}");
+    assert!(
+        said.contains("You play ilse. Hand over another PC."),
+        "{said}"
+    );
+    assert!(
+        still_hers.contains("You are playing Ilse Varrow."),
+        "{still_hers}"
+    );
+}
+
+#[test]
+fn a_second_table_on_the_same_store_is_refused_before_it_changes_anything() {
+    let data = tempfile::tempdir().unwrap();
+    let mut first = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .args(["--pc", "ilse"])
+        .env("XDG_DATA_HOME", data.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let socket = data.path().join("campaign-unfolded/original-scene.sock");
+    let started = std::time::Instant::now();
+    while !socket.exists() {
+        assert!(
+            started.elapsed().as_secs() < 20,
+            "The first table never listened"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let second = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .args(["--pc", "garrow", "--hand-over", "ilse"])
+        .env("XDG_DATA_HOME", data.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    first.stdin.take().unwrap().write_all(b"/quit\n").unwrap();
+    assert!(first.wait().unwrap().success());
+    let still_hers = play(&["--pc", "ilse"], data.path(), "/quit\n");
+
+    let said = String::from_utf8(second.stderr).unwrap();
+    assert!(!second.status.success(), "{said}");
+    assert!(said.contains("a table already runs at"), "{said}");
+    assert!(
+        still_hers.contains("You are playing Ilse Varrow."),
+        "{still_hers}"
+    );
+}
