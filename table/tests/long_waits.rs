@@ -394,14 +394,15 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
 }
 
 /// Stand-ins for Claude Code and Codex on the owner's PATH: they answer the version and
-/// sign-in status calls as each client documents them, and record how a session was
-/// started. They start no model turn.
+/// sign-in status calls as each client documents them, Codex its model catalog too, and
+/// record how a session was started. They start no model turn.
 const CLIENT: &str = r#"#!/bin/sh
 name=$(basename "$0")
 case "$1 $2" in
   "--version ") [ "$name" = claude ] && echo "2.1.346 (Claude Code)" || echo "codex-cli 0.177.3" ;;
   "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
   "login status") echo "Logged in using ChatGPT" ;;
+  "debug models") echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
   *) printf '%s\n' "$@" > "$HOME/$name-args"; pwd > "$HOME/$name-cwd" ;;
 esac
 "#;

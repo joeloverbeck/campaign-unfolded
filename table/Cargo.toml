@@ -16,3 +16,8 @@ unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tab
 
 [dev-dependencies]
 tempfile = "3"
+
+# The live check of the Codex seat's profile: opt-in, and its own stand-in seat server.
+[[test]]
+name = "codex_live"
+harness = false

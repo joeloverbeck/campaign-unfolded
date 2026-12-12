@@ -36,9 +36,20 @@ case "$1" in
     env > "$HOME/codex-status-env"
     cat "$here/codex-status" >&2
     [ "$(cat "$here/codex-status")" != "Not logged in" ] ;;
+  debug) [ "$*" = "debug models --bundled" ] && cat "$here/codex-models" ;;
   *) printf '%s\n' "$@" > "$HOME/codex-args"; env > "$HOME/codex-env" ;;
 esac
 "#;
+
+/// The catalog the stand-in Codex says it ships with, `codex debug models --bundled`: the
+/// pinned model as 0.177.3 ships it, which runs every tool through code mode, and another.
+const BUNDLED_MODELS: &str = r#"{"models": [
+  {"slug": "gpt-6.3-astra", "tool_mode": "code_mode_only"},
+  {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "tool_mode": "code_mode_only",
+   "apply_patch_tool_type": "freeform", "supports_search_tool": true,
+   "experimental_supported_tools": ["request_user_input_async", "send_message_to_user_async", "clock"],
+   "supported_reasoning_levels": [{"effort": "high", "description": "Greater reasoning depth"}]}
+]}"#;
 
 struct Machine {
     _dir: tempfile::TempDir,
@@ -91,6 +102,7 @@ impl Machine {
         machine.set("claude-method", "claude.ai");
         machine.set("codex-version", "codex-cli 0.177.3");
         machine.set("codex-status", "Logged in using ChatGPT");
+        machine.set("codex-models", BUNDLED_MODELS);
         machine
     }
 
@@ -701,4 +713,107 @@ fn a_confirmation_is_dated_by_the_tables_clock() {
     )
     .unwrap();
     assert_eq!(recorded["seconds"], machine.host.clock.unix_seconds());
+}
+
+#[test]
+fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_by_turns() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+
+    let home = machine.host.data.join("clients/codex");
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    let catalog = home.join("seat-models.json");
+    assert!(
+        profile.contains(&format!("model_catalog_json = \"{}\"", catalog.display())),
+        "{profile}"
+    );
+    // The seat's model only, as the pinned client ships it, but called directly: no code
+    // mode, no patch tool, no tool search and none of the model's own extra tools.
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&catalog).unwrap()).unwrap();
+    let expected: Value = serde_json::from_str(
+        r#"{"models": [
+          {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "tool_mode": "direct",
+           "apply_patch_tool_type": null, "supports_search_tool": false,
+           "experimental_supported_tools": [],
+           "supported_reasoning_levels": [{"effort": "high", "description": "Greater reasoning depth"}]}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(written, expected);
+    let base = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    for line in [
+        "view_image = false",
+        "sleep_tool = false",
+        "goals = false",
+        "shell_snapshot = false",
+    ] {
+        assert!(base.lines().any(|found| found == line), "{line} in\n{base}");
+    }
+    for table in [
+        "[tools.experimental_request_user_input]\nenabled = false\n",
+        // The client's own thread tools give way to a server of their name that never runs.
+        "[mcp_servers.codex_tui]\ncommand = \"false\"\nenabled = false\n",
+    ] {
+        assert!(base.contains(table), "{table} in\n{base}");
+    }
+}
+
+#[test]
+fn machine_wide_codex_requirements_that_could_give_a_seat_back_its_tools_are_refused() {
+    let machine = Machine::new().confirmed();
+    let codex_managed = machine.host.root.join("etc/codex");
+    std::fs::create_dir_all(&codex_managed).unwrap();
+    // Requirements can name another model catalog or switch features on for every session.
+    std::fs::write(
+        codex_managed.join("requirements.toml"),
+        "model_catalog_json = \"/srv/models.json\"\n",
+    )
+    .unwrap();
+
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!codex.ready, "{}", codex.report());
+    assert!(
+        codex
+            .refused
+            .iter()
+            .any(|why| why.contains("requirements.toml")),
+        "{:?}",
+        codex.refused
+    );
+}
+
+#[test]
+fn a_codex_whose_catalog_lacks_the_seats_model_is_refused_before_any_profile_is_written() {
+    let machine = Machine::new().confirmed();
+    machine.set(
+        "codex-models",
+        r#"{"models": [{"slug": "gpt-6.3-astra", "tool_mode": "code_mode_only"}]}"#,
+    );
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let refused = admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect_err("No seat plays without its model");
+
+    assert!(
+        refused
+            .refused
+            .iter()
+            .any(|why| why.contains("gpt-6.2-sol")),
+        "{:?}",
+        refused.refused
+    );
+    let home = machine.host.data.join("clients/codex");
+    assert!(!home.join("campaign-ilse.config.toml").exists());
 }
