@@ -68,7 +68,7 @@ impl Machine {
         let home = dir.path().join("home");
         let data = dir.path().join("data");
         let root = dir.path().join("root");
-        for folder in [&bin, &home, &data, &root] {
+        for folder in [&bin, &home, &data, &root.join("tmp")] {
             std::fs::create_dir_all(folder).unwrap();
         }
         for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
@@ -299,12 +299,11 @@ fn a_claude_code_seat_is_offered_its_tools_without_tool_search() {
     );
 }
 
-/// On the subscription route, Claude Code 2.1.346 also offers the model `EndConversation`
-/// and the server's deferred `advisor` (live probe, 2026-12-12). A deny rule takes a
-/// built-in tool out of what reaches the model, and `EndConversation` is a tool name the
-/// client knows; the advisor is the API's own tool, which only the client's switch turns off.
+/// The subscription route's `advisor`, which only the client's switch turns off; see the
+/// README's admission section. `EndConversation`, which nothing removes, is observed by
+/// the pinned check (`tests/pinned_claude.rs`).
 #[test]
-fn a_claude_code_seat_is_offered_neither_end_conversation_nor_the_advisor() {
+fn a_claude_code_seat_switches_the_advisor_off() {
     let machine = Machine::new().confirmed();
     let (launch, folder) = (machine.launch_file(), machine.folder());
     let seat = seat(&machine, &launch, &folder);
@@ -313,16 +312,6 @@ fn a_claude_code_seat_is_offered_neither_end_conversation_nor_the_advisor() {
     let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
 
     for session in [&fresh, &resumed] {
-        let args: Vec<String> = session
-            .args
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--disallowedTools", "EndConversation"]),
-            "{args:?}"
-        );
         assert_eq!(
             env_of(session, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL").as_deref(),
             Some("1")
@@ -330,11 +319,8 @@ fn a_claude_code_seat_is_offered_neither_end_conversation_nor_the_advisor() {
     }
 }
 
-/// The owner's session bus and runtime folder hold sockets into the owner's desktop and
-/// the owner's own Claude Code sessions (`cc-socks`), through which one Claude Code session
-/// messages another on the same machine. Each session gets a runtime folder of its own,
-/// its seat's folder, and a session bus address that reaches no bus, and a Claude Code
-/// seat refuses messages from other sessions.
+/// No session is given the owner's session bus or runtime folder; see the README's
+/// admission section.
 #[test]
 fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
     let mut machine = Machine::new().confirmed();
@@ -357,23 +343,18 @@ fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
     for client in Client::ALL {
         let session =
             admission::prepare(client, &seat(&machine, &launch, &folder), &machine.host).unwrap();
+        let own = PathBuf::from(env_of(&session, "XDG_RUNTIME_DIR").unwrap());
 
-        assert_eq!(
-            env_of(&session, "XDG_RUNTIME_DIR"),
-            Some(folder.display().to_string()),
-            "{}",
-            client.name()
-        );
         assert_eq!(
             env_of(&session, "DBUS_SESSION_BUS_ADDRESS"),
             Some(format!(
                 "unix:path={}",
-                folder.join("no-session-bus").display()
+                own.join("no-session-bus").display()
             )),
             "{}",
             client.name()
         );
-        assert!(!folder.join("no-session-bus").exists());
+        assert!(!own.join("no-session-bus").exists());
         for (variable, value) in &session.env {
             assert!(
                 !value
@@ -396,6 +377,76 @@ fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
     assert_eq!(settings["crossSessionInbound"], "refuse", "{settings}");
     let ready = admission::readiness(Client::ClaudeCode, &machine.host);
     assert!(ready.ready, "{}", ready.report());
+}
+
+/// A runtime folder of the seat's own, short enough to hold Claude Code's messaging socket,
+/// which a seat's folder can be too deep for; see the README's admission section.
+#[test]
+fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
+    let machine = Machine::new().confirmed();
+    let launch = machine.launch_file();
+    let deep = "the-ferry-crossing-at-the-weir-on-a-wet-night-2026-12-12.seats/garrow-1";
+    let folders = [machine.folder(), machine.host.data.join(deep)];
+    let mut runtimes: Vec<(&Path, PathBuf)> = Vec::new();
+
+    for client in Client::ALL {
+        for folder in &folders {
+            let session =
+                admission::prepare(client, &seat(&machine, &launch, folder), &machine.host)
+                    .unwrap();
+            let runtime = PathBuf::from(env_of(&session, "XDG_RUNTIME_DIR").unwrap());
+            let socket = runtime.join("cc-socks/4194304.sock");
+
+            let meta = std::fs::symlink_metadata(&runtime).unwrap();
+            assert!(meta.is_dir(), "{}", runtime.display());
+            assert_eq!(mode(&runtime), 0o700, "{}", runtime.display());
+            assert_eq!(
+                std::os::unix::fs::MetadataExt::uid(&meta),
+                std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(folder).unwrap())
+            );
+            assert!(
+                socket.as_os_str().len() < 104,
+                "{} is too long for a socket path",
+                socket.display()
+            );
+            assert!(!runtime.starts_with(folder), "{}", runtime.display());
+            for (other, theirs) in &runtimes {
+                assert_eq!(
+                    *other == folder.as_path(),
+                    *theirs == runtime,
+                    "{} for {} and {} for {}",
+                    runtime.display(),
+                    folder.display(),
+                    theirs.display(),
+                    other.display()
+                );
+            }
+            runtimes.push((folder, runtime));
+        }
+    }
+}
+
+/// A seat's runtime folder lies in the machine's shared `/tmp`, so one that someone else
+/// could open is never used.
+#[test]
+fn a_runtime_folder_others_can_open_is_refused() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+    let first = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let runtime = PathBuf::from(env_of(&first, "XDG_RUNTIME_DIR").unwrap());
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refused = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap_err();
+
+    let report = refused.report();
+    assert!(
+        report.contains(&format!(
+            "{} is not a folder only you can open",
+            runtime.display()
+        )),
+        "{report}"
+    );
 }
 
 #[test]
