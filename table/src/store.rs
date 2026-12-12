@@ -149,6 +149,7 @@ impl Store {
                 )));
             }
         }
+        gained(&transaction, scene)?;
         transaction.commit()?;
         Ok(Self { connection, scene })
     }
@@ -388,6 +389,49 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
             "INSERT INTO controls (seat, role, epoch, credential) VALUES (?1, ?2, 0, NULL)",
             params![seat.id, if seat.id == GM { GM } else { PC }],
         )?;
+    }
+    Ok(())
+}
+
+/// Seats the scene has gained since the store began, as Maren's was: each is the owner's,
+/// and its PC was at the table all along, so it heard what everyone heard.
+fn gained(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
+    let mut statement = transaction.prepare("SELECT seat FROM controls")?;
+    let known = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    drop(statement);
+    for seat in scene
+        .seats()
+        .filter(|seat| !known.contains(&seat.id.to_owned()))
+    {
+        transaction.execute(
+            "INSERT INTO controls (seat, role, epoch, credential) VALUES (?1, ?2, 0, NULL)",
+            params![seat.id, if seat.id == GM { GM } else { PC }],
+        )?;
+        let mut statement = transaction.prepare("SELECT seq, audience FROM events")?;
+        let heard_by_all = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .filter_map(|row| match row {
+                Ok((seq, audience)) => {
+                    let audience: Vec<&str> = audience.split(',').collect();
+                    known
+                        .iter()
+                        .all(|seat| audience.contains(&seat.as_str()))
+                        .then_some(Ok(seq))
+                }
+                Err(error) => Some(Err(error)),
+            })
+            .collect::<Result<Vec<i64>, _>>()?;
+        drop(statement);
+        for seq in heard_by_all {
+            transaction.execute(
+                "UPDATE events SET audience = audience || ',' || ?1 WHERE seq = ?2",
+                params![seat.id, seq],
+            )?;
+        }
     }
     Ok(())
 }

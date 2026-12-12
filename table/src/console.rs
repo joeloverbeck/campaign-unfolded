@@ -4,9 +4,10 @@
 
 use crate::table::{Caller, Controller, Table};
 
-const PC_HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/seats` to see \
-                       who plays each seat, `/stop` to end the scene for the party, or `/quit` \
-                       to leave the table.";
+const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
+                       it to one companion alone, `/choose N` to answer with option N, `/seats` \
+                       to see who plays each seat, `/stop` to end the scene for the party, or \
+                       `/quit` to leave the table.";
 
 const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
                        `/outcome WORDS` to narrate what follows a choice, `/seats` to see who \
@@ -92,7 +93,13 @@ impl Console {
                 };
                 table.choose(caller, &key, revision, option)
             }
-            ("/pose" | "/outcome", "") => return Some(format!("{}\n", self.help())),
+            ("/pose" | "/outcome" | "/tell", "") => return Some(format!("{}\n", self.help())),
+            ("/tell", named) => {
+                let Some((to, words)) = companion(table, &self.seat, named) else {
+                    return Some(format!("{}\n", self.help()));
+                };
+                table.confide(caller, &key, self.shown, &to, &words)
+            }
             ("/pose", question) => match self.revision {
                 Some(revision) => table.pose(caller, &key, revision, question),
                 None => return Some("Nothing needs your response now.\n".to_owned()),
@@ -110,6 +117,23 @@ impl Console {
             Err(refused) => format!("{}\n", refused.0),
         })
     }
+}
+
+/// The companion `named` begins with, by full or first name as the seat hears them, and
+/// the words that follow.
+fn companion(table: &Table, seat: &str, named: &str) -> Option<(String, String)> {
+    let view = table.view(Caller::Owner { seat }).ok()?;
+    let lower = named.to_lowercase();
+    view.hearers.iter().find_map(|name| {
+        let first = name.split_whitespace().next().unwrap_or(name);
+        [name.as_str(), first].into_iter().find_map(|called| {
+            let rest = lower.strip_prefix(&called.to_lowercase())?;
+            rest.starts_with(' ').then(|| {
+                let words = named[named.len() - rest.len()..].trim();
+                (called.to_owned(), words.to_owned())
+            })
+        })
+    })
 }
 
 /// Who plays each seat: the owner's diagnostics, which no seat sees.

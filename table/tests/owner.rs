@@ -17,7 +17,7 @@ fn before_typing_the_owner_sees_their_pc_who_hears_them_and_what_needs_a_respons
 
     assert!(shown.contains("You are playing Ilse Varrow."), "{shown}");
     assert!(
-        shown.contains("Who can hear you: Garrow Teague and the GM."),
+        shown.contains("Who can hear you: Garrow Teague, Maren Esk and the GM."),
         "{shown}"
     );
     assert!(

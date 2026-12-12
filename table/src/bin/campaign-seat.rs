@@ -2,12 +2,14 @@
 //! handed-over seat at the running table, and the launcher that starts that session.
 
 use campaign_table::admission::{self, Client, Host, Seat};
+use campaign_table::boundary;
 use campaign_table::bridge::{self, Bridge, Launch, Socket};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: campaign-seat --seat FILE
        campaign-seat --launch FILE
+       campaign-seat --inspect FILE
 
 --seat serves the seat's tools as an MCP server on standard input and output. FILE is the
 launch file the text table wrote when the owner handed the seat over; it names the
@@ -15,7 +17,13 @@ table's socket and the seat's credential.
 
 --launch checks the client chosen for the seat and starts its session for the seat, in
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
-the client may not play.";
+the client may not play.
+
+--inspect reports, for your eyes only, what reached the seat's sessions and what they
+could reach: how the launcher started the last one, its folder, the tools and words its
+tool server gave, whether any fact of the scene reached it outside its audience, and the
+paths the live check asks the session to try. It fails when a fact reached the seat
+outside its audience.";
 
 fn main() -> ExitCode {
     match run() {
@@ -32,6 +40,15 @@ fn run() -> Result<(), String> {
     match args.as_slice() {
         [flag, file] if flag == "--seat" => serve(&PathBuf::from(file)),
         [flag, file] if flag == "--launch" => launch(&PathBuf::from(file)),
+        [flag, file] if flag == "--inspect" => {
+            let inspection = boundary::inspect(&PathBuf::from(file))?;
+            print!("{}", inspection.report);
+            if inspection.within_audiences {
+                Ok(())
+            } else {
+                Err("a fact reached this seat outside its audience".to_owned())
+            }
+        }
         [help] if help == "-h" || help == "--help" => {
             eprintln!("{USAGE}");
             Ok(())
@@ -44,13 +61,27 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
     let launch = Launch::read(file)?;
     let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
         .playing(launch.role);
-    bridge::serve(
-        std::io::stdin().lock(),
-        std::io::stdout(),
-        &mut bridge,
-        &mut Socket(launch.socket),
-    )
-    .map_err(|error| error.to_string())
+    let mut socket = Socket(launch.socket);
+    // The session's conversation is recorded beside its folder, for the owner's checks.
+    let served = match &launch.folder {
+        Some(folder) => {
+            let (input, output) =
+                boundary::recording(folder, std::io::stdin().lock(), std::io::stdout())?;
+            bridge::serve(
+                std::io::BufReader::new(input),
+                output,
+                &mut bridge,
+                &mut socket,
+            )
+        }
+        None => bridge::serve(
+            std::io::stdin().lock(),
+            std::io::stdout(),
+            &mut bridge,
+            &mut socket,
+        ),
+    };
+    served.map_err(|error| error.to_string())
 }
 
 /// Check the seat's client and start its session in place of this process.
@@ -93,6 +124,7 @@ fn launch(file: &std::path::Path) -> Result<(), String> {
             refused.report()
         )
     })?;
+    boundary::started(&folder, &session)?;
     use std::os::unix::process::CommandExt;
     let error = session.command().exec();
     Err(format!("cannot start {}: {error}", client.title()))
