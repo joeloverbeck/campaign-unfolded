@@ -27,7 +27,10 @@
 //! machine-wide setting the session cannot escape routes it elsewhere; and that the owner
 //! has confirmed the account allows no charges past the plan. Neither client shows that
 //! last setting to a local command, so the owner's confirmation, tied to the client's
-//! version, is what the table can hold. A route the table cannot check is refused.
+//! version, is what the table can hold. A route the table cannot check is refused. And
+//! that the client passed `scripts/check-clients`, its opt-in checks against a stand-in
+//! model, with the installed version and the launch profile the table now gives its seats,
+//! named by the profile's fingerprint.
 //!
 //! **The only route.** A client's session reaches its seat only through the launcher,
 //! which runs these checks first. The launcher records each session it admits and gives
@@ -42,7 +45,8 @@
 //! Sources, read for Claude Code 2.1.346 and codex-cli 0.177.0: code.claude.com
 //! (authentication, settings, CLI reference, environment variables, MCP) and the
 //! openai/codex source (login status, config layering, `forced_login_method`, MCP server
-//! configuration, global `AGENTS.md`).
+//! configuration, global `AGENTS.md`). Measured client facts shared across the Unfolded
+//! ecosystem are gathered in https://github.com/joeloverbeck/unfolded-tabletop/issues/172.
 //!
 //! The seats' model and effort, read on 2026-12-12 for Claude Code 2.1.346 and
 //! codex-cli 0.177.3. Claude Code: `claude --help` (`--model` takes an alias such as
@@ -591,6 +595,44 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
             )),
         ),
     }
+    match std::fs::read_to_string(checked_path(client, host))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Checked>(&text).ok())
+    {
+        Some(checked) if checked.version != version => ready.refuse(
+            format!(
+                "{title} passed scripts/check-clients with {title} {}; {version} is installed.",
+                checked.version,
+                title = client.title()
+            ),
+            Some(check_clients(client)),
+        ),
+        Some(checked) => match launch_profile(client) {
+            Ok(profile) if profile.fingerprint() == checked.fingerprint => {
+                ready.found.push(format!(
+                    "{} {version} passed scripts/check-clients with this launch profile.",
+                    client.title()
+                ));
+            }
+            Ok(_) => ready.refuse(
+                format!(
+                    "{} passed scripts/check-clients with another launch profile than the \
+                     one this table gives its seats.",
+                    client.title()
+                ),
+                Some(check_clients(client)),
+            ),
+            Err(why) => ready.refuse(why, None),
+        },
+        None => ready.refuse(
+            format!(
+                "{} has not passed scripts/check-clients, the checks of the client with a \
+                 stand-in model, on this machine.",
+                client.title()
+            ),
+            Some(check_clients(client)),
+        ),
+    }
     ready.ready = ready.refused.is_empty();
     ready
 }
@@ -948,6 +990,184 @@ pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, Str
     ))
 }
 
+/// What `scripts/check-clients` records once the opt-in checks of a client pass: the
+/// version they ran and the fingerprint of the launch profile they ran it with.
+#[derive(Serialize, Deserialize)]
+struct Checked {
+    version: String,
+    fingerprint: String,
+    seconds: u64,
+}
+
+/// What the owner runs to check `client` and record it.
+fn check_clients(client: Client) -> String {
+    format!(
+        "Run scripts/check-clients {} from the table's checkout; it records the check once \
+         it passes.",
+        client.name()
+    )
+}
+
+/// Where the record of `client`'s check is: in the client's root home.
+fn checked_path(client: Client, host: &Host) -> PathBuf {
+    host.home(client).join("client-check.json")
+}
+
+/// Record that the opt-in checks of `client` passed with the installed version and the
+/// launch profile this table gives it. `scripts/check-clients` records it, only once the
+/// checks pass.
+pub fn record_client_check(client: Client, host: &Host) -> Result<String, String> {
+    let checked = readiness(client, host);
+    let Some(version) = checked.version.clone() else {
+        return Err(checked.report());
+    };
+    if let Some((why, fix)) = client.unpinned(&version) {
+        return Err(format!("Nothing was recorded. {why} {fix}"));
+    }
+    let fingerprint = launch_profile(client)?.fingerprint();
+    private::folder(&host.home(client))?;
+    private::write(
+        &checked_path(client, host),
+        &serde_json::to_string(&Checked {
+            version: version.clone(),
+            fingerprint: fingerprint.clone(),
+            seconds: host.clock.unix_seconds(),
+        })
+        .expect("JSON"),
+    )?;
+    Ok(format!(
+        "Recorded: {} {version} passed scripts/check-clients with launch profile {}.",
+        client.title(),
+        &fingerprint[..12]
+    ))
+}
+
+/// The launch profile the table gives a client's seats, as text: for a PC seat and a GM
+/// seat, the arguments that start a fresh session and a resumed one, what the owner types
+/// into each, the session's environment, and every file and folder the profile writes. A
+/// client check holds for the profile it was run with, named by its fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub text: String,
+}
+
+impl Profile {
+    /// The SHA-256 of the profile's text, in hex: the same for the same profile, whatever
+    /// build of the table computes it, and another for any change to it.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(self.text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+/// The launch profile the table gives `client`'s seats, written by the launcher's own
+/// code for stand-in seats in a scratch folder, then removed. Nothing in it depends on the
+/// machine or the owner: the folder's path reads `<data>`, each variable the session
+/// inherits reads `<the owner's>`, the seat server `<campaign-seat>`, the admission
+/// `<admission>`, and Codex's catalog is the pinned model alone with none of the program's
+/// own entries, so the table's overrides are what it shows.
+pub fn launch_profile(client: Client) -> Result<Profile, String> {
+    let scratch = std::env::temp_dir().join(format!("campaign-profile-{}", crate::key::fresh(8)));
+    private::folder(&scratch)?;
+    let made = profile_in(client, &scratch);
+    let _ = std::fs::remove_dir_all(&scratch);
+    made
+}
+
+fn profile_in(client: Client, scratch: &Path) -> Result<Profile, String> {
+    let host = Host {
+        env: INHERITED
+            .iter()
+            .map(|name| (OsString::from(name), OsString::from("<the owner's>")))
+            .collect(),
+        root: PathBuf::from("/"),
+        data: scratch.to_owned(),
+        clock: crate::Clock::manual(),
+    };
+    let mut text = format!("{} launch profile\n", client.title());
+    for (name, role) in [
+        ("pc", crate::bridge::Role::Pc),
+        ("gm", crate::bridge::Role::Gm),
+    ] {
+        let launch = scratch.join(format!("table.{name}.1.seat"));
+        let folder = scratch.join(format!("table.seats/{name}-1"));
+        private::make_folder(&folder)?;
+        let seat = Seat {
+            name,
+            role,
+            launch: &launch,
+            folder: &folder,
+            bridge: Path::new("<campaign-seat>"),
+        };
+        let args = write_profile(client, &seat, &host, "<admission>", || {
+            Ok(json!({"models": [{"slug": client.pin().model}]}).to_string())
+        })?;
+        for (start, word) in [(Start::Fresh, "fresh"), (Start::Resumed, "resumed")] {
+            let mut args = args.clone();
+            let typed = started(client, start, &mut args);
+            text.push_str(&format!("{name} {word}: typed {typed:?}\n"));
+            for arg in &args {
+                text.push_str(&format!("  {:?}\n", arg.to_string_lossy()));
+            }
+        }
+        text.push_str(&format!("{name} environment:\n"));
+        let home = host.seat_home(client, &launch);
+        for (key, value) in host.session_env(client, &home, &folder) {
+            text.push_str(&format!(
+                "  {}={}\n",
+                key.to_string_lossy(),
+                value.to_string_lossy()
+            ));
+        }
+    }
+    written(scratch, scratch, &mut text)?;
+    let path = scratch.to_string_lossy();
+    let quoted = toml_string(&path);
+    Ok(Profile {
+        text: text
+            .replace(&quoted[1..quoted.len() - 1], "<data>")
+            .replace(path.as_ref(), "<data>"),
+    })
+}
+
+/// Each folder, file and link under `folder`, in order, added to `text`: a file with its
+/// text, a link with its target. The locks the table takes while it changes a file are
+/// left out.
+fn written(scratch: &Path, folder: &Path, text: &mut String) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("cannot read {}: {error}", folder.display());
+    let mut entries = std::fs::read_dir(folder)
+        .map_err(failed)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(failed)?;
+    entries.sort();
+    for path in entries {
+        let name = path
+            .strip_prefix(scratch)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let meta = std::fs::symlink_metadata(&path).map_err(failed)?;
+        let mode = meta.permissions().mode() & 0o777;
+        if meta.is_symlink() {
+            let target = std::fs::read_link(&path).map_err(failed)?;
+            text.push_str(&format!("link {name} -> {}\n", target.display()));
+        } else if meta.is_dir() {
+            text.push_str(&format!("folder {name} {mode:o}\n"));
+            written(scratch, &path, text)?;
+        } else if !(name.rsplit('/').next().unwrap_or("").starts_with('.')
+            && name.ends_with(".lock"))
+        {
+            let content = std::fs::read_to_string(&path).map_err(failed)?;
+            text.push_str(&format!("file {name} {mode:o}\n{content}\n"));
+        }
+    }
+    Ok(())
+}
+
 /// What the launcher records when it admits a session for a seat: the client and version
 /// it checked, and the admission it gives that session's tool server.
 #[derive(Serialize, Deserialize)]
@@ -1088,23 +1308,54 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         version: ready.version.clone().unwrap_or_default(),
         token: crate::key::fresh(32),
     };
-    let mut args = match client {
-        Client::ClaudeCode => claude_profile(seat, &home, &admitted.token),
+    let mut args = write_profile(client, seat, host, &admitted.token, || {
+        bundled_models(
+            &program,
+            &host.session_env(client, &host.home(client), &host.process_home(client)),
+            seat.folder,
+        )
+    })
+    .map_err(refuse)?;
+    let typed = started(client, start, &mut args);
+    private::write(
+        &admission_path(seat.folder),
+        &serde_json::to_string(&admitted).expect("JSON"),
+    )
+    .map_err(refuse)?;
+    Ok(Session {
+        program,
+        args,
+        env: host.session_env(client, &home, seat.folder),
+        folder: seat.folder.to_owned(),
+        typed,
+    })
+}
+
+/// Write `seat`'s profile for `client` into its home and folder, and give the arguments
+/// that start its session. `bundled` gives the model catalog the Codex program ships.
+fn write_profile(
+    client: Client,
+    seat: &Seat,
+    host: &Host,
+    token: &str,
+    bundled: impl FnOnce() -> Result<String, String>,
+) -> Result<Vec<OsString>, String> {
+    let home = host.seat_home(client, seat.launch);
+    match client {
+        Client::ClaudeCode => claude_profile(seat, &home, token),
         Client::Codex => {
-            let root = host.home(client);
-            bundled_models(
-                &program,
-                &host.session_env(client, &root, &host.process_home(client)),
-                seat.folder,
-            )
-            .and_then(|bundled| codex_profile(seat, &root, &home, &admitted.token, &bundled))
+            let bundled = bundled()?;
+            codex_profile(seat, &host.home(client), &home, token, &bundled)
         }
     }
-    .map_err(refuse)?;
-    // Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server
-    // has connected, so that turn would reach the model with no tools: the owner types
-    // it once the session shows its prompt.
-    let typed = match (start, client) {
+}
+
+/// Change `args` to start the session as `start` says, and give what the owner types into
+/// it. Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server
+/// has connected, so that turn would reach the model with no tools: the owner types it
+/// once the session shows its prompt.
+fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'static str> {
+    match (start, client) {
         (Start::Fresh, Client::ClaudeCode) => Some(OPENING),
         (Start::Fresh, Client::Codex) => {
             args.push(OPENING.into());
@@ -1118,19 +1369,7 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
             args.splice(0..0, [OsString::from("resume"), "--last".into()]);
             Some(RESUMING)
         }
-    };
-    private::write(
-        &admission_path(seat.folder),
-        &serde_json::to_string(&admitted).expect("JSON"),
-    )
-    .map_err(refuse)?;
-    Ok(Session {
-        program,
-        args,
-        env: host.session_env(client, &home, seat.folder),
-        folder: seat.folder.to_owned(),
-        typed,
-    })
+    }
 }
 
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that

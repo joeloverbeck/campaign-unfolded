@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Check the installed clients with the launch profiles this checkout's table gives their
+# seats, against a stand-in model on 127.0.0.1, and record each client whose checks pass.
+# The launcher plays no client until its record matches the installed version and the
+# current launch profile. The checks spend no quota and use none of the owner's sign-ins:
+# see docs/runbooks/pinned-claude-check.md for Claude Code and the README for Codex.
+#
+# usage: scripts/check-clients [claude|codex|all] [--store PATH]
+#
+# --store names the table whose private data folder keeps the record, as it does for
+# campaign-table; by default, the default table's.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+which=${1:-all}
+[[ $# -gt 0 ]] && shift
+case $which in
+  claude | codex) clients=("$which") ;;
+  all) clients=(claude codex) ;;
+  *)
+    echo "usage: scripts/check-clients [claude|codex|all] [--store PATH]" >&2
+    exit 2
+    ;;
+esac
+
+logs=target/tmp/check-clients
+mkdir -p "$logs"
+
+# Run the opt-in checks of client $1, keeping their output in $2. They pass only when
+# they ran and said so: a check that skipped itself records nothing.
+passes() {
+  local status=0
+  case $1 in
+    claude)
+      cargo test --locked -p campaign-table --test pinned_claude -- --ignored --nocapture \
+        2>&1 | tee "$2" || status=$?
+      [[ $status -eq 0 ]] && grep -qE '^test result: ok\. [1-9][0-9]* passed' "$2"
+      ;;
+    codex)
+      CAMPAIGN_CODEX_LIVE=1 cargo test --locked -p campaign-table --test codex_live \
+        2>&1 | tee "$2" || status=$?
+      [[ $status -eq 0 ]] && grep -qF "codex_live: the Codex seat's profile passes." "$2"
+      ;;
+  esac
+}
+
+failed=()
+for client in "${clients[@]}"; do
+  echo "check-clients: checking $client"
+  if passes "$client" "$logs/$client.log"; then
+    cargo run --locked --quiet -p campaign-table --bin campaign-table -- \
+      --record-client-check "$client" "$@"
+  else
+    echo "check-clients: $client failed; nothing was recorded. Its output is in $logs/$client.log." >&2
+    failed+=("$client")
+  fi
+done
+if [[ ${#failed[@]} -gt 0 ]]; then
+  exit 1
+fi

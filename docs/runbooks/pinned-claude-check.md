@@ -8,6 +8,8 @@ This check runs the installed Claude Code with a seat's own launch profile and t
 | **Needs** | The pinned Claude Code on `PATH`, `strace` and `script` (util-linux). CI has none of them, so the test is ignored unless asked for. |
 | **Burden** | About a minute. Nothing to read unless it fails. |
 
+Before any live run, run it with `scripts/check-clients claude`, which records the check only when it passes; the launcher plays no Claude Code seat until that record matches the installed version and the table's current launch profile. It runs:
+
 ```sh
 cargo test --locked -p campaign-table --test pinned_claude -- --ignored --nocapture
 ```
@@ -24,3 +26,5 @@ The owner's home in the check is a folder of the test's, holding a shell startup
 A Claude Code seat starts idle, and the launcher shows one short line for the owner to type into its window; it is typed again only after a hand-over to Claude Code or a restart, `--resume` included. The check types that line into the session once the seat server has listed its tools, as the owner does. Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server connects, so that turn reaches the model with no tools; `MCP_CONNECTION_NONBLOCKING=0`, `alwaysLoad`, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` and naming the server's tools in `--allowedTools` did not make it wait. A newer version may: rerun the check with the prompt given at launch before relying on it.
 
 The fake server signs in with an API key, not a subscription, so a difference between the two routes would not show here. The live probe still confirms the subscription route.
+
+Before a live Claude Code seat run, run `/usage` in your own Claude Code and accept the share of the weekly limit that remains. Development agents and Claude Code seats share one weekly limit.

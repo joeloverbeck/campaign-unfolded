@@ -95,6 +95,9 @@ exec strace -f -qq -e trace=%file,connect -o {trace} {real} "$@"
         clock: campaign_table::Clock::system(),
     };
     admission::confirm_no_extra_usage(Client::ClaudeCode, &host).unwrap();
+    // The launcher starts only a checked client: this throwaway home's record lets the
+    // check start the session it checks. The owner's record is written only once it passes.
+    admission::record_client_check(Client::ClaudeCode, &host).unwrap();
     let launch_file = data.join("check.garrow.1.seat");
     let folder = data.join("check.seats/garrow-1");
     Launch {

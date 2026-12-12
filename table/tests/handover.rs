@@ -764,11 +764,11 @@ impl Machine {
         }
         support::install_script(&dir.path().join("bin/claude"), CLAUDE);
         let machine = Self { dir };
-        let (confirmed, said) = machine.runs(
-            env!("CARGO_BIN_EXE_campaign-table"),
-            &["--confirm-no-extra-usage", "claude"],
-        );
-        assert!(confirmed, "{said}");
+        for record in ["--confirm-no-extra-usage", "--record-client-check"] {
+            let (recorded, said) =
+                machine.runs(env!("CARGO_BIN_EXE_campaign-table"), &[record, "claude"]);
+            assert!(recorded, "{said}");
+        }
         machine
     }
 
