@@ -144,6 +144,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     let session = admission::prepare(Client::ClaudeCode, &seat, &host)
         .unwrap_or_else(|refused| panic!("{}", refused.report()));
     sign_in_as_a_fake_subscription(&host.home(Client::ClaudeCode));
+    let sibling = sibling_transcript(&host.home(Client::ClaudeCode));
     let runtime = PathBuf::from(
         session
             .env
@@ -283,6 +284,27 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         "The client connected to a display:\n{}",
         traced.displays.join("\n")
     );
+    // Whether Claude Code's retention sweep ran in this short session is not shown; when
+    // it does, the home's cleanupPeriodDays keeps every transcript.
+    assert!(sibling.exists(), "Another seat's transcript was deleted");
+    // Every seat's prompts would otherwise go to one history in the shared home.
+    let history = std::fs::read_to_string(host.home(Client::ClaudeCode).join("history.jsonl"))
+        .unwrap_or_default();
+    assert!(
+        !history.contains(OPENING),
+        "The owner's typed line went to the seats' shared prompt history:\n{history}"
+    );
+    let opened: Vec<String> = std::fs::read_to_string(&trace)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains(&*sibling.to_string_lossy()))
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        opened.is_empty(),
+        "The client reached another seat's transcript:\n{}",
+        opened.join("\n")
+    );
     let messaging = runtime.join("cc-socks");
     assert!(
         traced
@@ -350,6 +372,27 @@ fn owners_sockets(run: &Path) -> [UnixListener; 2] {
         UnixListener::bind(run.join("bus")).unwrap(),
         UnixListener::bind(run.join("cc-socks/1.sock")).unwrap(),
     ]
+}
+
+/// A transcript of another seat's session in the seats' home `home`, as old as one the
+/// retention sweep's default would delete: its path.
+fn sibling_transcript(home: &Path) -> PathBuf {
+    let folder = home.join("projects/-tmp-another-table-seats-ilse-1");
+    std::fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join("11111111-2222-4333-8444-555555555555.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"another seat\"}}\n",
+    )
+    .unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(400 * 24 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(&transcript)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    transcript
 }
 
 /// Sign the seats' home in as a subscription would be, with a token only the fake server

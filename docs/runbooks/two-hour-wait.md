@@ -46,6 +46,7 @@ After the run, `target/debug/campaign-table --store ~/.local/share/campaign-unfo
 - Client version, model and effort from `--readiness`, and the model and effort the client showed. Each launch profile pins them: Opus at high effort for Claude Code, `gpt-6.2-sol` at high reasoning effort for Codex.
 - For each cycle and seat: when the wait started and ended, its length and what woke it, from the report.
 - The report's line `Idle calls besides held waits` for each seat. The expected value is `none`.
+- The report's line `Calls after the scene ended` for each seat. The expected value is `none`: when the GM narrates the end, the table tells every seat that there is nothing more to wait for. A call there is a client that did not stop, not a cost of waiting, so record it apart from the idle calls.
 - Model turns during each held wait, from the client's own session record. Claude Code keeps one under `clients/claude/projects/` beside the table, and Codex under `clients/codex/sessions/`. Count only the responses timestamped inside each wait. Keep the records themselves private, and post only the counts.
 - Whether Ilse's decision, its options and the scene's history were the same before and after each wait.
 - Anything the table or client asked of you, and any interruption.
