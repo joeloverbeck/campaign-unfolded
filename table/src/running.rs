@@ -1,9 +1,10 @@
 //! The running table: one loop owns the table and answers the owner's console and the
 //! agent seats' socket in the order their input arrives. The socket is
 //! `unfolded-agent-transport`'s; each request line it carries reaches the table through
-//! [`Table::receive`], the same entry point the seat's tools use in process.
+//! [`Table::receive`], the same entry point the seat's tools use in process, with the
+//! reply the table may hold. A held wait whose client hangs up wakes the loop too.
 
-use crate::console::{Console, HELP};
+use crate::console::Console;
 use crate::table::Table;
 use serde_json::json;
 use std::io::{self, BufRead, Write};
@@ -31,7 +32,7 @@ impl Protocol for Words {
     }
 
     fn closed(&self) -> String {
-        json!({"status": "refused", "reason": "The table has closed."}).to_string()
+        json!({"status": "closed", "reason": crate::table::CLOSED}).to_string()
     }
 }
 
@@ -91,7 +92,7 @@ impl Running {
             }
             let _ = typing.send(Arrival::Ended);
         });
-        write!(output, "{}{HELP}\n> ", console.show(table))?;
+        write!(output, "{}{}\n> ", console.show(table), console.help())?;
         output.flush()?;
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
@@ -99,21 +100,29 @@ impl Running {
                     let Some(answer) = console.enter(table, &line) else {
                         break;
                     };
-                    write!(output, "{answer}{}> ", console.show(table))?;
+                    let lapses = console.lapses(table);
+                    write!(output, "{answer}{lapses}{}> ", console.show(table))?;
                 }
                 Arrival::Ended => break,
                 Arrival::Requests => {
                     for incoming in self.transport.take() {
-                        incoming.reply.send(table.receive(&incoming.line));
+                        table.receive(&incoming.line, incoming.reply);
                     }
+                    table.tend();
+                    let mut shown = console.lapses(table);
                     if let Some(news) = console.news(table) {
-                        write!(output, "\n{news}> ")?;
+                        shown.push_str(&news);
+                    }
+                    if !shown.is_empty() {
+                        write!(output, "\n{shown}> ")?;
                     }
                 }
             }
             output.flush()?;
         }
         writeln!(output)?;
+        // The seats' held waits are answered before the socket closes.
+        table.close();
         self.transport.close();
         Ok(())
     }

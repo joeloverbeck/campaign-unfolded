@@ -34,6 +34,8 @@ Each relevant fact/claim needs an identity, subject/entity references, validity 
 
 **KNOW-05:** Disclosure is an event. Telling another PC a secret updates that recipient's knowledge with the actual communicated claim; it does not automatically reveal the underlying truth to the whole party.
 
+When one PC tells another something privately, the GM's seat hears it too. The GM is the table's referee and needs the confidence to keep later narration consistent. The other PCs do not hear it, and NPCs act on it only if the fiction lets them. This is the [owner's decision of 2026-12-12](https://github.com/joeloverbeck/campaign-unfolded/issues/14#issuecomment-7644604057); the first build of #14 kept confidences from the GM.
+
 **KNOW-06:** PC and NPC dossier records distinguish original characterization, fixed facts, evolving relationships, current motives, and new accepted backstory. Keep a dated history of changes. Permit sincere development, conflict and flawed decisions; do not score roleplay only by mechanical optimization.
 
 ### Memory that survives a model session

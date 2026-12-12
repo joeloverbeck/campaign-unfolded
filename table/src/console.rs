@@ -1,34 +1,151 @@
-//! The owner's text interface: one seat that is still the owner's, played by typing.
+//! The owner's text interface: one seat that is still the owner's, a PC or the GM,
+//! played by typing. The seat's view is the one its tools give an agent session; the
+//! owner alone also sees who controls each seat, and changes it: they hand a seat to an
+//! agent session, take it back, or play another of their own.
 
-use crate::table::{Caller, Table};
+use crate::admission::Client;
+use crate::handing::Handing;
+use crate::table::{Caller, Controller, Lapse, Table};
+use std::collections::HashMap;
 
-pub(crate) const HELP: &str = "Type what your PC says, `/choose N` to answer with option N, `/stop` to \
-                    end the scene for the party, or `/quit` to leave the table.";
+const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
+                       it privately to one companion (the GM hears it too), `/choose N` to \
+                       answer with option N, `/stop` to end the scene for the party, or `/quit` \
+                       to leave the table.";
 
-/// The owner at the console, playing the PC `seat`.
+const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
+                       `/outcome WORDS` to narrate what follows a choice, `/stop` to end the \
+                       scene for the party, or `/quit` to leave the table.";
+
+const SEATS_HELP: &str = "`/seats` shows who plays each seat, `/sit SEAT` plays another of your \
+                          seats here, `/hand-over SEAT=claude` or `=codex` gives a seat to an agent \
+                          session once its client passes its checks, `/hand-over SEAT` gives it to a \
+                          stand-in you drive by hand, and `/take-back SEAT` plays a seat you \
+                          handed over here.";
+
+/// The owner at the console, playing `seat`.
 pub struct Console {
     seat: String,
     /// How much of the seat's history the owner has been shown.
     shown: usize,
-    /// The revision of the decision the owner was last shown, if one needed them.
+    /// The revision of the open work the owner was last shown, if it was theirs.
     revision: Option<u64>,
+    /// Where the running table launches the seats the owner hands over.
+    handing: Option<Handing>,
+    /// How the owner brings each handed-over seat's session back.
+    resumes: HashMap<String, Resume>,
+}
+
+/// How the owner brings a seat's session back to the table: the commands to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resume {
+    /// The client that plays the seat, if it is handed to one.
+    pub client: Option<crate::admission::Client>,
+    /// Continues the seat's own session, where its client can, through the launcher.
+    pub same: Option<String>,
+    /// Starts a fresh session for the seat, through the launcher.
+    pub fresh: Option<String>,
+    /// Starts the seat server again for the stand-in the owner drives by hand.
+    pub by_hand: Option<String>,
 }
 
 impl Console {
-    pub fn new(seat: &str) -> Self {
+    /// The owner sits at the table as `seat`.
+    pub fn sit(table: &mut Table, seat: &str) -> Self {
+        table.sit(seat);
         Self {
             seat: seat.to_owned(),
             shown: 0,
             revision: None,
+            handing: None,
+            resumes: HashMap::new(),
         }
     }
 
-    /// What the owner sees before typing: anything new at the table, their PC, who hears
-    /// them and what needs their response.
+    /// The owner may hand seats over from this console, launched as `handing` says.
+    pub fn handing(mut self, handing: Handing) -> Self {
+        self.handing = Some(handing);
+        self
+    }
+
+    /// Show `resume` when the session playing `seat` stops listening.
+    pub fn resume_with(&mut self, seat: &str, resume: Resume) {
+        self.resumes.insert(seat.to_owned(), resume);
+    }
+
+    /// The owner's notices of seats whose sessions stopped listening since the last, with
+    /// how to bring each back: nothing when none did.
+    pub fn lapses(&self, table: &mut Table) -> String {
+        let lapses = table.lapses();
+        let controls = table.controls();
+        let mut out = String::new();
+        for (seat, lapse) in lapses {
+            let who = controls
+                .iter()
+                .find(|control| control.seat == seat)
+                .map_or_else(
+                    || seat.to_owned(),
+                    |control| crate::table::capitalized(control.pc),
+                );
+            let resume = self.resumes.get(seat).cloned().unwrap_or_default();
+            out.push_str("Only you see this: ");
+            match lapse {
+                Lapse::StoppedWaiting => out.push_str(&format!(
+                    "{who}'s session stopped waiting for the table. Its client ended the \
+                     wait, so nothing will wake it. Its seat and any decision of its own stay \
+                     as they are. If that session is still open, type in it: {}\n",
+                    crate::admission::RESUMING
+                )),
+                Lapse::Ended => {
+                    out.push_str(&format!(
+                        "{who}'s session has ended. Its seat and any decision of its own stay \
+                         as they are.\n"
+                    ));
+                    if let Some(client) = resume.client {
+                        // The table cannot see why a client ended; a usage limit is one cause
+                        // the owner must not answer with a paid route.
+                        out.push_str(&format!(
+                            "  If {} stopped at a usage limit, nothing switched to a paid \
+                             route: go on with the same session once the limit resets.\n",
+                            client.title()
+                        ));
+                    }
+                    if let Some(same) = resume.same {
+                        out.push_str(&format!("  To go on with the same session: {same}\n"));
+                    }
+                    if let Some(fresh) = resume.fresh {
+                        out.push_str(&format!("  To start a fresh one: {fresh}\n"));
+                    }
+                    if let Some(by_hand) = resume.by_hand {
+                        out.push_str(&format!("  To stand in for it by hand again: {by_hand}\n"));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// How to play this seat at the console, and how to change who plays which.
+    pub fn help(&self) -> String {
+        let play = if self.seat == crate::scene::GM {
+            GM_HELP
+        } else {
+            PC_HELP
+        };
+        format!("{play}\n{SEATS_HELP}")
+    }
+
+    /// What the owner sees before typing: anything new at the table, whom they play, who
+    /// hears them and what needs their response.
     pub fn show(&mut self, table: &Table) -> String {
         let view = match table.view(Caller::Owner { seat: &self.seat }) {
             Ok(view) => view,
-            Err(refused) => return format!("{}\n", refused.0),
+            Err(refused) => {
+                return format!(
+                    "{} You play no seat here now: `/sit SEAT` or `/take-back SEAT` plays one.\n",
+                    refused.0
+                );
+            }
         };
         let mut out = String::new();
         if self.shown == 0 {
@@ -46,39 +163,190 @@ impl Console {
     }
 
     /// What is new at the table since the owner was last shown it, if anything: what
-    /// other seats did that the owner's PC saw or heard.
+    /// other seats did that the owner's seat saw or heard, or work that became theirs.
     pub fn news(&mut self, table: &Table) -> Option<String> {
-        let seen = table
-            .view(Caller::Owner { seat: &self.seat })
-            .ok()?
-            .history
-            .len();
-        (seen > self.shown).then(|| self.show(table))
+        let view = table.view(Caller::Owner { seat: &self.seat }).ok()?;
+        let revision = view.pending.as_ref().map(|pending| pending.revision);
+        (view.history.len() > self.shown || revision != self.revision).then(|| self.show(table))
     }
 
     /// Act on one line the owner typed: what to print, or `None` when they leave.
     pub fn enter(&mut self, table: &mut Table, line: &str) -> Option<String> {
         let line = line.trim();
         let caller = Caller::Owner { seat: &self.seat };
-        let answer = match line.split_whitespace().collect::<Vec<_>>().as_slice() {
-            ["/quit"] => return None,
-            ["/choose", option] => {
+        let key = crate::key::fresh(16);
+        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        let answer = match (command, rest) {
+            ("/quit", "") => return None,
+            ("/seats", "") => return Some(seats(table)),
+            ("/stop", "") => table.stop(caller, &key),
+            ("/choose", option) => {
                 let Ok(option) = option.parse() else {
                     return Some(format!("{option} is not an option number.\n"));
                 };
                 let Some(revision) = self.revision else {
                     return Some("Nothing needs your response now.\n".to_owned());
                 };
-                table.choose(caller, &crate::key::fresh(16), revision, option)
+                table.choose(caller, &key, revision, option)
             }
-            ["/stop"] => table.stop(caller, &crate::key::fresh(16)),
-            [] => return Some(String::new()),
-            [command, ..] if command.starts_with('/') => return Some(format!("{HELP}\n")),
-            _ => table.speak(caller, &crate::key::fresh(16), self.shown, line),
+            ("/pose" | "/outcome" | "/tell", "") => return Some(format!("{}\n", self.help())),
+            ("/tell", named) => {
+                let Some((to, words)) = companion(table, &self.seat, named) else {
+                    return Some(format!("{}\n", self.help()));
+                };
+                table.confide(caller, &key, self.shown, &to, &words)
+            }
+            ("/pose", question) => match self.revision {
+                Some(revision) => table.pose(caller, &key, revision, question),
+                None => return Some("Nothing needs your response now.\n".to_owned()),
+            },
+            ("/outcome", words) => match self.revision {
+                Some(revision) => table.narrate_outcome(caller, &key, revision, words),
+                None => return Some("Nothing needs your response now.\n".to_owned()),
+            },
+            ("/hand-over" | "/sit" | "/take-back", "") => {
+                return Some(format!("{}\n", self.help()));
+            }
+            ("/hand-over", named) => return Some(self.hands_over(table, named)),
+            ("/sit", seat) => {
+                return Some(match table.view(Caller::Owner { seat }) {
+                    Ok(_) => self.moves_to(table, seat),
+                    Err(refused) => format!("{}\n", refused.0),
+                });
+            }
+            ("/take-back", seat) => {
+                return Some(match table.take_back(seat) {
+                    Ok(()) => {
+                        self.resumes.remove(seat);
+                        self.moves_to(table, seat)
+                    }
+                    Err(refused) => format!("{}\n", refused.0),
+                });
+            }
+            ("", "") => return Some(String::new()),
+            (command, _) if command.starts_with('/') => return Some(format!("{}\n", self.help())),
+            _ => table.speak(caller, &key, self.shown, line),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),
             Err(refused) => format!("{}\n", refused.0),
         })
+    }
+
+    /// The owner hands the seat `named`, `SEAT=CLIENT` to an agent session of that client
+    /// or `SEAT` to the stand-in they drive by hand: a new controller epoch, with its
+    /// launch file. A seat already handed over gets a
+    /// fresh controller, whose session starts with nothing but what the table tells it.
+    fn hands_over(&mut self, table: &mut Table, named: &str) -> String {
+        let Some(handing) = &self.handing else {
+            return "This console cannot hand seats over.\n".to_owned();
+        };
+        let (seat, client) = match named.split_once('=') {
+            Some((seat, client)) => match Client::named(client) {
+                Some(client) => (seat, Some(client)),
+                None => return format!("There is no client {client}; name claude or codex.\n"),
+            },
+            None => (named, None),
+        };
+        if let Err(refused) = table.hand_over_to(seat, client) {
+            return format!("{}\n", refused.0);
+        }
+        let handed = table.handed_over().ok().into_iter().flatten();
+        let Some(control) = handed.into_iter().find(|control| control.seat == seat) else {
+            return "The table lost the seat it handed over.\n".to_owned();
+        };
+        let mut out = client.map_or_else(String::new, |client| {
+            format!("{}\n", handing.readiness(client))
+        });
+        match handing.announce(&control) {
+            Ok(announced) => out.push_str(&announced),
+            Err(error) => out.push_str(&format!("{error}\n")),
+        }
+        let resume = handing.resume(&control);
+        self.resumes.insert(control.seat.to_owned(), resume);
+        out
+    }
+
+    /// The owner plays `seat` at the console from now on. Their own memory of the seat
+    /// they leave stays with them, so the seat they now play is shown whole, by name.
+    fn moves_to(&mut self, table: &mut Table, seat: &str) -> String {
+        table.sit(seat);
+        self.seat = seat.to_owned();
+        self.shown = 0;
+        self.revision = None;
+        let name = table
+            .view(Caller::Owner { seat })
+            .map_or_else(|_| seat.to_owned(), |view| view.pc);
+        format!("You now play {name} at this console. {}\n\n", self.help())
+    }
+}
+
+/// The companion `named` begins with, by full or first name as the seat hears them, and
+/// the words that follow.
+fn companion(table: &Table, seat: &str, named: &str) -> Option<(String, String)> {
+    let view = table.view(Caller::Owner { seat }).ok()?;
+    let lower = named.to_lowercase();
+    view.hearers.iter().find_map(|name| {
+        let first = name.split_whitespace().next().unwrap_or(name);
+        [name.as_str(), first].into_iter().find_map(|called| {
+            let rest = lower.strip_prefix(&called.to_lowercase())?;
+            rest.starts_with(' ').then(|| {
+                let words = named[named.len() - rest.len()..].trim();
+                (called.to_owned(), words.to_owned())
+            })
+        })
+    })
+}
+
+/// Who plays each seat: the owner's diagnostics, which no seat sees.
+fn seats(table: &Table) -> String {
+    let mut out = String::from("Seats (only you see this):\n");
+    for control in table.controls() {
+        let who = match control.controller {
+            Controller::Console => "you, at this console".to_owned(),
+            Controller::StandIn => "the scene's prepared words, while nobody holds it".to_owned(),
+            Controller::Owner => "yours, not at this console".to_owned(),
+            Controller::Unclaimed { client } => format!(
+                "handed over{}, no session holds it yet",
+                client_name(client)
+            ),
+            Controller::Session {
+                client,
+                waiting,
+                silent_seconds,
+            } => {
+                let state = match (waiting, silent_seconds) {
+                    (true, _) => "waiting for the table".to_owned(),
+                    (false, Some(0) | None) => "connected".to_owned(),
+                    (false, Some(seconds)) => format!("connected, silent for {seconds}s"),
+                };
+                format!(
+                    "handed over{}, held by a session: {state}",
+                    client_name(client)
+                )
+            }
+        };
+        out.push_str(&format!(
+            "  {}: {who}\n",
+            crate::table::capitalized(control.pc)
+        ));
+    }
+    out
+}
+
+/// The client a seat is handed to, with the model and effort its launch profile pins.
+fn client_name(client: Option<Client>) -> String {
+    match client {
+        Some(client) => {
+            let pin = client.pin();
+            format!(
+                " to {} on {} at {} effort",
+                client.title(),
+                pin.model,
+                pin.effort
+            )
+        }
+        None => String::new(),
     }
 }

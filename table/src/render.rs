@@ -3,9 +3,11 @@
 use crate::table::{Entry, View};
 
 pub fn entry(entry: &Entry) -> String {
-    match &entry.speaker {
-        Some(speaker) => format!("{speaker}: \"{}\"", entry.text),
-        None => entry.text.clone(),
+    match (&entry.speaker, &entry.to) {
+        (Some(speaker), Some(to)) => format!("{speaker}, privately to {to}: \"{}\"", entry.text),
+        (Some(speaker), None) => format!("{speaker}: \"{}\"", entry.text),
+        (None, Some(to)) => format!("To {to} alone: {}", entry.text),
+        (None, None) => entry.text.clone(),
     }
 }
 
@@ -25,13 +27,41 @@ pub fn view(view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, who hears it and what needs its response.
+/// What is new since the seat last looked, how many lines it has heard in all, then its
+/// status.
+pub fn news(new: &[Entry], view: &View) -> String {
+    let mut out = String::new();
+    if !new.is_empty() {
+        out.push_str("New at the table:\n");
+        for line in new {
+            out.push_str(&entry(line));
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!("You have heard {}.\n", lines(view.history.len())));
+    out.push_str(&status(view));
+    out
+}
+
+/// Whom the seat plays, who hears it, what it alone was given to know, what needs its
+/// response and, for the GM, its preparation for that.
 pub fn status(view: &View) -> String {
-    let mut out = format!("You are playing {}.\n", view.pc);
+    let mut out = if view.gm {
+        "You are the GM.\n".to_owned()
+    } else {
+        format!("You are playing {}.\n", view.pc)
+    };
     if view.hearers.is_empty() {
         out.push_str("Nobody can hear you.\n");
     } else {
         out.push_str(&format!("Who can hear you: {}.\n", list(&view.hearers)));
+    }
+    if !view.knows.is_empty() {
+        out.push_str("What you know:\n");
+        for fact in &view.knows {
+            out.push_str(&format!("  - {fact}\n"));
+        }
     }
     match &view.pending {
         Some(decision) => {
@@ -46,6 +76,12 @@ pub fn status(view: &View) -> String {
         None if view.ended => out.push_str("The scene has ended.\n"),
         None => out.push_str("Nothing needs your response now.\n"),
     }
+    if !view.notes.is_empty() {
+        out.push_str("Your preparation:\n");
+        for note in &view.notes {
+            out.push_str(&format!("  - {note}\n"));
+        }
+    }
     out
 }
 
@@ -54,6 +90,15 @@ pub fn list(names: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// One of `names`, in words: `A`, `A or B`, `A, B or C`.
+pub fn either(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
 }
 

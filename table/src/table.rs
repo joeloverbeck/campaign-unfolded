@@ -1,20 +1,66 @@
-//! The headless table: the one authority over the scene's audiences, its open decision
-//! and the consequences it has accepted. The owner's console and every seat's tools
-//! reach it through the same entry points.
+//! The headless table: the one authority over the scene's audiences, its open work and
+//! the consequences it has accepted. The owner's console and every seat's tools reach it
+//! through the same entry points.
+//!
+//! **Who decides.** A PC's player chooses what the PC does. The GM poses each decision in
+//! its own words and narrates what follows; which outcome follows a choice is the scene's,
+//! and the GM tells it. While nobody holds the GM's seat, the scene's authored words stand
+//! in for the GM, at once.
+//!
+//! **Waiting.** A seat's session may wait for the table. Its wait is held, without an
+//! answer, until something reaches that seat: anything it sees or hears, or work of its
+//! own. Then the table answers it with what is new. Nothing is asked of a model while it
+//! waits, and time passing changes nothing.
 
-use crate::scene::{ORIGINAL, Pc, Scene, Step};
-use crate::store::{Change, Control, Event, HandedOver, Store, StoreError};
+use crate::admission::Client;
+use crate::clock::Clock;
+use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
+use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
+use crate::waits::{Asked, Cause, Log};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::Instant;
 use unfolded_agent_players::seats::{
-    ClaimRefused, Game, Holder, Joining, Refusal, Seats, Submitted,
+    ClaimRefused, Event as Told, Game, Holder, Joining, Pending, Refusal, Seats, Submitted, Waiting,
 };
 
 const STOPPED: &str = "The party stops here.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
-const SUPERSEDED: &str = "This session no longer controls its seat.";
+pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
+pub(crate) const LEFT: &str = "This session left its seat.";
+pub(crate) const CLOSED: &str = "The table has closed.";
+
+/// Where the answer to one request goes. The table answers most requests at once, and
+/// holds a wait's until something reaches its seat.
+pub trait Answer: Send {
+    fn send(self: Box<Self>, line: String);
+
+    /// Whether whoever asked has gone, so no answer can arrive.
+    fn hung_up(&self) -> bool {
+        false
+    }
+}
+
+/// An answer within this process.
+impl Answer for mpsc::Sender<String> {
+    fn send(self: Box<Self>, line: String) {
+        let _ = mpsc::Sender::send(&self, line);
+    }
+}
+
+/// An answer over the table's socket.
+impl Answer for unfolded_agent_transport::Reply {
+    fn send(self: Box<Self>, line: String) {
+        unfolded_agent_transport::Reply::send(*self, line);
+    }
+
+    fn hung_up(&self) -> bool {
+        unfolded_agent_transport::Reply::hung_up(self)
+    }
+}
 
 /// Who sent a request, as the table knows it.
 #[derive(Clone, Copy, Debug)]
@@ -33,115 +79,435 @@ pub struct Refused(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
     pub scene: String,
+    /// The PC this seat plays, or the GM.
     pub pc: String,
+    pub gm: bool,
     /// Who hears what this seat says.
     pub hearers: Vec<String>,
     /// What this seat has seen or heard, in order.
     pub history: Vec<Entry>,
-    /// The decision this seat must answer, if any.
+    /// What this seat must answer, if anything.
     pub pending: Option<Decision>,
     pub ended: bool,
+    /// What the seat alone was given to know when the scene began: a PC's confidence, or
+    /// the GM's own facts. What others tell it stays in its history, as their words.
+    #[serde(default)]
+    pub knows: Vec<String>,
+    /// The GM's preparation for the work in hand. A PC has none.
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    /// The PC who spoke, or `None` for the scene's own narration.
+    /// The PC who spoke, or `None` for narration.
     pub speaker: Option<String>,
+    /// Whom the words were said to, when not to everyone at the table: `you` for the seat
+    /// that sees them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
-    /// The revision a choice must name: the decision's number as a seat sees it.
+    /// The revision a response must name: the decision's number as a seat sees it.
     pub revision: u64,
     pub question: String,
+    /// The numbered options a PC chooses from. The GM answers in its own words.
     pub options: Vec<String>,
 }
 
-/// A seat's answer to its decision: the option, counted from 1, and the request's key.
+/// A seat's response to its open work, and the request's key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
-    pub option: usize,
     pub key: String,
+    pub act: Act,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// A PC's option, counted from 1.
+    Option(usize),
+    /// The GM poses the decision to its PC with this question.
+    Pose(String),
+    /// The GM narrates what follows the PC's choice.
+    Narrate(String),
+}
+
+/// How a seat's session stopped listening to the table, for the owner's eyes only. Its
+/// seat and open work stay as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lapse {
+    /// Its client broke its held wait, so nothing will wake it.
+    StoppedWaiting,
+    /// Its client ended, and its MCP server left the seat.
+    Ended,
+}
+
+/// Who controls a seat, for the owner's eyes only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatControl {
+    pub seat: &'static str,
+    pub pc: &'static str,
+    pub controller: Controller,
+}
+
+/// Who controls a seat: an owner's matter, never shown to a seat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Controller {
+    /// The owner, at the console.
+    Console,
+    /// The scene's authored words, for a GM nobody holds.
+    StandIn,
+    /// The owner, though not at this console now.
+    Owner,
+    /// Handed over, and no session holds it.
+    Unclaimed { client: Option<Client> },
+    /// Held by an agent session.
+    Session {
+        client: Option<Client>,
+        waiting: bool,
+        silent_seconds: Option<u64>,
+    },
 }
 
 /// The scene as it stands, and its store.
 struct Play {
     scene: &'static Scene,
     store: Store,
-    /// The open decision's revision, which moves with every choice applied.
+    /// The open work's revision, which moves with every change of it.
     revision: u64,
-    /// The open decision, `None` once the scene has ended.
+    /// The open step, `None` once the scene has ended.
     step: Option<&'static Step>,
+    phase: Phase,
+    /// Whether the scene's authored words play the GM: nobody holds its seat.
+    stand_in: bool,
 }
 
 impl Play {
     fn everyone(&self) -> Vec<String> {
-        self.scene.pcs.iter().map(|pc| pc.id.to_owned()).collect()
+        std::iter::once(GM)
+            .chain(self.scene.pcs.iter().map(|pc| pc.id))
+            .map(str::to_owned)
+            .collect()
     }
 
-    /// The names of those who hear what `seat` says: everyone else in the scene.
+    /// The seat `id`, as the scene names it.
+    fn seat(&self, id: &str) -> Option<&'static str> {
+        self.scene.seat(id).map(|seat| seat.id)
+    }
+
+    fn name(&self, seat: &str) -> &'static str {
+        self.scene.seat(seat).map_or("someone", |seat| seat.name)
+    }
+
+    /// The names of those who hear what `seat` says: everyone else at the table.
     fn hearers(&self, seat: &str) -> Vec<String> {
-        self.scene
+        let mut hearers: Vec<String> = self
+            .scene
             .pcs
             .iter()
             .filter(|other| other.id != seat)
             .map(|other| other.name.to_owned())
-            .collect()
+            .collect();
+        if seat != GM {
+            hearers.push(GM_NAME.to_owned());
+        }
+        hearers
     }
 
-    fn name(&self, seat: &str) -> String {
-        self.scene
-            .pc(seat)
-            .map_or_else(|| seat.to_owned(), |pc| pc.name.to_owned())
+    /// The companion of the PC `seat` that `name` names, by full or first name.
+    fn companion(&self, seat: &str, name: &str) -> Result<&'static str, Refused> {
+        let companions: Vec<&'static Pc> = match seat {
+            GM => Vec::new(),
+            _ => self.scene.pcs.iter().filter(|pc| pc.id != seat).collect(),
+        };
+        if companions.is_empty() {
+            return Err(Refused(
+                "Only a PC tells a companion something privately.".to_owned(),
+            ));
+        }
+        let name = name.trim().to_lowercase();
+        companions
+            .iter()
+            .find(|pc| {
+                let full = pc.name.to_lowercase();
+                full == name || full.split_whitespace().next() == Some(name.as_str())
+            })
+            .map(|pc| pc.id)
+            .ok_or_else(|| {
+                let names: Vec<String> = companions.iter().map(|pc| pc.name.to_owned()).collect();
+                Refused(format!(
+                    "Name one of your companions: {}.",
+                    crate::render::either(&names)
+                ))
+            })
+    }
+
+    /// The seat whose response the open work waits for.
+    fn worker(&self) -> Option<&'static str> {
+        let step = self.step?;
+        Some(match self.phase {
+            Phase::Decide { .. } => step.seat,
+            Phase::Pose | Phase::Narrate { .. } => GM,
+        })
     }
 
     /// Whether `seat` may make `choice` now, and if not, why.
     fn check(&self, seat: &str, choice: &Choice) -> Result<(), String> {
-        let Some(step) = self.step.filter(|step| step.seat == seat) else {
+        let Some(step) = self.step.filter(|_| self.worker() == Some(seat)) else {
             return Err(format!("Nothing needs {}'s response now.", self.name(seat)));
         };
-        if choice.option == 0 || choice.option > step.options.len() {
-            return Err(format!(
-                "There is no option {}. Choose from 1 to {}.",
-                choice.option,
-                step.options.len()
-            ));
+        let pc = self.name(step.seat);
+        match (&self.phase, &choice.act) {
+            (Phase::Decide { .. }, Act::Option(option)) => {
+                if *option == 0 || *option > step.options.len() {
+                    return Err(format!(
+                        "There is no option {option}. Choose from 1 to {}.",
+                        step.options.len()
+                    ));
+                }
+            }
+            (Phase::Pose, Act::Pose(words)) | (Phase::Narrate { .. }, Act::Narrate(words)) => {
+                if words.trim().is_empty() {
+                    return Err("There were no words to say.".to_owned());
+                }
+            }
+            (Phase::Decide { .. }, _) => {
+                return Err("Answer with one of the numbered options.".to_owned());
+            }
+            (Phase::Pose, _) => return Err(format!("Pose the decision to {pc} first.")),
+            (Phase::Narrate { .. }, _) => {
+                return Err(format!("Narrate what follows {pc}'s choice first."));
+            }
         }
         Ok(())
     }
 
-    /// Record `seat`'s choice and its consequence, and open what follows.
-    fn commit(&mut self, seat: &str, choice: &Choice) -> Result<(), String> {
+    fn narration(&self, text: &str) -> Event {
+        Event {
+            speaker: None,
+            audience: self.everyone(),
+            text: text.trim().to_owned(),
+        }
+    }
+
+    /// The GM's work the scene's authored words do while they stand in: from `step` and
+    /// `phase` on, until a PC must decide or the scene ends.
+    fn stand_in(
+        &self,
+        events: &mut Vec<Event>,
+        mut step: Option<&'static Step>,
+        mut phase: Phase,
+    ) -> (Option<&'static Step>, Phase) {
+        if !self.stand_in {
+            return (step, phase);
+        }
+        loop {
+            match (step, &phase) {
+                (Some(open), Phase::Pose) => {
+                    if open.id == self.scene.first {
+                        events.push(self.narration(self.scene.framing));
+                    }
+                    return (step, Phase::Decide { question: None });
+                }
+                (Some(open), Phase::Narrate { option }) => {
+                    let outcome = &open.options[*option];
+                    events.push(self.narration(outcome.consequence));
+                    step = outcome.next.and_then(|next| self.scene.step(next));
+                    phase = Phase::Pose;
+                }
+                _ => return (step, phase),
+            }
+        }
+    }
+
+    /// Record `seat`'s `choice`, what follows it and the work it opens: the answer a
+    /// retry gets.
+    fn commit(&mut self, seat: &str, choice: &Choice) -> Result<String, String> {
         self.check(seat, choice)?;
         let step = self.step.expect("Checked");
-        let outcome = &step.options[choice.option - 1];
-        let next = outcome.next.and_then(|next| self.scene.step(next));
-        let revision = self.revision + 1;
-        let everyone = self.everyone();
-        self.store
-            .commit(&Change {
-                seat,
-                key: &choice.key,
-                answer: outcome.consequence,
-                events: vec![
-                    Event {
-                        speaker: None,
-                        audience: everyone.clone(),
-                        text: format!("{} acts: {}", self.name(seat), outcome.action),
-                    },
-                    Event {
-                        speaker: None,
-                        audience: everyone,
-                        text: outcome.consequence.to_owned(),
-                    },
-                ],
-                decision: Some((revision, next.map(|next| next.id))),
-            })
+        let mut events = Vec::new();
+        let (next, phase, answer) = match (&self.phase, &choice.act) {
+            (Phase::Decide { .. }, Act::Option(option)) => {
+                let action = step.options[option - 1].action;
+                events.push(self.narration(&format!("{} acts: {action}", self.name(seat))));
+                (Some(step), Phase::Narrate { option: option - 1 }, None)
+            }
+            (Phase::Pose, Act::Pose(question)) => (
+                Some(step),
+                Phase::Decide {
+                    question: Some(question.trim().to_owned()),
+                },
+                Some(format!("Posed to {}.", self.name(step.seat))),
+            ),
+            (Phase::Narrate { option }, Act::Narrate(words)) => {
+                events.push(self.narration(words));
+                let next = step.options[*option]
+                    .next
+                    .and_then(|next| self.scene.step(next));
+                let heard = format!("Heard by {}.", crate::render::list(&self.hearers(GM)));
+                (next, Phase::Pose, Some(heard))
+            }
+            _ => unreachable!("Checked"),
+        };
+        let (next, phase) = self.stand_in(&mut events, next, phase);
+        let answer = answer.unwrap_or_else(|| {
+            events
+                .iter()
+                .map(|event| event.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        self.record(seat, &choice.key, &answer, events, next, phase)
             .map_err(|error| format!("The table cannot record that now: {error}"))?;
+        Ok(answer)
+    }
+
+    /// The scene's authored words do the GM's open work, if they stand in for it.
+    fn stand_in_now(&mut self) -> Result<(), StoreError> {
+        if !self.stand_in || self.worker() != Some(GM) {
+            return Ok(());
+        }
+        let mut events = Vec::new();
+        let (next, phase) = self.stand_in(&mut events, self.step, self.phase.clone());
+        let key = format!("stand-in/{}", self.revision);
+        self.record(GM, &key, "", events, next, phase)
+    }
+
+    /// Commit one change: its events, and the work it opens at the next revision.
+    fn record(
+        &mut self,
+        seat: &str,
+        key: &str,
+        answer: &str,
+        events: Vec<Event>,
+        step: Option<&'static Step>,
+        phase: Phase,
+    ) -> Result<(), StoreError> {
+        let revision = self.revision + 1;
+        self.store.commit(&Change {
+            seat,
+            key,
+            answer,
+            events,
+            open: Some(Open {
+                revision,
+                step: step.map(|step| step.id.to_owned()),
+                phase: phase.clone(),
+            }),
+        })?;
         self.revision = revision;
-        self.step = next;
+        self.step = step;
+        self.phase = phase;
         Ok(())
+    }
+
+    /// What `seat` may see now.
+    fn view(&self, seat: &'static str) -> Result<View, StoreError> {
+        let everyone = self.everyone();
+        let history = self
+            .store
+            .events_for(seat)?
+            .into_iter()
+            .map(|event| {
+                let to = everyone
+                    .iter()
+                    .any(|member| !event.audience.contains(member))
+                    .then(|| {
+                        // The GM hears every PC's private words as the table's referee, so
+                        // they are named for the PC they were said to.
+                        let named: Vec<String> = event
+                            .audience
+                            .iter()
+                            .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
+                            .filter(|member| event.speaker.is_none() || member.as_str() != GM)
+                            .map(|member| {
+                                if member == seat {
+                                    "you".to_owned()
+                                } else {
+                                    self.name(member).to_owned()
+                                }
+                            })
+                            .collect();
+                        crate::render::list(&named)
+                    });
+                Entry {
+                    speaker: event
+                        .speaker
+                        .as_deref()
+                        .map(|seat| self.name(seat).to_owned()),
+                    to,
+                    text: event.text,
+                }
+            })
+            .collect();
+        let open = self.step.filter(|_| self.worker() == Some(seat));
+        let pending = open.map(|step| {
+            let pc = self.name(step.seat);
+            let (question, options) = match &self.phase {
+                Phase::Decide { question } => (
+                    question.clone().unwrap_or_else(|| step.question.to_owned()),
+                    step.options
+                        .iter()
+                        .map(|option| option.action.to_owned())
+                        .collect(),
+                ),
+                Phase::Pose => (format!("Pose the decision to {pc}."), Vec::new()),
+                Phase::Narrate { .. } => {
+                    (format!("Narrate what follows {pc}'s choice."), Vec::new())
+                }
+            };
+            Decision {
+                revision: self.revision,
+                question,
+                options,
+            }
+        });
+        Ok(View {
+            scene: self.scene.title.to_owned(),
+            pc: self.name(seat).to_owned(),
+            gm: seat == GM,
+            hearers: self.hearers(seat),
+            history,
+            pending,
+            ended: self.step.is_none(),
+            knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
+            notes: if seat == GM { self.notes() } else { Vec::new() },
+        })
+    }
+
+    /// The GM's preparation for the work in hand.
+    fn notes(&self) -> Vec<String> {
+        let Some(step) = self.step else {
+            return Vec::new();
+        };
+        let pc = self.name(step.seat);
+        let mut notes = Vec::new();
+        match &self.phase {
+            Phase::Pose => {
+                if step.id == self.scene.first {
+                    notes.push(format!("The situation: {}", self.scene.framing));
+                }
+                notes.push(format!("A question for {pc}: {}", step.question));
+                for (number, option) in step.options.iter().enumerate() {
+                    notes.push(format!("{pc}'s option {}: {}", number + 1, option.action));
+                }
+            }
+            Phase::Decide { .. } => {
+                notes.push(format!("{pc} is deciding."));
+            }
+            Phase::Narrate { option } => {
+                let outcome = &step.options[*option];
+                notes.push(format!("{pc} chose: {}", outcome.action));
+                notes.push(format!("What follows: {}", outcome.consequence));
+                notes.push(match outcome.next.and_then(|next| self.scene.step(next)) {
+                    Some(next) => format!("Then {} decides again.", self.name(next.seat)),
+                    None => "Then the scene ends.".to_owned(),
+                });
+            }
+        }
+        notes
     }
 }
 
@@ -153,7 +519,7 @@ impl Game for Play {
         self.revision
     }
 
-    /// Nothing at this table is in motion between requests: a choice applies at once.
+    /// Nothing at this table is in motion between requests: a response applies at once.
     fn settled(&self) -> bool {
         true
     }
@@ -163,7 +529,7 @@ impl Game for Play {
     }
 
     fn commit(&mut self, seat: &&'static str, choice: &Choice) -> Result<(), String> {
-        Play::commit(self, seat, choice)
+        Play::commit(self, seat, choice).map(|_| ())
     }
 }
 
@@ -178,10 +544,23 @@ enum Request {
     Context {
         identity: String,
     },
+    Wait {
+        identity: String,
+    },
+    Leave {
+        identity: String,
+    },
     Speak {
         identity: String,
         key: String,
         heard: usize,
+        words: String,
+    },
+    Confide {
+        identity: String,
+        key: String,
+        heard: usize,
+        to: String,
         words: String,
     },
     Choose {
@@ -189,6 +568,18 @@ enum Request {
         key: String,
         decision: u64,
         option: usize,
+    },
+    Pose {
+        identity: String,
+        key: String,
+        decision: u64,
+        question: String,
+    },
+    Outcome {
+        identity: String,
+        key: String,
+        decision: u64,
+        words: String,
     },
 }
 
@@ -198,69 +589,146 @@ impl Request {
         match self {
             Self::Join { .. } => None,
             Self::Context { identity }
+            | Self::Wait { identity }
+            | Self::Leave { identity }
             | Self::Speak { identity, .. }
-            | Self::Choose { identity, .. } => Some(identity),
+            | Self::Confide { identity, .. }
+            | Self::Choose { identity, .. }
+            | Self::Pose { identity, .. }
+            | Self::Outcome { identity, .. } => Some(identity),
         }
     }
 }
 
-/// The seats' runtime holders. The table answers every request at once, so no wait is
-/// held and a wait's reply is nothing.
-type Holders = Seats<&'static str, Choice, ()>;
+/// The seats' runtime holders, and the waits their sessions hold.
+type Holders = Seats<&'static str, Choice, Box<dyn Answer>>;
 
 pub struct Table {
     play: Play,
     seats: Holders,
+    /// How much of its seat's history each session has been shown.
+    shown: HashMap<String, usize>,
+    /// The seat the owner plays at the console.
+    console: Option<&'static str>,
+    /// The client chosen for each handed-over seat.
+    clients: HashMap<&'static str, Option<Client>>,
     /// The control each session that joined this running table was granted. A session's
     /// authority is its control while that is still its seat's current one.
     granted: Vec<(String, Control)>,
+    clock: Clock,
+    /// The owner's diagnostics of the seats' waits and calls.
+    log: Log,
+    /// Sessions that stopped listening since the owner was last told.
+    lapses: Vec<(&'static str, Lapse)>,
 }
 
 impl Table {
     /// Open the table stored at `path`, starting the original scene when it is new.
+    /// Nothing happens at it until the owner sits or a seat's session asks.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
+        Self::open_with_clock(path, Clock::system())
+    }
+
+    /// Open the table stored at `path`, telling the time by `clock`.
+    pub fn open_with_clock(path: &Path, clock: Clock) -> Result<Self, StoreError> {
         let scene = &ORIGINAL;
         let store = Store::open(path, scene)?;
-        let (revision, step) = store.decision()?;
-        let step = match step {
+        let open = store.open_work()?;
+        let step = match open.step {
             Some(id) => Some(scene.step(&id).ok_or_else(|| {
-                StoreError(format!(
-                    "the store's open decision {id} is not in the scene"
-                ))
+                StoreError(format!("the store's open step {id} is not in the scene"))
             })?),
             None => None,
         };
-        let mut seats = Holders::new(scene.pcs.iter().map(|pc| pc.id));
-        for handed in store.handed_over()? {
+        let mut seats = Holders::new(std::iter::once(GM).chain(scene.pcs.iter().map(|pc| pc.id)));
+        let mut clients = HashMap::new();
+        let mut play = Play {
+            scene,
+            store,
+            revision: open.revision,
+            step,
+            phase: open.phase,
+            stand_in: false,
+        };
+        for handed in play.store.handed_over()? {
             seats.hand_over(&handed.seat);
+            clients.insert(handed.seat, handed.client);
         }
+        play.stand_in = seats.holder(&GM) == Holder::Human;
         Ok(Self {
-            play: Play {
-                scene,
-                store,
-                revision,
-                step,
-            },
+            play,
             seats,
+            shown: HashMap::new(),
+            console: None,
+            clients,
             granted: Vec::new(),
+            clock,
+            log: Log::default(),
+            lapses: Vec::new(),
         })
     }
 
+    /// The owner sits at the console as `seat`, one that is still theirs. While the owner
+    /// is not the GM and nobody holds the GM's seat, the scene's words stand in for it.
+    pub fn sit(&mut self, seat: &str) {
+        self.console = self.owners(seat).ok();
+        self.tend();
+    }
+
     /// The owner hands `seat` over: a new controller epoch begins, and its credential is
-    /// what an agent session presents to claim the seat. A seat already handed over gets
-    /// a new controller: the outgoing one's credential and session no longer hold it, and
-    /// its open decision and recorded consequences stay with the seat.
+    /// what an agent session presents to claim the seat.
     pub fn hand_over(&mut self, seat: &str) -> Result<String, Refused> {
-        let pc = self.play.scene.pc(seat).ok_or_else(|| no_seat(seat))?;
+        self.hand_over_to(seat, None)
+    }
+
+    /// Hand `seat` over to be played by `client`. A seat already handed over gets a new
+    /// controller: the outgoing one's credential and session no longer hold it, and its
+    /// open work and recorded consequences stay with the seat.
+    pub fn hand_over_to(&mut self, seat: &str, client: Option<Client>) -> Result<String, Refused> {
+        let seat = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
         let credential = crate::key::fresh(32);
         self.play
             .store
-            .hand_over(pc.id, &credential)
+            .hand_over(seat, &credential, client)
             .map_err(unavailable)?;
         // The registry frees the seat for the incoming session to claim.
-        let _ = self.seats.take_back(&pc.id, SUPERSEDED);
-        self.seats.hand_over(&pc.id);
+        self.release(seat);
+        self.seats.hand_over(&seat);
+        self.clients.insert(seat, client);
+        if self.console == Some(seat) {
+            self.console = None;
+        }
+        self.play.stand_in = self.stand_in();
         Ok(credential)
+    }
+
+    /// The owner takes back `seat`, which they handed over: a new controller epoch begins,
+    /// the owner's. The outgoing session no longer holds the seat, and its credential
+    /// claims nothing. The seat's open work and recorded consequences stay with it.
+    pub fn take_back(&mut self, seat: &str) -> Result<(), Refused> {
+        let seat = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
+        if self.seats.holder(&seat) == Holder::Human {
+            return Err(Refused(format!(
+                "{} is not handed over.",
+                capitalized(self.play.name(seat))
+            )));
+        }
+        self.play.store.take_back(seat).map_err(unavailable)?;
+        self.release(seat);
+        self.clients.remove(seat);
+        self.play.stand_in = self.stand_in();
+        Ok(())
+    }
+
+    /// The shared registry ends the session that holds `seat`, if one does, and the seat
+    /// is the owner's there until it is handed over again. A wait the session held is
+    /// refused, in words that name nobody.
+    fn release(&mut self, seat: &'static str) {
+        if let Some(ended) = self.seats.take_back(&seat, SUPERSEDED)
+            && let Some(wait) = ended.wait
+        {
+            wait.send(refused(SUPERSEDED).to_string());
+        }
     }
 
     /// The seats the owner has handed over, each with the credential of its current
@@ -269,28 +737,212 @@ impl Table {
         self.play.store.handed_over().map_err(unavailable)
     }
 
-    /// The PC whose seat is `seat`, while that seat is still the owner's.
-    fn owned_pc(&self, seat: &str) -> Result<&'static Pc, Refused> {
-        let pc = self.play.scene.pc(seat).ok_or_else(|| no_seat(seat))?;
-        match self.seats.holder(&pc.id) {
-            Holder::Human => Ok(pc),
-            _ => Err(Refused(format!("{} is handed over.", pc.name))),
+    /// Who controls each seat: for the owner's diagnostics, never for a seat.
+    pub fn controls(&self) -> Vec<SeatControl> {
+        let now = self.clock.now();
+        std::iter::once(GM)
+            .chain(self.play.scene.pcs.iter().map(|pc| pc.id))
+            .map(|seat| {
+                let client = self.clients.get(seat).copied().flatten();
+                let controller = match self.seats.holder(&seat) {
+                    Holder::Human if self.console == Some(seat) => Controller::Console,
+                    Holder::Human if seat == GM && self.play.stand_in => Controller::StandIn,
+                    Holder::Human => Controller::Owner,
+                    Holder::Unclaimed => Controller::Unclaimed { client },
+                    Holder::Session(identity) => Controller::Session {
+                        client,
+                        waiting: self.seats.waits(&identity),
+                        silent_seconds: self
+                            .seats
+                            .silence(&seat, self.pending_revision(seat), now)
+                            .map(|silence| silence.as_secs()),
+                    },
+                };
+                SeatControl {
+                    seat,
+                    pc: self.play.name(seat),
+                    controller,
+                }
+            })
+            .collect()
+    }
+
+    fn pending_revision(&self, seat: &str) -> Option<u64> {
+        (self.play.worker() == Some(seat)).then_some(self.play.revision)
+    }
+
+    fn stand_in(&self) -> bool {
+        self.seats.holder(&GM) == Holder::Human && self.console != Some(GM)
+    }
+
+    /// The seat `seat`, while it is still the owner's.
+    fn owners(&self, seat: &str) -> Result<&'static str, Refused> {
+        let found = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
+        match self.seats.holder(&found) {
+            Holder::Human => Ok(found),
+            _ => Err(Refused(format!(
+                "{} is handed over.",
+                capitalized(self.play.name(found))
+            ))),
         }
     }
 
-    /// Answer one request line from a seat's tools with one JSON line.
-    pub fn receive(&mut self, line: &str) -> String {
-        let Ok(request) = serde_json::from_str::<Request>(line) else {
-            return refused("The table did not understand that request.").to_string();
-        };
-        if let Some(identity) = request.identity()
-            && self.grant(identity).is_none()
-        {
-            // Sessions are the running table's alone: after a restart it knows none, and
-            // the bridge joins again with its seat's credential.
-            return json!({"status": "unseated", "reason": UNSEATED}).to_string();
+    /// Bring the table up to date: end the waits of sessions that have gone, let the
+    /// scene's words do any GM work they stand in for, and answer every wait that
+    /// something has reached.
+    pub fn tend(&mut self) {
+        let now = self.clock.now();
+        for stopped in self.seats.end_hung_up(|reply| reply.hung_up(), now) {
+            if let Some(seat) = self.seats.seat(&stopped).copied() {
+                self.lapses.push((seat, Lapse::StoppedWaiting));
+            }
         }
-        let answer = match request {
+        self.play.stand_in = self.stand_in();
+        if self.play.stand_in && self.play.worker() == Some(GM) {
+            self.log.cause(Cause::of(GM, "stand-in", None));
+        }
+        // A store that cannot be written leaves the work open, for the next request.
+        let _ = self.play.stand_in_now();
+        self.tell(now);
+    }
+
+    /// Answer each held wait that something has reached.
+    fn tell(&mut self, now: Instant) {
+        let waiting: Vec<String> = self
+            .seats
+            .sessions()
+            .filter(|identity| self.seats.waits(identity))
+            .map(str::to_owned)
+            .collect();
+        for identity in waiting {
+            let Some(seat) = self.seats.seat(&identity).copied() else {
+                continue;
+            };
+            let Ok(view) = self.play.view(seat) else {
+                continue;
+            };
+            let shown = self.shown.get(&identity).copied().unwrap_or(0);
+            let mut events = Vec::new();
+            if view.history.len() > shown {
+                events.push(Told::News(()));
+            }
+            if let Some(pending) = &view.pending {
+                events.push(Told::Decision(pending.revision));
+            }
+            if let Some((reply, _)) = self.seats.tell(&identity, events, now) {
+                reply.send(self.woken(&identity, view, shown).to_string());
+            }
+        }
+    }
+
+    /// The answer to a wait: what is new to the session since it last looked, and its
+    /// seat as it stands.
+    fn woken(&mut self, identity: &str, view: View, shown: usize) -> serde_json::Value {
+        let new = view.history[shown.min(view.history.len())..].to_vec();
+        self.shown.insert(identity.to_owned(), view.history.len());
+        json!({"status": "woken", "new": new, "view": view})
+    }
+
+    /// Answer one request line from a seat's tools. A wait's answer is held until
+    /// something reaches its seat; every other request is answered at once.
+    pub fn receive(&mut self, line: &str, reply: impl Answer + 'static) {
+        let reply: Box<dyn Answer> = Box::new(reply);
+        self.tend();
+        let Ok(request) = serde_json::from_str::<Request>(line) else {
+            reply.send(refused("The table did not understand that request.").to_string());
+            return;
+        };
+        if let Some(identity) = request.identity() {
+            if self.grant(identity).is_none() {
+                // Sessions are the running table's alone: after a restart it knows none,
+                // and the bridge joins again with its seat's credential.
+                reply.send(json!({"status": "unseated", "reason": UNSEATED}).to_string());
+                return;
+            }
+            self.seats.heard(identity, self.clock.now());
+        }
+        let reply = match request.identity() {
+            Some(identity) => self.noting(identity, line, reply),
+            None => reply,
+        };
+        match request {
+            Request::Wait { identity } => self.wait(&identity, reply),
+            request => {
+                let acting = request.identity().map(str::to_owned);
+                let before = acting.as_deref().and_then(|identity| self.seen(identity));
+                let answer = self.answer(request);
+                // What a session's own request did, its answer told it: no news to it.
+                if let (Some(identity), Some(true)) = (&acting, before)
+                    && answer["status"] == "accepted"
+                    && let Some(seat) = self.seats.seat(identity).copied()
+                    && let Ok(view) = self.play.view(seat)
+                {
+                    self.shown.insert(identity.clone(), view.history.len());
+                }
+                reply.send(answer.to_string());
+            }
+        }
+        self.tend();
+        self.log.received();
+    }
+
+    /// The seats whose sessions stopped listening since this was last asked, and how.
+    pub fn lapses(&mut self) -> Vec<(&'static str, Lapse)> {
+        std::mem::take(&mut self.lapses)
+    }
+
+    /// The table closes: every session's held wait is answered so. The seats stay handed
+    /// over, and their open work stays open.
+    pub fn close(&mut self) {
+        for ended in self.seats.close(CLOSED) {
+            if let Some(wait) = ended.wait {
+                wait.send(json!({"status": "closed", "reason": CLOSED}).to_string());
+            }
+        }
+    }
+
+    /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
+    pub fn record_waits(&mut self, path: &Path) -> Result<(), String> {
+        self.log = Log::open(path)?;
+        Ok(())
+    }
+
+    /// `reply` to the request `line` from the session `identity`, noted in the owner's
+    /// diagnostics with what its seat had in hand as it arrived.
+    fn noting(&self, identity: &str, line: &str, reply: Box<dyn Answer>) -> Box<dyn Answer> {
+        let Some(control) = self.grant(identity).filter(|_| self.log.keeping()) else {
+            return reply;
+        };
+        let seat = control.seat;
+        let op = serde_json::from_str::<serde_json::Value>(line)
+            .ok()
+            .and_then(|request| request["op"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let shown = self.shown.get(identity).copied();
+        let heard = self.play.view(seat).map_or(0, |view| view.history.len());
+        self.log.cause(Cause::of(seat, "session", Some(&op)));
+        let asked = Asked {
+            seat,
+            client: self.clients.get(seat).copied().flatten(),
+            epoch: control.epoch,
+            identity: identity.to_owned(),
+            op,
+            looked: shown.is_some(),
+            owed: self.play.worker() == Some(seat),
+            unseen: heard.saturating_sub(shown.unwrap_or(0)),
+        };
+        self.log.note(asked, reply, &self.clock)
+    }
+
+    /// Whether the session `identity` has been shown everything its seat has seen.
+    fn seen(&self, identity: &str) -> Option<bool> {
+        let seat = *self.seats.seat(identity)?;
+        let view = self.play.view(seat).ok()?;
+        Some(self.shown.get(identity).copied().unwrap_or(0) >= view.history.len())
+    }
+
+    fn answer(&mut self, request: Request) -> serde_json::Value {
+        match request {
             Request::Join {
                 credential,
                 session,
@@ -299,38 +951,106 @@ impl Table {
                 match self.view(Caller::Session {
                     identity: &identity,
                 }) {
-                    Ok(view) => json!({"status": "context", "view": view}),
+                    Ok(view) => {
+                        self.shown.insert(identity.clone(), view.history.len());
+                        let _ = self.seats.read(&identity);
+                        if let Some(pending) = &view.pending {
+                            self.seats.told_in_answer(&identity, pending.revision);
+                        }
+                        json!({"status": "context", "view": view})
+                    }
                     Err(Refused(reason)) => refused(&reason),
                 }
+            }
+            Request::Wait { .. } => unreachable!("A wait is held"),
+            Request::Leave { identity } => {
+                if let Some(seat) = self.seats.seat(&identity).copied() {
+                    self.lapses.push((seat, Lapse::Ended));
+                }
+                if let Some(ended) = self.seats.leave(&identity)
+                    && let Some(wait) = ended.wait
+                {
+                    wait.send(refused(LEFT).to_string());
+                }
+                self.shown.remove(&identity);
+                self.granted.retain(|(granted, _)| *granted != identity);
+                json!({"status": "left"})
             }
             Request::Speak {
                 identity,
                 key,
                 heard,
                 words,
-            } => accepted(self.speak(
-                Caller::Session {
-                    identity: &identity,
-                },
-                &key,
+            } => accepted(self.speak(session(&identity), &key, heard, &words)),
+            Request::Confide {
+                identity,
+                key,
                 heard,
-                &words,
-            )),
+                to,
+                words,
+            } => accepted(self.confide(session(&identity), &key, heard, &to, &words)),
             Request::Choose {
                 identity,
                 key,
                 decision,
                 option,
-            } => accepted(self.choose(
-                Caller::Session {
-                    identity: &identity,
-                },
-                &key,
+            } => accepted(self.choose(session(&identity), &key, decision, option)),
+            Request::Pose {
+                identity,
+                key,
                 decision,
-                option,
-            )),
+                question,
+            } => accepted(self.pose(session(&identity), &key, decision, &question)),
+            Request::Outcome {
+                identity,
+                key,
+                decision,
+                words,
+            } => accepted(self.narrate_outcome(session(&identity), &key, decision, &words)),
+        }
+    }
+
+    /// Hold the wait of the session `identity` until something reaches its seat. One
+    /// that something has reached already is answered at once.
+    fn wait(&mut self, identity: &str, reply: Box<dyn Answer>) {
+        let seat = match self.seat_of(session(identity)) {
+            Ok(seat) => seat,
+            Err(Refused(reason)) => return reply.send(refused(&reason).to_string()),
         };
-        answer.to_string()
+        let view = match self.play.view(seat) {
+            Ok(view) => view,
+            Err(error) => return reply.send(refused(&unavailable(error).0).to_string()),
+        };
+        let shown = self.shown.get(identity).copied().unwrap_or(0);
+        let news = view.history.len() > shown;
+        if view.ended && !news {
+            reply.send(json!({"status": "ended", "view": view}).to_string());
+            return;
+        }
+        let pending = match &view.pending {
+            _ if news => Pending::Other,
+            Some(pending) => Pending::Decision(pending.revision),
+            None => Pending::Nothing,
+        };
+        match self
+            .seats
+            .wait(identity, reply, None, pending, self.clock.now())
+        {
+            Waiting::Held { replaced } => {
+                if let Some(older) = replaced {
+                    older.send(
+                        json!({"status": "replaced", "reason": "A newer wait replaced this one."})
+                            .to_string(),
+                    );
+                }
+            }
+            // It would wait for nothing but the response it owes.
+            Waiting::Refused(reply) => {
+                let _ = self.seats.read(identity);
+                self.shown.insert(identity.to_owned(), view.history.len());
+                reply.send(json!({"status": "yours", "view": view}).to_string());
+            }
+        }
     }
 
     /// A session presents `credential` and is granted the control it carries, while that
@@ -345,7 +1065,7 @@ impl Table {
             identity: None,
             session,
         };
-        let identity = match self.seats.claim(&control.seat, joining, Instant::now()) {
+        let identity = match self.seats.claim(&control.seat, joining, self.clock.now()) {
             Ok(identity) => identity,
             Err(ClaimRefused::Held) => return refused("Another session holds this seat."),
             // The registry recognised the session that holds this very seat: its bridge
@@ -374,11 +1094,11 @@ impl Table {
             .map(|(_, control)| control)
     }
 
-    /// The PC `caller` acts for. A session acts for its seat only while the control it was
-    /// granted, seat, role and epoch, is the seat's current one.
-    fn seat_of(&self, caller: Caller) -> Result<&'static Pc, Refused> {
+    /// The seat `caller` acts for. A session acts for its seat only while the control it
+    /// was granted, seat, role and epoch, is the seat's current one.
+    fn seat_of(&self, caller: Caller) -> Result<&'static str, Refused> {
         match caller {
-            Caller::Owner { seat } => self.owned_pc(seat),
+            Caller::Owner { seat } => self.owners(seat),
             Caller::Session { identity } => {
                 let granted = self
                     .grant(identity)
@@ -391,73 +1111,74 @@ impl Table {
                 if *granted != current {
                     return Err(Refused(SUPERSEDED.to_owned()));
                 }
-                Ok(self
-                    .play
-                    .scene
-                    .pc(granted.seat)
-                    .expect("A seat of the scene"))
+                Ok(granted.seat)
             }
         }
     }
 
     /// What `caller`'s seat may see now.
     pub fn view(&self, caller: Caller) -> Result<View, Refused> {
-        let pc = self.seat_of(caller)?;
-        let play = &self.play;
-        let history = play
-            .store
-            .events_for(pc.id)
-            .map_err(unavailable)?
-            .into_iter()
-            .map(|event| Entry {
-                speaker: event.speaker.as_deref().map(|seat| play.name(seat)),
-                text: event.text,
-            })
-            .collect();
-        let pending = play
-            .step
-            .filter(|step| step.seat == pc.id)
-            .map(|step| Decision {
-                revision: play.revision,
-                question: step.question.to_owned(),
-                options: step
-                    .options
-                    .iter()
-                    .map(|option| option.action.to_owned())
-                    .collect(),
-            });
-        Ok(View {
-            scene: play.scene.title.to_owned(),
-            pc: pc.name.to_owned(),
-            hearers: play.hearers(pc.id),
-            history,
-            pending,
-            ended: play.step.is_none(),
-        })
+        let seat = self.seat_of(caller)?;
+        self.play.view(seat).map_err(unavailable)
     }
 
-    /// `caller`'s seat answers the decision at `revision` with `option`, counted from 1:
-    /// the consequence the table recorded. The same `key` again gets the same answer and
-    /// records nothing more.
+    /// `caller`'s PC answers the decision at revision `decision` with `option`, counted
+    /// from 1. The same `key` again gets the same answer and records nothing more.
     pub fn choose(
         &mut self,
         caller: Caller,
         key: &str,
-        revision: u64,
+        decision: u64,
         option: usize,
     ) -> Result<String, Refused> {
-        self.once(caller, key, |table, pc| {
+        self.respond(caller, key, decision, Act::Option(option))
+    }
+
+    /// The GM poses the open decision to its PC with `question`.
+    pub fn pose(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        decision: u64,
+        question: &str,
+    ) -> Result<String, Refused> {
+        self.respond(caller, key, decision, Act::Pose(question.to_owned()))
+    }
+
+    /// The GM narrates, in `words`, what follows the choice it was told.
+    pub fn narrate_outcome(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        decision: u64,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.respond(caller, key, decision, Act::Narrate(words.to_owned()))
+    }
+
+    /// `caller`'s seat responds to the open work at `revision` with `act`.
+    fn respond(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        revision: u64,
+        act: Act,
+    ) -> Result<String, Refused> {
+        self.once(caller, key, |table, seat| {
             let choice = Choice {
-                option,
                 key: key.to_owned(),
+                act,
             };
             match caller {
                 Caller::Owner { .. } => {
                     if revision != table.play.revision {
                         return Err(stale());
                     }
-                    table.play.check(pc.id, &choice).map_err(Refused)?;
-                    table.play.commit(pc.id, &choice).map_err(Refused)
+                    table
+                        .play
+                        .commit(seat, &choice)
+                        .map(|_| ())
+                        .map_err(Refused)
                 }
                 Caller::Session { identity } => {
                     match table
@@ -479,9 +1200,9 @@ impl Table {
         })
     }
 
-    /// `caller`'s PC says `words` to everyone who hears it, following the first `heard`
-    /// lines of what the seat has heard: who heard. The same `key` again gets the same
-    /// answer and says nothing more.
+    /// `caller` says `words` to everyone who hears it, following the first `heard` lines
+    /// of what the seat has heard: a PC in character, the GM as narration. Who heard is
+    /// the answer. The same `key` again gets the same answer and says nothing more.
     pub fn speak(
         &mut self,
         caller: Caller,
@@ -489,7 +1210,35 @@ impl Table {
         heard: usize,
         words: &str,
     ) -> Result<String, Refused> {
-        self.once(caller, key, |table, pc| {
+        self.say(caller, key, heard, None, words)
+    }
+
+    /// `caller`'s PC says `words` privately to the companion named `to`, following the
+    /// first `heard` lines the seat has heard. The companion learns them as the PC's words.
+    /// The GM's seat hears them too, as the table's referee, so later narration stays
+    /// consistent; no other PC's seat hears them (owner decision, 2026-12-12, in
+    /// docs/foundation/characters-and-knowledge.md). The same `key` again says nothing more.
+    pub fn confide(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        heard: usize,
+        to: &str,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.say(caller, key, heard, Some(to), words)
+    }
+
+    /// `caller` says `words` to the companion `to`, or to everyone who hears it.
+    fn say(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        heard: usize,
+        to: Option<&str>,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.once(caller, key, |table, seat| {
             let words = words.trim();
             if words.is_empty() {
                 return Err(Refused("There were no words to say.".to_owned()));
@@ -497,7 +1246,7 @@ impl Table {
             let lines = table
                 .play
                 .store
-                .events_for(pc.id)
+                .events_for(seat)
                 .map_err(unavailable)?
                 .len();
             if heard > lines {
@@ -506,81 +1255,97 @@ impl Table {
                     crate::render::lines(lines)
                 )));
             }
-            let hearers = table.play.hearers(pc.id);
-            let answer = if hearers.is_empty() {
-                "Nobody heard you.".to_owned()
-            } else {
-                format!("Heard by {}.", crate::render::list(&hearers))
+            let (audience, answer) = match to {
+                Some(to) => {
+                    let companion = table.play.companion(seat, to)?;
+                    (
+                        vec![seat.to_owned(), companion.to_owned(), GM.to_owned()],
+                        format!(
+                            "Heard privately by {} and {}.",
+                            table.play.name(companion),
+                            table.play.name(GM)
+                        ),
+                    )
+                }
+                None => {
+                    let hearers = table.play.hearers(seat);
+                    let answer = if hearers.is_empty() {
+                        "Nobody heard you.".to_owned()
+                    } else {
+                        format!("Heard by {}.", crate::render::list(&hearers))
+                    };
+                    (table.play.everyone(), answer)
+                }
             };
-            let everyone = table.play.everyone();
             table
                 .play
                 .store
                 .commit(&Change {
-                    seat: pc.id,
+                    seat,
                     key,
                     answer: &answer,
                     events: vec![Event {
-                        speaker: Some(pc.id.to_owned()),
-                        audience: everyone,
+                        speaker: (seat != GM).then(|| seat.to_owned()),
+                        audience,
                         text: words.to_owned(),
                     }],
-                    decision: None,
+                    open: None,
                 })
                 .map_err(unavailable)
         })
     }
 
-    /// The party elects to stop: the scene ends with its open decision unanswered. Only the
+    /// The party elects to stop: the scene ends with its open work unanswered. Only the
     /// owner, for the party, ends the scene.
     pub fn stop(&mut self, caller: Caller, key: &str) -> Result<String, Refused> {
-        self.once(caller, key, |table, pc| {
+        self.once(caller, key, |table, seat| {
             if table.play.step.is_none() {
                 return Err(Refused("The scene has already ended.".to_owned()));
             }
-            let revision = table.play.revision + 1;
-            let everyone = table.play.everyone();
+            let events = vec![table.play.narration(STOPPED)];
             table
                 .play
-                .store
-                .commit(&Change {
-                    seat: pc.id,
-                    key,
-                    answer: STOPPED,
-                    events: vec![Event {
-                        speaker: None,
-                        audience: everyone,
-                        text: STOPPED.to_owned(),
-                    }],
-                    decision: Some((revision, None)),
-                })
-                .map_err(unavailable)?;
-            table.play.revision = revision;
-            table.play.step = None;
-            Ok(())
+                .record(seat, key, STOPPED, events, None, Phase::Pose)
+                .map_err(unavailable)
         })
     }
 
     /// Carry out `caller`'s request `key` once, through `act`, which records it: the
     /// answer the table recorded. A request the table accepted before gets that answer
-    /// again, and `act` does not run.
+    /// again, and `act` does not run. Whatever it reached is told to the seats waiting.
     fn once(
         &mut self,
         caller: Caller,
         key: &str,
-        act: impl FnOnce(&mut Self, &'static Pc) -> Result<(), Refused>,
+        act: impl FnOnce(&mut Self, &'static str) -> Result<(), Refused>,
     ) -> Result<String, Refused> {
-        let pc = self.seat_of(caller)?;
-        if let Some(answer) = self.play.store.recorded(pc.id, key).map_err(unavailable)? {
+        let seat = self.seat_of(caller)?;
+        if let Caller::Owner { .. } = caller {
+            self.log.cause(Cause::of(seat, "owner", None));
+        }
+        if let Some(answer) = self.play.store.recorded(seat, key).map_err(unavailable)? {
             return Ok(answer);
         }
-        act(self, pc)?;
+        act(self, seat)?;
+        self.tend();
         self.play
             .store
-            .recorded(pc.id, key)
+            .recorded(seat, key)
             .map_err(unavailable)?
             .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))
     }
+}
+
+fn session(identity: &str) -> Caller<'_> {
+    Caller::Session { identity }
+}
+
+/// `words` with a capital first letter.
+pub fn capitalized(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 fn stale() -> Refused {

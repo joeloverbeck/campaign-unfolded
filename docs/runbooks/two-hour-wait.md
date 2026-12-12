@@ -1,0 +1,53 @@
+# Live run: a decision pending through two-hour waits
+
+This is the live evidence for [ticket #15](https://github.com/joeloverbeck/campaign-unfolded/issues/15) and [AC-08](../foundation/acceptance.md) in each subscription client. Run it only under the owner's activation of live trials, since every wake spends the client's quota.
+
+| | |
+| --- | --- |
+| **Decision** | Whether a client holds a seat's wait for two hours or more, wakes it on the table's events and spends no model call while it waits. #15 is accepted for each client separately. |
+| **Why live** | The tests show the table's side with an injected clock and short real waits: an open decision does not change, and only a relevant event ends a wait. Only a real client shows whether its waiting model resumes, and what it spends. |
+| **Burden** | Per client, about 6½ hours elapsed and 20 minutes of the owner's attention: setup, three moves, reading the report. Two sessions play, each woken a few times in each cycle. |
+| **Stop** | Stop that client's run at its first failure: a wait that ends with no event, a model turn while a wait is held, a changed decision, a sign-in or usage prompt that offers a paid route, or a usage limit. Record what happened and how far the run got. |
+
+## Set up one client
+
+Run one client at a time, with its own table. `CLIENT` below is `claude` or `codex`.
+
+1. `cargo build --locked -p campaign-table`
+2. `target/debug/campaign-table --readiness`. Fix what it reports, then confirm the account allows no charges past the plan: `target/debug/campaign-table --confirm-no-extra-usage CLIENT`.
+3. Start a table of its own, with you as Ilse and the client playing the GM and Garrow:
+
+   ```sh
+   target/debug/campaign-table --store ~/.local/share/campaign-unfolded/ac08-CLIENT.sqlite \
+     --seat ilse --hand-over gm=CLIENT --hand-over garrow=CLIENT
+   ```
+
+4. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included.
+5. The GM poses Ilse's first decision. Wait until `/seats` shows both seats `waiting for the table`. Note the decision number and its options.
+
+Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
+
+## Three wait/wake cycles
+
+Each cycle leaves Ilse's decision pending at least two hours while both sessions wait.
+
+1. **Speech.** After two hours, check that `/seats` still shows both waiting and that Ilse's decision has the same number and options. Halfway through, type `/seats`: it should wake nobody. Then say something in character. Both seats wake. Let them answer if they choose, then wait until both are waiting again. The decision stays open.
+2. **First choice.** After two more hours, check again, then `/choose` an option. The GM wakes to narrate, Garrow wakes to hear it, and the GM poses the next decision.
+3. **Second choice.** After two more hours, check again, then choose. The GM narrates the end of the scene.
+
+If a wait breaks, the console says so and shows the words or command that resume the session. A session restarted with `--resume` starts idle: type the line the launcher shows into its window. A broken wait fails that cycle; record it and resume if you continue.
+
+## What to record
+
+After the run, `target/debug/campaign-table --store ~/.local/share/campaign-unfolded/ac08-CLIENT.sqlite --waits` reports every wait and call by client and seat. For each seat it gives the waits held, how many were woken after two hours or more, and the calls made with nothing to act on. Post these on #15, one comment per client:
+
+- Client version, model and effort from `--readiness`, and the model and effort the client showed. Each launch profile pins them: Opus at high effort for Claude Code, `gpt-6.2-sol` at high reasoning effort for Codex.
+- For each cycle and seat: when the wait started and ended, its length and what woke it, from the report.
+- The report's line `Idle calls besides held waits` for each seat. The expected value is `none`.
+- Model turns during each held wait, from the client's own session record. Claude Code keeps one under `clients/claude/projects/` beside the table, and Codex under `clients/codex/sessions/`. Count only the responses timestamped inside each wait. Keep the records themselves private, and post only the counts.
+- Whether Ilse's decision, its options and the scene's history were the same before and after each wait.
+- Anything the table or client asked of you, and any interruption.
+
+The table's lines show only the tool calls that reached it. They cannot show a model turn that called no tool, the client's own background requests or retries, a call its MCP server refused before it reached the table, or the provider's metering. The session record covers the first only as far as the client records its turns. Note the account's usage page before and after each wait, as a coarse check. Other use of the account shows there too. Any claim the run cannot check stays unverified in the comment.
+
+A held tool call lasts at most 24 hours, the timeout each seat's profile sets. A wait that reaches it ends in the client, and the report shows that the client stopped waiting.
