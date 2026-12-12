@@ -5,8 +5,8 @@ use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
 use campaign_table::scene::ORIGINAL;
 use campaign_table::{Caller, Console, Running, Table, waits};
-use std::fs::{DirBuilder, Permissions};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -102,11 +102,7 @@ fn play() -> Result<(), String> {
     let store = std::path::absolute(&store)
         .map_err(|error| format!("cannot find {}: {error}", store.display()))?;
     let folder = store.parent().ok_or("the store needs a folder")?.to_owned();
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&folder)
-        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    campaign_table::private::make_folder(&folder)?;
     let host = Host::this(&folder);
     if readiness {
         for client in Client::ALL {

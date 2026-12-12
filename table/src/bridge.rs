@@ -21,9 +21,7 @@ use crate::table::{Entry, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs::{OpenOptions, Permissions};
 use std::io::{self, BufRead, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -148,18 +146,8 @@ impl Launch {
 
     /// Write the file at `path`, readable only by the owner.
     pub fn write(&self, path: &Path) -> Result<(), String> {
-        let failed = |error: io::Error| format!("cannot write {}: {error}", path.display());
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(failed)?;
-        file.set_permissions(Permissions::from_mode(0o600))
-            .map_err(failed)?;
         let text = serde_json::to_string(self).expect("A launch is JSON");
-        writeln!(file, "{text}").map_err(failed)
+        crate::private::write(path, &format!("{text}\n"))
     }
 }
 

@@ -31,12 +31,11 @@
 //! openai/codex source (login status, config layering, `forced_login_method`, MCP server
 //! configuration, global `AGENTS.md`).
 
+use crate::private;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::fs::{DirBuilder, OpenOptions, Permissions};
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -359,7 +358,7 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
         return ready;
     };
     // A client home that does not exist is an error to Codex, not a sign-in to report.
-    if let Err(why) = private_folder(&home) {
+    if let Err(why) = private::folder(&home) {
         ready.refuse(why, None);
         return ready;
     }
@@ -719,11 +718,11 @@ pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, Str
         return Err(format!("Nothing was recorded. {why} {fix}"));
     }
     let home = host.home(client);
-    private_folder(&home)?;
+    private::folder(&home)?;
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    private_file(
+    private::write(
         &home.join("no-extra-usage.json"),
         &serde_json::to_string(&Confirmed {
             version: version.clone(),
@@ -844,7 +843,7 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
         refused
     };
     let home = host.home(client);
-    private_folder(seat.folder).map_err(refuse)?;
+    private::folder(seat.folder).map_err(refuse)?;
     // The seat's tool server serves only a session started with this admission.
     let admitted = Admitted {
         client: client.name().to_owned(),
@@ -856,7 +855,7 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
         Client::Codex => codex_profile(seat, &home, &admitted.token),
     }
     .map_err(refuse)?;
-    private_file(
+    private::write(
         &admission_path(seat.folder),
         &serde_json::to_string(&admitted).expect("JSON"),
     )
@@ -891,7 +890,7 @@ pub fn resume(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readi
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
 /// start it with nothing else.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
-    private_folder(&home.join("profiles"))?;
+    private::folder(&home.join("profiles"))?;
     settings_file(
         &home.join("settings.json"),
         &json!({"forceLoginMethod": "claudeai"}),
@@ -904,12 +903,12 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         "env": {ADMISSION: token},
         "timeout": TOOL_TIMEOUT_SECONDS * 1000,
     });
-    private_file(
+    private::write(
         &mcp,
         &serde_json::to_string_pretty(&json!({"mcpServers": {SERVER: server}})).expect("JSON"),
     )?;
     let role = seat.folder.join("role.md");
-    private_file(&role, &role_instructions(seat.role))?;
+    private::write(&role, &role_instructions(seat.role))?;
     Ok([
         "--strict-mcp-config",
         "--mcp-config",
@@ -934,8 +933,8 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
 
 /// Codex's profile for `seat`, layered on the seats' home's own configuration.
 fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
-    private_folder(home)?;
-    private_file(&home.join("config.toml"), CODEX_BASE)?;
+    private::folder(home)?;
+    private::write(&home.join("config.toml"), CODEX_BASE)?;
     if !forces_chatgpt(home) {
         return Err(format!(
             "cannot force ChatGPT sign-in in {}",
@@ -965,7 +964,7 @@ fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>,
         toml_string(token),
         tools.join(", ")
     );
-    private_file(&home.join(format!("{profile}.config.toml")), &text)?;
+    private::write(&home.join(format!("{profile}.config.toml")), &text)?;
     Ok(vec![
         "--profile".into(),
         profile.into(),
@@ -1026,42 +1025,18 @@ pub fn shell_word(path: &Path) -> String {
     }
 }
 
-fn private_folder(folder: &Path) -> Result<(), String> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)
-        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
-    std::fs::set_permissions(folder, Permissions::from_mode(0o700))
-        .map_err(|error| format!("cannot keep {} private: {error}", folder.display()))
-}
-
-fn private_file(path: &Path, text: &str) -> Result<(), String> {
-    let failed = |error: std::io::Error| format!("cannot write {}: {error}", path.display());
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(failed)?;
-    file.set_permissions(Permissions::from_mode(0o600))
-        .map_err(failed)?;
-    file.write_all(text.as_bytes()).map_err(failed)
-}
-
-/// Merge `wanted` into the JSON settings file at `path`, keeping what else it has.
+/// Merge `wanted` into the JSON settings file at `path`, keeping what else it has. The
+/// file is read and replaced under its lock, so launchers running at once keep each
+/// other's changes.
 fn settings_file(path: &Path, wanted: &Value) -> Result<(), String> {
-    let mut settings = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
-    for (key, value) in wanted.as_object().expect("An object") {
-        settings[key] = value.clone();
-    }
-    private_file(
-        path,
-        &serde_json::to_string_pretty(&settings).expect("JSON"),
-    )
+    private::update(path, |text| {
+        let mut settings = text
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        for (key, value) in wanted.as_object().expect("An object") {
+            settings[key] = value.clone();
+        }
+        Ok(serde_json::to_string_pretty(&settings).expect("JSON"))
+    })
 }

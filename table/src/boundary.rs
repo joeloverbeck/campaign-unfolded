@@ -12,9 +12,8 @@ use crate::admission::Session;
 use crate::bridge::Launch;
 use crate::scene::{GM, ORIGINAL};
 use serde_json::{Value, json};
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -99,18 +98,9 @@ pub fn recording<R: Read, W: Write>(
 ) -> Result<(Recorded<R>, Recorded<W>), String> {
     let path = record_path(folder);
     if let Some(seats) = path.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(seats)
-            .map_err(|error| format!("cannot make {}: {error}", seats.display()))?;
+        crate::private::folder(seats)?;
     }
-    let mut file = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
+    let mut file = crate::private::append(&path)?;
     writeln!(file, "{}", json!({"session": seconds()}))
         .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
     let record = Arc::new(Mutex::new(file));
@@ -141,14 +131,7 @@ pub fn started(folder: &Path, session: &Session) -> Result<(), String> {
         "env": session.env.iter().map(|(name, _)| name.to_string_lossy()).collect::<Vec<_>>(),
         "folder": session.folder,
     });
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-    writeln!(file, "{record}").map_err(|error| format!("cannot write {}: {error}", path.display()))
+    crate::private::write(&path, &format!("{record}\n"))
 }
 
 fn seconds() -> u64 {

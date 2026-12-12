@@ -22,9 +22,8 @@ use crate::table::{Answer, LEFT, SUPERSEDED};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions, Permissions};
+use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -149,15 +148,7 @@ impl Log {
     /// Keep the diagnostics at `path`, after any kept there before. Only the owner can
     /// read them.
     pub fn open(path: &Path) -> Result<Self, String> {
-        let failed = |error: std::io::Error| format!("cannot keep {}: {error}", path.display());
-        let file = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(failed)?;
-        file.set_permissions(Permissions::from_mode(0o600))
-            .map_err(failed)?;
+        let file = crate::private::append(path)?;
         Ok(Self(Some(Arc::new(Mutex::new(Book {
             file,
             sessions: HashMap::new(),
