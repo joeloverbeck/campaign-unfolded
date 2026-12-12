@@ -338,3 +338,50 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
     assert!(report.contains("cannot show"), "{report}");
     assert!(!report.contains("ferryman"), "{report}");
 }
+
+#[test]
+fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision_stays_open() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(
+        data.path(),
+        &["--seat", "ilse", "--hand-over", "garrow=claude"],
+    );
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision ");
+    let deciding = owner.sees("\n");
+    let mut garrow = Agent::launch(&seat);
+    garrow.calls("get_context", json!({}));
+    let waiting = garrow.waits();
+    owner.until_seats("Garrow Teague: handed over to Claude Code, held by a session: waiting");
+    owner.leaves();
+
+    let (closed, closed_failed) = text(&garrow.answer(waiting));
+    let (unreachable, unreachable_failed) = garrow.calls("wait_for_event", json!({}));
+    let mut owner = Owner::launch(data.path(), &["--seat", "ilse"]);
+    owner.sees("Needs your response (decision ");
+    let resumed = owner.sees("\n");
+    owner.leaves();
+    let report = table_says(data.path(), &["--waits"]);
+
+    assert!(closed.starts_with("The table has closed."), "{closed}");
+    assert!(!closed_failed, "{closed}");
+    for stopped in [&closed, &unreachable] {
+        assert!(
+            stopped.contains("Your seat keeps its place. End your turn now"),
+            "{stopped}"
+        );
+    }
+    assert!(
+        unreachable.starts_with("The table cannot be reached"),
+        "{unreachable}"
+    );
+    assert!(unreachable_failed, "{unreachable}");
+    assert_eq!(
+        resumed, deciding,
+        "The same decision is open after the table closed"
+    );
+    assert!(
+        report.contains("wait_for_event held") && report.contains("ended: the table closed"),
+        "{report}"
+    );
+}

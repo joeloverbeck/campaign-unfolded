@@ -363,7 +363,8 @@ fn line(call: &Call) -> String {
             "superseded" => "ended: the seat was handed to a new controller".to_owned(),
             "left" => "ended: the session left its seat".to_owned(),
             "replaced" => "ended: a newer wait replaced it".to_owned(),
-            "dropped" => "ended: the table closed".to_owned(),
+            "closed" => "ended: the table closed".to_owned(),
+            "dropped" => "ended: the table let it go unanswered".to_owned(),
             other => format!("ended: {other}"),
         };
         format!("{tool} held {}, {ended}", duration(call.lasted()))

@@ -32,7 +32,7 @@ impl Protocol for Words {
     }
 
     fn closed(&self) -> String {
-        json!({"status": "refused", "reason": "The table has closed."}).to_string()
+        json!({"status": "closed", "reason": crate::table::CLOSED}).to_string()
     }
 }
 
@@ -116,6 +116,8 @@ impl Running {
             output.flush()?;
         }
         writeln!(output)?;
+        // The seats' held waits are answered before the socket closes.
+        table.close();
         self.transport.close();
         Ok(())
     }

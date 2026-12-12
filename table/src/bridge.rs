@@ -44,6 +44,11 @@ const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_
      narrate_outcome. The PCs' players choose what their PCs do. When nothing needs you, call \
      wait_for_event: it returns when something reaches you.";
 
+/// What a session is told when the table stops answering: no call of its can do
+/// anything until the table runs again, and it is asked to come back then.
+const STOP: &str = "Your seat keeps its place. End your turn now, and do not call the table \
+     again until you are asked to return to it.";
+
 /// Whom a seat plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -411,7 +416,7 @@ pub fn serve(
 fn ask(gateway: &mut impl Gateway, request: &Value) -> Result<Value, String> {
     let line = gateway
         .ask(&request.to_string())
-        .map_err(|reason| format!("The table cannot be reached: {reason}"))?;
+        .map_err(|reason| format!("The table cannot be reached: {reason}. {STOP}"))?;
     serde_json::from_str(&line).map_err(|_| "The table's answer was not understood.".to_owned())
 }
 
@@ -441,6 +446,10 @@ fn rendered(answer: &Value) -> Value {
             None => tool_result("The table's answer was not a view.", true),
         },
         Some("replaced") => tool_result(answer["reason"].as_str().unwrap_or(""), false),
+        Some("closed") => tool_result(
+            &format!("{} {STOP}", answer["reason"].as_str().unwrap_or("")),
+            false,
+        ),
         Some("accepted") => tool_result(answer["text"].as_str().unwrap_or(""), false),
         _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
     }

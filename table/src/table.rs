@@ -30,6 +30,7 @@ const STOPPED: &str = "The party stops here.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
+pub(crate) const CLOSED: &str = "The table has closed.";
 
 /// Where the answer to one request goes. The table answers most requests at once, and
 /// holds a wait's until something reaches its seat.
@@ -770,6 +771,16 @@ impl Table {
         }
         self.tend();
         self.log.received();
+    }
+
+    /// The table closes: every session's held wait is answered so. The seats stay handed
+    /// over, and their open work stays open.
+    pub fn close(&mut self) {
+        for ended in self.seats.close(CLOSED) {
+            if let Some(wait) = ended.wait {
+                wait.send(json!({"status": "closed", "reason": CLOSED}).to_string());
+            }
+        }
     }
 
     /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
