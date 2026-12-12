@@ -28,26 +28,29 @@ The GM has a seat too. The GM poses each decision in their own words and narrate
 
 The table lives at `$XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite`, or under `~/.local/share` when `XDG_DATA_HOME` is unset. Only you can read it. A later launch resumes the same table, including an open decision. Use `--store PATH` to keep a table elsewhere. A new path starts the scene afresh. A table from before the GM had a seat resumes with its decision open.
 
-### Hand a seat to an agent session
+### Hand a seat over
 
-While the table runs, agent sessions reach it on a local socket beside its store, `original-scene.sock`, which only you can open. Every decision in the original scene is Ilse's, so play Ilse and hand the GM's and Garrow's seats over:
+While the table runs, the sessions that play the seats you hand over reach it on a local socket beside its store, `original-scene.sock`, which only you can open. Every decision in the original scene is Ilse's, so play Ilse and hand the GM's and Garrow's seats over. An agent session plays a seat only when you name its client, `=claude` or `=codex`, as [below](#play-a-seat-with-claude-code-or-codex): the table then checks that client before its session can reach the seat. Without a client, the seat goes to a stand-in you drive by hand, for scripted or manual checks:
 
 ```sh
 target/debug/campaign-table --seat ilse --hand-over gm --hand-over garrow
 ```
 
-Before your seat's view, the table shows the command that starts each seat's MCP server, such as:
+Before your seat's view, the table shows the command that starts each stand-in's seat server, such as:
 
 ```text
-Garrow Teague's seat is handed over. An agent session plays it through this MCP server:
+Garrow Teague's seat is handed over to a stand-in you drive by hand, not to an agent session. To stand in, run its seat server in a second terminal and paste MCP requests into it:
   /path/to/checkout/target/debug/campaign-seat --seat /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
+To have Claude Code or Codex play it, hand it over with =claude or =codex.
 ```
 
-The server speaks MCP over standard input and output, and none of its tools names a seat. A PC's tools are `get_context`, `speak`, `choose_option` and `wait_for_event`; `speak` with `to` naming one companion says it to them alone. The GM's are `get_context`, `narrate`, `pose_choice`, `narrate_outcome` and `wait_for_event`. The table, not the tool list, decides what a seat may do. `wait_for_event` returns when something reaches the seat: words or acts in its hearing, or work of its own. Nothing polls, and time passing changes nothing, so the scene goes on as each seat acts, without you prompting each turn. A cancelled wait gets no answer, and the table lets it go.
+The seat server speaks MCP over standard input and output, and none of its tools names a seat. A PC's tools are `get_context`, `speak`, `choose_option` and `wait_for_event`; `speak` with `to` naming one companion says it to them alone. The GM's are `get_context`, `narrate`, `pose_choice`, `narrate_outcome` and `wait_for_event`. The table, not the tool list, decides what a seat may do. `wait_for_event` returns when something reaches the seat: words or acts in its hearing, or work of its own. Nothing polls, and time passing changes nothing, so the scene goes on as each seat acts, without you prompting each turn. A cancelled wait gets no answer, and the table lets it go.
 
 The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. When the session's client ends, its server leaves the seat, and the next session may claim it. A decision stays open until its seat answers or you `/stop` for the party.
 
-A second terminal can stand in for an agent session. Run the command the table showed there and paste MCP requests one line at a time. `get_context` shows the seat, what it has heard and how many lines that is. `speak` and `narrate` take that number as `heard`, so replace the `1` below with it:
+The stand-in's seat server serves only you: it refuses to start when a Claude Code or Codex session's identifier is in its environment, as each client gives it to the commands it runs. For a seat handed to a client, the seat server serves only the session that `campaign-seat --launch` started after checking that client, and refuses anything else, such as your own client wired to it, with the command that starts the seat's session.
+
+To stand in, run the command the table showed in a second terminal and paste MCP requests one line at a time. `get_context` shows the seat, what it has heard and how many lines that is. `speak` and `narrate` take that number as `heard`, so replace the `1` below with it:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{}}}
@@ -62,7 +65,7 @@ A seat stays handed over when the table restarts, and the same command starts it
 
 While the table runs, the console changes who plays a seat between one accepted request and the next:
 
-- `/hand-over SEAT`, or `/hand-over SEAT=claude` or `=codex`, gives a seat to an agent session and shows its commands, as `--hand-over` does at launch. It can be the seat you are playing. The console then plays no seat until you `/sit` or `/take-back`. A seat that is already handed over gets a new controller. Its session no longer holds it, and the next session starts knowing only what the table tells it.
+- `/hand-over SEAT=claude` or `=codex` gives a seat to an agent session of that client, and `/hand-over SEAT` to the stand-in you drive by hand. Each shows its command, as `--hand-over` does at launch. It can be the seat you are playing. The console then plays no seat until you `/sit` or `/take-back`. A seat that is already handed over gets a new controller. Its session no longer holds it, and the next session starts knowing only what the table tells it.
 - `/take-back SEAT` ends the agent session's control of a seat you handed over, and you play that seat at the console.
 - `/sit SEAT` plays another seat that is still yours.
 
@@ -73,9 +76,12 @@ The seat keeps its open decision and everything already recorded. Whoever plays 
 Name the client when you hand a seat over: `--hand-over gm=codex --hand-over garrow=claude`. The table then checks each client and shows the command that starts its session for the seat:
 
 ```text
+Garrow Teague's seat is handed over to Claude Code.
 Start its Claude Code session in a terminal of its own:
   /path/to/checkout/target/debug/campaign-seat --launch /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
 ```
+
+This launcher is the only way a client's session reaches the seat. It checks the client, writes the session's profile, records that it admitted the session, and gives the seat server, through the profile, the admission it checks before serving.
 
 Each seat gets a fresh session whose only tools are its seat's, started from a folder of its own for that hand-over. Each client plays from a home of its own beside the table, not your `~/.claude` or `~/.codex`, so no session reads your instructions, memories, hooks, plugins or other tool servers. The session inherits only a short list of your environment variables: no API key, token, gateway or provider switch reaches it.
 

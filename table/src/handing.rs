@@ -43,7 +43,8 @@ impl Handing {
     }
 
     /// How the owner brings back the session playing `control`'s seat when it stops
-    /// listening: the same session where a client was chosen, or a fresh one.
+    /// listening: for a client's seat, the same session or a fresh one, each through the
+    /// launcher, which checks the client first; for the stand-in's, its seat server.
     pub fn resume(&self, control: &HandedOver) -> Resume {
         let client = control.client.as_deref().and_then(Client::named);
         let command = |flag: &str| {
@@ -53,13 +54,16 @@ impl Handing {
                 admission::shell_word(&self.file(control.seat))
             )
         };
-        Resume {
-            same: client.map(|_| command("--resume")),
-            fresh: Some(command(if client.is_some() {
-                "--launch"
-            } else {
-                "--seat"
-            })),
+        match client {
+            Some(_) => Resume {
+                same: Some(command("--resume")),
+                fresh: Some(command("--launch")),
+                by_hand: None,
+            },
+            None => Resume {
+                by_hand: Some(command("--seat")),
+                ..Resume::default()
+            },
         }
     }
 
@@ -91,18 +95,23 @@ impl Handing {
         } else {
             "  (Build it first with `cargo build --locked -p campaign-table`.)\n"
         };
-        let mut out = format!(
-            "{}'s seat is handed over. An agent session plays it through this MCP server:\n  {bridge} --seat {}\n{unbuilt}\n",
-            crate::table::capitalized(control.pc),
-            admission::shell_word(&file)
-        );
-        if let Some(client) = client {
-            out.push_str(&format!(
-                "Start its {} session in a terminal of its own:\n  {bridge} --launch {}\n\n",
-                client.title(),
-                admission::shell_word(&file)
-            ));
-        }
+        let name = crate::table::capitalized(control.pc);
+        let file = admission::shell_word(&file);
+        // A client's session reaches the seat only through the launcher, which checks the
+        // client first. The bare seat server is the stand-in the owner drives by hand.
+        let out = match client {
+            Some(client) => format!(
+                "{name}'s seat is handed over to {title}.\n\
+                 Start its {title} session in a terminal of its own:\n  {bridge} --launch {file}\n{unbuilt}\n",
+                title = client.title()
+            ),
+            None => format!(
+                "{name}'s seat is handed over to a stand-in you drive by hand, not to an agent \
+                 session. To stand in, run its seat server in a second terminal and paste MCP \
+                 requests into it:\n  {bridge} --seat {file}\n{unbuilt}\
+                 To have Claude Code or Codex play it, hand it over with =claude or =codex.\n\n"
+            ),
+        };
         Ok(out)
     }
 }

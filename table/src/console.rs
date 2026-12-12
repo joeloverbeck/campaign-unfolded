@@ -17,8 +17,10 @@ const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open 
                        scene for the party, or `/quit` to leave the table.";
 
 const SEATS_HELP: &str = "`/seats` shows who plays each seat, `/sit SEAT` plays another of your \
-                          seats here, `/hand-over SEAT[=claude|codex]` gives a seat to an agent \
-                          session, and `/take-back SEAT` plays a seat you handed over here.";
+                          seats here, `/hand-over SEAT=claude` or `=codex` gives a seat to an agent \
+                          session once its client passes its checks, `/hand-over SEAT` gives it to a \
+                          stand-in you drive by hand, and `/take-back SEAT` plays a seat you \
+                          handed over here.";
 
 /// The owner at the console, playing `seat`.
 pub struct Console {
@@ -36,10 +38,12 @@ pub struct Console {
 /// How the owner brings a seat's session back to the table: the commands to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resume {
-    /// Continues the seat's own session, where its client can.
+    /// Continues the seat's own session, where its client can, through the launcher.
     pub same: Option<String>,
-    /// Starts a fresh session for the seat, or its MCP server again.
+    /// Starts a fresh session for the seat, through the launcher.
     pub fresh: Option<String>,
+    /// Starts the seat server again for the stand-in the owner drives by hand.
+    pub by_hand: Option<String>,
 }
 
 impl Console {
@@ -99,6 +103,9 @@ impl Console {
                     }
                     if let Some(fresh) = resume.fresh {
                         out.push_str(&format!("  To start a fresh one: {fresh}\n"));
+                    }
+                    if let Some(by_hand) = resume.by_hand {
+                        out.push_str(&format!("  To stand in for it by hand again: {by_hand}\n"));
                     }
                 }
             }
@@ -215,8 +222,9 @@ impl Console {
         })
     }
 
-    /// The owner hands the seat `named`, `SEAT` or `SEAT=CLIENT`, to an agent session: a
-    /// new controller epoch, with its launch file. A seat already handed over gets a
+    /// The owner hands the seat `named`, `SEAT=CLIENT` to an agent session of that client
+    /// or `SEAT` to the stand-in they drive by hand: a new controller epoch, with its
+    /// launch file. A seat already handed over gets a
     /// fresh controller, whose session starts with nothing but what the table tells it.
     fn hands_over(&mut self, table: &mut Table, named: &str) -> String {
         let Some(handing) = &self.handing else {

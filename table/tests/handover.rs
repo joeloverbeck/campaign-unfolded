@@ -3,6 +3,8 @@
 //! `campaign-seat` bridge driven by scripted MCP clients standing in for agent sessions.
 //! Control changes after a choice has had its consequence and before the next answer.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -111,10 +113,19 @@ impl Owner {
         }
     }
 
-    /// The launch file of the seat the table names `name`, as it showed it.
+    /// The launch file of the seat the table names `name`, as it showed it for the
+    /// stand-in.
     fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over."));
+        self.sees(&format!("{name}'s seat is handed over"));
         self.sees("campaign-seat --seat ");
+        PathBuf::from(self.sees("\n").trim())
+    }
+
+    /// The launch file of the seat the table names `name`, as it showed it for a client's
+    /// session.
+    fn launch_file(&mut self, name: &str) -> PathBuf {
+        self.sees(&format!("{name}'s seat is handed over"));
+        self.sees("campaign-seat --launch ");
         PathBuf::from(self.sees("\n").trim())
     }
 
@@ -161,22 +172,27 @@ struct Agent {
 }
 
 impl Agent {
+    /// The stand-in's bridge, as the owner starts it by hand.
     fn launch(seat: &Path) -> Self {
-        Self::launch_as(seat, None)
-    }
-
-    /// The bridge as the client session `session` of Claude Code would launch it, if one
-    /// is named: the session's own identifier is in its environment.
-    fn launch_as(seat: &Path, session: Option<&str>) -> Self {
         let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"));
         bridge
             .arg("--seat")
             .arg(seat)
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID");
-        if let Some(session) = session {
-            bridge.env("CLAUDE_CODE_SESSION_ID", session);
-        }
+        Self::start(bridge)
+    }
+
+    /// The bridge of a client's seat as the client session `session` of Claude Code
+    /// starts it from the profile its launcher wrote: the session's own identifier is in
+    /// its environment.
+    fn admitted(seat: &Path, session: &str) -> Self {
+        let mut bridge = support::profile_server(seat);
+        bridge.env("CLAUDE_CODE_SESSION_ID", session);
+        Self::start(bridge)
+    }
+
+    fn start(mut bridge: Command) -> Self {
         let mut bridge = bridge
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -420,7 +436,7 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
     incoming.ends();
     owner.sees("Only you see this: Ilse Varrow's session has ended.");
     let restart = owner.sees("\n");
-    owner.sees("To start a fresh one: ");
+    owner.sees("To stand in for it by hand again: ");
     let fresh = owner.sees("\n");
     owner.leaves();
 
@@ -745,7 +761,7 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
         &["--seat", "ilse", "--hand-over", "gm=claude"],
         &machine.env(),
     );
-    let gm_file = owner.seat_file("The GM");
+    let gm_file = owner.launch_file("The GM");
     owner.sees("Nothing needs your response now.");
     let launcher = env!("CARGO_BIN_EXE_campaign-seat");
     let gm_arg = gm_file.to_str().unwrap();
@@ -753,7 +769,7 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     // The GM's Claude Code session poses Ilse's decision and waits for her.
     let (launched, failure) = machine.runs(launcher, &["--launch", gm_arg]);
     let (claude_launch, claude_folder) = machine.started("claude");
-    let mut gm = Agent::launch_as(&gm_file, Some("gm-session"));
+    let mut gm = Agent::admitted(&gm_file, "gm-session");
     let (posing, _) = gm.calls("get_context", json!({}));
     gm.calls(
         "pose_choice",
@@ -776,7 +792,7 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     drop(gm);
     let (resumed, resume_failure) = machine.runs(launcher, &["--resume", gm_arg]);
     let (claude_resume, claude_resumed_in) = machine.started("claude");
-    let mut gm = Agent::launch_as(&gm_file, Some("gm-session"));
+    let mut gm = Agent::admitted(&gm_file, "gm-session");
     let (picked_up, _) = gm.calls("get_context", json!({}));
     let (told, failed) = gm.calls(
         "narrate_outcome",

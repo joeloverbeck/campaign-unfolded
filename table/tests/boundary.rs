@@ -115,7 +115,7 @@ impl Owner {
 
     /// The launch file of the seat the table names `name`.
     fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over."));
+        self.sees(&format!("{name}'s seat is handed over"));
         self.sees("campaign-seat --seat ");
         PathBuf::from(self.sees("\n").trim())
     }

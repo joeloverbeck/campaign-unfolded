@@ -7,14 +7,13 @@ use campaign_table::bridge::{self, Bridge, Launch, Socket};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: campaign-seat --seat FILE
-       campaign-seat --launch FILE
+const USAGE: &str = "usage: campaign-seat --launch FILE
        campaign-seat --resume FILE
        campaign-seat --inspect FILE
+       campaign-seat --seat FILE
 
---seat serves the seat's tools as an MCP server on standard input and output. FILE is the
-launch file the text table wrote when the owner handed the seat over; it names the
-table's socket and the seat's credential.
+FILE is the launch file the text table wrote when the owner handed the seat over; it
+names the table's socket and the seat's credential.
 
 --launch checks the client chosen for the seat and starts its session for the seat, in
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
@@ -29,7 +28,12 @@ type the words shown.
 could reach: how the launcher started the last one, its folder, the tools and words its
 tool server gave, whether any fact of the scene reached it outside its audience, and the
 paths the live check asks the session to try. It fails when a fact reached the seat
-outside its audience.";
+outside its audience.
+
+--seat serves the seat's tools as an MCP server on standard input and output. A client's
+session gets it from the launcher, and it serves no session the launcher did not start.
+For a seat handed over without a client, it is the stand-in you drive by hand in a second
+terminal, and it serves no agent session.";
 
 fn main() -> ExitCode {
     match run() {
@@ -66,6 +70,11 @@ fn run() -> Result<(), String> {
 
 fn serve(file: &std::path::Path) -> Result<(), String> {
     let launch = Launch::read(file)?;
+    let file = std::path::absolute(file)
+        .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
+    let program =
+        std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
+    admission::may_serve(&launch, &file, &program, |name| std::env::var(name).ok())?;
     let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
         .playing(launch.role);
     let mut socket = Socket(launch.socket);

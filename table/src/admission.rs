@@ -16,6 +16,12 @@
 //! last setting to a local command, so the owner's confirmation, tied to the client's
 //! version, is what the table can hold. A route the table cannot check is refused.
 //!
+//! **The only route.** A client's session reaches its seat only through the launcher,
+//! which runs these checks first. The launcher records each session it admits and gives
+//! that session's seat server, through the profile, the admission it checks before it
+//! serves; it serves no other session. A seat handed over without a client is played by
+//! a stand-in the owner drives by hand, and its seat server serves no client's session.
+//!
 //! **What the session inherits.** Only an allowlist of the owner's environment, so no
 //! API key, token, gateway or provider switch reaches it. What was left out is named in
 //! the readiness result, for the owner alone.
@@ -42,6 +48,10 @@ pub const WRITTEN_FOR: [(Client, &str); 2] =
 
 /// The one tool server a seat's session has.
 const SERVER: &str = "campaign-seat";
+
+/// The variable through which a launched session's client gives the seat's tool server
+/// the admission its launcher recorded.
+const ADMISSION: &str = "CAMPAIGN_SEAT_ADMISSION";
 
 /// How long a seat's tool call may run: a wait lasts until something reaches the seat.
 const TOOL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -620,6 +630,63 @@ pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, Str
     ))
 }
 
+/// What the launcher records when it admits a session for a seat: the client and version
+/// it checked, and the admission it gives that session's tool server.
+#[derive(Serialize, Deserialize)]
+struct Admitted {
+    client: String,
+    version: String,
+    token: String,
+}
+
+/// Where the launcher records the admission of the sessions it starts from `folder`.
+pub fn admission_path(folder: &Path) -> PathBuf {
+    folder.with_extension("admitted")
+}
+
+/// Whether the seat server may serve the seat `launch` names, the launch file `file`, in
+/// an environment whose variables `var` reads. A seat handed to a client is served only
+/// to the session its launcher started after the client passed its checks. A seat handed
+/// to the stand-in is served to the owner driving it by hand, never to a client's session.
+/// `bridge` is this program, for the owner's message.
+pub fn may_serve(
+    launch: &crate::bridge::Launch,
+    file: &Path,
+    bridge: &Path,
+    var: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let seat = crate::table::capitalized(&launch.seat);
+    match &launch.client {
+        Some(client) => {
+            let title = Client::named(client).map_or(client.as_str(), |client| client.title());
+            let recorded = launch.folder.as_deref().and_then(|folder| {
+                std::fs::read_to_string(admission_path(folder))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Admitted>(&text).ok())
+            });
+            let given = var(ADMISSION);
+            if recorded.is_some_and(|recorded| {
+                recorded.client == *client && Some(&recorded.token) == given.as_ref()
+            }) {
+                return Ok(());
+            }
+            Err(format!(
+                "{seat}'s seat is handed to {title}, and its server serves only the session \
+                 the launcher starts once {title} passes its checks. Start that session with:\n  \
+                 {} --launch {}",
+                shell_word(bridge),
+                shell_word(file)
+            ))
+        }
+        None if unfolded_agent_players::client::session_in(&var).is_some() => Err(format!(
+            "{seat}'s seat is handed to a stand-in you drive by hand, not to an agent \
+             session. To have Claude Code or Codex play it, hand it over with =claude or \
+             =codex and start its session with campaign-seat --launch."
+        )),
+        None => Ok(()),
+    }
+}
+
 /// One seat's role-bound session, ready to start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
@@ -670,10 +737,21 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
     };
     let home = host.home(client);
     private_folder(seat.folder).map_err(refuse)?;
+    // The seat's tool server serves only a session started with this admission.
+    let admitted = Admitted {
+        client: client.name().to_owned(),
+        version: ready.version.clone().unwrap_or_default(),
+        token: crate::key::fresh(32),
+    };
     let args = match client {
-        Client::ClaudeCode => claude_profile(seat, &home),
-        Client::Codex => codex_profile(seat, &home),
+        Client::ClaudeCode => claude_profile(seat, &home, &admitted.token),
+        Client::Codex => codex_profile(seat, &home, &admitted.token),
     }
+    .map_err(refuse)?;
+    private_file(
+        &admission_path(seat.folder),
+        &serde_json::to_string(&admitted).expect("JSON"),
+    )
     .map_err(refuse)?;
     Ok(Session {
         program,
@@ -704,7 +782,7 @@ pub fn resume(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readi
 
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
 /// start it with nothing else.
-fn claude_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
+fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private_folder(&home.join("profiles"))?;
     settings_file(
         &home.join("settings.json"),
@@ -715,6 +793,7 @@ fn claude_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
         "type": "stdio",
         "command": seat.bridge,
         "args": ["--seat", seat.launch],
+        "env": {ADMISSION: token},
         "timeout": TOOL_TIMEOUT_SECONDS * 1000,
     });
     private_file(
@@ -746,7 +825,7 @@ fn claude_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
 }
 
 /// Codex's profile for `seat`, layered on the seats' home's own configuration.
-fn codex_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
+fn codex_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private_folder(home)?;
     private_file(&home.join("config.toml"), CODEX_BASE)?;
     let profile = format!("campaign-{}", seat.seat);
@@ -760,6 +839,7 @@ fn codex_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
          [mcp_servers.{SERVER}]\n\
          command = {}\n\
          args = [\"--seat\", {}]\n\
+         env = {{ {ADMISSION} = {} }}\n\
          required = true\n\
          startup_timeout_sec = 30\n\
          tool_timeout_sec = {TOOL_TIMEOUT_SECONDS}\n\
@@ -768,6 +848,7 @@ fn codex_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
         toml_string(&role_instructions(seat.role)),
         toml_string(&seat.bridge.to_string_lossy()),
         toml_string(&seat.launch.to_string_lossy()),
+        toml_string(token),
         tools.join(", ")
     );
     private_file(&home.join(format!("{profile}.config.toml")), &text)?;

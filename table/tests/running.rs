@@ -2,6 +2,8 @@
 //! process with the owner typing at its console, and the real `campaign-seat` bridge
 //! driven by a scripted MCP client over its socket.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -87,10 +89,10 @@ impl Owner {
         }
     }
 
-    /// The file an agent session's bridge is launched with, as the table showed it for
-    /// the PC `name`.
+    /// The file the stand-in's bridge is launched with, as the table showed it for the
+    /// PC `name`.
     fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over."));
+        self.sees(&format!("{name}'s seat is handed over"));
         self.sees("campaign-seat --seat ");
         PathBuf::from(self.sees("\n").trim())
     }
@@ -138,12 +140,25 @@ struct Agent {
 }
 
 impl Agent {
+    /// The stand-in's bridge, as the owner starts it by hand.
     fn launch(seat: &Path) -> Self {
-        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
+        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"));
+        bridge
             .arg("--seat")
             .arg(seat)
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CODEX_THREAD_ID")
+            .env_remove("CODEX_THREAD_ID");
+        Self::start(bridge)
+    }
+
+    /// The bridge of a client's seat, as its session starts it from the profile its
+    /// launcher wrote.
+    fn admitted(seat: &Path) -> Self {
+        Self::start(support::profile_server(seat))
+    }
+
+    fn start(mut bridge: Command) -> Self {
+        let mut bridge = bridge
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -616,10 +631,7 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        let claude = dir.path().join("bin/claude");
-        std::fs::write(&claude, CLAUDE).unwrap();
-        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        support::install_script(&dir.path().join("bin/claude"), CLAUDE);
         let machine = Self { dir };
         machine.signed_in(true);
         machine
@@ -676,9 +688,10 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     );
     owner.sees("Claude Code (2.1.346): not ready");
     owner.sees("campaign-table --confirm-no-extra-usage claude");
-    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Ilse Varrow's seat is handed over to Claude Code.");
     owner.sees("Start its Claude Code session in a terminal of its own:\n");
     let launch = owner.sees("\n");
+    let seat = PathBuf::from(launch.trim().split_once("--launch ").unwrap().1);
     owner.sees("Nothing needs your response now.");
     let launcher = env!("CARGO_BIN_EXE_campaign-seat");
     let seat_arg = seat.to_str().unwrap();
@@ -693,7 +706,7 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     let folder = PathBuf::from(folder.trim());
     let mcp: Value =
         serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap()).unwrap();
-    let mut session = Agent::launch(&seat);
+    let mut session = Agent::admitted(&seat);
     let (deciding, _) = session.calls("get_context", json!({}));
     // Its sign-in lapses mid-decision: the client stops, and its tool server's input ends.
     session.requests = None;
@@ -702,7 +715,7 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     machine.signed_in(false);
     let (relaunched, lapsed) = machine.runs(launcher, &["--launch", seat_arg]);
     machine.signed_in(true);
-    let (resumed, _) = Agent::launch(&seat).calls("get_context", json!({}));
+    let (resumed, _) = Agent::admitted(&seat).calls("get_context", json!({}));
 
     assert!(
         launch.trim().ends_with(&format!("--launch {seat_arg}")),

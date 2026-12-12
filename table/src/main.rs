@@ -27,9 +27,11 @@ $XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite, and resumes from it. Whi
 runs, agent seats reach it on a socket beside PATH. While nobody holds the GM's seat,
 the scene's prepared words stand in for the GM.
 
---hand-over SEAT hands that seat to an agent session and shows the command that starts
-the session's MCP server. With =claude or =codex it also checks that client and shows the
-command that starts its session for the seat. A seat stays handed over when the table
+--hand-over SEAT=claude or =codex hands that seat to an agent session of that client: the
+table checks the client and shows the command that starts its session, which checks the
+client again. --hand-over SEAT with no client hands it to a stand-in you drive by hand in
+a second terminal, for scripted or manual checks, and shows the command that starts its
+seat server; no agent session plays it. A seat stays handed over when the table
 restarts; naming another client starts a new controller epoch for it. While the table
 runs, /hand-over, /take-back and /sit at the console change who plays a seat.
 
