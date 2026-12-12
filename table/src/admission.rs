@@ -1,7 +1,105 @@
-//! The subscription clients that play handed-over seats.
+//! Admission: whether a subscription client may play a seat, and the role-bound session
+//! it is launched as.
+//!
+//! **Where each client runs.** Each client plays seats from a home of its own in the
+//! table's private data folder, never the owner's: Claude Code's configuration directory
+//! (`CLAUDE_CONFIG_DIR`) and Codex's home (`CODEX_HOME`). So no session reads the owner's
+//! instructions, memories, hooks, plugins or tool servers, and the home holds its own
+//! subscription sign-in, which the owner makes once. Each seat's session gets a folder of
+//! its own for its controller epoch, and a profile whose only tool server is that seat's
+//! bridge.
+//!
+//! **What is checked before play.** That the client is installed; that its sign-in, as the
+//! session would see it, is the owner's subscription and nothing billed by use; that no
+//! machine-wide setting the session cannot escape routes it elsewhere; and that the owner
+//! has confirmed the account allows no charges past the plan. Neither client shows that
+//! last setting to a local command, so the owner's confirmation, tied to the client's
+//! version, is what the table can hold. A route the table cannot check is refused.
+//!
+//! **What the session inherits.** Only an allowlist of the owner's environment, so no
+//! API key, token, gateway or provider switch reaches it. What was left out is named in
+//! the readiness result, for the owner alone.
+//!
+//! Sources, read for Claude Code 2.1.346 and codex-cli 0.177.0: code.claude.com
+//! (authentication, settings, CLI reference, environment variables, MCP) and the
+//! openai/codex source (login status, config layering, `forced_login_method`, MCP server
+//! configuration, global `AGENTS.md`).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::fs::{DirBuilder, OpenOptions, Permissions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+/// The client versions this admission was written and checked against: the integration
+/// manifest. Another version is noted, not refused; the live run records what it
+/// exercised.
+pub const WRITTEN_FOR: [(Client, &str); 2] =
+    [(Client::ClaudeCode, "2.1.346"), (Client::Codex, "0.177.0")];
+
+/// The one tool server a seat's session has.
+const SERVER: &str = "campaign-seat";
+
+/// How long a seat's tool call may run: a wait lasts until something reaches the seat.
+const TOOL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
+
+/// What a seat's session is first asked.
+pub const OPENING: &str = "Take your seat at the table: call get_context.";
+
+/// The owner's environment a session inherits. Everything else is left out.
+const INHERITED: [&str; 18] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "TERM",
+    "COLORTERM",
+    "TERMINFO",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "TMPDIR",
+];
+
+/// Variables that choose who a request bills or where it goes: named when the owner's
+/// environment has them, and never inherited.
+const ROUTES: [&str; 22] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CONFIG_DIR",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "CODEX_API_KEY",
+    "CODEX_HOME",
+    "AZURE_OPENAI_API_KEY",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+];
 
 /// An official client that plays a seat with the owner's subscription.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Client {
     ClaudeCode,
     Codex,
@@ -29,4 +127,723 @@ impl Client {
             Self::Codex => "Codex",
         }
     }
+
+    /// The variable that points the client at its home.
+    fn home_variable(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "CLAUDE_CONFIG_DIR",
+            Self::Codex => "CODEX_HOME",
+        }
+    }
+
+    /// The command that signs the client's home in with the owner's subscription.
+    fn login(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude auth login",
+            Self::Codex => "codex login",
+        }
+    }
+
+    /// Where the account's setting for charges past the plan is.
+    fn usage_setting(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => {
+                "extra usage (usage credits) at claude.ai, Settings > Usage: keep it off"
+            }
+            Self::Codex => {
+                "credits at chatgpt.com, Settings > Usage: keep the balance at zero and \
+                 automatic reload off"
+            }
+        }
+    }
+}
+
+/// The owner's machine, as admission sees it.
+#[derive(Clone, Debug)]
+pub struct Host {
+    /// The owner's environment.
+    pub env: Vec<(OsString, OsString)>,
+    /// Where machine-wide settings are found: `/` but in tests.
+    pub root: PathBuf,
+    /// The table's private data folder, which holds the clients' homes.
+    pub data: PathBuf,
+}
+
+impl Host {
+    /// This machine, with the table's private data in `data`.
+    pub fn this(data: &Path) -> Self {
+        Self {
+            env: std::env::vars_os().collect(),
+            root: PathBuf::from("/"),
+            data: data.to_owned(),
+        }
+    }
+
+    fn var(&self, name: &str) -> Option<&OsString> {
+        self.env
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
+
+    /// The folder `client` plays seats from.
+    pub fn home(&self, client: Client) -> PathBuf {
+        self.data.join("clients").join(client.name())
+    }
+
+    /// The client's program, found on the owner's `PATH`.
+    fn program(&self, client: Client) -> Option<PathBuf> {
+        let path = self.var("PATH")?;
+        std::env::split_paths(path)
+            .map(|folder| folder.join(client.name()))
+            .find(|candidate| {
+                candidate
+                    .metadata()
+                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            })
+    }
+
+    /// The environment a session of `client` gets: the allowlist, and the client's own.
+    fn session_env(&self, client: Client) -> Vec<(OsString, OsString)> {
+        let mut env: Vec<(OsString, OsString)> = self
+            .env
+            .iter()
+            .filter(|(key, _)| INHERITED.iter().any(|kept| key == kept))
+            .cloned()
+            .collect();
+        let home = self.home(client);
+        env.push((client.home_variable().into(), home.clone().into()));
+        if client == Client::ClaudeCode {
+            for (key, value) in [
+                // No Anthropic profile can take over the billing of a lapsed sign-in.
+                (
+                    "ANTHROPIC_CONFIG_DIR",
+                    home.join("profiles").into_os_string(),
+                ),
+                ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".into()),
+                ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".into()),
+                ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
+                ("DISABLE_AUTOUPDATER", "1".into()),
+                // A wait stays in the turn that called it, however long it takes.
+                ("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0".into()),
+            ] {
+                env.push((key.into(), value));
+            }
+        }
+        env
+    }
+
+    /// The route variables the owner's environment has, which no session inherits.
+    pub fn left_out(&self) -> Vec<String> {
+        ROUTES
+            .iter()
+            .filter(|name| self.var(name).is_some())
+            .map(|name| (*name).to_owned())
+            .collect()
+    }
+}
+
+/// Whether a client may play seats now, and what the owner can do if not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Readiness {
+    pub client: Client,
+    pub version: Option<String>,
+    /// Ready to play: every check passed.
+    pub ready: bool,
+    /// What was found, check by check.
+    pub found: Vec<String>,
+    /// Why it may not play, if it may not.
+    pub refused: Vec<String>,
+    /// What the owner can do about it.
+    pub fix: Vec<String>,
+}
+
+impl Readiness {
+    fn new(client: Client) -> Self {
+        Self {
+            client,
+            version: None,
+            ready: false,
+            found: Vec::new(),
+            refused: Vec::new(),
+            fix: Vec::new(),
+        }
+    }
+
+    fn refuse(&mut self, why: String, fix: Option<String>) {
+        self.refused.push(why);
+        self.fix.extend(fix);
+    }
+
+    /// The result in words, for the owner.
+    pub fn report(&self) -> String {
+        let version = self.version.as_deref().unwrap_or("not found");
+        let mut out = format!(
+            "{} ({version}): {}\n",
+            self.client.title(),
+            if self.ready { "ready" } else { "not ready" }
+        );
+        for line in &self.found {
+            out.push_str(&format!("  - {line}\n"));
+        }
+        for line in &self.refused {
+            out.push_str(&format!("  ! {line}\n"));
+        }
+        for line in &self.fix {
+            out.push_str(&format!("  > {line}\n"));
+        }
+        out
+    }
+}
+
+/// The owner's confirmation that the account allows no charges past the plan, for one
+/// version of the client.
+#[derive(Serialize, Deserialize)]
+struct Confirmed {
+    version: String,
+    seconds: u64,
+}
+
+/// Check whether `client` may play seats on `host` now.
+pub fn readiness(client: Client, host: &Host) -> Readiness {
+    let mut ready = Readiness::new(client);
+    let home = host.home(client);
+    let Some(program) = host.program(client) else {
+        ready.refuse(
+            format!("{} is not installed on PATH.", client.title()),
+            Some(format!("Install {} and start again.", client.title())),
+        );
+        return ready;
+    };
+    // A client home that does not exist is an error to Codex, not a sign-in to report.
+    if let Err(why) = private_folder(&home) {
+        ready.refuse(why, None);
+        return ready;
+    }
+    let env = host.session_env(client);
+    let run = |args: &[&str]| {
+        Command::new(&program)
+            .args(args)
+            .env_clear()
+            .envs(env.iter().map(|(key, value)| (key, value)))
+            .current_dir(&host.data)
+            .stdin(Stdio::null())
+            .output()
+    };
+    // Version and sign-in status: neither starts a model turn.
+    match run(&["--version"]) {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            ready.version = Some(match client {
+                Client::ClaudeCode => text.split_whitespace().next().unwrap_or("").to_owned(),
+                Client::Codex => text.split_whitespace().last().unwrap_or("").to_owned(),
+            });
+        }
+        _ => {
+            ready.refuse(
+                format!("{} did not report its version.", client.title()),
+                None,
+            );
+            return ready;
+        }
+    }
+    let version = ready.version.clone().unwrap_or_default();
+    if let Some((_, written)) = WRITTEN_FOR.iter().find(|(known, _)| *known == client)
+        && *written != version
+    {
+        ready.found.push(format!(
+            "This table was written for {} {written}; {version} is installed.",
+            client.title()
+        ));
+    }
+    match client {
+        Client::ClaudeCode => claude(&mut ready, host, &home, &run(&["auth", "status"])),
+        Client::Codex => codex(&mut ready, host, &run(&["login", "status"])),
+    }
+    let left_out = host.left_out();
+    if !left_out.is_empty() {
+        ready.found.push(format!(
+            "Left out of the session's environment: {}.",
+            left_out.join(", ")
+        ));
+    }
+    match std::fs::read_to_string(home.join("no-extra-usage.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Confirmed>(&text).ok())
+    {
+        Some(confirmed) if confirmed.version == version => ready.found.push(format!(
+            "You confirmed no charges past the plan for {} {version}.",
+            client.title()
+        )),
+        _ => ready.refuse(
+            format!(
+                "{} cannot show whether the account allows charges past the plan, so the \
+                 table cannot check it.",
+                client.title()
+            ),
+            Some(format!(
+                "Check {}. Then record it: campaign-table --confirm-no-extra-usage {}",
+                client.usage_setting(),
+                client.name()
+            )),
+        ),
+    }
+    ready.ready = ready.refused.is_empty();
+    ready
+}
+
+/// Claude Code's sign-in and machine-wide settings.
+fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Result<Output>) {
+    for file in managed_files(&host.root.join("etc/claude-code")) {
+        managed_claude(ready, &file);
+    }
+    let login = format!(
+        "Sign the seats' home in with your Claude subscription (not the Console): \
+         CLAUDE_CONFIG_DIR={} {}",
+        shell_word(home),
+        Client::ClaudeCode.login()
+    );
+    let status = match status {
+        Ok(out) => serde_json::from_slice::<Value>(&out.stdout).ok(),
+        Err(_) => None,
+    };
+    let Some(status) = status else {
+        ready.refuse(
+            "Claude Code's sign-in status could not be read.".to_owned(),
+            None,
+        );
+        return;
+    };
+    if status["loggedIn"] != true {
+        ready.refuse(
+            "The seats' Claude Code home is not signed in.".to_owned(),
+            Some(login),
+        );
+        return;
+    }
+    let method = status["authMethod"].as_str().unwrap_or("unknown");
+    let provider = status["apiProvider"].as_str().unwrap_or("unknown");
+    if method != "claude.ai" || provider != "firstParty" {
+        ready.refuse(
+            format!(
+                "Claude Code would sign in through {method} with {provider}, not a Claude \
+                 subscription; that can bill by use."
+            ),
+            Some(login),
+        );
+        return;
+    }
+    if status["configDirectory"].as_str().map(Path::new) != Some(home) {
+        ready.refuse(
+            "Claude Code did not use the seats' own home, so the session would not be \
+             isolated."
+                .to_owned(),
+            None,
+        );
+        return;
+    }
+    ready.found.push(format!(
+        "Signed in with a Claude subscription{}.",
+        status["subscriptionType"]
+            .as_str()
+            .map_or(String::new(), |plan| format!(" ({plan})"))
+    ));
+    let owners = host
+        .var("ANTHROPIC_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            host.var("HOME")
+                .map(|home| PathBuf::from(home).join(".config/anthropic"))
+        });
+    if owners.is_some_and(|folder| {
+        folder.join("configs").exists() || folder.join("active_config").exists()
+    }) {
+        ready.found.push(
+            "Your Anthropic profiles are out of the session's reach: its profile folder is \
+             empty."
+                .to_owned(),
+        );
+    }
+}
+
+/// One of Claude Code's machine-wide settings files, which no session can escape.
+fn managed_claude(ready: &mut Readiness, file: &Path) {
+    let shown = file.display();
+    if file
+        .file_name()
+        .is_some_and(|name| name == "managed-mcp.json")
+    {
+        ready.refuse(
+            format!("Machine-wide tool servers in {shown} would join every session."),
+            None,
+        );
+        return;
+    }
+    let Some(settings) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        ready.refuse(
+            format!(
+                "Machine-wide settings in {shown} cannot be read, so the session's route \
+                 cannot be checked."
+            ),
+            None,
+        );
+        return;
+    };
+    for key in [
+        "apiKeyHelper",
+        "awsAuthRefresh",
+        "awsCredentialExport",
+        "gcpAuthRefresh",
+    ] {
+        if settings.get(key).is_some() {
+            ready.refuse(
+                format!("Machine-wide settings in {shown} set {key}, which can bill API use."),
+                None,
+            );
+        }
+    }
+    if settings["forceLoginMethod"] == "console" {
+        ready.refuse(
+            format!(
+                "Machine-wide settings in {shown} force a Console sign-in, which bills API use."
+            ),
+            None,
+        );
+    }
+    if let Some(env) = settings["env"].as_object()
+        && let Some(route) = env.keys().find(|key| ROUTES.contains(&key.as_str()))
+    {
+        ready.refuse(
+            format!("Machine-wide settings in {shown} set {route} for every session."),
+            None,
+        );
+    }
+}
+
+/// Codex's sign-in and machine-wide settings.
+fn codex(ready: &mut Readiness, host: &Host, status: &std::io::Result<Output>) {
+    for file in ["etc/codex/managed_config.toml", "etc/codex/config.toml"] {
+        let file = host.root.join(file);
+        if file.exists() {
+            ready.refuse(
+                format!(
+                    "Machine-wide Codex settings in {} apply to every session, and the table \
+                     cannot check where they route it.",
+                    file.display()
+                ),
+                None,
+            );
+        }
+    }
+    let login = format!(
+        "Sign the seats' home in with ChatGPT: CODEX_HOME={} {}",
+        shell_word(&host.home(Client::Codex)),
+        Client::Codex.login()
+    );
+    let Ok(out) = status else {
+        ready.refuse("Codex's sign-in status could not be read.".to_owned(), None);
+        return;
+    };
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if text.contains("Logged in using ChatGPT") && out.status.success() {
+        ready
+            .found
+            .push("Signed in with ChatGPT; API-key sign-in is forced off.".to_owned());
+    } else if text.contains("Not logged in") {
+        ready.refuse(
+            "The seats' Codex home is not signed in.".to_owned(),
+            Some(login),
+        );
+    } else if text.contains("API key") {
+        ready.refuse(
+            "Codex is signed in with an API key, which bills by use.".to_owned(),
+            Some(login),
+        );
+    } else {
+        ready.refuse(
+            "Codex is not signed in with ChatGPT.".to_owned(),
+            Some(login),
+        );
+    }
+}
+
+/// Claude Code's machine-wide settings files that exist under `folder`.
+fn managed_files(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = ["managed-settings.json", "managed-mcp.json"]
+        .iter()
+        .map(|name| folder.join(name))
+        .filter(|file| file.exists())
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(folder.join("managed-settings.d")) {
+        let mut more: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        more.sort();
+        files.extend(more);
+    }
+    files
+}
+
+/// Record the owner's confirmation that `client`'s account allows no charges past the
+/// plan, for the version installed now.
+pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, String> {
+    let checked = readiness(client, host);
+    let version = checked
+        .version
+        .ok_or_else(|| format!("{} is not installed on PATH.", client.title()))?;
+    let home = host.home(client);
+    private_folder(&home)?;
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    private_file(
+        &home.join("no-extra-usage.json"),
+        &serde_json::to_string(&Confirmed {
+            version: version.clone(),
+            seconds,
+        })
+        .expect("JSON"),
+    )?;
+    Ok(format!(
+        "Recorded: {} {version} plays seats with no charges past the plan. Record it again \
+         after the client updates, and whenever the account's setting changes.",
+        client.title()
+    ))
+}
+
+/// One seat's role-bound session, ready to start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    pub folder: PathBuf,
+}
+
+impl Session {
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .env_clear()
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
+            .current_dir(&self.folder);
+        command
+    }
+}
+
+/// What a seat's session is: whom it plays and how its bridge is started.
+pub struct Seat<'a> {
+    /// The seat's identifier.
+    pub seat: &'a str,
+    pub role: crate::bridge::Role,
+    /// The launch file its bridge reads.
+    pub launch: &'a Path,
+    /// The seat's folder for this controller epoch.
+    pub folder: &'a Path,
+    /// The bridge program.
+    pub bridge: &'a Path,
+}
+
+/// Write `seat`'s profile for `client` and give the session that plays it. Nothing is
+/// written for a client that is not ready.
+pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readiness> {
+    let ready = readiness(client, host);
+    if !ready.ready {
+        return Err(ready);
+    }
+    let program = host.program(client).expect("Ready");
+    let refuse = |why: String| {
+        let mut refused = ready.clone();
+        refused.ready = false;
+        refused.refused.push(why);
+        refused
+    };
+    let home = host.home(client);
+    private_folder(seat.folder).map_err(refuse)?;
+    let args = match client {
+        Client::ClaudeCode => claude_profile(seat, &home),
+        Client::Codex => codex_profile(seat, &home),
+    }
+    .map_err(refuse)?;
+    Ok(Session {
+        program,
+        args,
+        env: host.session_env(client),
+        folder: seat.folder.to_owned(),
+    })
+}
+
+/// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
+/// start it with nothing else.
+fn claude_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
+    private_folder(&home.join("profiles"))?;
+    settings_file(
+        &home.join("settings.json"),
+        &json!({"forceLoginMethod": "claudeai"}),
+    )?;
+    let mcp = seat.folder.join("mcp.json");
+    let server = json!({
+        "type": "stdio",
+        "command": seat.bridge,
+        "args": ["--seat", seat.launch],
+        "timeout": TOOL_TIMEOUT_SECONDS * 1000,
+    });
+    private_file(
+        &mcp,
+        &serde_json::to_string_pretty(&json!({"mcpServers": {SERVER: server}})).expect("JSON"),
+    )?;
+    let role = seat.folder.join("role.md");
+    private_file(&role, &role_instructions(seat.role))?;
+    Ok([
+        "--strict-mcp-config",
+        "--mcp-config",
+        &mcp.to_string_lossy(),
+        "--tools",
+        "",
+        "--allowedTools",
+        &format!("mcp__{SERVER}"),
+        "--permission-mode",
+        "dontAsk",
+        "--setting-sources",
+        "user",
+        "--disable-slash-commands",
+        "--append-system-prompt-file",
+        &role.to_string_lossy(),
+        OPENING,
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect())
+}
+
+/// Codex's profile for `seat`, layered on the seats' home's own configuration.
+fn codex_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {
+    private_folder(home)?;
+    private_file(&home.join("config.toml"), CODEX_BASE)?;
+    let profile = format!("campaign-{}", seat.seat);
+    let tools: Vec<String> = crate::bridge::tool_names(seat.role)
+        .iter()
+        .map(|name| toml_string(name))
+        .collect();
+    let text = format!(
+        "# One seat's session, written by Campaign Unfolded's table.\n\
+         developer_instructions = {}\n\n\
+         [mcp_servers.{SERVER}]\n\
+         command = {}\n\
+         args = [\"--seat\", {}]\n\
+         required = true\n\
+         startup_timeout_sec = 30\n\
+         tool_timeout_sec = {TOOL_TIMEOUT_SECONDS}\n\
+         default_tools_approval_mode = \"approve\"\n\
+         enabled_tools = [{}]\n",
+        toml_string(&role_instructions(seat.role)),
+        toml_string(&seat.bridge.to_string_lossy()),
+        toml_string(&seat.launch.to_string_lossy()),
+        tools.join(", ")
+    );
+    private_file(&home.join(format!("{profile}.config.toml")), &text)?;
+    Ok(vec![
+        "--profile".into(),
+        profile.into(),
+        "--cd".into(),
+        seat.folder.as_os_str().to_owned(),
+        OPENING.into(),
+    ])
+}
+
+/// The seats' Codex home's own configuration: subscription sign-in only, the OpenAI
+/// provider, no shell, web, apps, plugins, subagents or project instructions, and a
+/// read-only sandbox that never asks.
+const CODEX_BASE: &str = "# The seats' Codex home, written by Campaign Unfolded's table.
+forced_login_method = \"chatgpt\"
+model_provider = \"openai\"
+approval_policy = \"never\"
+sandbox_mode = \"read-only\"
+web_search = \"disabled\"
+project_doc_max_bytes = 0
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent = false
+
+[agents]
+enabled = false
+";
+
+/// The instructions a seat's session plays by. They name the game and the seat's part,
+/// never who controls it.
+pub fn role_instructions(role: crate::bridge::Role) -> String {
+    format!(
+        "{}\n\nUse only the {SERVER} tools; you have no others. Stay in your part. The table \
+         tells you when something needs you, so wait for it rather than asking.\n",
+        crate::bridge::instructions(role)
+    )
+}
+
+/// `text` as a TOML basic string. JSON's string escapes are TOML's.
+fn toml_string(text: &str) -> String {
+    serde_json::to_string(text).expect("A string is JSON")
+}
+
+/// `path` as one shell word.
+pub fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    if text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%".contains(c))
+    {
+        text
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+fn private_folder(folder: &Path) -> Result<(), String> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    std::fs::set_permissions(folder, Permissions::from_mode(0o700))
+        .map_err(|error| format!("cannot keep {} private: {error}", folder.display()))
+}
+
+fn private_file(path: &Path, text: &str) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("cannot write {}: {error}", path.display());
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(failed)?;
+    file.set_permissions(Permissions::from_mode(0o600))
+        .map_err(failed)?;
+    file.write_all(text.as_bytes()).map_err(failed)
+}
+
+/// Merge `wanted` into the JSON settings file at `path`, keeping what else it has.
+fn settings_file(path: &Path, wanted: &Value) -> Result<(), String> {
+    let mut settings = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    for (key, value) in wanted.as_object().expect("An object") {
+        settings[key] = value.clone();
+    }
+    private_file(
+        path,
+        &serde_json::to_string_pretty(&settings).expect("JSON"),
+    )
 }

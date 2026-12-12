@@ -490,6 +490,9 @@ enum Request {
     Wait {
         identity: String,
     },
+    Leave {
+        identity: String,
+    },
     Speak {
         identity: String,
         key: String,
@@ -522,6 +525,7 @@ impl Request {
             Self::Join { .. } => None,
             Self::Context { identity }
             | Self::Wait { identity }
+            | Self::Leave { identity }
             | Self::Speak { identity, .. }
             | Self::Choose { identity, .. }
             | Self::Pose { identity, .. }
@@ -596,9 +600,17 @@ impl Table {
         self.hand_over_to(seat, None)
     }
 
-    /// Hand `seat` over to be played by `client`.
+    /// Hand `seat` over to be played by `client`. A seat handed over already, that no
+    /// session holds, starts a new controller epoch for it: its earlier credential claims
+    /// nothing more.
     pub fn hand_over_to(&mut self, seat: &str, client: Option<&str>) -> Result<String, Refused> {
-        let seat = self.owners(seat)?;
+        let seat = match self.owners(seat) {
+            Ok(seat) => seat,
+            Err(refused) => match self.play.seat(seat) {
+                Some(found) if self.seats.holder(&found) == Holder::Unclaimed => found,
+                _ => return Err(refused),
+            },
+        };
         let credential = crate::key::fresh(32);
         self.play
             .store
@@ -809,6 +821,15 @@ impl Table {
                 }
             }
             Request::Wait { .. } => unreachable!("A wait is held"),
+            Request::Leave { identity } => {
+                if let Some(ended) = self.seats.leave(&identity)
+                    && let Some(wait) = ended.wait
+                {
+                    wait.send(refused("This session left its seat.").to_string());
+                }
+                self.shown.remove(&identity);
+                json!({"status": "left"})
+            }
             Request::Speak {
                 identity,
                 key,
@@ -1070,7 +1091,8 @@ fn session(identity: &str) -> Caller<'_> {
     Caller::Session { identity }
 }
 
-pub(crate) fn capitalized(words: &str) -> String {
+/// `words` with a capital first letter.
+pub fn capitalized(words: &str) -> String {
     let mut chars = words.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()

@@ -1,6 +1,7 @@
 //! `campaign-table`: the owner's text table for the original scene, and the local socket
 //! through which agent sessions play the seats the owner hands over.
 
+use campaign_table::admission::{self, Client, Host};
 use campaign_table::bridge::{Launch, Role};
 use campaign_table::{Caller, Console, Running, Table};
 use std::fs::{DirBuilder, Permissions};
@@ -9,14 +10,24 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: campaign-table [--pc ilse|garrow] [--hand-over ilse|garrow] [--store PATH]
+    "usage: campaign-table [--seat gm|ilse|garrow] [--hand-over SEAT[=claude|codex]]...
+                      [--store PATH]
+       campaign-table --readiness [--store PATH]
+       campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
 
 Plays the original scene at a text table. The table is kept in PATH, by default
 $XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite, and resumes from it. While it
-runs, agent seats reach it on a socket beside PATH.
+runs, agent seats reach it on a socket beside PATH. You play one seat, Ilse by default:
+a PC, or the GM. While nobody holds the GM's seat, the scene's prepared words stand in.
 
---hand-over SEAT hands that PC's seat to an agent session and shows the command that
-starts the session's MCP server. A seat stays handed over when the table restarts.";
+--hand-over SEAT hands that seat to an agent session and shows the command that starts
+the session's MCP server. With =claude or =codex it also checks that client and shows the
+command that starts its session for the seat. A seat stays handed over when the table
+restarts; naming another client starts a new controller epoch for it.
+
+--readiness checks whether Claude Code and Codex may play seats, and says what to do
+when they may not. --confirm-no-extra-usage records that you checked the account allows
+no charges past the plan; neither client shows that setting to the table.";
 
 fn main() -> ExitCode {
     match play() {
@@ -29,15 +40,36 @@ fn main() -> ExitCode {
 }
 
 fn play() -> Result<(), String> {
-    let mut pc = "ilse".to_owned();
+    let mut seat = "ilse".to_owned();
     let mut store = None;
     let mut hand_over = Vec::new();
+    let mut readiness = false;
+    let mut confirm = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--pc" => pc = args.next().ok_or(USAGE)?,
+            "--seat" | "--pc" => seat = args.next().ok_or(USAGE)?,
             "--store" => store = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
-            "--hand-over" => hand_over.push(args.next().ok_or(USAGE)?),
+            "--hand-over" => {
+                let named = args.next().ok_or(USAGE)?;
+                let (held, client) = match named.split_once('=') {
+                    Some((held, client)) => {
+                        let client = Client::named(client)
+                            .ok_or_else(|| format!("no client {client}; use claude or codex"))?;
+                        (held.to_owned(), Some(client))
+                    }
+                    None => (named, None),
+                };
+                hand_over.push((held, client));
+            }
+            "--readiness" => readiness = true,
+            "--confirm-no-extra-usage" => {
+                let client = args.next().ok_or(USAGE)?;
+                confirm = Some(
+                    Client::named(&client)
+                        .ok_or_else(|| format!("no client {client}; use claude or codex"))?,
+                );
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -45,24 +77,39 @@ fn play() -> Result<(), String> {
             _ => return Err(USAGE.to_owned()),
         }
     }
-    if campaign_table::scene::ORIGINAL.pc(&pc).is_none() {
-        return Err(format!("the scene has no PC {pc}\n{USAGE}"));
-    }
-    if hand_over.contains(&pc) {
-        return Err(format!("You play {pc}. Hand over another PC."));
-    }
     let store = match store {
         Some(store) => store,
         None => private_data()?.join("original-scene.sqlite"),
     };
     let store = std::path::absolute(&store)
         .map_err(|error| format!("cannot find {}: {error}", store.display()))?;
-    if let Some(folder) = store.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    let folder = store.parent().ok_or("the store needs a folder")?.to_owned();
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    let host = Host::this(&folder);
+    if readiness {
+        for client in Client::ALL {
+            print!("{}", admission::readiness(client, &host).report());
+        }
+        return Ok(());
+    }
+    if let Some(client) = confirm {
+        println!("{}", admission::confirm_no_extra_usage(client, &host)?);
+        return Ok(());
+    }
+    let scene = &campaign_table::scene::ORIGINAL;
+    let known = |seat: &str| seat == campaign_table::scene::GM || scene.pc(seat).is_some();
+    if !known(&seat) {
+        return Err(format!("the scene has no seat {seat}\n{USAGE}"));
+    }
+    if let Some((unknown, _)) = hand_over.iter().find(|(held, _)| !known(held)) {
+        return Err(format!("the scene has no seat {unknown}\n{USAGE}"));
+    }
+    if hand_over.iter().any(|(held, _)| *held == seat) {
+        return Err(format!("You play {seat}. Hand over another seat."));
     }
     // Claim the socket first: a table already running on this store keeps it, and this
     // one stops before touching the store.
@@ -72,13 +119,17 @@ fn play() -> Result<(), String> {
     std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
     let handed = table.handed_over().map_err(|refused| refused.0)?;
-    for seat in &hand_over {
-        if !handed.iter().any(|held| held.seat == seat) {
-            table.hand_over(seat).map_err(|refused| refused.0)?;
+    for (held, client) in &hand_over {
+        let client = client.map(Client::name);
+        let current = handed.iter().find(|control| control.seat == held);
+        if current.is_none_or(|control| client.is_some() && control.client.as_deref() != client) {
+            table
+                .hand_over_to(held, client)
+                .map_err(|refused| refused.0)?;
         }
     }
-    if let Err(refused) = table.view(Caller::Owner { seat: &pc }) {
-        return Err(format!("{} Play another PC with --pc.", refused.0));
+    if let Err(refused) = table.view(Caller::Owner { seat: &seat }) {
+        return Err(format!("{} Play another seat with --seat.", refused.0));
     }
     println!("The table is kept in {}.", store.display());
     println!("Agent seats reach it at {}.\n", socket.display());
@@ -90,25 +141,53 @@ fn play() -> Result<(), String> {
     } else {
         "  (Build it first with `cargo build --locked -p campaign-table`.)\n"
     };
-    for seat in table.handed_over().map_err(|refused| refused.0)? {
-        let file = store.with_extension(format!("{}.seat", seat.seat));
+    let handed = table.handed_over().map_err(|refused| refused.0)?;
+    let mut checked = Vec::new();
+    for client in handed
+        .iter()
+        .filter_map(|control| control.client.as_deref().and_then(Client::named))
+    {
+        if !checked.contains(&client) {
+            checked.push(client);
+            println!("{}", admission::readiness(client, &host).report());
+        }
+    }
+    let stem = store.file_stem().map_or_else(
+        || "table".into(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    for control in handed {
+        let file = store.with_extension(format!("{}.seat", control.seat));
+        let client = control.client.as_deref().and_then(Client::named);
         Launch {
             socket: socket.clone(),
-            credential: seat.credential,
-            role: if seat.gm { Role::Gm } else { Role::Pc },
-            seat: seat.pc.to_owned(),
-            client: seat.client,
-            folder: None,
+            credential: control.credential,
+            role: if control.gm { Role::Gm } else { Role::Pc },
+            seat: control.pc.to_owned(),
+            client: client.map(|client| client.name().to_owned()),
+            folder: Some(
+                folder
+                    .join(format!("{stem}.seats"))
+                    .join(format!("{}-{}", control.seat, control.epoch)),
+            ),
         }
         .write(&file)?;
         println!(
             "{}'s seat is handed over. An agent session plays it through this MCP server:\n  {} --seat {}\n{unbuilt}",
-            seat.pc,
+            campaign_table::capitalized(control.pc),
             quoted(&bridge),
             quoted(&file)
         );
+        if let Some(client) = client {
+            println!(
+                "Start its {} session in a terminal of its own:\n  {} --launch {}\n",
+                client.title(),
+                quoted(&bridge),
+                quoted(&file)
+            );
+        }
     }
-    let mut console = Console::sit(&mut table, &pc);
+    let mut console = Console::sit(&mut table, &seat);
     running
         .play(
             &mut table,
@@ -119,17 +198,8 @@ fn play() -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// `path` as a shell word.
 fn quoted(path: &Path) -> String {
-    let text = path.display().to_string();
-    if text
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%".contains(c))
-    {
-        text
-    } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
-    }
+    admission::shell_word(path)
 }
 
 /// Campaign Unfolded's private data folder.

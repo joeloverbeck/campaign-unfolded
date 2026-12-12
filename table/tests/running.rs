@@ -22,9 +22,15 @@ struct Owner {
 
 impl Owner {
     fn launch(data: &Path, args: &[&str]) -> Self {
+        Self::launch_with(data, args, &[])
+    }
+
+    /// Launch the table with `env` over the owner's environment.
+    fn launch_with(data: &Path, args: &[&str], env: &[(&str, &Path)]) -> Self {
         let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
             .args(args)
             .env("XDG_DATA_HOME", data)
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -376,7 +382,7 @@ fn an_agent_gm_and_an_agent_pc_play_the_scene_through_on_the_tables_events_alone
         data.path(),
         &["--pc", "garrow", "--hand-over", "gm", "--hand-over", "ilse"],
     );
-    let gm_seat = owner.seat_file("the GM");
+    let gm_seat = owner.seat_file("The GM");
     let ilse_seat = owner.seat_file("Ilse Varrow");
     owner.sees("Nothing needs your response now.");
 
@@ -460,5 +466,169 @@ fn a_cancelled_wait_gets_no_answer_and_the_table_lets_it_go() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    owner.leaves();
+}
+
+/// Claude Code's stand-in on the owner's PATH: it answers the version and sign-in status
+/// calls from files beside it, as `claude` documents them, and records how a session was
+/// started. It starts no model turn.
+const CLAUDE: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+  --version) echo "2.1.346 (Claude Code)" ;;
+  auth)
+    printf '{"loggedIn": %s, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' \
+      "$(cat "$here/logged-in")" "$CLAUDE_CONFIG_DIR"
+    [ "$(cat "$here/logged-in")" = true ] ;;
+  *) printf '%s\n' "$@" > "$HOME/session-args"; env > "$HOME/session-env"; pwd > "$HOME/session-cwd" ;;
+esac
+"#;
+
+/// A machine with Claude Code's stand-in signed in, and an API key in the owner's shell.
+struct Machine {
+    dir: tempfile::TempDir,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["bin", "home", "share"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let claude = dir.path().join("bin/claude");
+        std::fs::write(&claude, CLAUDE).unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let machine = Self { dir };
+        machine.signed_in(true);
+        machine
+    }
+
+    fn signed_in(&self, signed_in: bool) {
+        std::fs::write(self.path("bin/logged-in"), signed_in.to_string()).unwrap();
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.dir.path().join(path)
+    }
+
+    fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        vec![
+            (
+                "PATH",
+                PathBuf::from(format!("{}:/usr/bin:/bin", self.path("bin").display())),
+            ),
+            ("HOME", self.path("home")),
+            ("ANTHROPIC_API_KEY", PathBuf::from("sk-not-a-key")),
+        ]
+    }
+
+    /// Run one of the table's programs on this machine: whether it succeeded, and what it
+    /// wrote to standard error.
+    fn runs(&self, program: &str, args: &[&str]) -> (bool, String) {
+        let out = Command::new(program)
+            .args(args)
+            .env("XDG_DATA_HOME", self.path("share"))
+            .envs(self.env())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+}
+
+#[test]
+fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_decision_open() {
+    let machine = Machine::new();
+    let env = machine.env();
+    let env: Vec<(&str, &Path)> = env
+        .iter()
+        .map(|(key, value)| (*key, value.as_path()))
+        .collect();
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &["--seat", "garrow", "--hand-over", "ilse=claude"],
+        &env,
+    );
+    owner.sees("Claude Code (2.1.346): not ready");
+    owner.sees("campaign-table --confirm-no-extra-usage claude");
+    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Start its Claude Code session in a terminal of its own:\n");
+    let launch = owner.sees("\n");
+    owner.sees("Nothing needs your response now.");
+    let launcher = env!("CARGO_BIN_EXE_campaign-seat");
+    let seat_arg = seat.to_str().unwrap();
+
+    let (unconfirmed, why) = machine.runs(launcher, &["--launch", seat_arg]);
+    let (recorded, _) = machine.runs(
+        env!("CARGO_BIN_EXE_campaign-table"),
+        &["--confirm-no-extra-usage", "claude"],
+    );
+    let (started, failure) = machine.runs(launcher, &["--launch", seat_arg]);
+    let folder = std::fs::read_to_string(machine.path("home/session-cwd")).unwrap();
+    let folder = PathBuf::from(folder.trim());
+    let mcp: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap()).unwrap();
+    let mut session = Agent::launch(&seat);
+    let (deciding, _) = session.calls("get_context", json!({}));
+    // Its sign-in lapses mid-decision: the client stops, and its tool server's input ends.
+    session.requests = None;
+    let let_go =
+        owner.until_seats("Ilse Varrow: handed over to Claude Code, no session holds it yet");
+    machine.signed_in(false);
+    let (relaunched, lapsed) = machine.runs(launcher, &["--launch", seat_arg]);
+    machine.signed_in(true);
+    let (resumed, _) = Agent::launch(&seat).calls("get_context", json!({}));
+
+    assert!(
+        launch.trim().ends_with(&format!("--launch {seat_arg}")),
+        "{launch}"
+    );
+    assert!(!unconfirmed, "{why}");
+    assert!(
+        why.contains("Claude Code may not play Ilse Varrow now; nothing was started."),
+        "{why}"
+    );
+    assert!(recorded);
+    assert!(started, "{failure}");
+    let args = std::fs::read_to_string(machine.path("home/session-args")).unwrap();
+    assert!(
+        args.contains(&format!(
+            "--mcp-config\n{}\n",
+            folder.join("mcp.json").display()
+        )),
+        "{args}"
+    );
+    let session_env = std::fs::read_to_string(machine.path("home/session-env")).unwrap();
+    assert!(!session_env.contains("ANTHROPIC_API_KEY"), "{session_env}");
+    assert!(
+        folder.ends_with("campaign-unfolded/original-scene.seats/ilse-1"),
+        "{}",
+        folder.display()
+    );
+    assert_eq!(mcp["mcpServers"]["campaign-seat"]["command"], launcher);
+    assert_eq!(
+        mcp["mcpServers"]["campaign-seat"]["args"],
+        json!(["--seat", seat_arg])
+    );
+    assert!(
+        deciding.contains("Needs your response (decision 1)"),
+        "{deciding}"
+    );
+    assert!(let_go.contains("no session holds it yet"), "{let_go}");
+    assert!(!relaunched, "{lapsed}");
+    assert!(
+        lapsed.contains("The seats' Claude Code home is not signed in."),
+        "{lapsed}"
+    );
+    assert!(lapsed.contains("claude auth login"), "{lapsed}");
+    assert!(
+        resumed.contains("Needs your response (decision 1)"),
+        "The decision waits, unchanged: {resumed}"
+    );
+    assert!(!resumed.contains("acts:"), "{resumed}");
     owner.leaves();
 }

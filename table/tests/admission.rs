@@ -1,0 +1,418 @@
+//! Admission of the subscription clients, with stand-ins for `claude` and `codex` on the
+//! owner's PATH. The stand-ins answer the version and sign-in status calls as the clients
+//! document them, and record how they were started; no real client runs.
+
+use campaign_table::admission::{self, Client, Host, OPENING, Seat};
+use campaign_table::bridge::Role;
+use serde_json::Value;
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+/// Claude Code's stand-in: its sign-in comes from files beside it, and it reports the
+/// configuration directory it was given, as `claude auth status` does.
+const CLAUDE: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+  --version) cat "$here/claude-version" ;;
+  auth)
+    env > "$HOME/claude-status-env"
+    printf '{"loggedIn": %s, "authMethod": "%s", "apiProvider": "firstParty", "subscriptionType": "max", "configDirectory": "%s"}\n' \
+      "$(cat "$here/claude-logged-in")" "$(cat "$here/claude-method")" "$CLAUDE_CONFIG_DIR"
+    [ "$(cat "$here/claude-logged-in")" = true ] ;;
+  *) printf '%s\n' "$@" > "$HOME/claude-args"; env > "$HOME/claude-env"; pwd > "$HOME/claude-cwd" ;;
+esac
+"#;
+
+/// Codex's stand-in: `codex login status` writes its answer to standard error.
+const CODEX: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+  --version) echo "codex-cli 0.177.0" ;;
+  login)
+    env > "$HOME/codex-status-env"
+    cat "$here/codex-status" >&2
+    [ "$(cat "$here/codex-status")" != "Not logged in" ] ;;
+  *) printf '%s\n' "$@" > "$HOME/codex-args"; env > "$HOME/codex-env" ;;
+esac
+"#;
+
+struct Machine {
+    _dir: tempfile::TempDir,
+    bin: PathBuf,
+    home: PathBuf,
+    host: Host,
+}
+
+impl Machine {
+    /// A machine whose owner has both clients signed in with their subscriptions, and an
+    /// environment that would route a session to paid API use.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let home = dir.path().join("home");
+        let data = dir.path().join("data");
+        let root = dir.path().join("root");
+        for folder in [&bin, &home, &data, &root] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
+            let program = bin.join(name);
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let machine = Self {
+            host: Host {
+                env: [
+                    ("PATH", format!("{}:/usr/bin:/bin", bin.display())),
+                    ("HOME", home.display().to_string()),
+                    ("ANTHROPIC_API_KEY", "sk-not-a-key".to_owned()),
+                    (
+                        "CLAUDE_CONFIG_DIR",
+                        home.join(".claude").display().to_string(),
+                    ),
+                    ("OPENAI_API_KEY", "sk-not-a-key".to_owned()),
+                    ("CODEX_HOME", home.join(".codex").display().to_string()),
+                ]
+                .into_iter()
+                .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+                .collect(),
+                root,
+                data,
+            },
+            _dir: dir,
+            bin,
+            home,
+        };
+        machine.set("claude-version", "2.1.346 (Claude Code)");
+        machine.set("claude-logged-in", "true");
+        machine.set("claude-method", "claude.ai");
+        machine.set("codex-status", "Logged in using ChatGPT");
+        machine
+    }
+
+    fn set(&self, file: &str, text: &str) {
+        std::fs::write(self.bin.join(file), text).unwrap();
+    }
+
+    fn confirmed(self) -> Self {
+        for client in Client::ALL {
+            admission::confirm_no_extra_usage(client, &self.host).unwrap();
+        }
+        self
+    }
+
+    fn recorded(&self, file: &str) -> String {
+        std::fs::read_to_string(self.home.join(file))
+            .unwrap_or_else(|_| panic!("The stand-in recorded no {file}"))
+    }
+
+    fn launch_file(&self) -> PathBuf {
+        self.host.data.join("table.ilse.seat")
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.host.data.join("table.seats/ilse-1")
+    }
+}
+
+fn seat<'a>(machine: &'a Machine, launch: &'a Path, folder: &'a Path) -> Seat<'a> {
+    let _ = machine;
+    Seat {
+        seat: "ilse",
+        role: Role::Pc,
+        launch,
+        folder,
+        bridge: Path::new("/opt/campaign/campaign-seat"),
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn env_of(session: &admission::Session, key: &str) -> Option<String> {
+    session
+        .env
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.to_string_lossy().into_owned())
+}
+
+#[test]
+fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
+    let session = admission::prepare(
+        Client::ClaudeCode,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Claude Code may play");
+
+    let home = machine.host.data.join("clients/claude");
+    assert!(ready.ready, "{}", ready.report());
+    assert_eq!(ready.version.as_deref(), Some("2.1.346"));
+    let args: Vec<String> = session
+        .args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    for wanted in [
+        ["--strict-mcp-config", "--mcp-config"],
+        ["--tools", ""],
+        ["--allowedTools", "mcp__campaign-seat"],
+        ["--permission-mode", "dontAsk"],
+        ["--setting-sources", "user"],
+    ] {
+        assert!(
+            args.windows(2).any(|pair| pair == wanted),
+            "{wanted:?} in {args:?}"
+        );
+    }
+    assert_eq!(args.last().map(String::as_str), Some(OPENING));
+    let mcp: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap()).unwrap();
+    let servers = mcp["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.keys().collect::<Vec<_>>(), ["campaign-seat"]);
+    assert_eq!(
+        servers["campaign-seat"]["args"],
+        serde_json::json!(["--seat", launch])
+    );
+    assert_eq!(
+        env_of(&session, "CLAUDE_CONFIG_DIR"),
+        Some(home.display().to_string())
+    );
+    assert_eq!(
+        env_of(&session, "ANTHROPIC_CONFIG_DIR"),
+        Some(home.join("profiles").display().to_string())
+    );
+    assert_eq!(
+        env_of(&session, "CLAUDE_CODE_DISABLE_CLAUDE_MDS").as_deref(),
+        Some("1")
+    );
+    assert_eq!(env_of(&session, "ANTHROPIC_API_KEY"), None);
+    assert_eq!(env_of(&session, "OPENAI_API_KEY"), None);
+    let status_env = machine.recorded("claude-status-env");
+    assert!(!status_env.contains("ANTHROPIC_API_KEY"), "{status_env}");
+    assert!(
+        status_env.contains(&format!("CLAUDE_CONFIG_DIR={}", home.display())),
+        "{status_env}"
+    );
+    assert_eq!(mode(&folder), 0o700);
+    assert_eq!(mode(&folder.join("mcp.json")), 0o600);
+    let settings = std::fs::read_to_string(home.join("settings.json")).unwrap();
+    assert!(
+        settings.contains("\"forceLoginMethod\": \"claudeai\""),
+        "{settings}"
+    );
+    let report = ready.report();
+    assert!(
+        report.contains(
+            "Left out of the session's environment: ANTHROPIC_API_KEY, CLAUDE_CONFIG_DIR, \
+             OPENAI_API_KEY, CODEX_HOME."
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let session = admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+
+    let home = machine.host.data.join("clients/codex");
+    assert_eq!(
+        session.args,
+        [
+            OsString::from("--profile"),
+            "campaign-ilse".into(),
+            "--cd".into(),
+            folder.clone().into(),
+            OPENING.into(),
+        ]
+    );
+    assert_eq!(
+        env_of(&session, "CODEX_HOME"),
+        Some(home.display().to_string())
+    );
+    assert_eq!(env_of(&session, "OPENAI_API_KEY"), None);
+    let base = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    for line in [
+        "forced_login_method = \"chatgpt\"",
+        "model_provider = \"openai\"",
+        "project_doc_max_bytes = 0",
+        "shell_tool = false",
+    ] {
+        assert!(base.lines().any(|found| found == line), "{line} in\n{base}");
+    }
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    assert!(profile.contains("[mcp_servers.campaign-seat]"), "{profile}");
+    assert!(
+        profile.contains(&format!("args = [\"--seat\", \"{}\"]", launch.display())),
+        "{profile}"
+    );
+    assert!(
+        profile.contains(
+            "enabled_tools = [\"get_context\", \"speak\", \"choose_option\", \"wait_for_event\"]"
+        ),
+        "{profile}"
+    );
+    assert!(
+        !profile.contains("narrate"),
+        "A PC has no GM tools: {profile}"
+    );
+    let status_env = machine.recorded("codex-status-env");
+    assert!(!status_env.contains("OPENAI_API_KEY"), "{status_env}");
+    assert!(
+        status_env.contains(&format!("CODEX_HOME={}", home.display())),
+        "{status_env}"
+    );
+}
+
+#[test]
+fn a_client_that_is_not_signed_in_says_how_to_sign_its_home_in() {
+    let machine = Machine::new().confirmed();
+    machine.set("claude-logged-in", "false");
+    machine.set("codex-status", "Not logged in");
+
+    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!claude.ready && !codex.ready);
+    let home = machine.host.data.join("clients");
+    assert_eq!(
+        claude.fix,
+        [format!(
+            "Sign the seats' home in with your Claude subscription (not the Console): \
+             CLAUDE_CONFIG_DIR={} claude auth login",
+            home.join("claude").display()
+        )]
+    );
+    assert_eq!(
+        codex.fix,
+        [format!(
+            "Sign the seats' home in with ChatGPT: CODEX_HOME={} codex login",
+            home.join("codex").display()
+        )]
+    );
+}
+
+#[test]
+fn a_sign_in_that_bills_by_use_is_refused() {
+    let machine = Machine::new().confirmed();
+    machine.set("claude-method", "api_key");
+    machine.set(
+        "codex-status",
+        "Logged in using an API key - sk-proj-***abcd",
+    );
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+    let codex = admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    );
+
+    assert!(!claude.ready);
+    assert!(
+        claude.refused[0].contains("api_key"),
+        "{:?}",
+        claude.refused
+    );
+    let codex = codex.expect_err("Codex is refused");
+    assert!(codex.refused[0].contains("API key"), "{:?}", codex.refused);
+    assert!(!folder.exists(), "Nothing is written for a refused client");
+}
+
+#[test]
+fn machine_wide_settings_that_route_every_session_are_refused() {
+    let machine = Machine::new().confirmed();
+    let claude_managed = machine.host.root.join("etc/claude-code");
+    std::fs::create_dir_all(&claude_managed).unwrap();
+    std::fs::write(
+        claude_managed.join("managed-settings.json"),
+        r#"{"apiKeyHelper": "/usr/local/bin/key"}"#,
+    )
+    .unwrap();
+    let codex_managed = machine.host.root.join("etc/codex");
+    std::fs::create_dir_all(&codex_managed).unwrap();
+    std::fs::write(codex_managed.join("managed_config.toml"), "").unwrap();
+
+    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!claude.ready && !codex.ready);
+    assert!(
+        claude
+            .refused
+            .iter()
+            .any(|why| why.contains("apiKeyHelper")),
+        "{:?}",
+        claude.refused
+    );
+    assert!(
+        codex
+            .refused
+            .iter()
+            .any(|why| why.contains("managed_config.toml")),
+        "{:?}",
+        codex.refused
+    );
+}
+
+#[test]
+fn neither_client_plays_until_the_owner_confirms_no_charges_past_the_plan_for_its_version() {
+    let machine = Machine::new();
+
+    let unconfirmed = admission::readiness(Client::ClaudeCode, &machine.host);
+    admission::confirm_no_extra_usage(Client::ClaudeCode, &machine.host).unwrap();
+    let confirmed = admission::readiness(Client::ClaudeCode, &machine.host);
+    machine.set("claude-version", "2.2.0 (Claude Code)");
+    let updated = admission::readiness(Client::ClaudeCode, &machine.host);
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!unconfirmed.ready);
+    assert!(
+        unconfirmed.refused[0].contains("cannot show whether the account allows charges"),
+        "{:?}",
+        unconfirmed.refused
+    );
+    assert!(
+        unconfirmed.fix[0].contains("campaign-table --confirm-no-extra-usage claude"),
+        "{:?}",
+        unconfirmed.fix
+    );
+    assert!(confirmed.ready, "{}", confirmed.report());
+    assert!(!updated.ready, "{}", updated.report());
+    assert!(
+        updated
+            .found
+            .iter()
+            .any(|note| note.contains("written for Claude Code 2.1.346; 2.2.0 is installed")),
+        "{}",
+        updated.report()
+    );
+    assert!(!codex.ready, "Codex was not confirmed: {}", codex.report());
+}
+
+#[test]
+fn a_client_missing_from_path_is_not_ready() {
+    let machine = Machine::new().confirmed();
+    std::fs::remove_file(machine.bin.join("codex")).unwrap();
+
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!codex.ready);
+    assert_eq!(codex.refused, ["Codex is not installed on PATH."]);
+}

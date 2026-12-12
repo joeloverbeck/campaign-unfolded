@@ -91,7 +91,7 @@ fn the_owner_cannot_play_a_seat_they_handed_over() {
     let said = String::from_utf8(refused.stderr).unwrap();
     assert!(!refused.status.success(), "{said}");
     assert!(
-        said.contains("Ilse Varrow is handed over. Play another PC with --pc."),
+        said.contains("Ilse Varrow is handed over. Play another seat with --seat."),
         "{said}"
     );
 }
@@ -111,7 +111,7 @@ fn handing_over_the_owners_own_pc_is_refused_and_leaves_it_theirs() {
     let said = String::from_utf8(refused.stderr).unwrap();
     assert!(!refused.status.success(), "{said}");
     assert!(
-        said.contains("You play ilse. Hand over another PC."),
+        said.contains("You play ilse. Hand over another seat."),
         "{said}"
     );
     assert!(

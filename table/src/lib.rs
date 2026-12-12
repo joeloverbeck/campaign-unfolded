@@ -16,5 +16,5 @@ pub use running::Running;
 pub use store::StoreError;
 pub use table::{
     Act, Answer, Caller, Choice, Controller, Decision, Entry, HandedOver, Refused, SeatControl,
-    Table, View,
+    Table, View, capitalized,
 };

@@ -223,10 +223,7 @@ impl Bridge {
                             "name": "campaign-seat",
                             "version": env!("CARGO_PKG_VERSION"),
                         },
-                        "instructions": match self.seat.role {
-                            Role::Pc => PC_INSTRUCTIONS,
-                            Role::Gm => GM_INSTRUCTIONS,
-                        },
+                        "instructions": instructions(self.seat.role),
                     }),
                 )
             }
@@ -279,6 +276,13 @@ impl Seat {
         *self.identity.lock().expect("Not poisoned") = None;
         request["identity"] = json!(self.join(gateway)?);
         ask(gateway, &request)
+    }
+
+    /// The session leaves its seat, if it holds one.
+    fn leave(&self, gateway: &mut impl Gateway) {
+        if let Some(identity) = self.identity.lock().expect("Not poisoned").take() {
+            let _ = gateway.ask(&json!({"op": "leave", "identity": identity}).to_string());
+        }
     }
 
     /// This session's identity, joining the table first if it has not.
@@ -393,12 +397,15 @@ pub fn serve(
             }
             Ok(())
         })();
-        // The client has gone: nobody reads what a held wait would tell.
+        // The client has gone: nobody reads what a held wait would tell, and the seat is
+        // free for the session that plays it next.
         for (_, Held(stop)) in held.lock().expect("Not poisoned").drain() {
             stop.store(true, Ordering::SeqCst);
         }
         read
-    })
+    })?;
+    bridge.seat.leave(gateway);
+    Ok(())
 }
 
 fn ask(gateway: &mut impl Gateway, request: &Value) -> Result<Value, String> {
@@ -481,6 +488,24 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
         }),
         _ => return None,
     })
+}
+
+/// What a seat that plays `role` is told it does at the table.
+pub fn instructions(role: Role) -> &'static str {
+    match role {
+        Role::Pc => PC_INSTRUCTIONS,
+        Role::Gm => GM_INSTRUCTIONS,
+    }
+}
+
+/// The names of the tools a seat that plays `role` has.
+pub fn tool_names(role: Role) -> Vec<String> {
+    tools(role)
+        .as_array()
+        .expect("A list")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
 }
 
 fn tools(role: Role) -> Value {
