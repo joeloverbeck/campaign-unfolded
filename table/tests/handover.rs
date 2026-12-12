@@ -694,13 +694,7 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        let program = dir.path().join("bin/claude");
-        std::fs::write(&program, CLAUDE).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        support::install_script(&dir.path().join("bin/claude"), CLAUDE);
         let machine = Self { dir };
         let (confirmed, said) = machine.runs(
             env!("CARGO_BIN_EXE_campaign-table"),

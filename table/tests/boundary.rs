@@ -5,6 +5,8 @@
 //! scene's design, before the scene runs. Then the owner's inspection of each session's
 //! record reports the same.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -463,13 +465,7 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
     }
     for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-        let program = dir.path().join("bin").join(name);
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        support::install_script(&dir.path().join("bin").join(name), script);
     }
     let table = env!("CARGO_BIN_EXE_campaign-table");
     let seat = env!("CARGO_BIN_EXE_campaign-seat");

@@ -2,6 +2,8 @@
 //! owner's PATH. The stand-ins answer the version and sign-in status calls as the clients
 //! document them, and record how they were started; no real client runs.
 
+mod support;
+
 use campaign_table::admission::{self, Client, Host, OPENING, Seat};
 use campaign_table::bridge::Role;
 use serde_json::Value;
@@ -57,9 +59,7 @@ impl Machine {
             std::fs::create_dir_all(folder).unwrap();
         }
         for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-            let program = bin.join(name);
-            std::fs::write(&program, script).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            support::install_script(&bin.join(name), script);
         }
         let machine = Self {
             host: Host {
