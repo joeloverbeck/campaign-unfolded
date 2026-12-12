@@ -385,7 +385,10 @@ impl Host {
     /// The home the session of the seat whose launch file is `launch` plays from. Codex
     /// gives its model tools that list and read every conversation in its home, so each
     /// Codex seat has a home of its own, one per table and seat, which that seat's later
-    /// Codex controllers share; Claude Code's seats share the client's.
+    /// Codex controllers share; Claude Code's seats share the client's. Claude Code
+    /// 2.1.346 replaces a linked sign-in file with its own at a refresh, and a refreshed
+    /// token leaves the other homes' copies spent, so separate Claude Code homes cannot
+    /// share the owner's one sign-in: see the README's admission section.
     pub fn seat_home(&self, client: Client, launch: &Path) -> PathBuf {
         match client {
             Client::ClaudeCode => self.home(client),
@@ -454,6 +457,9 @@ impl Host {
                     home.join("profiles").into_os_string(),
                 ),
                 ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".into()),
+                // Every seat's typed lines would go to one prompt history in the seats'
+                // shared home; `tests/pinned_claude.rs` checks that none does.
+                ("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "1".into()),
                 ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".into()),
                 ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
                 ("DISABLE_AUTOUPDATER", "1".into()),
@@ -766,6 +772,14 @@ fn claude(ready: &mut Readiness, host: &Host, home: &Path, status: &std::io::Res
     }
 }
 
+/// How long, in days, Claude Code keeps a session's transcript in the seats' home before
+/// its retention sweep deletes it: a century. Every Claude Code seat at every table shares
+/// that home, and the sweep, run by any one seat's client, covers every seat's transcripts
+/// (30 days by default). Claude Code 2.1.346 refuses 0 and suggests a large number to keep
+/// transcripts; `--no-session-persistence`, which it names to write none, would leave a
+/// seat nothing to resume.
+const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
+
 /// Keys of Claude Code's settings that could bill a session, route it elsewhere or run
 /// commands in it, and what each could do.
 const UNSAFE_SETTINGS: [(&str, &str); 10] = [
@@ -805,7 +819,7 @@ enum Settings {
     /// The machine's managed settings, which no session can escape.
     Managed,
     /// The seats' home's own settings, which every session loads. The table writes only
-    /// `forceLoginMethod`, `crossSessionInbound` and `theme` there.
+    /// `forceLoginMethod`, `crossSessionInbound`, `cleanupPeriodDays` and `theme` there.
     Seats,
 }
 
@@ -820,7 +834,7 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
     let fix = (whose == Settings::Seats).then(|| {
         format!(
             "Remove it from {shown}; the table writes only forceLoginMethod, \
-             crossSessionInbound and theme there."
+             crossSessionInbound, cleanupPeriodDays and theme there."
         )
     });
     if file
@@ -847,6 +861,16 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
         if settings.get(key).is_some() {
             ready.refuse(format!("{source} set {key}, which {could}."), fix.clone());
         }
+    }
+    // The table sets it in the seats' home; the machine's would outrank it.
+    if whose == Settings::Managed && settings.get("cleanupPeriodDays").is_some() {
+        ready.refuse(
+            format!(
+                "{source} set cleanupPeriodDays, so a seat's client would delete other \
+                 sessions' transcripts in the seats' shared home when that says."
+            ),
+            None,
+        );
     }
     match settings.get("forceLoginMethod") {
         None => {}
@@ -1472,10 +1496,15 @@ fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'s
 /// start it with nothing else on the pinned model and effort, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(&home.join("profiles"))?;
-    // Messages from other Claude Code sessions: see the README's admission section.
+    // Messages from other Claude Code sessions, and other sessions' transcripts: see the
+    // README's admission section.
     settings_file(
         &home.join("settings.json"),
-        &json!({"forceLoginMethod": "claudeai", "crossSessionInbound": "refuse"}),
+        &json!({
+            "forceLoginMethod": "claudeai",
+            "crossSessionInbound": "refuse",
+            "cleanupPeriodDays": KEEP_TRANSCRIPTS_DAYS,
+        }),
     )?;
     first_run_answered(home, seat.folder)?;
     let mcp = seat.folder.join("mcp.json");

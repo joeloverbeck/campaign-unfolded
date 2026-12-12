@@ -29,6 +29,9 @@ use unfolded_agent_players::seats::{
 
 const STOPPED: &str = "The party stops here.";
 const ENDED: &str = "The scene has ended.";
+/// What the table tells every seat once the scene has ended: no wait will be answered
+/// with anything new.
+pub(crate) const OVER: &str = "The scene has ended. There is nothing more to wait for.";
 const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
@@ -358,13 +361,18 @@ impl Play {
             _ => unreachable!("Checked"),
         };
         let (next, phase) = self.stand_in(&mut events, next, phase);
-        let answer = answer.unwrap_or_else(|| {
+        let mut answer = answer.unwrap_or_else(|| {
             events
                 .iter()
                 .map(|event| event.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n")
         });
+        // The response that ends the scene tells its seat so, as every other seat's view
+        // does.
+        if next.is_none() {
+            answer.push_str(&format!("\n{OVER}"));
+        }
         self.record(seat, &choice.key, &answer, events, next, phase)
             .map_err(|error| format!("The table cannot record that now: {error}"))?;
         Ok(answer)
@@ -947,6 +955,7 @@ impl Table {
             looked: shown.is_some(),
             owed: self.play.worker() == Some(seat),
             unseen: heard.saturating_sub(shown.unwrap_or(0)),
+            ended: self.play.ended(),
         };
         self.log.note(asked, reply, &self.clock)
     }

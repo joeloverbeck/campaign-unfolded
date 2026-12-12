@@ -536,6 +536,54 @@ fn a_claude_code_seat_starts_past_first_run_prompts_with_no_plugin_marketplace()
     assert!(ready.ready, "{}", ready.report());
 }
 
+/// Every Claude Code seat at every table shares the seats' home, whose `projects` folder
+/// holds each seat's transcripts. Claude Code's retention sweep deletes transcripts older
+/// than `cleanupPeriodDays` (30 by default) across the whole home, so one seat's client
+/// would delete other seats' records. 2.1.346 refuses 0; a century keeps them all.
+#[test]
+fn a_claude_code_seats_client_deletes_no_sessions_transcripts() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let settings = machine.host.data.join("clients/claude/settings.json");
+    std::fs::write(&settings, r#"{"cleanupPeriodDays": 7}"#).unwrap();
+
+    admission::prepare(
+        Client::ClaudeCode,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .unwrap();
+
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert!(
+        written["cleanupPeriodDays"]
+            .as_u64()
+            .is_some_and(|days| days >= 36_500),
+        "{written}"
+    );
+
+    // Machine-wide settings outrank the home's: one that chooses when transcripts go is
+    // refused.
+    let managed = machine.host.root.join("etc/claude-code");
+    std::fs::create_dir_all(&managed).unwrap();
+    std::fs::write(
+        managed.join("managed-settings.json"),
+        r#"{"cleanupPeriodDays": 30}"#,
+    )
+    .unwrap();
+    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
+    assert!(!ready.ready, "{}", ready.report());
+    assert!(
+        ready
+            .refused
+            .iter()
+            .any(|why| why.contains("cleanupPeriodDays")),
+        "{}",
+        ready.report()
+    );
+}
+
 #[test]
 fn a_claude_code_seat_plays_on_opus_at_high_effort_whether_fresh_or_resumed() {
     let machine = Machine::new().confirmed();

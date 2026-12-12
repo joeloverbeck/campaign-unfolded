@@ -424,16 +424,11 @@ fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_
 #[test]
 fn a_refused_call_made_with_nothing_to_act_on_is_still_an_idle_call() {
     let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
-    // A choice on a decision that is not Garrow's to make, then words after the scene ended.
+    // A choice on a decision that is not Garrow's to make.
     let stale = waiting.ask(json!({"op": "choose", "identity": garrow, "key": "stale",
         "decision": 0, "option": 1}));
-    waiting.table.stop(ILSE, "stop").expect("The party stops");
-    let heard = lines(&waiting.context(&garrow));
-    let late = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
-        "heard": heard, "words": "Wait, we can still cross."}));
 
     assert_eq!(stale["status"], "refused", "{stale}");
-    assert_eq!(late["status"], "refused", "{late}");
     let calls = waits::read(&waiting.waits).unwrap();
     let idle: Vec<Op> = calls
         .iter()
@@ -442,8 +437,62 @@ fn a_refused_call_made_with_nothing_to_act_on_is_still_an_idle_call() {
         .collect();
     assert_eq!(
         idle,
-        [Op::Choose, Op::Speak],
-        "Garrow's refused choice and refused words had nothing to act on: {calls:#?}"
+        [Op::Choose],
+        "Garrow's refused choice had nothing to act on: {calls:#?}"
+    );
+}
+
+/// Once the scene has ended there is nothing to wait for, and the table says so; a call a
+/// seat makes after that, with nothing new to see, is the client not stopping rather than
+/// what waiting during play costs, so the owner's report counts it apart.
+#[test]
+fn calls_after_the_scene_ended_are_reported_apart_from_idle_calls_during_play() {
+    let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
+    let stale = waiting.ask(json!({"op": "choose", "identity": garrow, "key": "stale",
+        "decision": 0, "option": 1}));
+    waiting.table.stop(ILSE, "stop").expect("The party stops");
+    // Reading the ending is not idle: it was news to Garrow.
+    let heard = lines(&waiting.context(&garrow));
+    let waited = answered(&waiting.wait(&garrow)).expect("A wait after the end is answered");
+    let late = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
+        "heard": heard, "words": "Wait, we can still cross."}));
+
+    assert_eq!(stale["status"], "refused", "{stale}");
+    assert_eq!(waited["status"], "ended", "{waited}");
+    assert_eq!(late["status"], "refused", "{late}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    let garrow_calls = |kind: fn(&waits::Call) -> bool| -> Vec<Op> {
+        calls
+            .iter()
+            .filter(|call| call.seat == "garrow" && kind(call))
+            .map(|call| call.op)
+            .collect()
+    };
+    assert_eq!(garrow_calls(waits::Call::idle), [Op::Choose], "{calls:#?}");
+    assert_eq!(
+        garrow_calls(waits::Call::after_end),
+        [Op::Wait, Op::Speak],
+        "{calls:#?}"
+    );
+    let report = waits::report(&calls);
+    let garrow_part = &report[report
+        .find("Claude Code, seat garrow")
+        .unwrap_or_else(|| panic!("No Garrow in:\n{report}"))..];
+    let garrow_part = garrow_part.split("\n\n").next().unwrap();
+    assert!(
+        garrow_part.contains("Idle calls besides held waits: 1 (choose_option)."),
+        "{garrow_part}"
+    );
+    assert!(
+        garrow_part.contains("Calls after the scene ended: 2 (wait_for_event, speak)."),
+        "{garrow_part}"
+    );
+    let gm_part = &report[report
+        .find("Codex, seat gm")
+        .unwrap_or_else(|| panic!("No GM in:\n{report}"))..];
+    assert!(
+        gm_part.contains("Calls after the scene ended: none."),
+        "{gm_part}"
     );
 }
 
