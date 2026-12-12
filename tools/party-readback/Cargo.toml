@@ -11,3 +11,6 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 
 [dev-dependencies]
 tempfile = "3"
+
+# Its own workspace, whatever checkout or worktree it sits in.
+[workspace]

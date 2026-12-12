@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Check the Rust workspace: formatting, lints and tests, that every unfolded-tabletop
+# package comes from one revision, and that nothing in it reaches Bevy.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+
+revisions=$(grep -o 'unfolded-tabletop?rev=[0-9a-f]*' Cargo.lock | sort -u)
+if [[ $(wc -l <<<"$revisions") -ne 1 ]] || ! grep -qE 'rev=[0-9a-f]{40}$' <<<"$revisions"; then
+  echo "error: unfolded-tabletop packages must share one full revision:" >&2
+  echo "$revisions" >&2
+  exit 1
+fi
+
+tree=$(cargo tree --locked --workspace --target all -e normal,build,dev --prefix none --format '{p}')
+if grep -E '^bevy(_[a-z0-9_]+)? ' <<<"$tree"; then
+  echo "error: the workspace reaches Bevy" >&2
+  exit 1
+fi

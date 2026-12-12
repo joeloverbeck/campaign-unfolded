@@ -1,0 +1,313 @@
+//! A scripted caller of the seat-bound MCP tools: JSON-RPC lines in, as Claude Code or
+//! Codex would send them, at the same table the owner's console reaches.
+
+use campaign_table::bridge::Bridge;
+use campaign_table::{Console, Table};
+use serde_json::{Value, json};
+
+fn fresh_table(dir: &tempfile::TempDir) -> Table {
+    Table::open(&dir.path().join("table.sqlite")).expect("The table opens")
+}
+
+/// A scripted MCP client holding the bridge for one handed-over seat.
+struct Scripted {
+    bridge: Bridge,
+    next: u64,
+}
+
+impl Scripted {
+    fn new(credential: String, table: &mut Table) -> Self {
+        let mut scripted = Self {
+            bridge: Bridge::new(credential, None),
+            next: 0,
+        };
+        let initialized = scripted.request(
+            table,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "scripted", "version": "0"}
+            }),
+        );
+        assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
+        let none = scripted.bridge.handle(
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+            table,
+        );
+        assert_eq!(none, None, "A notification has no answer");
+        scripted
+    }
+
+    fn request(&mut self, table: &mut Table, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let message =
+            json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
+        let answer = self
+            .bridge
+            .handle(&message.to_string(), table)
+            .expect("A request has an answer");
+        assert!(!answer.contains('\n'), "One line: {answer}");
+        let answer: Value = serde_json::from_str(&answer).expect("JSON-RPC");
+        assert_eq!(answer["id"], self.next, "{answer}");
+        answer
+    }
+
+    /// Call `tool`: its text, and whether the tool reported an error.
+    fn call(&mut self, table: &mut Table, tool: &str, arguments: Value) -> (String, bool) {
+        let answer = self.request(
+            table,
+            "tools/call",
+            json!({"name": tool, "arguments": arguments}),
+        );
+        let result = &answer["result"];
+        let text = result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("Text content: {answer}"))
+            .to_owned();
+        (text, result["isError"] == true)
+    }
+}
+
+#[test]
+fn the_tools_are_the_ones_this_exchange_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+
+    let listed = agent.request(&mut table, "tools/list", json!({}));
+
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["get_context", "speak", "choose_option"]);
+}
+
+#[test]
+fn an_agent_answers_the_decision_and_the_owner_reads_the_consequence_as_the_other_pc() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+    let mut owner = Console::new("garrow");
+    owner.show(&table);
+
+    let (before, _) = agent.call(&mut table, "get_context", json!({}));
+    let (consequence, failed) = agent.call(
+        &mut table,
+        "choose_option",
+        json!({"decision": 0, "option": 2}),
+    );
+    let (after, _) = agent.call(&mut table, "get_context", json!({}));
+    let owner_sees = owner.show(&table);
+
+    assert!(before.contains("You are playing Ilse Varrow."), "{before}");
+    assert!(
+        before.contains("Who can hear you: Garrow Teague."),
+        "{before}"
+    );
+    assert!(
+        before.contains("2. Refuse, and keep watch on the bank until the water falls."),
+        "{before}"
+    );
+    assert!(!failed, "{consequence}");
+    assert!(
+        consequence.contains("torches gather on the far bank"),
+        "{consequence}"
+    );
+    assert!(
+        after.contains("The horn sounds again. What does Ilse do?"),
+        "{after}"
+    );
+    assert!(
+        owner_sees.contains("Ilse Varrow acts: Refuse"),
+        "{owner_sees}"
+    );
+    assert!(
+        owner_sees.contains("torches gather on the far bank"),
+        "{owner_sees}"
+    );
+    assert!(
+        owner_sees.contains("Nothing needs your response now."),
+        "{owner_sees}"
+    );
+}
+
+#[test]
+fn the_owners_words_and_the_agents_words_reach_whoever_hears_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("garrow").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+    let mut owner = Console::new("ilse");
+    owner.show(&table);
+
+    let said = owner
+        .enter(&mut table, "Hold the lantern, Garrow. I'll go alone.")
+        .unwrap();
+    let (heard, _) = agent.call(&mut table, "get_context", json!({}));
+    let (replied, failed) = agent.call(
+        &mut table,
+        "speak",
+        json!({"words": "Go, then. I'll keep the horses.", "heard": 2}),
+    );
+    let owner_sees = owner.show(&table);
+
+    assert!(said.contains("Heard by Garrow Teague."), "{said}");
+    assert!(
+        heard.contains("Ilse Varrow: \"Hold the lantern, Garrow. I'll go alone.\""),
+        "{heard}"
+    );
+    assert!(heard.contains("You have heard 2 lines."), "{heard}");
+    assert!(!failed, "{replied}");
+    assert!(
+        owner_sees.contains("Garrow Teague: \"Go, then. I'll keep the horses.\""),
+        "{owner_sees}"
+    );
+}
+
+#[test]
+fn words_that_follow_more_lines_than_the_seat_has_heard_are_refused_and_unheard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("garrow").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+    let mut owner = Console::new("ilse");
+    owner.show(&table);
+
+    let (refused, failed) = agent.call(
+        &mut table,
+        "speak",
+        json!({"words": "That horn means trouble.", "heard": 5}),
+    );
+    let owner_sees = owner.show(&table);
+
+    assert!(failed, "{refused}");
+    assert!(refused.contains("You have heard 1 line."), "{refused}");
+    assert!(
+        !owner_sees.contains("That horn means trouble."),
+        "{owner_sees}"
+    );
+}
+
+#[test]
+fn the_bridge_speaks_mcp_over_stdio_one_message_per_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "scripted", "version": "0"}}})
+        .to_string(),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "get_context", "arguments": {}}})
+        .to_string(),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "read_adventure", "arguments": {}}})
+        .to_string(),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}).to_string(),
+        "not json".to_owned(),
+    ]
+    .join("\n");
+    let mut output = Vec::new();
+
+    campaign_table::bridge::serve(
+        input.as_bytes(),
+        &mut output,
+        &mut Bridge::new(credential, None),
+        &mut table,
+    )
+    .unwrap();
+
+    let lines: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("Each line is one message"))
+        .collect();
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
+    let context = lines[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        context.contains("You are playing Ilse Varrow."),
+        "{context}"
+    );
+    assert_eq!(lines[2]["error"]["code"], -32602);
+    assert_eq!(lines[3]["error"]["code"], -32601);
+    assert_eq!(lines[4]["error"]["code"], -32700);
+}
+
+#[test]
+fn a_refused_tool_call_is_a_tool_error_the_model_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("garrow").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+
+    let (refused, failed) = agent.call(
+        &mut table,
+        "choose_option",
+        json!({"decision": 0, "option": 1}),
+    );
+
+    assert!(failed, "{refused}");
+    assert!(
+        refused.contains("Nothing needs Garrow Teague's response now."),
+        "{refused}"
+    );
+}
+
+/// Whether `text` names either PC of the scene.
+fn names_a_seat(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("ilse") || text.contains("garrow")
+}
+
+#[test]
+fn a_superseded_controllers_commands_are_refused_without_naming_a_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let superseded = table.hand_over("ilse").unwrap();
+    let mut outgoing = Scripted::new(superseded.clone(), &mut table);
+    outgoing.call(&mut table, "get_context", json!({}));
+    let current = table.hand_over("ilse").unwrap();
+    let mut owner = Console::new("garrow");
+    owner.show(&table);
+
+    let (spoken, refused_speech) = outgoing.call(
+        &mut table,
+        "speak",
+        json!({"words": "I'll take the ferry.", "heard": 1}),
+    );
+    let (looked, refused_look) = outgoing.call(&mut table, "get_context", json!({}));
+    let (joined, refused_join) =
+        Scripted::new(superseded.clone(), &mut table).call(&mut table, "get_context", json!({}));
+    let (incoming, failed) =
+        Scripted::new(current, &mut table).call(&mut table, "get_context", json!({}));
+    let owner_sees = owner.show(&table);
+    drop(table);
+    let mut table = fresh_table(&dir);
+    let (restarted, refused_restarted) =
+        Scripted::new(superseded, &mut table).call(&mut table, "get_context", json!({}));
+
+    for (refusal, refused) in [
+        (&spoken, refused_speech),
+        (&looked, refused_look),
+        (&joined, refused_join),
+        (&restarted, refused_restarted),
+    ] {
+        assert!(refused, "{refusal}");
+        assert!(!names_a_seat(refusal), "{refusal}");
+    }
+    assert!(!owner_sees.contains("I'll take the ferry."), "{owner_sees}");
+    assert!(!failed, "{incoming}");
+    assert!(
+        incoming.contains("Needs your response (decision 0): The ferryman offers"),
+        "{incoming}"
+    );
+}

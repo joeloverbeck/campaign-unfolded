@@ -16,6 +16,17 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 
+  table:
+    name: Text table
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - run: scripts/check-workspace
+
   docs:
     name: Local documentation links
     runs-on: ubuntu-latest
