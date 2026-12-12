@@ -71,8 +71,10 @@ impl Handing {
         );
         if let Some(client) = client {
             out.push_str(&format!(
-                "Start its {} session in a terminal of its own:\n  {bridge} --launch {}\n\n",
+                "Start its {} session in a terminal of its own:\n  {bridge} --launch {}\n                 If that session is interrupted or stops, resume its conversation there with:\n  \
+                 {bridge} --resume {}\n\n",
                 client.title(),
+                admission::shell_word(&file),
                 admission::shell_word(&file)
             ));
         }

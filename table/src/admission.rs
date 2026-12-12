@@ -679,6 +679,27 @@ pub fn prepare(client: Client, seat: &Seat, host: &Host) -> Result<Session, Read
     })
 }
 
+/// The session that resumes the conversation last played from `seat`'s folder, the
+/// folder of the seat's current controller epoch, with the same profile: Claude Code
+/// continues the folder's latest conversation, and Codex resumes its latest session
+/// there. It is asked nothing new; whoever is at its terminal tells it to go on. Each
+/// client keeps its session's identifier when it resumes, so the seat's tool server
+/// joins the table as that session again.
+pub fn resume(client: Client, seat: &Seat, host: &Host) -> Result<Session, Readiness> {
+    let mut session = prepare(client, seat, host)?;
+    session
+        .args
+        .retain(|arg| arg.as_os_str() != std::ffi::OsStr::new(OPENING));
+    let resuming: &[&str] = match client {
+        Client::ClaudeCode => &["--continue"],
+        Client::Codex => &["resume", "--last"],
+    };
+    session
+        .args
+        .splice(0..0, resuming.iter().map(OsString::from));
+    Ok(session)
+}
+
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
 /// start it with nothing else.
 fn claude_profile(seat: &Seat, home: &Path) -> Result<Vec<OsString>, String> {

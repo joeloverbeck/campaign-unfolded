@@ -48,9 +48,15 @@ struct Owner {
 
 impl Owner {
     fn launch(data: &Path, args: &[&str]) -> Self {
+        Self::launch_with(data, args, &[])
+    }
+
+    /// Launch the table with `env` over the owner's environment.
+    fn launch_with(data: &Path, args: &[&str], env: &[(&str, PathBuf)]) -> Self {
         let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
             .args(args)
             .env("XDG_DATA_HOME", data)
+            .envs(env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -156,11 +162,22 @@ struct Agent {
 
 impl Agent {
     fn launch(seat: &Path) -> Self {
-        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
+        Self::launch_as(seat, None)
+    }
+
+    /// The bridge as the client session `session` of Claude Code would launch it, if one
+    /// is named: the session's own identifier is in its environment.
+    fn launch_as(seat: &Path, session: Option<&str>) -> Self {
+        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"));
+        bridge
             .arg("--seat")
             .arg(seat)
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CODEX_THREAD_ID")
+            .env_remove("CODEX_THREAD_ID");
+        if let Some(session) = session {
+            bridge.env("CLAUDE_CODE_SESSION_ID", session);
+        }
+        let mut bridge = bridge
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -216,6 +233,14 @@ impl Agent {
             "tools/call",
             json!({"name": "wait_for_event", "arguments": {}}),
         )
+    }
+
+    /// The client cancels its request `id`, as when the person at it interrupts a turn.
+    fn cancels(&mut self, id: u64) {
+        let message = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": id, "reason": "Interrupted."}});
+        writeln!(self.requests, "{message}").unwrap();
+        self.requests.flush().unwrap();
     }
 
     /// The answer to the wait `id`, when it comes.
@@ -608,4 +633,223 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
     assert_eq!(after.matches("Ilse Varrow acts:").count(), 2, "{after}");
     assert_eq!(after.matches("The pole bites.").count(), 1, "{after}");
     assert!(after.contains("The scene has ended."), "{after}");
+}
+
+/// Claude Code's stand-in on the owner's PATH: it answers the version and sign-in checks
+/// as `claude` documents them, and records the arguments and folder of any session it is
+/// asked to start. It starts no model turn.
+const CLAUDE: &str = r#"#!/bin/sh
+case "$1" in
+  --version) echo "2.1.346 (Claude Code)" ;;
+  auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+  *) printf '%s\n' "$@" > "$HOME/claude-args"; pwd > "$HOME/claude-folder" ;;
+esac
+"#;
+
+/// Codex's stand-in, likewise.
+const CODEX: &str = r#"#!/bin/sh
+case "$1" in
+  --version) echo "codex-cli 0.177.0" ;;
+  login) echo "Logged in using ChatGPT" >&2 ;;
+  *) printf '%s\n' "$@" > "$HOME/codex-args"; pwd > "$HOME/codex-folder" ;;
+esac
+"#;
+
+/// A machine whose clients are the stand-ins, each confirmed by the owner to allow no
+/// charges past the plan.
+struct Machine {
+    dir: tempfile::TempDir,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["bin", "home", "share"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
+            let program = dir.path().join("bin").join(name);
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(
+                &program,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        let machine = Self { dir };
+        for client in ["claude", "codex"] {
+            let (confirmed, said) = machine.runs(
+                env!("CARGO_BIN_EXE_campaign-table"),
+                &["--confirm-no-extra-usage", client],
+            );
+            assert!(confirmed, "{said}");
+        }
+        machine
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.dir.path().join(path)
+    }
+
+    fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        vec![
+            (
+                "PATH",
+                PathBuf::from(format!("{}:/usr/bin:/bin", self.path("bin").display())),
+            ),
+            ("HOME", self.path("home")),
+        ]
+    }
+
+    /// Run one of the table's programs here: whether it succeeded, and all it wrote.
+    fn runs(&self, program: &str, args: &[&str]) -> (bool, String) {
+        let out = Command::new(program)
+            .args(args)
+            .env("XDG_DATA_HOME", self.path("share"))
+            .envs(self.env())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    /// How the stand-in for `client` was last asked to start a session: its arguments,
+    /// one a line, and its folder.
+    fn started(&self, client: &str) -> (String, String) {
+        let read = |what: &str| {
+            std::fs::read_to_string(self.path(&format!("home/{client}-{what}"))).unwrap()
+        };
+        (read("args"), read("folder").trim().to_owned())
+    }
+}
+
+#[test]
+fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
+    let machine = Machine::new();
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &[
+            "--seat",
+            "ilse",
+            "--hand-over",
+            "gm=claude",
+            "--hand-over",
+            "garrow=codex",
+        ],
+        &machine.env(),
+    );
+    let garrow_file = owner.seat_file("Garrow Teague");
+    owner.sees("campaign-seat --resume ");
+    let garrow_resume = owner.sees("\n");
+    let gm_file = owner.seat_file("The GM");
+    owner.sees("campaign-seat --resume ");
+    let gm_resume = owner.sees("\n");
+    owner.sees("Nothing needs your response now.");
+    let launcher = env!("CARGO_BIN_EXE_campaign-seat");
+    let (gm_arg, garrow_arg) = (gm_file.to_str().unwrap(), garrow_file.to_str().unwrap());
+
+    // Nothing has played Garrow yet, so there is no conversation to resume.
+    let (unstarted, why) = machine.runs(launcher, &["--resume", garrow_arg]);
+    let (launched, failure) = machine.runs(launcher, &["--launch", garrow_arg]);
+    let (codex_launch, codex_folder) = machine.started("codex");
+    let (resumed, failure_resumed) = machine.runs(launcher, &["--resume", garrow_arg]);
+    let (codex_resume, codex_resumed_in) = machine.started("codex");
+
+    // The GM's Claude Code session poses Ilse's decision and waits for her.
+    let (gm_launched, gm_failure) = machine.runs(launcher, &["--launch", gm_arg]);
+    let (claude_launch, claude_folder) = machine.started("claude");
+    let mut gm = Agent::launch_as(&gm_file, Some("gm-session"));
+    let (posing, _) = gm.calls("get_context", json!({}));
+    gm.calls(
+        "pose_choice",
+        json!({"decision": number_after(&posing, "(decision "), "question": "Silver for the crossing, Ilse?"}),
+    );
+    let wait = gm.waits();
+    owner.until_seats("The GM: handed over to Claude Code, held by a session: waiting");
+    // Its client interrupts the wait; the same session waits again.
+    gm.cancels(wait);
+    owner.until_seats("The GM: handed over to Claude Code, held by a session: connected");
+    let wait = gm.waits();
+    owner.until_seats("The GM: handed over to Claude Code, held by a session: waiting");
+    owner.types("/choose 1");
+    owner.sees("Ilse Varrow acts: Pay the ferryman and cross tonight.");
+    let (woken, _) = gm.woken(wait);
+    let decision = number_after(&woken, "(decision ");
+
+    // Then the client stops before the GM narrates, and its tool server with it, without
+    // leaving the seat. The owner resumes that same conversation.
+    drop(gm);
+    let (gm_resumed, gm_resume_failure) = machine.runs(launcher, &["--resume", gm_arg]);
+    let (claude_resume, claude_resumed_in) = machine.started("claude");
+    let mut gm = Agent::launch_as(&gm_file, Some("gm-session"));
+    let (picked_up, _) = gm.calls("get_context", json!({}));
+    let (told, failed) = gm.calls(
+        "narrate_outcome",
+        json!({"decision": decision, "words": format!("The GM tells: {}", note(&picked_up, "What follows: "))}),
+    );
+    let follow_up = owner.sees("the weir roars somewhere downstream.");
+    owner.types("/stop");
+    owner.sees("The party stops here.");
+    owner.leaves();
+
+    assert_eq!(garrow_resume.trim(), garrow_arg);
+    assert_eq!(gm_resume.trim(), gm_arg);
+    assert!(!unstarted, "{why}");
+    assert!(
+        why.contains("No session has played Garrow Teague since this hand-over"),
+        "{why}"
+    );
+    assert!(launched, "{failure}");
+    assert!(resumed, "{failure_resumed}");
+    // Codex resumes the last session it played from the seat's folder, with the same
+    // profile, and is asked nothing new.
+    assert!(
+        codex_launch.starts_with("--profile\ncampaign-garrow\n--cd\n"),
+        "{codex_launch}"
+    );
+    let codex_cd = codex_launch.lines().nth(3).unwrap();
+    assert_eq!(
+        codex_resume,
+        format!("resume\n--last\n--profile\ncampaign-garrow\n--cd\n{codex_cd}\n")
+    );
+    assert_eq!(codex_resumed_in, codex_folder);
+    // Claude Code continues the seat folder's last conversation, with the same profile.
+    assert!(gm_launched, "{gm_failure}");
+    assert!(gm_resumed, "{gm_resume_failure}");
+    assert_eq!(claude_resumed_in, claude_folder);
+    let opening = "Take your seat at the table: call get_context.\n";
+    assert!(claude_launch.ends_with(opening), "{claude_launch}");
+    assert_eq!(
+        claude_resume,
+        format!(
+            "--continue\n{}",
+            claude_launch.strip_suffix(opening).unwrap()
+        )
+    );
+    // The resumed session finds the GM's work where its tool server left it.
+    assert!(
+        woken.contains("Ilse Varrow acts: Pay the ferryman"),
+        "{woken}"
+    );
+    assert_eq!(
+        number_after(&picked_up, "(decision "),
+        decision,
+        "{picked_up}"
+    );
+    assert!(
+        picked_up.contains("Narrate what follows Ilse Varrow's choice."),
+        "{picked_up}"
+    );
+    assert!(!failed, "{told}");
+    assert!(
+        follow_up.contains("The GM tells: Halfway across, the guide rope snaps."),
+        "{follow_up}"
+    );
 }
