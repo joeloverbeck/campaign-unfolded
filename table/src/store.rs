@@ -1,10 +1,13 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
-use crate::scene::{GM, Scene};
+use crate::scene::{GM, Pc, Scene};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::path::Path;
 
-const SCHEMA: &str = "2";
+const SCHEMA: &str = "3";
+
+/// The role a PC's seat is played in.
+const PC: &str = "pc";
 
 /// A store that cannot be opened or written, in words for the owner.
 #[derive(Debug)]
@@ -64,24 +67,39 @@ pub struct Change<'a> {
     pub open: Option<Open>,
 }
 
-/// A seat the owner has handed over: the credential of its current controller epoch and
-/// the client chosen to play it, if one was.
+/// The authority a seat's credential grants: the seat, the role played from it and the
+/// controller epoch the credential was issued for. A later epoch supersedes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
-    pub seat: String,
+    pub seat: &'static str,
+    pub role: String,
     pub epoch: u64,
+}
+
+/// A seat the owner has handed over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandedOver {
+    pub seat: &'static str,
+    /// The PC's name, or the GM.
+    pub pc: &'static str,
+    pub gm: bool,
+    /// What its controller presents to claim it.
     pub credential: String,
+    /// The client chosen to play it, if one was.
     pub client: Option<String>,
+    /// Its controller epoch.
+    pub epoch: u64,
 }
 
 pub struct Store {
     connection: Connection,
+    scene: &'static Scene,
 }
 
 impl Store {
-    /// Open the store at `path`, starting `scene` in it when it is new. A store of the
-    /// first schema, from before the GM had a seat, is brought up to this one.
-    pub fn open(path: &Path, scene: &Scene) -> Result<Self, StoreError> {
+    /// Open the store at `path`, starting `scene` in it when it is new. A store of an
+    /// earlier schema is brought up to this one.
+    pub fn open(path: &Path, scene: &'static Scene) -> Result<Self, StoreError> {
         let mut connection = Connection::open(path)?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -107,30 +125,44 @@ impl Store {
                 .optional()
         };
         let (schema, recorded) = (meta("schema")?, meta("scene")?);
-        match recorded {
-            Some(recorded) if recorded != scene.id => {
+        match (recorded, schema.as_deref()) {
+            (None, _) => start(&transaction, scene)?,
+            (Some(recorded), _) if recorded != scene.id => {
                 return Err(StoreError(format!(
                     "this store holds the scene {recorded}, not {}",
                     scene.id
                 )));
             }
-            Some(_) if schema.as_deref() == Some(SCHEMA) => {}
-            Some(_) if schema.as_deref() == Some("1") => migrate_from_first(&transaction)?,
-            Some(_) => {
+            (Some(_), Some(SCHEMA)) => {}
+            // Schema 1 recorded no role, and every seat it knew was a PC's.
+            (Some(_), Some("1")) => {
+                transaction.execute_batch(
+                    "ALTER TABLE controls ADD COLUMN role TEXT NOT NULL DEFAULT 'pc';",
+                )?;
+                before_the_gm(&transaction)?;
+            }
+            (Some(_), Some("2")) => before_the_gm(&transaction)?,
+            (Some(_), schema) => {
                 return Err(StoreError(format!(
                     "this store's schema {} is not {SCHEMA}, which this table reads",
-                    schema.as_deref().unwrap_or("(none)")
+                    schema.unwrap_or("(none)")
                 )));
             }
-            None => start(&transaction, scene)?,
         }
         transaction.commit()?;
-        Ok(Self { connection })
+        Ok(Self { connection, scene })
+    }
+
+    /// The scene's seat `seat`.
+    fn seat(&self, seat: &str) -> Result<&'static Pc, StoreError> {
+        self.scene
+            .seat(seat)
+            .ok_or_else(|| StoreError(format!("the store's seat {seat} is not in the scene")))
     }
 
     /// The work the scene waits on.
     pub fn open_work(&self) -> Result<Open, StoreError> {
-        let (revision, step, phase, question, option): (
+        let (revision, step, phase, question, chosen): (
             i64,
             Option<String>,
             String,
@@ -149,12 +181,12 @@ impl Store {
                 ))
             },
         )?;
-        let phase = match (phase.as_str(), option) {
+        let phase = match (phase.as_str(), chosen) {
             ("pose", _) => Phase::Pose,
             ("decide", _) => Phase::Decide { question },
             ("narrate", Some(option)) => Phase::Narrate {
                 option: usize::try_from(option)
-                    .map_err(|_| StoreError("the store's open option is not one".to_owned()))?,
+                    .map_err(|_| StoreError("the store's chosen option is not one".to_owned()))?,
             },
             (phase, _) => {
                 return Err(StoreError(format!(
@@ -169,21 +201,69 @@ impl Store {
         })
     }
 
-    /// The seats the owner has handed over.
-    pub fn handed_over(&self) -> Result<Vec<Control>, StoreError> {
+    /// The seats the owner has handed over, each with the credential of its current
+    /// controller epoch.
+    pub fn handed_over(&self) -> Result<Vec<HandedOver>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT seat, epoch, credential, client FROM controls
+            "SELECT seat, credential, client, epoch FROM controls
              WHERE credential IS NOT NULL ORDER BY seat",
         )?;
         let rows = statement.query_map([], |row| {
-            Ok(Control {
-                seat: row.get(0)?,
-                epoch: row.get::<_, i64>(1)?.unsigned_abs(),
-                credential: row.get(2)?,
-                client: row.get(3)?,
-            })
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut handed = Vec::new();
+        for row in rows {
+            let (seat, credential, client, epoch) = row?;
+            let seat = self.seat(&seat)?;
+            handed.push(HandedOver {
+                seat: seat.id,
+                pc: seat.name,
+                gm: seat.id == GM,
+                credential,
+                client,
+                epoch: epoch.unsigned_abs(),
+            });
+        }
+        Ok(handed)
+    }
+
+    /// The control `credential` grants, while its epoch is its seat's current one.
+    pub fn control(&self, credential: &str) -> Result<Option<Control>, StoreError> {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT seat, role, epoch FROM controls WHERE credential = ?1",
+                [credential],
+                |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get::<_, i64>(2)?)),
+            )
+            .optional()?;
+        row.map(|(seat, role, epoch)| {
+            Ok(Control {
+                seat: self.seat(&seat)?.id,
+                role,
+                epoch: epoch.unsigned_abs(),
+            })
+        })
+        .transpose()
+    }
+
+    /// The current control of `seat`.
+    pub fn control_of(&self, seat: &str) -> Result<Control, StoreError> {
+        let (role, epoch) = self.connection.query_row(
+            "SELECT role, epoch FROM controls WHERE seat = ?1",
+            [seat],
+            |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        Ok(Control {
+            seat: self.seat(seat)?.id,
+            role,
+            epoch: epoch.unsigned_abs(),
+        })
     }
 
     /// Start a new controller epoch for `seat`, held by whoever presents `credential` and
@@ -223,7 +303,7 @@ impl Store {
             )?;
         }
         if let Some(open) = &change.open {
-            let (phase, question, option) = match &open.phase {
+            let (phase, question, chosen) = match &open.phase {
                 Phase::Pose => ("pose", None, None),
                 Phase::Decide { question } => ("decide", question.as_deref(), None),
                 Phase::Narrate { option } => (
@@ -240,7 +320,7 @@ impl Store {
                     open.step,
                     phase,
                     question,
-                    option
+                    chosen
                 ],
             )?;
         }
@@ -289,6 +369,7 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
          );
          CREATE TABLE controls (
              seat TEXT PRIMARY KEY,
+             role TEXT NOT NULL,
              epoch INTEGER NOT NULL,
              credential TEXT,
              client TEXT
@@ -302,29 +383,32 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
         "INSERT INTO decision (id, revision, step, phase) VALUES (1, 0, ?1, 'pose')",
         params![scene.first],
     )?;
-    for seat in std::iter::once(GM).chain(scene.pcs.iter().map(|pc| pc.id)) {
+    for seat in scene.seats() {
         transaction.execute(
-            "INSERT INTO controls (seat, epoch, credential) VALUES (?1, 0, NULL)",
-            params![seat],
+            "INSERT INTO controls (seat, role, epoch, credential) VALUES (?1, ?2, 0, NULL)",
+            params![seat.id, if seat.id == GM { GM } else { PC }],
         )?;
     }
     Ok(())
 }
 
-/// A store from before the GM had a seat: its scene's own narration had framed it, and
+/// A store from before the GM had a seat: the scene's own narration had framed it, and
 /// its open decision was a PC's, with the question the scene prepared. The GM is given a
 /// seat that heard everything so far.
-fn migrate_from_first(transaction: &Transaction) -> Result<(), StoreError> {
+fn before_the_gm(transaction: &Transaction) -> Result<(), StoreError> {
     transaction.execute_batch(
         "ALTER TABLE decision ADD COLUMN phase TEXT NOT NULL DEFAULT 'decide';
          ALTER TABLE decision ADD COLUMN question TEXT;
          ALTER TABLE decision ADD COLUMN chosen INTEGER;
          ALTER TABLE controls ADD COLUMN client TEXT;
-         UPDATE events SET audience = audience || ',gm';
-         UPDATE meta SET value = '2' WHERE key = 'schema';",
+         UPDATE events SET audience = audience || ',gm';",
     )?;
     transaction.execute(
-        "INSERT INTO controls (seat, epoch, credential) VALUES (?1, 0, NULL)",
+        "UPDATE meta SET value = ?1 WHERE key = 'schema'",
+        params![SCHEMA],
+    )?;
+    transaction.execute(
+        "INSERT INTO controls (seat, role, epoch, credential) VALUES (?1, ?1, 0, NULL)",
         params![GM],
     )?;
     Ok(())

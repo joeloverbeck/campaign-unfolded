@@ -3,22 +3,28 @@
 
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::bridge::{Launch, Role};
+use campaign_table::scene::ORIGINAL;
 use campaign_table::{Caller, Console, Running, Table};
 use std::fs::{DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: campaign-table [--seat gm|ilse|garrow] [--hand-over SEAT[=claude|codex]]...
+/// How to run the table, naming the scene's seats.
+fn usage() -> String {
+    let seats: Vec<&str> = ORIGINAL.seats().map(|seat| seat.id).collect();
+    let seats = seats.join("|");
+    format!(
+        "usage: campaign-table [--seat {seats}] [--hand-over SEAT[=claude|codex]]...
                       [--store PATH]
        campaign-table --readiness [--store PATH]
        campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
 
-Plays the original scene at a text table. The table is kept in PATH, by default
+Plays the original scene at a text table, as the scene's first PC unless --seat names
+another seat: a PC, or the GM. The table is kept in PATH, by default
 $XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite, and resumes from it. While it
-runs, agent seats reach it on a socket beside PATH. You play one seat, Ilse by default:
-a PC, or the GM. While nobody holds the GM's seat, the scene's prepared words stand in.
+runs, agent seats reach it on a socket beside PATH. While nobody holds the GM's seat,
+the scene's prepared words stand in for the GM.
 
 --hand-over SEAT hands that seat to an agent session and shows the command that starts
 the session's MCP server. With =claude or =codex it also checks that client and shows the
@@ -27,7 +33,9 @@ restarts; naming another client starts a new controller epoch for it.
 
 --readiness checks whether Claude Code and Codex may play seats, and says what to do
 when they may not. --confirm-no-extra-usage records that you checked the account allows
-no charges past the plan; neither client shows that setting to the table.";
+no charges past the plan; neither client shows that setting to the table."
+    )
+}
 
 fn main() -> ExitCode {
     match play() {
@@ -40,7 +48,7 @@ fn main() -> ExitCode {
 }
 
 fn play() -> Result<(), String> {
-    let mut seat = "ilse".to_owned();
+    let mut seat = ORIGINAL.pcs[0].id.to_owned();
     let mut store = None;
     let mut hand_over = Vec::new();
     let mut readiness = false;
@@ -48,10 +56,10 @@ fn play() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--seat" | "--pc" => seat = args.next().ok_or(USAGE)?,
-            "--store" => store = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+            "--seat" | "--pc" => seat = args.next().ok_or_else(usage)?,
+            "--store" => store = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             "--hand-over" => {
-                let named = args.next().ok_or(USAGE)?;
+                let named = args.next().ok_or_else(usage)?;
                 let (held, client) = match named.split_once('=') {
                     Some((held, client)) => {
                         let client = Client::named(client)
@@ -64,17 +72,17 @@ fn play() -> Result<(), String> {
             }
             "--readiness" => readiness = true,
             "--confirm-no-extra-usage" => {
-                let client = args.next().ok_or(USAGE)?;
+                let client = args.next().ok_or_else(usage)?;
                 confirm = Some(
                     Client::named(&client)
                         .ok_or_else(|| format!("no client {client}; use claude or codex"))?,
                 );
             }
             "-h" | "--help" => {
-                println!("{USAGE}");
+                println!("{}", usage());
                 return Ok(());
             }
-            _ => return Err(USAGE.to_owned()),
+            _ => return Err(usage()),
         }
     }
     let store = match store {
@@ -100,13 +108,12 @@ fn play() -> Result<(), String> {
         println!("{}", admission::confirm_no_extra_usage(client, &host)?);
         return Ok(());
     }
-    let scene = &campaign_table::scene::ORIGINAL;
-    let known = |seat: &str| seat == campaign_table::scene::GM || scene.pc(seat).is_some();
+    let known = |seat: &str| ORIGINAL.seat(seat).is_some();
     if !known(&seat) {
-        return Err(format!("the scene has no seat {seat}\n{USAGE}"));
+        return Err(format!("the scene has no seat {seat}\n{}", usage()));
     }
     if let Some((unknown, _)) = hand_over.iter().find(|(held, _)| !known(held)) {
-        return Err(format!("the scene has no seat {unknown}\n{USAGE}"));
+        return Err(format!("the scene has no seat {unknown}\n{}", usage()));
     }
     if hand_over.iter().any(|(held, _)| *held == seat) {
         return Err(format!("You play {seat}. Hand over another seat."));

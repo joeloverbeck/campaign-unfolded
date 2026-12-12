@@ -448,43 +448,66 @@ fn rendered(answer: &Value) -> Value {
 
 /// The table request a tool call makes, `None` for a tool this role does not have, or
 /// what the call is missing.
+///
+/// A mutating call's key is the call itself at the revision it names, so the same call
+/// again, from a retrying client, after a lost answer or from a restarted bridge, is the
+/// same request: the table answers it with what it recorded first.
 fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, String>> {
-    let key = crate::key::fresh(16);
     let decision = || {
-        arguments["decision"]
-            .as_u64()
-            .ok_or(format!("{tool} needs the decision number."))
+        arguments["decision"].as_u64().ok_or(format!(
+            "{tool} needs the decision number get_context shows."
+        ))
     };
     let text = |name: &str| {
         arguments[name]
             .as_str()
-            .map(str::to_owned)
+            .map(|text| text.trim().to_owned())
             .ok_or(format!("{tool} needs your {name}."))
+    };
+    let said = || {
+        let heard = arguments["heard"].as_u64().ok_or(format!(
+            "{tool} needs your words and how many lines get_context says you have heard."
+        ))?;
+        let words = text("words")?;
+        Ok(json!({
+            "op": "speak",
+            "key": format!("speak/{heard}/{words}"),
+            "heard": heard,
+            "words": words,
+        }))
     };
     Some(match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
         (_, "wait_for_event") => Ok(json!({"op": "wait"})),
-        (Role::Pc, "speak") => {
-            text("words").map(|words| json!({"op": "speak", "key": key, "words": words}))
-        }
-        (Role::Gm, "narrate") => {
-            text("words").map(|words| json!({"op": "speak", "key": key, "words": words}))
-        }
+        (Role::Pc, "speak") | (Role::Gm, "narrate") => said(),
         (Role::Pc, "choose_option") => match (decision(), arguments["option"].as_u64()) {
-            (Ok(decision), Some(option)) => {
-                Ok(json!({"op": "choose", "key": key, "decision": decision, "option": option}))
-            }
+            (Ok(decision), Some(option)) => Ok(json!({
+                "op": "choose",
+                "key": format!("choose/{decision}/{option}"),
+                "decision": decision,
+                "option": option,
+            })),
             _ => Err("choose_option needs the decision number and an option number.".to_owned()),
         },
         (Role::Gm, "pose_choice") => decision().and_then(|decision| {
             text("question").map(|question| {
-                json!({"op": "pose", "key": key, "decision": decision, "question": question})
+                json!({
+                    "op": "pose",
+                    "key": format!("pose/{decision}/{question}"),
+                    "decision": decision,
+                    "question": question,
+                })
             })
         }),
         (Role::Gm, "narrate_outcome") => decision().and_then(|decision| {
-            text("words").map(
-                |words| json!({"op": "outcome", "key": key, "decision": decision, "words": words}),
-            )
+            text("words").map(|words| {
+                json!({
+                    "op": "outcome",
+                    "key": format!("outcome/{decision}/{words}"),
+                    "decision": decision,
+                    "words": words,
+                })
+            })
         }),
         _ => return None,
     })
@@ -529,8 +552,17 @@ fn tools(role: Role) -> Value {
     let words = |description: &str| {
         json!({
             "type": "object",
-            "properties": {"words": {"type": "string", "description": description}},
-            "required": ["words"],
+            "properties": {
+                "words": {"type": "string", "description": description},
+                "heard": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many lines get_context says you have heard: what \
+                                    your words follow. The same words again after the same \
+                                    line are said once.",
+                },
+            },
+            "required": ["words", "heard"],
             "additionalProperties": false,
         })
     };

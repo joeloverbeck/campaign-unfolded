@@ -67,7 +67,7 @@ fn the_gm_poses_the_decision_in_its_own_words_and_the_pc_chooses() {
     let before = context(&mut table, &ilse);
     let framed = ask(
         &mut table,
-        json!({"op": "speak", "identity": gm, "key": "frame",
+        json!({"op": "speak", "identity": gm, "key": "frame", "heard": 0,
             "words": "Rain hammers the ford. The ferryman eyes your purse."}),
     );
     let posed = ask(
@@ -77,7 +77,7 @@ fn the_gm_poses_the_decision_in_its_own_words_and_the_pc_chooses() {
     );
     let deciding = context(&mut table, &ilse);
 
-    assert_eq!(to_pose["pending"]["decision"], 0, "{to_pose}");
+    assert_eq!(to_pose["pending"]["revision"], 0, "{to_pose}");
     assert_eq!(
         to_pose["pending"]["question"], "Pose the decision to Ilse Varrow.",
         "{to_pose}"
@@ -98,7 +98,7 @@ fn the_gm_poses_the_decision_in_its_own_words_and_the_pc_chooses() {
         json!({"speaker": null, "text": "Rain hammers the ford. The ferryman eyes your purse."}),
         "{deciding}"
     );
-    assert_eq!(deciding["pending"]["decision"], 1, "{deciding}");
+    assert_eq!(deciding["pending"]["revision"], 1, "{deciding}");
     assert_eq!(
         deciding["pending"]["question"],
         "Ilse, the ferryman names his price. What do you do?"
@@ -226,7 +226,7 @@ fn a_waiting_seat_is_answered_only_when_something_reaches_it() {
     assert_eq!(before, None, "Nothing had reached Ilse yet");
     assert_eq!(still, None, "The GM reading its seat reaches nobody");
     assert_eq!(woken["status"], "woken", "{woken}");
-    assert_eq!(woken["view"]["pending"]["decision"], 1, "{woken}");
+    assert_eq!(woken["view"]["pending"]["revision"], 1, "{woken}");
     assert_eq!(
         woken["view"]["pending"]["question"],
         "The ferryman wants silver. Well?"
@@ -247,7 +247,7 @@ fn a_waiting_gm_is_woken_by_the_pcs_choice_and_told_what_is_new() {
     let before = answered(&waiting);
     ask(
         &mut table,
-        json!({"op": "speak", "identity": ilse, "key": "s", "words": "Not tonight."}),
+        json!({"op": "speak", "identity": ilse, "key": "s", "heard": 0, "words": "Not tonight."}),
     );
     let woken = answered(&waiting).expect("Ilse's words reach the GM");
     let again = send(&mut table, json!({"op": "wait", "identity": gm}));
@@ -265,7 +265,7 @@ fn a_waiting_gm_is_woken_by_the_pcs_choice_and_told_what_is_new() {
         json!([{"speaker": "Ilse Varrow", "text": "Not tonight."}])
     );
     assert_eq!(quiet, None, "What the GM was told is not new again");
-    assert_eq!(chosen["view"]["pending"]["decision"], 2, "{chosen}");
+    assert_eq!(chosen["view"]["pending"]["revision"], 2, "{chosen}");
     assert!(
         chosen["new"][0]["text"]
             .as_str()
@@ -285,7 +285,7 @@ fn a_wait_while_the_seats_own_response_is_owed_is_answered_at_once() {
     let owed = ask(&mut table, json!({"op": "wait", "identity": gm}));
 
     assert_eq!(owed["status"], "yours", "{owed}");
-    assert_eq!(owed["view"]["pending"]["decision"], 0, "{owed}");
+    assert_eq!(owed["view"]["pending"]["revision"], 0, "{owed}");
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn a_store_from_before_the_gm_had_a_seat_resumes_with_its_decision_open() {
             .contains(FRAMING),
         "{view}"
     );
-    assert_eq!(view["pending"]["decision"], 0, "{view}");
+    assert_eq!(view["pending"]["revision"], 0, "{view}");
     assert_eq!(
         view["hearers"],
         json!(["Garrow Teague", "the GM"]),
@@ -371,4 +371,37 @@ fn first_schema_store(path: &std::path::Path) {
             [FRAMING],
         )
         .unwrap();
+}
+
+#[test]
+fn a_store_whose_seats_had_roles_but_no_gm_resumes_with_its_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("table.sqlite");
+    first_schema_store(&path);
+    let store = rusqlite::Connection::open(&path).unwrap();
+    store
+        .execute_batch(
+            "ALTER TABLE controls ADD COLUMN role TEXT NOT NULL DEFAULT 'pc';
+             UPDATE controls SET epoch = 1, credential = 'kept' WHERE seat = 'garrow';
+             UPDATE meta SET value = '2' WHERE key = 'schema';",
+        )
+        .unwrap();
+    drop(store);
+
+    let mut table = Table::open(&path).expect("The second-schema store opens");
+    let garrow = joined(&mut table, "kept");
+    let view = context(&mut table, &garrow);
+    let gm = table
+        .hand_over("gm")
+        .expect("The GM's seat is the owner's to hand over");
+
+    assert_eq!(view["pc"], "Garrow Teague", "{view}");
+    assert!(
+        view["history"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(FRAMING),
+        "{view}"
+    );
+    assert!(!gm.is_empty());
 }

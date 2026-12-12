@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -204,6 +206,125 @@ impl Drop for Agent {
         let _ = self.bridge.kill();
         let _ = self.bridge.wait();
     }
+}
+
+/// A seat file whose bridge reaches the table through a socket that passes every request
+/// on, but loses the table's answer to the first speech and the first choice, as a
+/// connection broken after the table acted would.
+fn losing_first_answers(seat: &Path, folder: &Path) -> PathBuf {
+    let mut launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(seat).unwrap()).expect("A seat file is JSON");
+    let table = PathBuf::from(launch["socket"].as_str().expect("The table's socket"));
+    let lossy = folder.join("lossy.sock");
+    let listener = UnixListener::bind(&lossy).expect("The lossy socket opens");
+    std::thread::spawn(move || {
+        let mut lost = Vec::new();
+        for client in listener.incoming() {
+            let Ok(client) = client else {
+                return;
+            };
+            let mut request = String::new();
+            BufReader::new(&client).read_line(&mut request).unwrap();
+            let mut answering = UnixStream::connect(&table).expect("The table listens");
+            answering.write_all(request.as_bytes()).unwrap();
+            answering.shutdown(Shutdown::Write).unwrap();
+            let mut answer = Vec::new();
+            answering.read_to_end(&mut answer).unwrap();
+            let op = serde_json::from_str::<Value>(&request).unwrap()["op"].clone();
+            if (op == "speak" || op == "choose") && !lost.contains(&op) {
+                lost.push(op);
+                continue;
+            }
+            (&client).write_all(&answer).unwrap();
+        }
+    });
+    launch["socket"] = json!(lossy);
+    let file = folder.join("lossy.seat");
+    std::fs::write(&file, launch.to_string()).unwrap();
+    file
+}
+
+/// The number that follows `label` in a seat's view.
+fn number_after(view: &str, label: &str) -> u64 {
+    let at = view
+        .find(label)
+        .unwrap_or_else(|| panic!("No {label:?} in:\n{view}"))
+        + label.len();
+    view[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap_or_else(|_| panic!("No number after {label:?} in:\n{view}"))
+}
+
+#[test]
+fn a_retried_speech_or_choice_is_recorded_once_and_gets_its_first_answer() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
+    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Nothing needs your response now.");
+    let mut agent = Agent::launch(&seat);
+    let (context, _) = agent.calls("get_context", json!({}));
+    let words = "Hold the rope steady, ferryman.";
+    let speech = json!({"words": words, "heard": number_after(&context, "You have heard ")});
+    let choice = json!({"decision": number_after(&context, "(decision "), "option": 1});
+
+    let (said, _) = agent.calls("speak", speech.clone());
+    let (said_again, failed_again) = agent.calls("speak", speech);
+    let (consequence, _) = agent.calls("choose_option", choice.clone());
+    let (chosen_again, failed) = agent.calls("choose_option", choice);
+    let owner_saw = owner.sees("Halfway across, the guide rope snaps.");
+    let (after, _) = agent.calls("get_context", json!({}));
+
+    assert_eq!(said, "Heard by Garrow Teague and the GM.");
+    assert!(!failed_again, "{said_again}");
+    assert_eq!(said_again, said);
+    assert!(
+        consequence.contains("Halfway across, the guide rope snaps."),
+        "{consequence}"
+    );
+    assert!(!failed, "{chosen_again}");
+    assert_eq!(chosen_again, consequence);
+    assert_eq!(owner_saw.matches(words).count(), 1, "{owner_saw}");
+    assert_eq!(after.matches(words).count(), 1, "{after}");
+    assert_eq!(after.matches("guide rope snaps").count(), 1, "{after}");
+    owner.leaves();
+}
+
+#[test]
+fn a_speech_or_choice_retried_after_the_tables_answer_was_lost_is_recorded_once() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
+    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Nothing needs your response now.");
+    let mut agent = Agent::launch(&losing_first_answers(&seat, data.path()));
+    let (context, _) = agent.calls("get_context", json!({}));
+    let words = "Hold the rope steady, ferryman.";
+    let speech = json!({"words": words, "heard": number_after(&context, "You have heard ")});
+    let choice = json!({"decision": number_after(&context, "(decision "), "option": 1});
+
+    let (lost, unanswered) = agent.calls("speak", speech.clone());
+    let (said, failed) = agent.calls("speak", speech);
+    let (lost_choice, unanswered_choice) = agent.calls("choose_option", choice.clone());
+    let (consequence, failed_choice) = agent.calls("choose_option", choice);
+    let owner_saw = owner.sees("Halfway across, the guide rope snaps.");
+    let (after, _) = agent.calls("get_context", json!({}));
+
+    assert!(unanswered, "{lost}");
+    assert!(lost.contains("The table cannot be reached"), "{lost}");
+    assert!(!failed, "{said}");
+    assert_eq!(said, "Heard by Garrow Teague and the GM.");
+    assert!(unanswered_choice, "{lost_choice}");
+    assert!(!failed_choice, "{consequence}");
+    assert!(
+        consequence.contains("Halfway across, the guide rope snaps."),
+        "{consequence}"
+    );
+    assert_eq!(owner_saw.matches(words).count(), 1, "{owner_saw}");
+    assert_eq!(after.matches(words).count(), 1, "{after}");
+    assert_eq!(after.matches("guide rope snaps").count(), 1, "{after}");
+    owner.leaves();
 }
 
 #[test]

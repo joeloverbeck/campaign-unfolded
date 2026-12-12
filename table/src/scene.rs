@@ -47,9 +47,29 @@ pub struct Scene {
     pub steps: &'static [Step],
 }
 
+/// The GM's seat, named as the table names it to the players.
+pub static GM_SEAT: Pc = Pc {
+    id: GM,
+    name: GM_NAME,
+};
+
 impl Scene {
     pub fn pc(&self, id: &str) -> Option<&'static Pc> {
         self.pcs.iter().find(|pc| pc.id == id)
+    }
+
+    /// The seat `id`: a PC's, or the GM's.
+    pub fn seat(&self, id: &str) -> Option<&'static Pc> {
+        if id == GM {
+            return Some(&GM_SEAT);
+        }
+        self.pc(id)
+    }
+
+    /// Every seat at the table: the GM's, then each PC's.
+    pub fn seats(&self) -> impl Iterator<Item = &'static Pc> + use<> {
+        let pcs = self.pcs;
+        std::iter::once(&GM_SEAT).chain(pcs.iter())
     }
 
     pub fn step(&self, id: &str) -> Option<&'static Step> {

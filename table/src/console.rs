@@ -19,7 +19,7 @@ pub struct Console {
     /// How much of the seat's history the owner has been shown.
     shown: usize,
     /// The revision of the open work the owner was last shown, if it was theirs.
-    decision: Option<u64>,
+    revision: Option<u64>,
 }
 
 impl Console {
@@ -29,7 +29,7 @@ impl Console {
         Self {
             seat: seat.to_owned(),
             shown: 0,
-            decision: None,
+            revision: None,
         }
     }
 
@@ -58,7 +58,7 @@ impl Console {
             out.push('\n');
         }
         self.shown = view.history.len();
-        self.decision = view.pending.as_ref().map(|pending| pending.decision);
+        self.revision = view.pending.as_ref().map(|pending| pending.revision);
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         out
@@ -68,8 +68,8 @@ impl Console {
     /// other seats did that the owner's seat saw or heard, or work that became theirs.
     pub fn news(&mut self, table: &Table) -> Option<String> {
         let view = table.view(Caller::Owner { seat: &self.seat }).ok()?;
-        let decision = view.pending.as_ref().map(|pending| pending.decision);
-        (view.history.len() > self.shown || decision != self.decision).then(|| self.show(table))
+        let revision = view.pending.as_ref().map(|pending| pending.revision);
+        (view.history.len() > self.shown || revision != self.revision).then(|| self.show(table))
     }
 
     /// Act on one line the owner typed: what to print, or `None` when they leave.
@@ -87,23 +87,23 @@ impl Console {
                 let Ok(option) = option.parse() else {
                     return Some(format!("{option} is not an option number.\n"));
                 };
-                let Some(decision) = self.decision else {
+                let Some(revision) = self.revision else {
                     return Some("Nothing needs your response now.\n".to_owned());
                 };
-                table.choose(caller, &key, decision, option)
+                table.choose(caller, &key, revision, option)
             }
             ("/pose" | "/outcome", "") => return Some(format!("{}\n", self.help())),
-            ("/pose", question) => match self.decision {
-                Some(decision) => table.pose(caller, &key, decision, question),
+            ("/pose", question) => match self.revision {
+                Some(revision) => table.pose(caller, &key, revision, question),
                 None => return Some("Nothing needs your response now.\n".to_owned()),
             },
-            ("/outcome", words) => match self.decision {
-                Some(decision) => table.narrate_outcome(caller, &key, decision, words),
+            ("/outcome", words) => match self.revision {
+                Some(revision) => table.narrate_outcome(caller, &key, revision, words),
                 None => return Some("Nothing needs your response now.\n".to_owned()),
             },
             ("", "") => return Some(String::new()),
             (command, _) if command.starts_with('/') => return Some(format!("{}\n", self.help())),
-            _ => table.speak(caller, &key, line),
+            _ => table.speak(caller, &key, self.shown, line),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),

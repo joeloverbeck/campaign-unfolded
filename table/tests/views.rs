@@ -75,6 +75,16 @@ fn fresh(dir: &tempfile::TempDir, name: &str) -> Table {
     Table::open(&dir.path().join(name)).unwrap()
 }
 
+/// A seat's view as a session's tools give it, without the count of lines it has heard:
+/// that count is what the `heard` argument of its tools takes, not part of the fiction,
+/// and the owner types without it.
+fn fiction(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with("You have heard "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 /// What `text` says about control, if anything.
 fn control_words(text: &str) -> Vec<&'static str> {
     let text = text.to_lowercase();
@@ -101,7 +111,11 @@ fn the_owner_at_a_pc_sees_and_may_choose_what_a_session_at_that_pc_is_told() {
         (&mut garrow_at_owners, &mut owners),
         (&mut garrow_at_sessions, &mut sessions),
     ] {
-        scripted.call(table, "speak", json!({"words": "Hold the lantern high."}));
+        scripted.call(
+            table,
+            "speak",
+            json!({"words": "Hold the lantern high.", "heard": 1}),
+        );
     }
 
     let owner_sees = console.show(&owners);
@@ -120,7 +134,7 @@ fn the_owner_at_a_pc_sees_and_may_choose_what_a_session_at_that_pc_is_told() {
     );
     let diagnostics = console.enter(&mut owners, "/seats").unwrap();
 
-    assert_eq!(owner_sees, session_sees);
+    assert_eq!(owner_sees, fiction(&session_sees));
     assert!(
         owner_sees.contains("Garrow Teague: \"Hold the lantern high.\""),
         "{owner_sees}"
@@ -162,7 +176,7 @@ fn the_owner_at_the_gms_seat_poses_and_narrates_as_a_gm_session_does() {
     let session_narrated = gm_session.call(
         &mut sessions,
         "narrate",
-        json!({"words": "Rain drums on the ferryman's hood."}),
+        json!({"words": "Rain drums on the ferryman's hood.", "heard": 0}),
     );
     let owner_posed = console
         .enter(&mut owners, "/pose Silver for the crossing, Ilse. Well?")
@@ -183,7 +197,7 @@ fn the_owner_at_the_gms_seat_poses_and_narrates_as_a_gm_session_does() {
     let owner_then = console.show(&owners);
     let session_then = gm_session.call(&mut sessions, "get_context", json!({}));
 
-    assert_eq!(owner_sees, session_sees);
+    assert_eq!(owner_sees, fiction(&session_sees));
     assert!(owner_sees.contains("You are the GM."), "{owner_sees}");
     assert!(
         owner_sees.contains("Needs your response (decision 0): Pose the decision to Ilse Varrow."),

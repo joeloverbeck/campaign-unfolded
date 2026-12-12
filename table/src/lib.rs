@@ -13,8 +13,8 @@ mod table;
 
 pub use console::Console;
 pub use running::Running;
-pub use store::StoreError;
+pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Answer, Caller, Choice, Controller, Decision, Entry, HandedOver, Refused, SeatControl,
-    Table, View, capitalized,
+    Act, Answer, Caller, Choice, Controller, Decision, Entry, Refused, SeatControl, Table, View,
+    capitalized,
 };

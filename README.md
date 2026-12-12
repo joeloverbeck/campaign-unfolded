@@ -28,39 +28,41 @@ The table lives at `$XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite`, or 
 
 ### Hand a seat to an agent session
 
-While the table runs, agent sessions reach it on a local socket beside its store, `original-scene.sock`, which only you can open. To play Garrow and hand the GM's and Ilse's seats over:
+While the table runs, agent sessions reach it on a local socket beside its store, `original-scene.sock`, which only you can open. Every decision in the original scene is Ilse's, so play Ilse and hand the GM's and Garrow's seats over:
 
 ```sh
-target/debug/campaign-table --seat garrow --hand-over gm --hand-over ilse
+target/debug/campaign-table --seat ilse --hand-over gm --hand-over garrow
 ```
 
 Before your seat's view, the table shows the command that starts each seat's MCP server, such as:
 
 ```text
-Ilse Varrow's seat is handed over. An agent session plays it through this MCP server:
-  /path/to/checkout/target/debug/campaign-seat --seat /home/you/.local/share/campaign-unfolded/original-scene.ilse.seat
+Garrow Teague's seat is handed over. An agent session plays it through this MCP server:
+  /path/to/checkout/target/debug/campaign-seat --seat /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
 ```
 
 The server speaks MCP over standard input and output, and none of its tools names a seat. A PC's tools are `get_context`, `speak`, `choose_option` and `wait_for_event`. The GM's are `get_context`, `narrate`, `pose_choice`, `narrate_outcome` and `wait_for_event`. The table, not the tool list, decides what a seat may do. `wait_for_event` returns when something reaches the seat: words or acts in its hearing, or work of its own. Nothing polls, and time passing changes nothing, so the scene goes on as each seat acts, without you prompting each turn. A cancelled wait gets no answer, and the table lets it go.
 
 The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. When the session's client ends, its server leaves the seat, and the next session may claim it. A decision stays open until its seat answers or you `/stop` for the party.
 
-To play a seat yourself as a scripted caller, run the command the table showed in a second terminal and paste MCP requests one line at a time. With nobody at the GM's seat, Ilse's first decision is number 1:
+A second terminal can stand in for an agent session. Run the command the table showed there and paste MCP requests one line at a time. `get_context` shows the seat, what it has heard and how many lines that is. `speak` and `narrate` take that number as `heard`, so replace the `1` below with it:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{}}}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"choose_option","arguments":{"decision":1,"option":2}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"speak","arguments":{"words":"Go, then. I'll keep the horses.","heard":1}}}
 ```
 
-A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. You cannot play a seat you have handed over. A later ticket of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) adds taking a seat back.
+`choose_option`, `pose_choice` and `narrate_outcome` take `decision`, the number `get_context` shows beside the work that needs the seat's response. Take it from `get_context` rather than from an earlier table. Sending a request again has no second effect: the same words after the same number of lines are said once, and the same response to the same decision is made once. Either way the table repeats its first answer.
+
+A seat stays handed over when the table restarts, and the same command starts its server again. A server that is still running joins again on its next tool call. Naming another client for a seat already handed over gives it a new controller, and the earlier credential and session no longer hold it. You cannot play a seat you have handed over at that table. To play it again, start another table with `--store PATH`. A later ticket of the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11) adds taking a seat back.
 
 ### Play a seat with Claude Code or Codex
 
-Name the client when you hand a seat over: `--hand-over gm=codex --hand-over ilse=claude`. The table then checks each client and shows the command that starts its session for the seat:
+Name the client when you hand a seat over: `--hand-over gm=codex --hand-over garrow=claude`. The table then checks each client and shows the command that starts its session for the seat:
 
 ```text
 Start its Claude Code session in a terminal of its own:
-  /path/to/checkout/target/debug/campaign-seat --launch /home/you/.local/share/campaign-unfolded/original-scene.ilse.seat
+  /path/to/checkout/target/debug/campaign-seat --launch /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
 ```
 
 Each seat gets a fresh session whose only tools are its seat's, started from a folder of its own for that hand-over. Each client plays from a home of its own beside the table, not your `~/.claude` or `~/.codex`, so no session reads your instructions, memories, hooks, plugins or other tool servers. The session inherits only a short list of your environment variables: no API key, token, gateway or provider switch reaches it.
