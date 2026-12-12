@@ -20,9 +20,10 @@ table's socket and the seat's credential.
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
 the client may not play.
 
---resume checks the client the same way and resumes, in this terminal, the conversation
-the launcher last started for the seat since it was handed over: after the client was
-interrupted or stopped. Tell the resumed session to go on.
+--resume checks the client and continues the seat's own session where it stopped, as
+when its wait was broken or its client closed: the same conversation, in the seat's
+folder, for the same hand-over. Claude Code is asked to return to the table; in Codex,
+type the words shown.
 
 --inspect reports, for your eyes only, what reached the seat's sessions and what they
 could reach: how the launcher started the last one, its folder, the tools and words its
@@ -91,8 +92,8 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
 }
 
 /// Check the seat's client and start its session in place of this process: a fresh one,
-/// or, when `resume`, the conversation last started from the seat's folder.
-fn launch(file: &std::path::Path, resume: bool) -> Result<(), String> {
+/// or the one it last left when `resuming`.
+fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let file = std::path::absolute(file)
         .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
     let launch = Launch::read(&file)?;
@@ -108,15 +109,6 @@ fn launch(file: &std::path::Path, resume: bool) -> Result<(), String> {
     let data = file.parent().ok_or("the launch file has no folder")?;
     let bridge =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
-    if resume && !boundary::started_path(&folder).exists() {
-        return Err(format!(
-            "No session has played {} since this hand-over, so there is none to resume. \
-             Start one with:\n  {} --launch {}",
-            launch.seat,
-            admission::shell_word(&bridge),
-            admission::shell_word(&file)
-        ));
-    }
     // The launch file is named for its seat: `<table>.<seat>.seat`.
     let name = file
         .file_stem()
@@ -133,12 +125,12 @@ fn launch(file: &std::path::Path, resume: bool) -> Result<(), String> {
         bridge: &bridge,
     };
     let host = Host::this(data);
-    let session = if resume {
+    let session = if resuming {
         admission::resume(client, &seat, &host)
     } else {
         admission::prepare(client, &seat, &host)
-    }
-    .map_err(|refused| {
+    };
+    let session = session.map_err(|refused| {
         format!(
             "{} may not play {} now; nothing was started.\n{}",
             client.title(),
@@ -147,6 +139,12 @@ fn launch(file: &std::path::Path, resume: bool) -> Result<(), String> {
         )
     })?;
     boundary::started(&folder, &session)?;
+    if resuming && client == Client::Codex {
+        eprintln!(
+            "In the session, type: {}",
+            campaign_table::admission::RESUMING
+        );
+    }
     use std::os::unix::process::CommandExt;
     let error = session.command().exec();
     Err(format!("cannot start {}: {error}", client.title()))

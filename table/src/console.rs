@@ -5,7 +5,8 @@
 
 use crate::admission::Client;
 use crate::handing::Handing;
-use crate::table::{Caller, Controller, Table};
+use crate::table::{Caller, Controller, Lapse, Table};
+use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
                        it to one companion alone, `/choose N` to answer with option N, `/stop` \
@@ -28,6 +29,17 @@ pub struct Console {
     revision: Option<u64>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
+    /// How the owner brings each handed-over seat's session back.
+    resumes: HashMap<String, Resume>,
+}
+
+/// How the owner brings a seat's session back to the table: the commands to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resume {
+    /// Continues the seat's own session, where its client can.
+    pub same: Option<String>,
+    /// Starts a fresh session for the seat, or its MCP server again.
+    pub fresh: Option<String>,
 }
 
 impl Console {
@@ -39,6 +51,7 @@ impl Console {
             shown: 0,
             revision: None,
             handing: None,
+            resumes: HashMap::new(),
         }
     }
 
@@ -46,6 +59,51 @@ impl Console {
     pub fn handing(mut self, handing: Handing) -> Self {
         self.handing = Some(handing);
         self
+    }
+
+    /// Show `resume` when the session playing `seat` stops listening.
+    pub fn resume_with(&mut self, seat: &str, resume: Resume) {
+        self.resumes.insert(seat.to_owned(), resume);
+    }
+
+    /// The owner's notices of seats whose sessions stopped listening since the last, with
+    /// how to bring each back: nothing when none did.
+    pub fn lapses(&self, table: &mut Table) -> String {
+        let lapses = table.lapses();
+        let controls = table.controls();
+        let mut out = String::new();
+        for (seat, lapse) in lapses {
+            let who = controls
+                .iter()
+                .find(|control| control.seat == seat)
+                .map_or_else(
+                    || seat.to_owned(),
+                    |control| crate::table::capitalized(control.pc),
+                );
+            let resume = self.resumes.get(seat).cloned().unwrap_or_default();
+            out.push_str("Only you see this: ");
+            match lapse {
+                Lapse::StoppedWaiting => out.push_str(&format!(
+                    "{who}'s session stopped waiting for the table. Its client ended the \
+                     wait, so nothing will wake it. Its seat and any decision of its own stay \
+                     as they are. If that session is still open, type in it: {}\n",
+                    crate::admission::RESUMING
+                )),
+                Lapse::Ended => {
+                    out.push_str(&format!(
+                        "{who}'s session has ended. Its seat and any decision of its own stay \
+                         as they are.\n"
+                    ));
+                    if let Some(same) = resume.same {
+                        out.push_str(&format!("  To go on with the same session: {same}\n"));
+                    }
+                    if let Some(fresh) = resume.fresh {
+                        out.push_str(&format!("  To start a fresh one: {fresh}\n"));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// How to play this seat at the console, and how to change who plays which.
@@ -140,7 +198,10 @@ impl Console {
             }
             ("/take-back", seat) => {
                 return Some(match table.take_back(seat) {
-                    Ok(()) => self.moves_to(table, seat),
+                    Ok(()) => {
+                        self.resumes.remove(seat);
+                        self.moves_to(table, seat)
+                    }
                     Err(refused) => format!("{}\n", refused.0),
                 });
             }
@@ -182,6 +243,8 @@ impl Console {
             Ok(announced) => out.push_str(&announced),
             Err(error) => out.push_str(&format!("{error}\n")),
         }
+        let resume = handing.resume(&control);
+        self.resumes.insert(control.seat.to_owned(), resume);
         out
     }
 

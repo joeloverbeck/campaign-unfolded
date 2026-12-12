@@ -4,6 +4,7 @@
 pub mod admission;
 pub mod boundary;
 pub mod bridge;
+mod clock;
 mod console;
 pub mod handing;
 mod key;
@@ -12,11 +13,13 @@ mod running;
 pub mod scene;
 mod store;
 mod table;
+pub mod waits;
 
-pub use console::Console;
+pub use clock::Clock;
+pub use console::{Console, Resume};
 pub use running::Running;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Answer, Caller, Choice, Controller, Decision, Entry, Refused, SeatControl, Table, View,
-    capitalized,
+    Act, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, Refused, SeatControl, Table,
+    View, capitalized,
 };

@@ -87,14 +87,6 @@ Each seat gets a fresh session whose only tools are its seat's, started from a f
 
 A lost sign-in or a usage limit stops the session, not the table: the seat's decision stays open, nothing switches to a paid route, and the launcher refuses until the client is signed in again. The checks were written for Claude Code 2.1.346 and codex-cli 0.177.0. Another version is named in the check's result.
 
-Interrupting a session's wait, as its interrupt key does, leaves the session at its seat. Ask it to go on, and it waits again or answers. If its client stops, the seat's decision stays open. Resume that conversation with the command the table shows beside the launch command:
-
-```text
-/path/to/checkout/target/debug/campaign-seat --resume /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
-```
-
-It runs the launcher's checks and reopens the conversation the launcher last started for that seat since its hand-over. Claude Code continues it with `--continue`, and Codex with `resume --last`, from the seat's folder and with its profile. Tell it to go on. Each client keeps its session's identifier when it resumes, so the seat's tools join as the same session even if the old tool server never left the seat. After a new hand-over there is nothing to resume, and the launcher says so. To replace a session that cannot resume, hand the seat over again with `/hand-over SEAT=CLIENT`.
-
 ### Check what a seat's session saw and could reach
 
 Each seat's MCP server keeps a private record of its sessions' conversations beside the seat's session folder, not in it. The launcher records how it started each session there too. For your eyes only, inspect a seat with the same launch file:
@@ -122,6 +114,14 @@ For the handover trial, run each client as the outgoing and as the incoming play
 - For each, the client's version, how long each step took, and any refusal, recap or notification that names another seat's controller or client.
 
 These checks start model turns and use your subscription, so they run only when you start them.
+
+### Long waits and interruptions
+
+A decision stays open however long its player takes. While the table waits, the scene, its fiction and everyone's options stay as they are. A waiting session is woken only when something reaches its seat, and nothing asks a model whether anything happened.
+
+If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one. In Codex, type the words shown once it opens. Each client keeps its session's identifier when it resumes, so the seat's tools join as the same session even if its old tool server never left the seat. To replace a session that cannot resume, hand the seat over again at the console with `/hand-over SEAT=CLIENT`. When you leave the table, each waiting session is told to end its turn until it is asked back, rather than calling again.
+
+While it runs, the table keeps your diagnostics of the seats' waits and calls beside its store, in `original-scene.waits.jsonl`. Only you can read the file. `target/debug/campaign-table --waits` reports them by client and seat: when each wait started and ended, what woke it, and every call a seat made with nothing to act on. They hold no words of the fiction and no credential, though they can show that one PC told another something alone. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered. The [two-hour wait run](docs/runbooks/two-hour-wait.md) uses them for each client.
 
 ## Preparation and checks
 
