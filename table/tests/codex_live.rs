@@ -454,6 +454,9 @@ fn check() -> Vec<String> {
         clock: Clock::system(),
     };
     admission::confirm_no_extra_usage(Client::Codex, &host).expect("Recorded");
+    // The launcher starts only a checked client: this throwaway home's record lets the
+    // check start the sessions it checks. The owner's record is written only once it passes.
+    admission::record_client_check(Client::Codex, &host).expect("Recorded");
     let bridge = std::env::current_exe().expect("This binary");
     let seat_log = dir.join("seat.log");
     let prepare = |name: &str, role: Role, file: &str| {

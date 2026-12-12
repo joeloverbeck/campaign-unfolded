@@ -428,11 +428,11 @@ impl Machine {
     fn confirmed() -> Self {
         let machine = Self::new();
         for client in ["claude", "codex"] {
-            let (confirmed, said) = machine.runs(
-                env!("CARGO_BIN_EXE_campaign-table"),
-                &["--confirm-no-extra-usage", client],
-            );
-            assert!(confirmed, "{said}");
+            for record in ["--confirm-no-extra-usage", "--record-client-check"] {
+                let (recorded, said) =
+                    machine.runs(env!("CARGO_BIN_EXE_campaign-table"), &[record, client]);
+                assert!(recorded, "{said}");
+            }
         }
         machine
     }
@@ -499,8 +499,10 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
     );
     assert!(played, "{shown}");
     for client in ["claude", "codex"] {
-        let (confirmed, said) = machine.runs(table, &["--confirm-no-extra-usage", client]);
-        assert!(confirmed, "{said}");
+        for record in ["--confirm-no-extra-usage", "--record-client-check"] {
+            let (recorded, said) = machine.runs(table, &[record, client]);
+            assert!(recorded, "{said}");
+        }
     }
     let data = machine.path("share/campaign-unfolded");
     let garrow = data.join("original-scene.garrow.1.seat");

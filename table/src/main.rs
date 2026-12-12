@@ -19,6 +19,7 @@ fn usage() -> String {
                       [--store PATH]
        campaign-table --readiness [--store PATH]
        campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
+       campaign-table --record-client-check claude|codex [--store PATH]
        campaign-table --waits [--store PATH]
 
 Plays the original scene at a text table, as the scene's first PC unless --seat names
@@ -38,6 +39,9 @@ runs, /hand-over, /take-back and /sit at the console change who plays a seat.
 --readiness checks whether Claude Code and Codex may play seats, and says what to do
 when they may not. --confirm-no-extra-usage records that you checked the account allows
 no charges past the plan; neither client shows that setting to the table.
+--record-client-check records that the client's checks against a stand-in model passed
+with the installed version and this table's launch profile; scripts/check-clients runs
+the checks and records them only when they pass.
 
 --waits shows the owner's diagnostics of the seats' waits and calls at that table, by
 client and seat: when each wait started and ended, what woke it, and the calls a seat
@@ -61,6 +65,7 @@ fn play() -> Result<(), String> {
     let mut hand_over = Vec::new();
     let mut readiness = false;
     let mut confirm = None;
+    let mut checked = None;
     let mut waits = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -84,6 +89,13 @@ fn play() -> Result<(), String> {
             "--confirm-no-extra-usage" => {
                 let client = args.next().ok_or_else(usage)?;
                 confirm = Some(
+                    Client::named(&client)
+                        .ok_or_else(|| format!("no client {client}; use claude or codex"))?,
+                );
+            }
+            "--record-client-check" => {
+                let client = args.next().ok_or_else(usage)?;
+                checked = Some(
                     Client::named(&client)
                         .ok_or_else(|| format!("no client {client}; use claude or codex"))?,
                 );
@@ -112,6 +124,10 @@ fn play() -> Result<(), String> {
     }
     if let Some(client) = confirm {
         println!("{}", admission::confirm_no_extra_usage(client, &host)?);
+        return Ok(());
+    }
+    if let Some(client) = checked {
+        println!("{}", admission::record_client_check(client, &host)?);
         return Ok(());
     }
     let kept = store.with_extension("waits.jsonl");

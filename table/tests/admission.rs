@@ -119,6 +119,7 @@ impl Machine {
     fn confirmed(self) -> Self {
         for client in Client::ALL {
             admission::confirm_no_extra_usage(client, &self.host).unwrap();
+            admission::record_client_check(client, &self.host).unwrap();
         }
         self
     }
@@ -664,6 +665,7 @@ fn machine_wide_settings_that_route_every_session_are_refused() {
 fn neither_client_plays_until_the_owner_confirms_no_charges_past_the_plan_for_its_version() {
     let machine = Machine::new();
 
+    admission::record_client_check(Client::ClaudeCode, &machine.host).unwrap();
     let unconfirmed = admission::readiness(Client::ClaudeCode, &machine.host);
     admission::confirm_no_extra_usage(Client::ClaudeCode, &machine.host).unwrap();
     let confirmed = admission::readiness(Client::ClaudeCode, &machine.host);
@@ -1110,4 +1112,206 @@ fn readiness_refuses_a_codex_seat_home_signed_in_any_other_way_than_by_the_owner
             refused.report()
         );
     }
+}
+
+#[test]
+fn a_change_to_any_part_of_a_clients_launch_profile_changes_its_fingerprint() {
+    // A flag, a configuration key, an environment variable and a catalog override of each
+    // client's profile, as the table writes them.
+    let parts = [
+        (
+            Client::ClaudeCode,
+            [
+                "--effort",
+                "forceLoginMethod",
+                "ENABLE_TOOL_SEARCH=false",
+                "dontAsk",
+            ],
+        ),
+        (
+            Client::Codex,
+            [
+                "--profile",
+                "model_reasoning_effort",
+                "GIT_CEILING_DIRECTORIES=",
+                "\"tool_mode\":\"direct\"",
+            ],
+        ),
+    ];
+    for (client, parts) in parts {
+        let profile = admission::launch_profile(client).unwrap();
+        assert_eq!(
+            admission::launch_profile(client).unwrap(),
+            profile,
+            "The same table gives the same profile wherever it writes it"
+        );
+        for part in parts {
+            assert!(
+                profile.text.contains(part),
+                "{part} is missing from {}:\n{}",
+                client.title(),
+                profile.text
+            );
+            let changed = admission::Profile {
+                text: profile.text.replacen(part, &format!("{part}-changed"), 1),
+            };
+            assert_ne!(changed.fingerprint(), profile.fingerprint(), "{part}");
+        }
+    }
+    // SHA-256, the same in every build of the table: the standard's own example.
+    let abc = admission::Profile {
+        text: "abc".to_owned(),
+    };
+    assert_eq!(
+        abc.fingerprint(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+#[test]
+fn a_client_whose_check_matches_its_version_and_launch_profile_plays() {
+    let machine = Machine::new();
+    for client in Client::ALL {
+        admission::confirm_no_extra_usage(client, &machine.host).unwrap();
+    }
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let said = admission::record_client_check(Client::ClaudeCode, &machine.host).unwrap();
+    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+    let prepared = admission::prepare(
+        Client::ClaudeCode,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    );
+
+    assert!(said.contains("Claude Code 2.1.346"), "{said}");
+    assert!(claude.ready, "{}", claude.report());
+    assert!(
+        claude
+            .found
+            .iter()
+            .any(|line| line.contains("passed scripts/check-clients")),
+        "{}",
+        claude.report()
+    );
+    assert!(
+        prepared.is_ok(),
+        "{:?}",
+        prepared.err().map(|it| it.report())
+    );
+    assert_eq!(
+        mode(&machine.host.data.join("clients/claude/client-check.json")),
+        0o600
+    );
+}
+
+#[test]
+fn a_client_with_no_recorded_check_is_refused_with_the_command_that_checks_it() {
+    let machine = Machine::new();
+    for client in Client::ALL {
+        admission::confirm_no_extra_usage(client, &machine.host).unwrap();
+    }
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let codex = admission::readiness(Client::Codex, &machine.host);
+    let prepared = admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    );
+
+    assert!(!codex.ready, "{}", codex.report());
+    assert!(
+        codex
+            .refused
+            .iter()
+            .any(|why| why.contains("scripts/check-clients")),
+        "{}",
+        codex.report()
+    );
+    assert!(
+        codex
+            .fix
+            .iter()
+            .any(|fix| fix.contains("scripts/check-clients codex")),
+        "{}",
+        codex.report()
+    );
+    let refused = prepared.expect_err("The launcher starts no unchecked client");
+    assert!(
+        refused
+            .fix
+            .iter()
+            .any(|fix| fix.contains("scripts/check-clients codex")),
+        "{}",
+        refused.report()
+    );
+    assert!(
+        !folder.exists(),
+        "Nothing is written for an unchecked client"
+    );
+}
+
+#[test]
+fn a_check_recorded_for_another_version_of_the_client_is_refused() {
+    let machine = Machine::new().confirmed();
+    machine.set("claude-version", "2.2.0 (Claude Code)");
+
+    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+
+    assert!(!claude.ready, "{}", claude.report());
+    assert!(
+        claude
+            .refused
+            .iter()
+            .any(|why| why.contains("scripts/check-clients")
+                && why.contains("2.1.346")
+                && why.contains("2.2.0 is installed")),
+        "{}",
+        claude.report()
+    );
+    assert!(
+        claude
+            .fix
+            .iter()
+            .any(|fix| fix.contains("scripts/check-clients claude")),
+        "{}",
+        claude.report()
+    );
+}
+
+#[test]
+fn a_check_recorded_with_another_launch_profile_is_refused() {
+    let machine = Machine::new().confirmed();
+    // The check ran before the table's Codex profile changed.
+    let record = machine.host.data.join("clients/codex/client-check.json");
+    let mut checked: Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    let earlier = admission::Profile {
+        text: "An earlier Codex profile".to_owned(),
+    };
+    checked["fingerprint"] = earlier.fingerprint().into();
+    std::fs::write(&record, checked.to_string()).unwrap();
+
+    let codex = admission::readiness(Client::Codex, &machine.host);
+
+    assert_eq!(codex.version.as_deref(), Some("0.177.3"));
+    assert!(!codex.ready, "{}", codex.report());
+    assert!(
+        codex
+            .refused
+            .iter()
+            .any(|why| why.contains("scripts/check-clients")
+                && why.contains("another launch profile")),
+        "{}",
+        codex.report()
+    );
+    assert!(
+        codex
+            .fix
+            .iter()
+            .any(|fix| fix.contains("scripts/check-clients codex")),
+        "{}",
+        codex.report()
+    );
 }

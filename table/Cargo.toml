@@ -13,6 +13,8 @@ libc = "0.2"
 rusqlite = { version = "0.40", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The fingerprint of a client's launch profile, which a client check holds for.
+sha2 = "0.10"
 unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "266c58db60523cdf6a2d6e875abedcac7576b50f" }
 unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "266c58db60523cdf6a2d6e875abedcac7576b50f" }
 
