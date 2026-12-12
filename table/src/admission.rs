@@ -40,10 +40,11 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-/// The client versions this admission was written and checked against: the integration
-/// manifest. Another version is noted, not refused; the live run records what it
-/// exercised.
-pub const WRITTEN_FOR: [(Client, &str); 2] =
+/// The integration manifest (AGENT-05): the one version of each client whose launch
+/// profile this admission was written and checked with. Any other version is refused, so
+/// a client update cannot silently change how a seat's session runs or bills; the pin
+/// moves only after a live check of the new version with its launch profile.
+pub const PINNED: [(Client, &str); 2] =
     [(Client::ClaudeCode, "2.1.346"), (Client::Codex, "0.177.0")];
 
 /// The one tool server a seat's session has.
@@ -156,6 +157,34 @@ impl Client {
             Self::ClaudeCode => "claude auth login",
             Self::Codex => "codex login",
         }
+    }
+
+    /// The version the integration manifest pins.
+    pub fn pinned(self) -> &'static str {
+        PINNED
+            .iter()
+            .find(|(client, _)| *client == self)
+            .map(|(_, version)| *version)
+            .expect("Every client is pinned")
+    }
+
+    /// Why `version` may not play, and what the owner can do, unless it is the pinned one.
+    fn unpinned(self, version: &str) -> Option<(String, String)> {
+        let pinned = self.pinned();
+        (version != pinned).then(|| {
+            (
+                format!(
+                    "This table admits {title} {pinned} alone, the version its launch profile \
+                     was checked with; {version} is installed.",
+                    title = self.title()
+                ),
+                format!(
+                    "Install {title} {pinned}, or keep {version} and have the table's pin \
+                     moved to it after a live check of {version} with its launch profile.",
+                    title = self.title()
+                ),
+            )
+        })
     }
 
     /// Where the account's setting for charges past the plan is.
@@ -362,13 +391,8 @@ pub fn readiness(client: Client, host: &Host) -> Readiness {
         }
     }
     let version = ready.version.clone().unwrap_or_default();
-    if let Some((_, written)) = WRITTEN_FOR.iter().find(|(known, _)| *known == client)
-        && *written != version
-    {
-        ready.found.push(format!(
-            "This table was written for {} {written}; {version} is installed.",
-            client.title()
-        ));
+    if let Some((why, fix)) = client.unpinned(&version) {
+        ready.refuse(why, Some(fix));
     }
     match client {
         Client::ClaudeCode => claude(&mut ready, host, &home, &run(&["auth", "status"])),
@@ -687,9 +711,13 @@ fn managed_files(folder: &Path) -> Vec<PathBuf> {
 /// plan, for the version installed now.
 pub fn confirm_no_extra_usage(client: Client, host: &Host) -> Result<String, String> {
     let checked = readiness(client, host);
-    let version = checked
-        .version
-        .ok_or_else(|| format!("{} is not installed on PATH.", client.title()))?;
+    let Some(version) = checked.version.clone() else {
+        return Err(checked.report());
+    };
+    // Each confirmation holds for one version, and only a pinned version may play.
+    if let Some((why, fix)) = client.unpinned(&version) {
+        return Err(format!("Nothing was recorded. {why} {fix}"));
+    }
     let home = host.home(client);
     private_folder(&home)?;
     let seconds = std::time::SystemTime::now()

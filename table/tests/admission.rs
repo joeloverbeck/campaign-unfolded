@@ -28,7 +28,7 @@ esac
 const CODEX: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 case "$1" in
-  --version) echo "codex-cli 0.177.0" ;;
+  --version) cat "$here/codex-version" ;;
   login)
     env > "$HOME/codex-status-env"
     cat "$here/codex-status" >&2
@@ -87,6 +87,7 @@ impl Machine {
         machine.set("claude-version", "2.1.346 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
+        machine.set("codex-version", "codex-cli 0.177.0");
         machine.set("codex-status", "Logged in using ChatGPT");
         machine
     }
@@ -395,14 +396,6 @@ fn neither_client_plays_until_the_owner_confirms_no_charges_past_the_plan_for_it
     );
     assert!(confirmed.ready, "{}", confirmed.report());
     assert!(!updated.ready, "{}", updated.report());
-    assert!(
-        updated
-            .found
-            .iter()
-            .any(|note| note.contains("written for Claude Code 2.1.346; 2.2.0 is installed")),
-        "{}",
-        updated.report()
-    );
     assert!(!codex.ready, "Codex was not confirmed: {}", codex.report());
 }
 
@@ -554,4 +547,48 @@ fn the_seats_claude_code_settings_that_could_bill_or_reroute_a_session_are_refus
         );
     }
     assert!(!console.ready, "{}", console.report());
+}
+
+#[test]
+fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can_do() {
+    let machine = Machine::new().confirmed();
+    machine.set("codex-version", "codex-cli 0.177.3");
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    let codex = admission::readiness(Client::Codex, &machine.host);
+    let confirmed = admission::confirm_no_extra_usage(Client::Codex, &machine.host);
+    let prepared = admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    );
+    machine.set("codex-version", "codex-cli 0.177.0");
+    let pinned = admission::readiness(Client::Codex, &machine.host);
+
+    assert!(!codex.ready, "{}", codex.report());
+    assert_eq!(codex.version.as_deref(), Some("0.177.3"));
+    assert!(
+        codex.refused.iter().any(|why| why
+            == "This table admits Codex 0.177.0 alone, the version its launch profile was \
+                checked with; 0.177.3 is installed."),
+        "{}",
+        codex.report()
+    );
+    assert!(
+        codex
+            .fix
+            .iter()
+            .any(|fix| fix.contains("Install Codex 0.177.0") && fix.contains("live check")),
+        "{}",
+        codex.report()
+    );
+    let refused = confirmed.expect_err("No confirmation for a version the table does not admit");
+    assert!(refused.contains("0.177.3"), "{refused}");
+    assert!(prepared.is_err());
+    assert!(!folder.exists(), "Nothing is written for a refused version");
+    assert!(
+        pinned.ready,
+        "The confirmation for the pinned version still holds: {}",
+        pinned.report()
+    );
 }
