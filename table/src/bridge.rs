@@ -34,9 +34,11 @@ const LATEST: &str = "2025-11-25";
 const KNOWN: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
-     your PC, who hears you and what needs your response. Speak in character with speak, and \
-     answer a decision with choose_option. When nothing needs you, call wait_for_event: it \
-     returns when something reaches your PC.";
+     your PC, who hears you, what your PC knows and what needs your response. Speak in \
+     character with speak; name one companion in its `to` to say it to them alone. What your \
+     PC knows stays theirs unless they choose to tell it. Answer a decision with \
+     choose_option. When nothing needs you, call wait_for_event: it returns when something \
+     reaches your PC.";
 
 const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_context to see \
      the scene, your preparation and what needs your response. Narrate with narrate, pose the \
@@ -478,12 +480,24 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
             "{tool} needs your words and how many lines get_context says you have heard."
         ))?;
         let words = text("words")?;
-        Ok(json!({
-            "op": "speak",
-            "key": format!("speak/{heard}/{words}"),
-            "heard": heard,
-            "words": words,
-        }))
+        Ok(match arguments["to"].as_str().map(str::trim) {
+            Some(_) if role == Role::Gm => {
+                return Err("narrate tells everyone at the table; it takes no `to`.".to_owned());
+            }
+            Some(to) => json!({
+                "op": "confide",
+                "key": format!("confide/{heard}/{to}/{words}"),
+                "heard": heard,
+                "to": to,
+                "words": words,
+            }),
+            _ => json!({
+                "op": "speak",
+                "key": format!("speak/{heard}/{words}"),
+                "heard": heard,
+                "words": words,
+            }),
+        })
     };
     Some(match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
@@ -580,14 +594,21 @@ fn tools(role: Role) -> Value {
         "minimum": 0,
         "description": "The decision number get_context shows.",
     });
+    let mut spoken = words("What your PC says.");
+    spoken["properties"]["to"] = json!({
+        "type": "string",
+        "description": "One companion's name, as get_context lists who hears you, to say \
+                        this to them alone. Leave it out to say it to everyone who hears you.",
+    });
     match role {
         Role::Pc => json!([
             get_context,
             {
                 "name": "speak",
                 "description": "Say something in character. Everyone get_context lists as \
-                                hearing you hears it.",
-                "inputSchema": words("What your PC says."),
+                                hearing you hears it, unless you name one companion in `to`: \
+                                then they alone hear it.",
+                "inputSchema": spoken,
             },
             {
                 "name": "choose_option",

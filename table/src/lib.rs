@@ -2,6 +2,7 @@
 //! and by agent sessions through seat-bound tools, at the same headless table.
 
 pub mod admission;
+pub mod boundary;
 pub mod bridge;
 mod clock;
 mod console;

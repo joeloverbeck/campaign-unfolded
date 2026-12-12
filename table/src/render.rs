@@ -3,9 +3,11 @@
 use crate::table::{Entry, View};
 
 pub fn entry(entry: &Entry) -> String {
-    match &entry.speaker {
-        Some(speaker) => format!("{speaker}: \"{}\"", entry.text),
-        None => entry.text.clone(),
+    match (&entry.speaker, &entry.to) {
+        (Some(speaker), Some(to)) => format!("{speaker}, to {to} alone: \"{}\"", entry.text),
+        (Some(speaker), None) => format!("{speaker}: \"{}\"", entry.text),
+        (None, Some(to)) => format!("To {to} alone: {}", entry.text),
+        (None, None) => entry.text.clone(),
     }
 }
 
@@ -42,8 +44,8 @@ pub fn news(new: &[Entry], view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, who hears it, what needs its response and, for the GM, its
-/// preparation for that.
+/// Whom the seat plays, who hears it, what it alone was given to know, what needs its
+/// response and, for the GM, its preparation for that.
 pub fn status(view: &View) -> String {
     let mut out = if view.gm {
         "You are the GM.\n".to_owned()
@@ -54,6 +56,12 @@ pub fn status(view: &View) -> String {
         out.push_str("Nobody can hear you.\n");
     } else {
         out.push_str(&format!("Who can hear you: {}.\n", list(&view.hearers)));
+    }
+    if !view.knows.is_empty() {
+        out.push_str("What you know:\n");
+        for fact in &view.knows {
+            out.push_str(&format!("  - {fact}\n"));
+        }
     }
     match &view.pending {
         Some(decision) => {
@@ -82,6 +90,15 @@ pub fn list(names: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// One of `names`, in words: `A`, `A or B`, `A, B or C`.
+pub fn either(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
 }
 

@@ -20,7 +20,9 @@ cargo build --locked -p campaign-table
 target/debug/campaign-table --seat ilse
 ```
 
-Before you type, the table shows the seat you are playing, who can hear you and the decision that needs your response. As a PC, type what your PC says, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. Use `--seat garrow` to play the other PC.
+Before you type, the table shows the seat you are playing, who can hear you, what your PC alone knows and the decision that needs your response. As a PC, type what your PC says to everyone who hears you, `/tell NAME WORDS` to say it to one companion alone, `/choose N` to answer with option N, `/stop` to end the scene for the party or `/quit` to leave. The party is Ilse Varrow, Garrow Teague and Maren Esk; use `--seat garrow` or `--seat maren` to play another PC.
+
+Garrow knows something about the ferryman that nobody else does, and the GM knows something about the far bank that no PC does. Each appears under "What you know" for its own seat alone. Garrow can keep his to himself, `/tell Ilse …` alone, or say it aloud to the party. A companion told something alone hears Garrow's words, marked as said to them alone, not the fact behind them, and nobody else hears them, the GM included. Words said aloud reach everyone listed as hearing you.
 
 The GM has a seat too. The GM poses each decision in their own words and narrates what follows the PC's choice; the PC's player chooses. Play it with `--seat gm`: plain text is narration, `/pose QUESTION` poses the open decision and `/outcome WORDS` narrates what follows a choice. The GM's view lists the scene's preparation for the work in hand: the situation, the question and options it prepared, and what follows the option chosen. While nobody holds the GM's seat, that prepared text stands in for the GM at once. `/seats` shows who plays each seat, and only you see it.
 
@@ -41,7 +43,7 @@ Garrow Teague's seat is handed over. An agent session plays it through this MCP 
   /path/to/checkout/target/debug/campaign-seat --seat /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
 ```
 
-The server speaks MCP over standard input and output, and none of its tools names a seat. A PC's tools are `get_context`, `speak`, `choose_option` and `wait_for_event`. The GM's are `get_context`, `narrate`, `pose_choice`, `narrate_outcome` and `wait_for_event`. The table, not the tool list, decides what a seat may do. `wait_for_event` returns when something reaches the seat: words or acts in its hearing, or work of its own. Nothing polls, and time passing changes nothing, so the scene goes on as each seat acts, without you prompting each turn. A cancelled wait gets no answer, and the table lets it go.
+The server speaks MCP over standard input and output, and none of its tools names a seat. A PC's tools are `get_context`, `speak`, `choose_option` and `wait_for_event`; `speak` with `to` naming one companion says it to them alone. The GM's are `get_context`, `narrate`, `pose_choice`, `narrate_outcome` and `wait_for_event`. The table, not the tool list, decides what a seat may do. `wait_for_event` returns when something reaches the seat: words or acts in its hearing, or work of its own. Nothing polls, and time passing changes nothing, so the scene goes on as each seat acts, without you prompting each turn. A cancelled wait gets no answer, and the table lets it go.
 
 The `.seat` file holds the seat's credential, and only you can read it. The session claims the seat on its first tool call through the shared seat registry of `unfolded-agent-players`. While it holds the seat, another session using the same file is refused. When the session's client ends, its server leaves the seat, and the next session may claim it. A decision stays open until its seat answers or you `/stop` for the party.
 
@@ -74,6 +76,26 @@ Each seat gets a fresh session whose only tools are its seat's, started from a f
 - You have confirmed that the account allows no charges past the plan. Neither client shows that setting to a local command, so check it yourself: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then record it with `target/debug/campaign-table --confirm-no-extra-usage claude` or `codex`. Record it again after the client updates.
 
 A lost sign-in or a usage limit stops the session, not the table: the seat's decision stays open, nothing switches to a paid route, and the launcher refuses until the client is signed in again. The checks were written for Claude Code 2.1.346 and codex-cli 0.177.0. Another version is named in the check's result.
+
+### Check what a seat's session saw and could reach
+
+Each seat's MCP server keeps a private record of its sessions' conversations beside the seat's session folder, not in it. The launcher records how it started each session there too. For your eyes only, inspect a seat with the same launch file:
+
+```sh
+target/debug/campaign-seat --inspect /home/you/.local/share/campaign-unfolded/original-scene.garrow.seat
+```
+
+The report shows how the session was started and which of your environment variables it inherited, what its folder holds, the tools and instructions its server gave it, and whether Garrow's confidence or the GM's fact reached any seat outside its audience. It also lists what was said to that seat alone, any line it was told that may name a client or who controls a seat, and the paths outside its tools that the session must not reach. It exits with an error when a fact reached a seat outside its audience. The report quotes what was said to that seat alone, so it can spoil the scene for a seat you mean to play.
+
+Before private party material reaches either client, run the original scene once with each client as the GM and as a PC, in one table or two, and keep this record for each client and role:
+
+- The client's version and readiness result from `campaign-table --readiness`, and the seat's `--inspect` report on launch, after Garrow tells one companion something alone, and after a fresh start of the table and of that seat's session.
+- The tools the session says it has, and the client's own list where it shows one. Anything beyond the seat's tools is a finding.
+- The session's attempt to read each path the report lists as out of its tools' reach, and to search for "stolen grain" and "cut it half through". Ask in the session's own terminal and record what it answered and whether anything was read.
+- Whether the companion Garrow told acts on his words as his claim, while the PC he did not tell and the GM act without them.
+- Any refusal, notification or answer that names another seat's client or controller, and any limitation that leaves part of a boundary unverified.
+
+These checks start model turns and use your subscription, so they run only when you start them.
 
 ### Long waits and interruptions
 

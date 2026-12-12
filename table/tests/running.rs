@@ -277,7 +277,7 @@ fn a_retried_speech_or_choice_is_recorded_once_and_gets_its_first_answer() {
     let owner_saw = owner.sees("Halfway across, the guide rope snaps.");
     let (after, _) = agent.calls("get_context", json!({}));
 
-    assert_eq!(said, "Heard by Garrow Teague and the GM.");
+    assert_eq!(said, "Heard by Garrow Teague, Maren Esk and the GM.");
     assert!(!failed_again, "{said_again}");
     assert_eq!(said_again, said);
     assert!(
@@ -314,7 +314,7 @@ fn a_speech_or_choice_retried_after_the_tables_answer_was_lost_is_recorded_once(
     assert!(unanswered, "{lost}");
     assert!(lost.contains("The table cannot be reached"), "{lost}");
     assert!(!failed, "{said}");
-    assert_eq!(said, "Heard by Garrow Teague and the GM.");
+    assert_eq!(said, "Heard by Garrow Teague, Maren Esk and the GM.");
     assert!(unanswered_choice, "{lost_choice}");
     assert!(!failed_choice, "{consequence}");
     assert!(
@@ -333,14 +333,14 @@ fn an_agent_seat_and_the_owner_play_the_same_running_table_until_the_party_stops
     let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
     let seat = owner.seat_file("Ilse Varrow");
     owner.sees("You are playing Garrow Teague.");
-    owner.sees("Who can hear you: Ilse Varrow and the GM.");
+    owner.sees("Who can hear you: Ilse Varrow, Maren Esk and the GM.");
     owner.sees("Nothing needs your response now.");
     let mut agent = Agent::launch(&seat);
 
     let (before, _) = agent.calls("get_context", json!({}));
     let (second, refused_second) = Agent::launch(&seat).calls("get_context", json!({}));
     owner.types("Cross if you must, Ilse. I'll hold the horses.");
-    owner.sees("Heard by Ilse Varrow and the GM.");
+    owner.sees("Heard by Ilse Varrow, Maren Esk and the GM.");
     let (consequence, failed) = agent.calls("choose_option", json!({"decision": 1, "option": 1}));
     let owner_sees = owner.sees("Halfway across, the guide rope snaps.");
     let (follow_up, _) = agent.calls("get_context", json!({}));
@@ -351,7 +351,7 @@ fn an_agent_seat_and_the_owner_play_the_same_running_table_until_the_party_stops
 
     assert!(before.contains("You are playing Ilse Varrow."), "{before}");
     assert!(
-        before.contains("Who can hear you: Garrow Teague and the GM."),
+        before.contains("Who can hear you: Garrow Teague, Maren Esk and the GM."),
         "{before}"
     );
     assert!(
@@ -570,7 +570,7 @@ fn a_cancelled_wait_gets_no_answer_and_the_table_lets_it_go() {
     );
     let let_go = owner.until_seats("Garrow Teague: handed over, held by a session: connected");
     owner.types("Garrow, hold the horses.");
-    owner.sees("Heard by Garrow Teague and the GM.");
+    owner.sees("Heard by Garrow Teague, Maren Esk and the GM.");
     let (heard, _) = agent.calls("get_context", json!({}));
     let pong = agent.request("ping", json!({}));
 

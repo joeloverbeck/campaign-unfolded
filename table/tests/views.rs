@@ -239,3 +239,97 @@ fn what_a_seats_session_is_started_with_names_no_controller() {
     }
     assert_eq!(control_words(OPENING), Vec::<&str>::new());
 }
+
+#[test]
+fn the_owner_at_a_pc_tells_one_companion_as_a_session_at_that_pc_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut owners = fresh(&dir, "owner.sqlite");
+    let mut sessions = fresh(&dir, "session.sqlite");
+    let mut at_owners = Vec::new();
+    let mut at_sessions = Vec::new();
+    for seat in ["ilse", "maren"] {
+        let credential = owners.hand_over_to(seat, Some("codex")).unwrap();
+        at_owners.push(Scripted::new(credential, Role::Pc, &mut owners));
+        let credential = sessions.hand_over_to(seat, Some("claude")).unwrap();
+        at_sessions.push(Scripted::new(credential, Role::Pc, &mut sessions));
+    }
+    let garrow = sessions.hand_over_to("garrow", Some("codex")).unwrap();
+    let mut garrow_session = Scripted::new(garrow, Role::Pc, &mut sessions);
+    let mut console = Console::sit(&mut owners, "garrow");
+    let words = "Don't pay him. That rope won't hold you.";
+
+    let owner_sees = console.show(&owners);
+    let session_sees = garrow_session.call(&mut sessions, "get_context", json!({}));
+    let owner_told = console
+        .enter(&mut owners, &format!("/tell Ilse Varrow {words}"))
+        .unwrap();
+    let session_told = garrow_session.call(
+        &mut sessions,
+        "speak",
+        json!({"words": words, "heard": 0, "to": "Ilse Varrow"}),
+    );
+    let owner_then = console.show(&owners);
+    let session_then = garrow_session.call(&mut sessions, "get_context", json!({}));
+    let heard: Vec<String> = at_owners
+        .iter_mut()
+        .map(|seat| seat.call(&mut owners, "get_context", json!({})))
+        .chain(
+            at_sessions
+                .iter_mut()
+                .map(|seat| seat.call(&mut sessions, "get_context", json!({}))),
+        )
+        .collect();
+
+    assert_eq!(owner_sees, fiction(&session_sees));
+    assert!(
+        owner_sees.contains("What you know:\n  - At dusk you saw the ferryman slip a knife"),
+        "{owner_sees}"
+    );
+    assert_eq!(owner_told.trim_end(), session_told);
+    assert_eq!(session_told, "Heard by Ilse Varrow alone.");
+    assert!(
+        owner_then.contains(&format!("Garrow Teague, to Ilse Varrow alone: \"{words}\"")),
+        "{owner_then}"
+    );
+    let status = |text: &str| text[text.find("You are playing").unwrap()..].to_owned();
+    assert_eq!(status(&owner_then), status(&session_then));
+    for (ilse, maren) in [(&heard[0], &heard[1]), (&heard[2], &heard[3])] {
+        assert!(
+            ilse.contains(&format!("Garrow Teague, to you alone: \"{words}\"")),
+            "{ilse}"
+        );
+        assert!(!ilse.contains("What you know:"), "{ilse}");
+        assert!(!maren.contains(words), "{maren}");
+        // The scene's framing, which the prepared words told while nobody held the GM.
+        assert!(maren.contains("You have heard 1 line."), "{maren}");
+    }
+    for told in at_sessions
+        .iter()
+        .chain(&at_owners)
+        .flat_map(|seat| &seat.told)
+        .chain(&garrow_session.told)
+    {
+        assert_eq!(control_words(told), Vec::<&str>::new(), "{told}");
+    }
+}
+
+#[test]
+fn narration_meant_for_one_pc_alone_is_refused_rather_than_told_to_everyone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh(&dir, "table.sqlite");
+    let gm = table.hand_over("gm").unwrap();
+    let mut gm = Scripted::new(gm, Role::Gm, &mut table);
+    let maren = table.hand_over("maren").unwrap();
+    let mut maren = Scripted::new(maren, Role::Pc, &mut table);
+    let words = "Only you notice the ferryman's knife.";
+
+    let answer = gm.request(
+        &mut table,
+        "tools/call",
+        json!({"name": "narrate", "arguments": {"words": words, "heard": 0, "to": "Ilse"}}),
+    );
+    let heard = maren.call(&mut table, "get_context", json!({}));
+
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    assert!(!heard.contains(words), "{heard}");
+}
