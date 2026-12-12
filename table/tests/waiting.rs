@@ -375,8 +375,10 @@ fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_
 
     let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "late",
         "heard": heard, "words": "Wait, we can still cross."}));
-    let told = waiting.ask(json!({"op": "confide", "identity": garrow, "key": "late-aside",
-        "heard": heard, "to": "Ilse", "words": "Come back tomorrow."}));
+    let told = waiting.ask(
+        json!({"op": "confide", "identity": garrow, "key": "late-aside",
+        "heard": heard, "to": "Ilse", "words": "Come back tomorrow."}),
+    );
     let narrated = waiting.ask(json!({"op": "speak", "identity": gm, "key": "epilogue",
         "heard": 0, "words": "The river runs on."}));
 
@@ -385,7 +387,11 @@ fn once_the_scene_has_ended_the_table_refuses_new_words_and_tells_only_the_seat_
         assert_eq!(answer["reason"], "The scene has ended.", "{answer}");
     }
     assert_eq!(narrated["status"], "refused", "{narrated}");
-    assert_eq!(waiting.context(&gm), gm_before, "Refused words reached the GM");
+    assert_eq!(
+        waiting.context(&gm),
+        gm_before,
+        "Refused words reached the GM"
+    );
     assert_eq!(
         waiting.table.view(ILSE).unwrap(),
         ilse_before,

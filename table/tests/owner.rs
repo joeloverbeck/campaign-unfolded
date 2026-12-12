@@ -122,7 +122,10 @@ fn the_owner_reads_their_pcs_act_and_what_follows_it_once() {
     let stopped = stopped + &console.show(&table);
 
     for (read, line) in [
-        (&chose, "Ilse Varrow acts: Pay the ferryman and cross tonight."),
+        (
+            &chose,
+            "Ilse Varrow acts: Pay the ferryman and cross tonight.",
+        ),
         (&chose, "Halfway across, the guide rope snaps."),
         (&stopped, "The party stops here."),
     ] {

@@ -20,7 +20,16 @@
 //! and the owner types it. Every later turn offers the seat's tools, with a placeholder of
 //! the client's own unless tool search is off. `--tools ""`, `--permission-mode dontAsk`
 //! with the `mcp__campaign-seat` rule, `--strict-mcp-config` and
-//! `--disable-slash-commands` remove none of the seat's tools.
+//! `--disable-slash-commands` remove none of the seat's tools. On the subscription route
+//! (live probe, 2026-12-12) the client also offered `EndConversation` and the API's
+//! deferred `advisor`, and told the model the account's email address. The profile denies
+//! the first (`--disallowedTools`; a deny rule takes a built-in tool out of a request, as
+//! measured with `Read`, and the client knows the name) and switches off the second
+//! (`CLAUDE_CODE_DISABLE_ADVISOR_TOOL`, from the client's changelog); neither shows against
+//! a fake server, which signs in with a key. No flag, setting or variable of 2.1.346 keeps
+//! the email address out: `IS_DEMO`, `CLAUDE_CODE_USER_EMAIL` and
+//! `CLAUDE_CODE_DISABLE_ATTACHMENTS` left it in place against a fake server signed in as a
+//! subscription, so the README names it as a limitation.
 //!
 //! **What is checked before play.** That the client is installed; that its sign-in, as the
 //! session would see it, is the owner's subscription and nothing billed by use; that no
@@ -168,10 +177,10 @@ pub const OPENING: &str = "Take your seat at the table: call get_context.";
 /// was broken.
 pub const RESUMING: &str = "Return to the table: call get_context.";
 
-/// The owner's environment a session inherits. Everything else is left out: `HOME` and
-/// the XDG base folders are the client's own instead, and `TMPDIR` falls back to the
-/// system's.
-const INHERITED: [&str; 16] = [
+/// The owner's environment a session inherits. Everything else is left out: `HOME`, the
+/// XDG base folders and the runtime folder are the client's own instead, the session bus
+/// is none, and `TMPDIR` falls back to the system's.
+const INHERITED: [&str; 14] = [
     "USER",
     "LOGNAME",
     "PATH",
@@ -184,11 +193,12 @@ const INHERITED: [&str; 16] = [
     "TERM",
     "COLORTERM",
     "TERMINFO",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
     "DISPLAY",
     "WAYLAND_DISPLAY",
 ];
+
+/// The session bus a session is given: a socket in its own folder that nothing listens on.
+const NO_SESSION_BUS: &str = "no-session-bus";
 
 /// The XDG base folders a client's process gets inside its own home, where the XDG Base
 /// Directory specification puts them under `HOME`.
@@ -409,6 +419,16 @@ impl Host {
         if let Some(above) = own.parent() {
             env.push(("GIT_CEILING_DIRECTORIES".into(), above.into()));
         }
+        // The owner's runtime folder holds the sockets of the owner's session bus and of
+        // the owner's own Claude Code sessions (`cc-socks`). The session's runtime folder
+        // is its own, and its session bus address names a socket nothing listens on, so
+        // neither the client nor what it runs, such as `xdg-mime` calling `dbus-send`, is
+        // pointed at the owner's bus or falls back to finding it through `DISPLAY`.
+        env.push(("XDG_RUNTIME_DIR".into(), own.into()));
+        env.push((
+            "DBUS_SESSION_BUS_ADDRESS".into(),
+            format!("unix:path={}", own.join(NO_SESSION_BUS).display()).into(),
+        ));
         if client == Client::ClaudeCode {
             for (key, value) in [
                 // No Anthropic profile can take over the billing of a lapsed sign-in.
@@ -425,6 +445,10 @@ impl Host {
                 // With tool search on, the client offers the model a placeholder tool of
                 // its own beside the seat's.
                 ("ENABLE_TOOL_SEARCH", "false".into()),
+                // On the subscription route the API offers the model its own deferred
+                // `advisor` tool beside the seat's; this switch, from Claude Code's
+                // changelog, turns it off.
+                ("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1".into()),
                 // No plugin marketplace registers itself in the seats' home.
                 (
                     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
@@ -767,7 +791,7 @@ enum Settings {
     /// The machine's managed settings, which no session can escape.
     Managed,
     /// The seats' home's own settings, which every session loads. The table writes only
-    /// `forceLoginMethod` and `theme` there.
+    /// `forceLoginMethod`, `crossSessionInbound` and `theme` there.
     Seats,
 }
 
@@ -780,7 +804,10 @@ fn claude_settings(ready: &mut Readiness, file: &Path, whose: Settings) {
         Settings::Seats => format!("The seats' Claude Code settings in {shown}"),
     };
     let fix = (whose == Settings::Seats).then(|| {
-        format!("Remove it from {shown}; the table writes only forceLoginMethod and theme there.")
+        format!(
+            "Remove it from {shown}; the table writes only forceLoginMethod, \
+             crossSessionInbound and theme there."
+        )
     });
     if file
         .file_name()
@@ -1376,9 +1403,12 @@ fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'s
 /// start it with nothing else on the pinned model and effort, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(&home.join("profiles"))?;
+    // A seat's session takes no message from another Claude Code session on the machine,
+    // such as one of the owner's own, which would reach it through the sockets those
+    // sessions find in their runtime folders.
     settings_file(
         &home.join("settings.json"),
-        &json!({"forceLoginMethod": "claudeai"}),
+        &json!({"forceLoginMethod": "claudeai", "crossSessionInbound": "refuse"}),
     )?;
     first_run_answered(home, seat.folder)?;
     let mcp = seat.folder.join("mcp.json");
@@ -1408,6 +1438,10 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         "",
         "--allowedTools",
         &format!("mcp__{SERVER}"),
+        // On the subscription route Claude Code also offers its built-in `EndConversation`,
+        // which `--tools ""` leaves; a deny rule keeps a built-in tool from the model.
+        "--disallowedTools",
+        "EndConversation",
         "--permission-mode",
         "dontAsk",
         "--setting-sources",

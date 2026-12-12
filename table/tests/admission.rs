@@ -299,6 +299,105 @@ fn a_claude_code_seat_is_offered_its_tools_without_tool_search() {
     );
 }
 
+/// On the subscription route, Claude Code 2.1.346 also offers the model `EndConversation`
+/// and the server's deferred `advisor` (live probe, 2026-12-12). A deny rule takes a
+/// built-in tool out of what reaches the model, and `EndConversation` is a tool name the
+/// client knows; the advisor is the API's own tool, which only the client's switch turns off.
+#[test]
+fn a_claude_code_seat_is_offered_neither_end_conversation_nor_the_advisor() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let fresh = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
+
+    for session in [&fresh, &resumed] {
+        let args: Vec<String> = session
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--disallowedTools", "EndConversation"]),
+            "{args:?}"
+        );
+        assert_eq!(
+            env_of(session, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL").as_deref(),
+            Some("1")
+        );
+    }
+}
+
+/// The owner's session bus and runtime folder hold sockets into the owner's desktop and
+/// the owner's own Claude Code sessions (`cc-socks`), through which one Claude Code session
+/// messages another on the same machine. Each session gets a runtime folder of its own,
+/// its seat's folder, and a session bus address that reaches no bus, and a Claude Code
+/// seat refuses messages from other sessions.
+#[test]
+fn no_session_is_pointed_at_the_owners_session_bus_or_runtime_folder() {
+    let mut machine = Machine::new().confirmed();
+    let runtime = machine.home.parent().unwrap().join("run/user/1000");
+    std::fs::create_dir_all(&runtime).unwrap();
+    for (key, value) in [
+        ("XDG_RUNTIME_DIR", runtime.display().to_string()),
+        (
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", runtime.join("bus").display()),
+        ),
+    ] {
+        machine
+            .host
+            .env
+            .push((OsString::from(key), OsString::from(value)));
+    }
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+
+    for client in Client::ALL {
+        let session =
+            admission::prepare(client, &seat(&machine, &launch, &folder), &machine.host).unwrap();
+
+        assert_eq!(
+            env_of(&session, "XDG_RUNTIME_DIR"),
+            Some(folder.display().to_string()),
+            "{}",
+            client.name()
+        );
+        assert_eq!(
+            env_of(&session, "DBUS_SESSION_BUS_ADDRESS"),
+            Some(format!(
+                "unix:path={}",
+                folder.join("no-session-bus").display()
+            )),
+            "{}",
+            client.name()
+        );
+        assert!(!folder.join("no-session-bus").exists());
+        for (variable, value) in &session.env {
+            assert!(
+                !value
+                    .to_string_lossy()
+                    .contains(&runtime.display().to_string()),
+                "{} gives the session {variable:?}={value:?}, in the owner's runtime folder",
+                client.name()
+            );
+        }
+        let status_env = machine.recorded(&format!("{}-status-env", client.name()));
+        assert!(
+            !status_env.contains(&runtime.display().to_string()),
+            "{status_env}"
+        );
+    }
+    let settings: Value = serde_json::from_str(
+        &std::fs::read_to_string(machine.host.data.join("clients/claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["crossSessionInbound"], "refuse", "{settings}");
+    let ready = admission::readiness(Client::ClaudeCode, &machine.host);
+    assert!(ready.ready, "{}", ready.report());
+}
+
 #[test]
 fn a_claude_code_seat_starts_past_first_run_prompts_with_no_plugin_marketplace() {
     let machine = Machine::new().confirmed();
