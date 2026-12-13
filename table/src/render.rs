@@ -1,5 +1,6 @@
 //! A seat's view in words, the same for the owner's console and a seat's tools.
 
+use crate::scene::Part;
 use crate::table::{Entry, View};
 
 pub fn entry(entry: &Entry) -> String {
@@ -57,15 +58,27 @@ pub fn briefing(view: &View) -> String {
         ),
         &briefing.own,
     );
-    part(
-        format!(
-            "Speech samples: each shows how {pc} might speak in other circumstances. None of \
-             them happened at this table. Anyone else in them answers for themselves here, so \
-             speak and act only as {pc}."
-        ),
-        &briefing.samples,
-    );
+    part(samples_note(pc), &briefing.samples);
     out
+}
+
+/// What marks `pc`'s speech samples, wherever a seat reads them, as illustrations rather
+/// than events at this table.
+fn samples_note(pc: &str) -> String {
+    format!(
+        "Speech samples: each shows how {pc} might speak in other circumstances. None of them \
+         happened at this table. Anyone else in them answers for themselves here, so speak and \
+         act only as {pc}."
+    )
+}
+
+/// A part of `pc`'s dossier as its seat reads it: speech samples under their note.
+pub fn dossier_part(pc: &str, part: &Part) -> String {
+    if part.samples {
+        format!("{}\n\n{}", samples_note(pc), part.text)
+    } else {
+        part.text.clone()
+    }
 }
 
 /// What is new since the seat last looked, how many lines it has heard in all, then its

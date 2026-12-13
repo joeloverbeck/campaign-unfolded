@@ -14,7 +14,7 @@
 
 use crate::admission::Client;
 use crate::clock::Clock;
-use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
+use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
 use crate::waits::{Asked, Cause, Log, Op};
 use serde::{Deserialize, Serialize};
@@ -101,19 +101,6 @@ pub struct View {
     /// What is written for this seat beyond the scene. The original scene has none.
     #[serde(default)]
     pub briefing: Briefing,
-}
-
-/// What a seat is given to read before it plays, apart from what happens at the table:
-/// none of it is an event here, and none of it counts among the lines it has heard.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Briefing {
-    /// The common history every seat is given.
-    pub common: Vec<String>,
-    /// A PC's own quick guide, sheet, relationships and voice direction, as its dossier
-    /// words them.
-    pub own: Vec<String>,
-    /// The PC's speech samples: illustrations of how it might speak elsewhere.
-    pub samples: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -503,19 +490,8 @@ impl Play {
             ended: self.ended(),
             knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
             notes: if seat == GM { self.notes() } else { Vec::new() },
-            briefing: self.briefing(seat),
+            briefing: self.scene.briefing(seat),
         })
-    }
-
-    /// What is written for `seat`: the common history, and a PC's briefing from its own
-    /// dossier, never another's.
-    fn briefing(&self, seat: &str) -> Briefing {
-        let dossier = self.scene.dossier(seat);
-        Briefing {
-            common: self.scene.common.to_vec(),
-            own: dossier.map_or_else(Vec::new, |dossier| dossier.briefing.clone()),
-            samples: dossier.map_or_else(Vec::new, |dossier| dossier.samples.clone()),
-        }
     }
 
     /// A section of `seat`'s own dossier, or the titles of its sections when `section` is
@@ -529,24 +505,25 @@ impl Play {
             return Ok(format!("Nothing more is written about {name}."));
         };
         let titles: Vec<String> = dossier
-            .sections
+            .titles()
             .iter()
-            .map(|(title, _)| format!("  - {title}"))
+            .map(|title| format!("  - {title}"))
             .collect();
         let titles = titles.join("\n");
         let Some(section) = section.map(str::trim).filter(|section| !section.is_empty()) else {
             return Ok(format!("The sections of {name}'s dossier:\n{titles}"));
         };
-        dossier
-            .sections
+        let parts = dossier.read(section);
+        if parts.is_empty() {
+            return Err(Refused(format!(
+                "{name}'s dossier has no section by that name. Its sections:\n{titles}"
+            )));
+        }
+        let texts: Vec<String> = parts
             .iter()
-            .find(|(title, _)| title.to_lowercase() == section.to_lowercase())
-            .map(|(_, text)| text.clone())
-            .ok_or_else(|| {
-                Refused(format!(
-                    "{name}'s dossier has no section by that name. Its sections:\n{titles}"
-                ))
-            })
+            .map(|part| crate::render::dossier_part(name, part))
+            .collect();
+        Ok(texts.join("\n\n"))
     }
 
     /// The GM's preparation for the work in hand.

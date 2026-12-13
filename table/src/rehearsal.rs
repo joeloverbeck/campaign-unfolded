@@ -11,22 +11,25 @@
 //! **What each seat is given.** A PC's seat: the common history the situation names, and
 //! from the PC's own dossier the sections the situation names as its quick guide, sheet,
 //! relationships and voice direction, and the speech samples it names. The seat may read
-//! any other section of its own dossier. The GM's seat: the common history and the
-//! situation's own preparation. Nothing in the archive's `gm` folder is read, nor any
-//! shared document the situation does not name, such as the expedition's opening.
+//! the whole of its own dossier. The GM's seat: the common history and the situation's
+//! own preparation. No seat is given any shared document the situation does not name,
+//! such as the expedition's opening. The archive is read whole, to identify it by its
+//! digest, but the documents of its `gm` folder are left unpacked.
 //!
 //! **Its own history.** The rehearsal keeps its own store, by default
-//! `rehearsal.sqlite` beside the original scene's, and records its scene as
-//! `rehearsal/<id>`, which no other table opens. The archive is only read.
+//! `rehearsal.sqlite` beside the original scene's. The preparation records the digests of
+//! the situation file and the archive, and the rehearsal plays only while both still
+//! match. Its scene is recorded as `rehearsal/<id>/<situation>-<archive>`, with the start
+//! of each digest, which no other table and no other preparation opens: a store keeps the
+//! history of one preparation alone. The archive is only read.
 //!
 //! **What the owner sees.** Preparation and refusals show counts, positions, paths and
 //! the archive's digest, never a title, heading or passage of the archive or situation:
 //! their output may be shared when something goes wrong.
 
-use crate::scene::{Dossier, GM, Outcome, Pc, Scene, Secret, Step};
+use crate::scene::{Dossier, GM, Outcome, Part, Pc, Scene, Secret, Step, same_title};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -43,6 +46,9 @@ const MISSING: &str = "The party archive the situation names cannot be read, so 
 const LAYOUT: &str = "The party archive's layout is not one the table reads: Markdown documents \
                       in players, shared and gm folders under one root.";
 const TOO_LARGE: &str = "The party archive exceeds the 32 MiB the table reads.";
+const CHANGED_SINCE: &str = "The situation file or the party archive has changed since the \
+                             rehearsal was prepared, so what its seats were told cannot be \
+                             compared with them.";
 
 /// A rehearsal ready to play: its scene, and the digest of the archive it was read from.
 pub struct Rehearsal {
@@ -108,31 +114,77 @@ struct SituationSecret {
     fact: String,
 }
 
-/// The documents the rehearsal reads from the archive: every PC dossier, and every shared
-/// document, by file name. The `gm` folder's documents are never read.
+/// The documents unpacked from the archive, by file name: every PC dossier and every
+/// shared document. The `gm` folder's documents are left unpacked for play, and only the
+/// owner's inspection of a seat unpacks them.
 struct Archive {
     players: BTreeMap<String, String>,
     shared: BTreeMap<String, String>,
+    gm: BTreeMap<String, String>,
+}
+
+/// What a reading of the archive unpacks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unpack {
+    /// The players' and shared documents: all a rehearsal plays from.
+    ForPlay,
+    /// Those and the `gm` folder's, for the owner's inspection of a seat alone.
+    ForInspection,
+}
+
+/// What a rehearsal is read from: the situation file and the party archive it names,
+/// each with its SHA-256 in hex.
+#[derive(Serialize, Deserialize)]
+struct Sources {
+    situation: PathBuf,
+    situation_sha256: String,
+    archive: PathBuf,
+    archive_sha256: String,
 }
 
 /// The private record of a preparation, beside the rehearsal's store.
-fn record_path(store: &Path) -> PathBuf {
-    store.with_extension("prepared.json")
+#[derive(Serialize, Deserialize)]
+struct Prepared {
+    #[serde(flatten)]
+    sources: Sources,
+    /// When, in seconds since the Unix epoch.
+    prepared: u64,
+}
+
+impl Prepared {
+    fn path(store: &Path) -> PathBuf {
+        store.with_extension("prepared.json")
+    }
+
+    /// The record of the preparation for the table kept at `store`, if there is one.
+    fn read(store: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(Self::path(store)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
 }
 
 /// Prepare the rehearsal `situation` describes for the table kept at `store`: read and
-/// check the situation and its archive, and record the archive's digest privately. What
-/// to tell the owner.
+/// check the situation and its archive, and record both digests privately. A store that
+/// holds the history of another preparation is refused, so that each rehearsal's history
+/// is its own. What to tell the owner.
 pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<String, String> {
     outside_checkout(store, "The rehearsal's store")?;
-    let (read, digest, archive_path) = read(situation)?;
-    let record = record_path(store);
-    let text = json!({
-        "situation": situation,
-        "archive": archive_path,
-        "sha256": digest,
-        "prepared": clock.unix_seconds(),
-    });
+    let (read, sources) = read(situation)?;
+    if crate::store::recorded_scene(store).is_some_and(|held| held != read.id) {
+        return Err(format!(
+            "The rehearsal's store, {}, holds the history of another preparation: of another \
+             situation or archive, or of another scene. A rehearsal keeps a history of its own: \
+             prepare it at a fresh store with --store PATH, and rehearse with the same --store.",
+            store.display()
+        ));
+    }
+    let digest = sources.archive_sha256.clone();
+    let record = Prepared::path(store);
+    let prepared = Prepared {
+        sources,
+        prepared: clock.unix_seconds(),
+    };
+    let text = serde_json::to_string(&prepared).expect("A preparation is JSON");
     crate::private::write(&record, &format!("{text}\n"))?;
     let samples: usize = read
         .dossiers
@@ -141,7 +193,7 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
         .sum();
     Ok(format!(
         "The rehearsal is prepared: {} PCs, {} common-history document{}, {samples} speech \
-         sample{} and {} decision{}. The archive's GM documents were not read.\n\
+         sample{} and {} decision{}. The archive's gm folder was left unpacked.\n\
          The party archive's SHA-256 is {digest}.\n\
          It is recorded, for you alone, in {}.\n",
         read.pcs.len(),
@@ -158,32 +210,52 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
 /// archive it was prepared from.
 pub fn load(situation: &Path, store: &Path) -> Result<Rehearsal, String> {
     outside_checkout(store, "The rehearsal's store")?;
-    let (read, digest, _) = read(situation)?;
+    let (read, sources) = read(situation)?;
     let again = format!(
-        "campaign-table --prepare-rehearsal {}",
-        crate::admission::shell_word(situation.display())
+        "campaign-table --prepare-rehearsal {} --store {}",
+        crate::admission::shell_word(situation.display()),
+        crate::admission::shell_word(store.display())
     );
-    let record = std::fs::read_to_string(record_path(store))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .ok_or_else(|| {
-            format!("This rehearsal has not been prepared. Prepare it first: {again}")
-        })?;
-    if record["sha256"].as_str() != Some(digest.as_str()) {
+    let prepared = Prepared::read(store).ok_or_else(|| {
+        format!("This rehearsal has not been prepared. Prepare it first: {again}")
+    })?;
+    if prepared.sources.archive_sha256 != sources.archive_sha256 {
         return Err(format!(
             "The party archive is not the copy this rehearsal was prepared from. Prepare it \
              again: {again}"
         ));
     }
+    if prepared.sources.situation_sha256 != sources.situation_sha256 {
+        return Err(format!(
+            "The situation file is not the one this rehearsal was prepared from. Prepare it \
+             again: {again}"
+        ));
+    }
     Ok(Rehearsal {
         scene: Box::leak(Box::new(read)),
-        digest,
+        digest: sources.archive_sha256,
     })
 }
 
-/// The scene the situation file at `path` describes, read with its archive: the scene,
-/// the archive's digest, and the archive's path.
-fn read(path: &Path) -> Result<(Scene, String, PathBuf), String> {
+/// The SHA-256 of `bytes`, in hex.
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The scene the situation file at `path` describes, read with its archive, and what it
+/// was read from.
+fn read(path: &Path) -> Result<(Scene, Sources), String> {
+    let (situation, archive, sources) = read_sources(path, Unpack::ForPlay)?;
+    let scene = scene(&situation, &archive, &sources)?;
+    Ok((scene, sources))
+}
+
+/// The situation file at `path`, checked, and its archive, as `unpack` asks.
+fn read_sources(path: &Path, unpack: Unpack) -> Result<(Situation, Archive, Sources), String> {
     outside_checkout(path, "The situation file")?;
     let text = std::fs::read_to_string(path)
         .map_err(|_| "The situation file cannot be read.".to_owned())?;
@@ -201,9 +273,114 @@ fn read(path: &Path) -> Result<(Scene, String, PathBuf), String> {
         |folder| folder.join(&situation.archive),
     );
     outside_checkout(&archive_path, "The party archive")?;
-    let (archive, digest) = read_archive(&archive_path)?;
-    let scene = scene(&situation, &archive)?;
-    Ok((scene, digest, archive_path))
+    let (archive, archive_sha256) = read_archive(&archive_path, unpack)?;
+    let sources = Sources {
+        situation: path.to_owned(),
+        situation_sha256: sha256(text.as_bytes()),
+        archive: archive_path,
+        archive_sha256,
+    };
+    Ok((situation, archive, sources))
+}
+
+/// What the owner's inspection of a rehearsal seat compares its record with: the
+/// rehearsal as it was prepared, and every passage of the PCs' dossiers and of the
+/// archive's `gm` folder.
+pub struct Inspected {
+    pub scene: &'static Scene,
+    pub passages: Vec<Passage>,
+}
+
+/// One block of a dossier or a `gm` document: a heading, a paragraph, a quotation, a list
+/// or a code block, as its source words it.
+pub struct Passage {
+    /// Where it lies, in words that quote none of it.
+    pub position: String,
+    /// The seat of the PC whose dossier holds it; `None` for the `gm` folder's.
+    pub holder: Option<&'static str>,
+    pub text: String,
+}
+
+/// For the owner's inspection of a seat at the rehearsal whose store, `store`, holds the
+/// scene `held`: the rehearsal as it was prepared, with its passages. This alone unpacks
+/// the archive's `gm` folder.
+pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
+    let prepared = Prepared::read(store).ok_or_else(|| {
+        format!(
+            "The record of the rehearsal's preparation, {}, cannot be read, so its seats \
+             cannot be inspected.",
+            Prepared::path(store).display()
+        )
+    })?;
+    let (situation, archive, sources) =
+        read_sources(&prepared.sources.situation, Unpack::ForInspection)?;
+    if sources.situation_sha256 != prepared.sources.situation_sha256
+        || sources.archive_sha256 != prepared.sources.archive_sha256
+    {
+        return Err(CHANGED_SINCE.to_owned());
+    }
+    let scene: &'static Scene = Box::leak(Box::new(scene(&situation, &archive, &sources)?));
+    if scene.id != held {
+        return Err(format!(
+            "The rehearsal's store, {}, holds the history of another preparation than the one \
+             recorded beside it, so its seats cannot be inspected.",
+            store.display()
+        ));
+    }
+    let mut found = Vec::new();
+    for (number, (pc, seat)) in situation.pcs.iter().zip(scene.pcs).enumerate() {
+        let text = archive.players.get(&pc.dossier).map_or("", String::as_str);
+        found.extend(
+            passages(text)
+                .into_iter()
+                .enumerate()
+                .map(|(passage, text)| Passage {
+                    position: format!("PC {}'s dossier, passage {}", number + 1, passage + 1),
+                    holder: Some(seat.id),
+                    text,
+                }),
+        );
+    }
+    for (number, text) in archive.gm.values().enumerate() {
+        found.extend(
+            passages(text)
+                .into_iter()
+                .enumerate()
+                .map(|(passage, text)| Passage {
+                    position: format!(
+                        "The archive's gm folder, document {} by name, passage {}",
+                        number + 1,
+                        passage + 1
+                    ),
+                    holder: None,
+                    text,
+                }),
+        );
+    }
+    Ok(Inspected {
+        scene,
+        passages: found,
+    })
+}
+
+/// The blocks of `markdown`, in order, each as its source words it.
+fn passages(markdown: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut depth = 0usize;
+    for (event, range) in Parser::new(markdown).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    found.push(markdown[range].trim().to_owned());
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    found.retain(|passage| !passage.is_empty());
+    found
 }
 
 /// Refuse `path`, which `what` names, when it lies inside the checkout this table was
@@ -331,8 +508,9 @@ fn check(situation: &Situation) -> Result<(), String> {
     Ok(())
 }
 
-/// Read the archive at `path` whole, once: its documents and its SHA-256.
-fn read_archive(path: &Path) -> Result<(Archive, String), String> {
+/// Read the archive at `path` whole, once: the documents `unpack` asks for, and its
+/// SHA-256.
+fn read_archive(path: &Path, unpack: Unpack) -> Result<(Archive, String), String> {
     let file = std::fs::File::open(path).map_err(|_| MISSING.to_owned())?;
     let size = file.metadata().map_err(|_| MISSING.to_owned())?.len();
     if size > LIMIT {
@@ -345,18 +523,13 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
     if bytes.len() as u64 > LIMIT {
         return Err(TOO_LARGE.to_owned());
     }
-    let digest = {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    };
+    let digest = sha256(&bytes);
     let unreadable = || "The party archive cannot be read as a ZIP archive.".to_owned();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| unreadable())?;
     let mut archive = Archive {
         players: BTreeMap::new(),
         shared: BTreeMap::new(),
+        gm: BTreeMap::new(),
     };
     let mut root = None;
     let mut remaining = LIMIT;
@@ -386,8 +559,9 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
         let documents = match folder.file_name().and_then(|folder| folder.to_str()) {
             Some("players") => &mut archive.players,
             Some("shared") => &mut archive.shared,
-            // The GM's documents, the expedition's among them, are never read.
-            Some("gm") => continue,
+            // The GM's documents, the expedition's among them, are left unpacked for play.
+            Some("gm") if unpack == Unpack::ForPlay => continue,
+            Some("gm") => &mut archive.gm,
             _ => return Err(LAYOUT.to_owned()),
         };
         if entry.size() > remaining {
@@ -404,8 +578,10 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
     Ok((archive, digest))
 }
 
-/// The scene the situation describes, with what the archive says about each PC.
-fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
+/// The scene the situation describes, with what the archive says about each PC. Its id
+/// names the situation and both digests, so that a store keeps the history of one
+/// preparation alone.
+fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<Scene, String> {
     let named = situation.pcs.len();
     let unnamed = archive
         .players
@@ -447,7 +623,7 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         ] {
             let section = sections
                 .iter()
-                .find(|section| section.level == 2 && same(&section.title, title))
+                .find(|section| section.level == 2 && same_title(&section.title, title))
                 .filter(|section| !section.body.trim().is_empty())
                 .ok_or_else(|| {
                     format!(
@@ -461,7 +637,7 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         }
         let bank = sections
             .iter()
-            .position(|section| section.level == 2 && same(&section.title, SPEECH_BANK))
+            .position(|section| section.level == 2 && same_title(&section.title, SPEECH_BANK))
             .ok_or_else(|| format!("PC {number}'s dossier has no {SPEECH_BANK} section."))?;
         let in_bank = sections[bank + 1..]
             .iter()
@@ -470,7 +646,7 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         for (sample_number, title) in pc.samples.iter().enumerate() {
             let sample = in_bank
                 .clone()
-                .find(|section| section.level == 3 && same(&section.title, title))
+                .find(|section| section.level == 3 && same_title(&section.title, title))
                 .filter(|section| !section.body.trim().is_empty())
                 .ok_or_else(|| {
                     format!(
@@ -481,20 +657,11 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
                 })?;
             samples.push(sample.text.clone());
         }
-        let mut readable: Vec<(String, String)> = sections
-            .iter()
-            .filter(|section| section.level == 2)
-            .map(|section| (section.title.clone(), section.text.clone()))
-            .collect();
-        let opening = &text[..sections.first().map_or(text.len(), |first| first.start)];
-        if !opening.trim().is_empty() {
-            readable.insert(0, (pc.name.trim().to_owned(), opening.trim().to_owned()));
-        }
         dossiers.push(Dossier {
             seat: leak(pc.seat.clone()),
             briefing,
             samples,
-            sections: readable,
+            parts: parts(text, &sections, pc.name.trim()),
         });
     }
     let pcs = situation
@@ -534,7 +701,12 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         })
         .collect::<Vec<_>>();
     Ok(Scene {
-        id: leak(format!("rehearsal/{}", situation.id.trim())),
+        id: leak(format!(
+            "rehearsal/{}/{}-{}",
+            situation.id.trim(),
+            &sources.situation_sha256[..12],
+            &sources.archive_sha256[..12]
+        )),
         title: leak(situation.title.trim().to_owned()),
         framing: leak(situation.framing.trim().to_owned()),
         pcs: Box::leak(pcs.into_boxed_slice()),
@@ -546,6 +718,39 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
     })
 }
 
+/// The whole of `markdown`, a dossier, in parts: the text before its first heading of
+/// level one or two, under `opening`, then each such heading with what follows it up to
+/// the next. Every line lies in one part; a part with nothing under its heading is left
+/// out.
+fn parts(markdown: &str, sections: &[Section], opening: &str) -> Vec<Part> {
+    let tops: Vec<&Section> = sections
+        .iter()
+        .filter(|section| section.level <= 2)
+        .collect();
+    let mut parts = Vec::new();
+    let first = tops.first().map_or(markdown.len(), |top| top.start);
+    if !markdown[..first].trim().is_empty() {
+        parts.push(Part {
+            title: opening.to_owned(),
+            text: markdown[..first].trim().to_owned(),
+            samples: false,
+        });
+    }
+    for (index, top) in tops.iter().enumerate() {
+        let end = tops
+            .get(index + 1)
+            .map_or(markdown.len(), |next| next.start);
+        if !markdown[top.heading_end.min(end)..end].trim().is_empty() {
+            parts.push(Part {
+                title: top.title.clone(),
+                text: markdown[top.start..end].trim().to_owned(),
+                samples: top.level == 2 && same_title(&top.title, SPEECH_BANK),
+            });
+        }
+    }
+    parts
+}
+
 /// One heading of a dossier and what follows it, up to the next heading at its level or
 /// above.
 struct Section {
@@ -553,6 +758,8 @@ struct Section {
     title: String,
     /// Where its heading starts.
     start: usize,
+    /// Where its heading ends.
+    heading_end: usize,
     /// The heading and what follows it.
     text: String,
     /// What follows the heading.
@@ -595,6 +802,7 @@ fn sections(markdown: &str) -> Vec<Section> {
                 level: *level,
                 title: title.clone(),
                 start: range.start,
+                heading_end: range.end,
                 text: markdown[range.start..end].trim().to_owned(),
                 body: markdown[range.end.min(end)..end].to_owned(),
             }
@@ -611,11 +819,6 @@ fn level_number(level: HeadingLevel) -> usize {
         HeadingLevel::H5 => 5,
         HeadingLevel::H6 => 6,
     }
-}
-
-/// Whether two titles name the same section, whatever their case or surrounding space.
-fn same(title: &str, named: &str) -> bool {
-    title.trim().to_lowercase() == named.trim().to_lowercase()
 }
 
 /// The rehearsal's scene lives as long as the table that plays it: the whole process.
