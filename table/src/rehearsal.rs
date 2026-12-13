@@ -46,6 +46,9 @@ const MISSING: &str = "The party archive the situation names cannot be read, so 
 const LAYOUT: &str = "The party archive's layout is not one the table reads: Markdown documents \
                       in players, shared and gm folders under one root.";
 const TOO_LARGE: &str = "The party archive exceeds the 32 MiB the table reads.";
+const CHANGED_SINCE: &str = "The situation file or the party archive has changed since the \
+                             rehearsal was prepared, so what its seats were told cannot be \
+                             compared with them.";
 
 /// A rehearsal ready to play: its scene, and the digest of the archive it was read from.
 pub struct Rehearsal {
@@ -314,11 +317,7 @@ pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
     if sources.situation_sha256 != prepared.sources.situation_sha256
         || sources.archive_sha256 != prepared.sources.archive_sha256
     {
-        return Err(
-            "The situation file or the party archive has changed since the rehearsal \
-                    was prepared, so what its seats were told cannot be compared with them."
-                .to_owned(),
-        );
+        return Err(CHANGED_SINCE.to_owned());
     }
     let scene: &'static Scene = Box::leak(Box::new(scene(&situation, &archive, &sources)?));
     if scene.id != held {
