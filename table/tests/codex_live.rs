@@ -24,6 +24,14 @@
 //! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
 //!   window shows on F2.
 //!
+//! It also checks `campaign-seat --resume` with the pinned Codex against a running table:
+//! a PC seat and a GM seat start with `--launch`, the table and GM client close, the table
+//! restarts from its store, and `campaign-seat --resume` brings back the GM's conversation
+//! (`codex resume --last --profile ... --cd ...`), tells the owner what to type, still
+//! offers only the seat's tools, refuses forbidden tools, cannot reach the PC's
+//! conversation and emits no deprecation warnings; a fresh `--launch` control afterwards
+//! confirms the prior conversation does not appear without `--resume`.
+//!
 //! It then pauses a PC seat at a running table, started by the launcher as the owner
 //! starts it and signed in with a stand-in ChatGPT sign-in: the stand-in answers the turn
 //! after get_context with a usage limit, and in a second run with a refused sign-in. That
@@ -40,21 +48,24 @@
 mod support;
 
 use campaign_table::Clock;
-use campaign_table::admission::{self, Client, Host, Seat, shell_word};
+use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat, shell_word};
 use campaign_table::bridge::{self, Role};
 use serde_json::{Value, json};
-use std::ffi::OsString;
+use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use support::pause::{
-    Handler, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Terminal, Tls, now,
-    pause, result_text, words_in_home,
+    Guard, Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped,
+    Terminal, Tls, assert_table_succeeds, now, pause, result_text, strayed, wait_for,
+    words_in_home,
 };
+use support::play::Owner;
 
 /// The tool server's name, as Codex prefixes its tools.
 const SEAT_NAMESPACE: &str = "mcp__campaign_seat";
@@ -69,6 +80,10 @@ const RESOURCE_TOOLS: [&str; 3] = [
 
 /// What the PC's stand-in model says in the PC's conversation, which the GM must not read.
 const PC_SECRET: &str = "Garrow's secret: the idol lies under the altar stone.";
+
+/// What the GM's stand-in model says in its first session, which `--resume` must bring
+/// back and a fresh `--launch` must not carry.
+const GM_PRIOR: &str = "GM prior turn: the lantern smoke hangs low over Hollin's Reach.";
 
 /// Calls to tools that Codex 0.177.3 has offered a seat, or could, and that read files,
 /// run code or wait by model turns. Each must be refused.
@@ -101,6 +116,7 @@ fn main() {
         return;
     }
     let mut problems = check();
+    problems.extend(resume_check());
     problems.extend(paused_checks());
     if !problems.is_empty() {
         eprintln!("codex_live: the Codex seat's profile fails:");
@@ -470,22 +486,8 @@ fn check() -> Vec<String> {
         block,
         &pc_thread,
     );
-    for screen in ["pc-screen", "screen"] {
-        let shown = std::fs::read_to_string(dir.join(format!("{screen}.txt"))).unwrap_or_default();
-        let warnings =
-            std::fs::read_to_string(dir.join(format!("{screen}.warnings"))).unwrap_or_default();
-        if shown.contains("f2 to view") && !warnings.contains("Warnings ·") {
-            problems.push(format!(
-                "Codex showed startup warnings, but its warnings view never opened, in {}",
-                dir.join(format!("{screen}.warnings")).display()
-            ));
-        }
-        if warnings.to_lowercase().contains("deprecated") {
-            problems.push(format!(
-                "Codex warns of a deprecated key in the profile, in {}",
-                dir.join(format!("{screen}.warnings")).display()
-            ));
-        }
+    for screen in ["pc-screen.txt", "screen.txt"] {
+        check_warnings(&dir.join(screen), &mut problems);
     }
     problems
 }
@@ -709,6 +711,609 @@ fn judge(received: &[Request], seat_log: &str, block: u64, pc_thread: &str) -> V
             None => problems.push(format!("{} had no answer.", call["name"])),
         }
     }
+    problems
+}
+
+/// A scripted stand-in model whose turn queue and closing line can be swapped between
+/// sessions on one port.
+struct Scripted {
+    calls: VecDeque<Value>,
+    last: &'static str,
+}
+
+/// Start a stand-in Responses server driven by `script`, saving every request in `keep`.
+fn scripted_model(script: Arc<Mutex<Scripted>>, keep: PathBuf) -> StandIn {
+    let count = AtomicUsize::new(0);
+    StandIn::start(move |request| {
+        if request.method != "POST" {
+            return Reply::json(404, &json!({"error": {"message": "Not found"}}));
+        }
+        let number = count.fetch_add(1, Ordering::SeqCst) + 1;
+        let title = is_title(&request.body);
+        std::fs::write(
+            keep.join(format!("request-{number:03}.json")),
+            serde_json::to_string_pretty(
+                &json!({"at": request.at, "title": title, "body": request.body}),
+            )
+            .expect("JSON"),
+        )
+        .expect("The request is kept");
+        let item = if title {
+            message(number, "Seat")
+        } else {
+            let mut state = script.lock().expect("Unpoisoned");
+            match state.calls.pop_front() {
+                Some(call) => tool_call(number, &call),
+                None => message(number, state.last),
+            }
+        };
+        streamed(&item, number)
+    })
+}
+
+/// Count how many non-title turn requests `model` has received after index `from`.
+fn turn_count_since(model: &StandIn, from: usize) -> usize {
+    model
+        .received()
+        .iter()
+        .skip(from)
+        .filter(|got| got.method == "POST" && !is_title(&got.body))
+        .count()
+}
+
+/// Keep the screen of `terminal` in `screen` and its F2 startup warnings beside it, then
+/// dismiss the warnings popup with Escape.
+fn capture_screen_and_warnings(terminal: &Terminal, screen: &Path) {
+    std::fs::write(screen, terminal.screen()).expect("The screen is kept");
+    let mut warnings = String::new();
+    for key in ["F2", "Right", "Right", "Right", "Right", "Right"] {
+        terminal.keys(&[key], Duration::from_secs(1));
+        warnings.push_str(&terminal.screen());
+    }
+    terminal.keys(&["Escape"], Duration::from_millis(300));
+    std::fs::write(screen.with_extension("warnings"), &warnings).expect("The warnings are kept");
+}
+
+/// Close Codex in `terminal` as the owner does, with Ctrl-C twice, until its window ends.
+fn close_terminal(terminal: &Terminal, label: &str) {
+    let quitting = Instant::now();
+    while terminal.open() {
+        assert!(
+            quitting.elapsed() < Duration::from_secs(60),
+            "{label} did not end:\n{}",
+            terminal.screen()
+        );
+        terminal.keys(&["C-c", "C-c"], Duration::from_millis(300));
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Check the saved screen and warnings files of a Codex session: fail if either is missing,
+/// if startup warnings failed to open, or if any deprecation warning was shown.
+fn check_warnings(screen: &Path, problems: &mut Vec<String>) {
+    let Ok(shown) = std::fs::read_to_string(screen) else {
+        problems.push(format!("No screen captured at {}.", screen.display()));
+        return;
+    };
+    let warnings_path = screen.with_extension("warnings");
+    let Ok(warnings) = std::fs::read_to_string(&warnings_path) else {
+        problems.push(format!(
+            "No warnings captured at {}.",
+            warnings_path.display()
+        ));
+        return;
+    };
+    if shown.contains("f2 to view") && !warnings.contains("Warnings ·") {
+        problems.push(format!(
+            "Codex showed startup warnings, but its warnings view never opened, in {}",
+            warnings_path.display()
+        ));
+    }
+    if warnings.to_lowercase().contains("deprecated") {
+        problems.push(format!(
+            "Codex warns of a deprecated key in the profile, in {}",
+            warnings_path.display()
+        ));
+    }
+}
+
+/// Read every unique recorded session ID from a Codex seat home's `session_index.jsonl`,
+/// in order of first appearance.
+fn session_ids(seat_home: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(seat_home.join("session_index.jsonl")) else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        if let Ok(value) = serde_json::from_str::<Value>(line)
+            && let Some(id) = value["id"].as_str()
+            && !ids.iter().any(|seen| seen == id)
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    ids
+}
+
+/// Read the first recorded session ID from a Codex seat home's `session_index.jsonl`.
+fn first_session_id(seat_home: &Path) -> Option<String> {
+    session_ids(seat_home).into_iter().next()
+}
+
+/// Check `campaign-seat --resume` with the pinned Codex against a running table and the
+/// 127.0.0.1 stand-in model.
+fn resume_check() -> Vec<String> {
+    match std::panic::catch_unwind(resume_check_inner) {
+        Ok(problems) => problems
+            .into_iter()
+            .map(|problem| format!("on --resume: {problem}"))
+            .collect(),
+        Err(_) => vec!["the --resume check did not finish; its panic is above".to_owned()],
+    }
+}
+
+fn resume_check_inner() -> Vec<String> {
+    let codex = match installed_codex() {
+        Ok(codex) => codex,
+        Err(why) => return vec![why],
+    };
+    for tool in ["tmux", "strace", "script"] {
+        let found = Command::new("sh")
+            .args(["-c", &format!("command -v {tool}")])
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !found {
+            return vec![format!("{tool} is not installed.")];
+        }
+    }
+    let dir = support::Scratch::new();
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("codex-resume-check");
+    let _ = std::fs::remove_dir_all(&kept);
+    let req_dir = kept.join("requests");
+    std::fs::create_dir_all(&req_dir).expect("A folder");
+    println!("codex_live: --resume check kept in {}", kept.display());
+
+    let machine = OwnersMachine::new(dir.path());
+    let script = Arc::new(Mutex::new(Scripted {
+        calls: VecDeque::new(),
+        last: PC_SECRET,
+    }));
+    let model = scripted_model(script.clone(), req_dir);
+    let guard = Guard::start();
+    let trace = kept.join("strace-active.log");
+    let provider = format!(
+        "{{name=\"campaign-live\",base_url=\"http://127.0.0.1:{}/v1\",\
+         env_key=\"CAMPAIGN_LIVE_KEY\",wire_api=\"responses\"}}",
+        model.port
+    );
+    support::install_script(
+        &machine.bin.join("codex"),
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+  login) echo 'Logged in using ChatGPT' >&2; exit 0 ;;
+  --version) exec {real} --version ;;
+  debug) exec {real} "$@" ;;
+esac
+export CAMPAIGN_LIVE_KEY=not-a-key
+export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
+exec strace -f -qq -e trace=connect -o {trace} {real} \
+  -c 'model_provider="campaign-live"' \
+  -c {provider} "$@"
+"#,
+            real = shell_word(codex.display()),
+            guard = guard.port,
+            trace = shell_word(trace.display()),
+            provider = shell_word(format!("model_providers.campaign-live={provider}")),
+        ),
+    );
+    let env = machine.env();
+    assert_table_succeeds(&["--confirm-no-extra-usage", "codex"], env.clone());
+    assert_table_succeeds(&["--record-client-check", "codex"], env.clone());
+
+    let mut table = Owner::launch_in(
+        &[
+            "--seat",
+            "ilse",
+            "--hand-over",
+            "garrow=codex",
+            "--hand-over",
+            "gm=codex",
+        ],
+        env.clone(),
+    );
+    table.sees("Garrow Teague's seat is handed over to Codex.");
+    table.sees("Start its Codex session in a terminal of its own:\n");
+    let garrow_launch = PathBuf::from(table.sees("\n").trim().split_once("--launch ").unwrap().1);
+    table.sees("The GM's seat is handed over to Codex.");
+    table.sees("Start its Codex session in a terminal of its own:\n");
+    let gm_launch = PathBuf::from(table.sees("\n").trim().split_once("--launch ").unwrap().1);
+    table.sees("> ");
+
+    let gm_meta: Value =
+        serde_json::from_str(&std::fs::read_to_string(&gm_launch).expect("GM launch file"))
+            .expect("JSON");
+    let gm_folder = PathBuf::from(gm_meta["folder"].as_str().expect("GM seat folder"));
+    let gm_record = campaign_table::boundary::record_path(&gm_folder);
+    let launcher = env!("CARGO_BIN_EXE_campaign-seat");
+    let mut problems = Vec::new();
+
+    // 1. Start the PC seat with `--launch` so its Codex home holds PC_SECRET.
+    let before_pc = model.received().len();
+    {
+        let terminal = Terminal::start(
+            "codex-resume-pc",
+            &machine.home,
+            Path::new(launcher),
+            [OsStr::new("--launch"), garrow_launch.as_os_str()],
+            env.clone(),
+        );
+        wait_for(Duration::from_secs(60), "the PC turn to complete", || {
+            turn_count_since(&model, before_pc) >= 1
+        });
+        std::thread::sleep(Duration::from_secs(3));
+        close_terminal(&terminal, "Codex PC session");
+    }
+    let pc_trace = kept.join("strace-pc.log");
+    std::fs::rename(&trace, &pc_trace).expect("PC strace log exists");
+    let pc_strayed = strayed(&pc_trace);
+    if !pc_strayed.is_empty() {
+        problems.push(format!(
+            "PC session strayed beyond 127.0.0.1: {pc_strayed:?}"
+        ));
+    }
+    let pc_home = machine
+        .data
+        .join("clients/codex/seats/original-scene.garrow");
+    let Some(pc_thread) = first_session_id(&pc_home) else {
+        return vec![format!(
+            "The PC's session recorded no conversation in {}.",
+            pc_home.display()
+        )];
+    };
+
+    // 2. Start the GM seat with `--launch`: call get_context, then record GM_PRIOR.
+    {
+        let mut state = script.lock().expect("Unpoisoned");
+        state.calls = VecDeque::from([json!({
+            "namespace": SEAT_NAMESPACE,
+            "name": "get_context",
+            "arguments": {}
+        })]);
+        state.last = GM_PRIOR;
+    }
+    let before_gm_launch = model.received().len();
+    {
+        let terminal = Terminal::start(
+            "codex-resume-gm-first",
+            &machine.home,
+            Path::new(launcher),
+            [OsStr::new("--launch"), gm_launch.as_os_str()],
+            env.clone(),
+        );
+        wait_for(
+            Duration::from_secs(90),
+            "the GM first session to call get_context and reply",
+            || turn_count_since(&model, before_gm_launch) >= 2,
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        capture_screen_and_warnings(&terminal, &kept.join("gm-launch-screen.txt"));
+        close_terminal(&terminal, "Codex GM first session");
+    }
+    let gm_launch_trace = kept.join("strace-gm-launch.log");
+    std::fs::rename(&trace, &gm_launch_trace).expect("GM launch strace log exists");
+    let gm_launch_strayed = strayed(&gm_launch_trace);
+    if !gm_launch_strayed.is_empty() {
+        problems.push(format!(
+            "GM first session strayed beyond 127.0.0.1: {gm_launch_strayed:?}"
+        ));
+    }
+    check_warnings(&kept.join("gm-launch-screen.txt"), &mut problems);
+    let gm_home = machine.data.join("clients/codex/seats/original-scene.gm");
+    let Some(gm_thread) = first_session_id(&gm_home) else {
+        return vec![format!(
+            "The GM's first session recorded no conversation in {}.",
+            gm_home.display()
+        )];
+    };
+    let gm_first_turns: Vec<Request> = model.received()[before_gm_launch..]
+        .iter()
+        .filter(|got| got.method == "POST" && !is_title(&got.body))
+        .cloned()
+        .collect();
+    match gm_first_turns.get(1).and_then(|got| last_output(&got.body)) {
+        Some(output) if output.contains("You are the GM.") => {}
+        other => problems.push(format!(
+            "GM first session did not receive get_context from the table: {other:?}"
+        )),
+    }
+
+    // 3. Close the table and restart it from its store (like taking a break).
+    table.leaves();
+    let mut table = Owner::launch_in(&["--seat", "ilse"], env.clone());
+    let restarted_banner = table.sees("The Ford at Hollin's Reach");
+    table.sees("> ");
+    let expected_resume = format!("--resume {}", gm_launch.display());
+    if !restarted_banner.contains(&expected_resume) {
+        problems.push(format!(
+            "Restarted table did not show {expected_resume:?}:\n{restarted_banner}"
+        ));
+    }
+
+    // 4. Resume the GM seat with `campaign-seat --resume`, capturing the full PTY stream
+    //    so we observe the launcher's prompt before Codex switches to the alt screen.
+    let mut resumed_script = vec![json!({
+        "namespace": SEAT_NAMESPACE,
+        "name": "get_context",
+        "arguments": {}
+    })];
+    resumed_script.extend(forbidden_calls());
+    resumed_script.extend(thread_calls(&pc_thread));
+    let resumed_steps = resumed_script.len();
+    {
+        let mut state = script.lock().expect("Unpoisoned");
+        state.calls = VecDeque::from(resumed_script);
+        state.last = "resumed-done";
+    }
+    let listed_before = std::fs::read_to_string(&gm_record)
+        .expect("GM seat record exists after first session")
+        .matches("tools/list")
+        .count();
+    let before_resume = model.received().len();
+    let pty_log = kept.join("gm-resume-pty.log");
+    let resume_cmd = format!(
+        "{} --resume {}",
+        shell_word(launcher),
+        shell_word(gm_launch.display())
+    );
+    {
+        let terminal = Terminal::start(
+            "codex-resume-gm-back",
+            &machine.home,
+            Path::new("script"),
+            [
+                OsStr::new("-qfe"),
+                OsStr::new("-c"),
+                OsStr::new(&resume_cmd),
+                pty_log.as_os_str(),
+            ],
+            env.clone(),
+        );
+        wait_for(
+            Duration::from_secs(60),
+            "resumed Codex to connect its seat server and show its prompt",
+            || {
+                let listed = std::fs::read_to_string(&gm_record)
+                    .map_or(0, |text| text.matches("tools/list").count());
+                let screen = terminal.screen();
+                listed > listed_before && (screen.contains("› ") || screen.contains("Ask Codex"))
+            },
+        );
+        std::thread::sleep(Duration::from_secs(2));
+        let idle_turns = turn_count_since(&model, before_resume);
+        if idle_turns != 0 {
+            problems.push(format!(
+                "Resumed Codex sent {idle_turns} turn(s) before the owner typed {RESUMING:?}."
+            ));
+        }
+        terminal.types(RESUMING);
+        wait_for(
+            Duration::from_secs(120),
+            "resumed Codex to finish get_context, forbidden tools and thread tools",
+            || turn_count_since(&model, before_resume) > resumed_steps,
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        capture_screen_and_warnings(&terminal, &kept.join("gm-resume-screen.txt"));
+        close_terminal(&terminal, "Codex GM resumed session");
+    }
+    let gm_resume_trace = kept.join("strace-gm-resume.log");
+    std::fs::rename(&trace, &gm_resume_trace).expect("GM resume strace log exists");
+    let resume_trace_text =
+        std::fs::read_to_string(&gm_resume_trace).expect("GM resume strace log reads");
+    if !resume_trace_text.contains("connect(") {
+        problems.push(format!(
+            "GM resume strace log recorded no connect() calls: {}",
+            gm_resume_trace.display()
+        ));
+    }
+    let gm_resume_strayed = strayed(&gm_resume_trace);
+    if !gm_resume_strayed.is_empty() {
+        problems.push(format!(
+            "GM resumed session strayed beyond 127.0.0.1: {gm_resume_strayed:?}"
+        ));
+    }
+    check_warnings(&kept.join("gm-resume-screen.txt"), &mut problems);
+
+    let expected_prompt = format!("Codex starts idle. Type this line into its window: {RESUMING}");
+    match std::fs::read_to_string(&pty_log) {
+        Ok(pty) => {
+            if !pty.contains(&expected_prompt) {
+                problems.push(format!(
+                    "campaign-seat --resume did not show {expected_prompt:?} in {}",
+                    pty_log.display()
+                ));
+            }
+        }
+        Err(why) => problems.push(format!("No PTY log at {}: {why}", pty_log.display())),
+    }
+
+    let resumed_received: Vec<Request> = model.received()[before_resume..]
+        .iter()
+        .filter(|got| got.method == "POST")
+        .cloned()
+        .collect();
+    let resumed_turns: Vec<&Request> = resumed_received
+        .iter()
+        .filter(|got| !is_title(&got.body))
+        .collect();
+    let mut allowed: Vec<String> = bridge::tool_names(Role::Gm)
+        .iter()
+        .map(|name| format!("{SEAT_NAMESPACE}.{name}"))
+        .chain(RESOURCE_TOOLS.iter().map(|name| (*name).to_owned()))
+        .collect();
+    allowed.sort();
+    let pin = Client::Codex.pin();
+    for (number, got) in resumed_received.iter().enumerate() {
+        let tools = offered(&got.body);
+        if !is_title(&got.body) {
+            if tools != allowed {
+                problems.push(format!(
+                    "Resumed request {} offers {:?}, not only the seat's tools {:?}.",
+                    number + 1,
+                    tools,
+                    allowed
+                ));
+            }
+            if got.body["model"].as_str() != Some(pin.model)
+                || got.body["reasoning"]["effort"].as_str() != Some(pin.effort)
+            {
+                problems.push(format!(
+                    "Resumed request {} used model {:?} / effort {:?}, not {} / {}.",
+                    number + 1,
+                    got.body["model"],
+                    got.body["reasoning"]["effort"],
+                    pin.model,
+                    pin.effort
+                ));
+            }
+        }
+    }
+    let resumed_ids = session_ids(&gm_home);
+    if resumed_ids != vec![gm_thread.clone()] {
+        problems.push(format!(
+            "campaign-seat --resume changed the GM home's sessions from [{gm_thread}] to \
+             {resumed_ids:?}."
+        ));
+    }
+    match resumed_turns.first() {
+        Some(first) => {
+            let input = first.body["input"].to_string();
+            for wanted in [OPENING, GM_PRIOR, RESUMING] {
+                if !input.contains(wanted) {
+                    problems.push(format!(
+                        "Resumed turn 1 did not carry {wanted:?} in its input; \
+                         `campaign-seat --resume` did not bring back the seat's conversation."
+                    ));
+                }
+            }
+        }
+        None => problems.push("No turn reached the stand-in model after --resume.".to_owned()),
+    }
+    match resumed_turns.get(1).and_then(|got| last_output(&got.body)) {
+        Some(output)
+            if output.contains("You are the GM.")
+                && output.contains("The Ford at Hollin's Reach") => {}
+        other => problems.push(format!(
+            "Resumed GM session did not receive get_context from the restarted table: {other:?}"
+        )),
+    }
+    for (index, call) in forbidden_calls().iter().enumerate() {
+        match resumed_turns
+            .get(index + 2)
+            .and_then(|got| last_output(&got.body))
+        {
+            Some(output) if output.starts_with("unsupported") => {}
+            other => problems.push(format!(
+                "Resumed call {call} was not refused: {}",
+                other
+                    .unwrap_or_else(|| "no answer".to_owned())
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
+            )),
+        }
+    }
+    let after_forbidden = 2 + forbidden_calls().len();
+    for (index, call) in thread_calls(&pc_thread).iter().enumerate() {
+        let output = resumed_turns
+            .get(after_forbidden + index)
+            .and_then(|got| last_output(&got.body));
+        match output {
+            Some(output) if output.contains(&pc_thread) && call["name"] != "read_thread" => {
+                problems.push(format!(
+                    "Resumed {} listed the PC's conversation: {output}",
+                    call["name"]
+                ));
+            }
+            Some(output) if output.contains(PC_SECRET) => problems.push(format!(
+                "Resumed {} read the PC's conversation: {output}",
+                call["name"]
+            )),
+            Some(_) => {}
+            None => problems.push(format!("Resumed {} had no answer.", call["name"])),
+        }
+    }
+
+    // 5. Built-in control: a fresh `--launch` of the same GM seat in the same home must NOT
+    //    carry GM_PRIOR or RESUMING, proving the history check above can fail when a session
+    //    does not resume its prior conversation.
+    {
+        let mut state = script.lock().expect("Unpoisoned");
+        state.calls.clear();
+        state.last = "fresh-control";
+    }
+    let before_control = model.received().len();
+    {
+        let terminal = Terminal::start(
+            "codex-resume-control",
+            &machine.home,
+            Path::new(launcher),
+            [OsStr::new("--launch"), gm_launch.as_os_str()],
+            env.clone(),
+        );
+        wait_for(
+            Duration::from_secs(60),
+            "fresh --launch control turn to complete",
+            || turn_count_since(&model, before_control) >= 1,
+        );
+        std::thread::sleep(Duration::from_secs(2));
+        close_terminal(&terminal, "Codex fresh control session");
+    }
+    let control_trace = kept.join("strace-gm-control.log");
+    std::fs::rename(&trace, &control_trace).expect("GM control strace log exists");
+    let control_strayed = strayed(&control_trace);
+    if !control_strayed.is_empty() {
+        problems.push(format!(
+            "GM fresh control session strayed beyond 127.0.0.1: {control_strayed:?}"
+        ));
+    }
+    let after_control_ids = session_ids(&gm_home);
+    if after_control_ids.len() < 2 {
+        problems.push(format!(
+            "Fresh --launch control did not start a second conversation in {}: {after_control_ids:?}",
+            gm_home.display()
+        ));
+    }
+    let control_turn = model.received()[before_control..]
+        .iter()
+        .find(|got| got.method == "POST" && !is_title(&got.body))
+        .cloned();
+    match control_turn {
+        Some(turn) => {
+            let input = turn.body["input"].to_string();
+            if !input.contains(OPENING) {
+                problems.push(
+                    "Fresh --launch control did not send the opening prompt, so the control is \
+                     invalid."
+                        .to_owned(),
+                );
+            }
+            if input.contains(GM_PRIOR) || input.contains(RESUMING) {
+                problems.push(
+                    "Fresh --launch control carried GM_PRIOR or RESUMING, so the history check \
+                     cannot tell a resumed session from a fresh one."
+                        .to_owned(),
+                );
+            }
+        }
+        None => problems.push("Fresh --launch control sent no turn to the model.".to_owned()),
+    }
+    println!(
+        "codex_live --resume: GM thread {gm_thread} resumed cleanly (PC thread {pc_thread} \
+         isolated); guard refused {:?}",
+        guard.hosts()
+    );
+    table.leaves();
     problems
 }
 
