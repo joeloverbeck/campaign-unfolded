@@ -270,6 +270,38 @@ fn the_owners_diagnostics_date_each_wait_say_what_woke_it_and_list_calls_made_wi
     }
 }
 
+/// AC-08 holds a decision pending for at least 30 minutes: the report counts a wait woken
+/// at 30 minutes and leaves out one woken a second sooner.
+#[test]
+fn the_report_counts_the_waits_woken_after_30_minutes_or_more() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    let gm_waits = waiting.wait(&gm);
+    waiting.clock.advance(Duration::from_secs(1));
+    let garrow_waits = waiting.wait(&garrow);
+    waiting.clock.advance(Duration::from_secs(30 * 60 - 1));
+    waiting.table.tend();
+    let decision = waiting.table.view(ILSE).unwrap().pending.unwrap().revision;
+    waiting
+        .table
+        .choose(ILSE, "half-hour", decision, 1)
+        .unwrap();
+    answered(&gm_waits).expect("The GM is woken");
+    answered(&garrow_waits).expect("Garrow is woken");
+
+    let report = waits::report(&waits::read(&waiting.waits).unwrap());
+
+    let gm_part = seat_part(&report, "Codex, seat gm");
+    assert!(
+        gm_part.contains("Waits held: 1; woken: 1; woken after 30 minutes or more: 1;"),
+        "{gm_part}"
+    );
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
+    assert!(
+        garrow_part.contains("Waits held: 1; woken: 1; woken after 30 minutes or more: 0;"),
+        "{garrow_part}"
+    );
+}
+
 #[test]
 fn words_told_to_one_companion_wake_that_companion_and_the_gm_only() {
     let mut waiting = Waiting::new();

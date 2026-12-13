@@ -427,6 +427,10 @@ fn line(call: &Call) -> String {
     format!("{mark}{}  {what}", date(call.asked))
 }
 
+/// The shortest pause AC-08 asks a pending decision to survive, in milliseconds: the
+/// report counts the waits woken after at least this long.
+const LONG_WAIT: u64 = 30 * 60 * 1000;
+
 /// The held waits, idle calls and calls after the scene ended of one client's seat.
 fn summary(group: &[&Call]) -> String {
     let held: Vec<&&Call> = group
@@ -436,7 +440,7 @@ fn summary(group: &[&Call]) -> String {
     let woken = held.iter().filter(|call| call.outcome == "woken");
     let long = woken
         .clone()
-        .filter(|call| call.lasted() >= 2 * 60 * 60 * 1000)
+        .filter(|call| call.lasted() >= LONG_WAIT)
         .count();
     let longest = held.iter().map(|call| call.lasted()).max();
     let idle: Vec<String> = group
@@ -450,9 +454,10 @@ fn summary(group: &[&Call]) -> String {
         .map(|call| tool(call))
         .collect();
     let mut out = format!(
-        "  Waits held: {}; woken: {}; woken after two hours or more: {long}",
+        "  Waits held: {}; woken: {}; woken after {} or more: {long}",
         held.len(),
-        woken.count()
+        woken.count(),
+        minutes(LONG_WAIT)
     );
     if let Some(longest) = longest {
         out.push_str(&format!("; longest: {}", duration(longest)));
@@ -513,6 +518,11 @@ fn cause(cause: Option<&Cause>) -> String {
 
 fn lines(count: usize) -> String {
     format!("{count} new line{}", if count == 1 { "" } else { "s" })
+}
+
+/// A whole number of minutes in words, such as `30 minutes`.
+fn minutes(millis: u64) -> String {
+    format!("{} minutes", millis / 60_000)
 }
 
 /// A length of time in hours, minutes and seconds.
