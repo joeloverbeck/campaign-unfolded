@@ -68,12 +68,14 @@ pub struct Change<'a> {
     pub open: Option<Open>,
 }
 
-/// The authority a seat's credential grants: the seat, the role played from it and the
-/// controller epoch the credential was issued for. A later epoch supersedes it.
+/// The authority a seat's credential grants: the seat, the role played from it, the
+/// client chosen for it, and the controller epoch the credential was issued for. A later
+/// epoch supersedes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
     pub seat: &'static str,
     pub role: String,
+    pub client: Option<Client>,
     pub epoch: u64,
 }
 
@@ -249,15 +251,23 @@ impl Store {
         let row = self
             .connection
             .query_row(
-                "SELECT seat, role, epoch FROM controls WHERE credential = ?1",
+                "SELECT seat, role, client, epoch FROM controls WHERE credential = ?1",
                 [credential],
-                |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get::<_, i64>(2)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
             )
             .optional()?;
-        row.map(|(seat, role, epoch)| {
+        row.map(|(seat, role, client, epoch)| {
             Ok(Control {
                 seat: self.seat(&seat)?.id,
                 role,
+                client: client.as_deref().and_then(Client::named),
                 epoch: epoch.unsigned_abs(),
             })
         })
@@ -266,14 +276,21 @@ impl Store {
 
     /// The current control of `seat`.
     pub fn control_of(&self, seat: &str) -> Result<Control, StoreError> {
-        let (role, epoch) = self.connection.query_row(
-            "SELECT role, epoch FROM controls WHERE seat = ?1",
+        let (role, client, epoch) = self.connection.query_row(
+            "SELECT role, client, epoch FROM controls WHERE seat = ?1",
             [seat],
-            |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
         )?;
         Ok(Control {
             seat: self.seat(seat)?.id,
             role,
+            client: client.as_deref().and_then(Client::named),
             epoch: epoch.unsigned_abs(),
         })
     }

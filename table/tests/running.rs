@@ -465,7 +465,7 @@ fn a_client_that_quits_by_terminating_its_tool_server_tells_the_owner_its_sessio
     let mut agent = Agent::launch(&seat);
     agent.calls("get_context", json!({}));
 
-    // Codex 0.177.3 quits by sending its tool server SIGTERM, its input still open.
+    // Codex 0.177.4 quits by sending its tool server SIGTERM, its input still open.
     let terminated = Command::new("kill")
         .args(["-TERM", &agent.bridge.id().to_string()])
         .status()

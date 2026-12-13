@@ -111,6 +111,39 @@
 //! false, whatever the model selects, unless `[features] multi_agent_v2` is on (off by
 //! default). The profile therefore sets `multi_agent_v2 = false` in its place and keeps
 //! `[agents] enabled = false`; the live check fails on any deprecation warning.
+//!
+//! The Codex pin moved from 0.177.3 to 0.177.4 on 2026-12-13. Checked:
+//! `openai/codex` `rust-v0.177.3...rust-v0.177.4` has two commits (`3700437`
+//! composer-prediction access-program fix and `50c90d2` version bump), with zero CLI,
+//! configuration, feature, tool, model-catalog or MCP changes; `codex --help`,
+//! `codex resume --help`, `codex login --help` and `codex debug models --bundled` on the
+//! installed 0.177.4 match 0.177.3; and `scripts/check-clients codex` passes against
+//! 0.177.4. The next live run confirms the subscription route.
+//!
+//! Ancestor project-root and skill discovery, read in `openai/codex` at `rust-v0.177.4`:
+//! `codex-rs/config/src/project_root_markers.rs` and
+//! `codex-rs/config/src/loader/mod.rs` (`discover_project_root`) walk ancestors above
+//! `cwd` looking for `[".git"]` by default, loading ancestor `.codex/config.toml` and
+//! triggering repository discovery if the owner's home or store sits under a Git
+//! directory; `codex-rs/ext/skills/src/host_roots.rs` (`find_project_root` and
+//! `repo_agents_skill_roots`) scans `.agents/skills` up to the discovered project root;
+//! and `codex-rs/config/src/skills_config.rs` (`SkillsConfig`) and
+//! `codex-rs/config/src/config_toml.rs` default `[skills] include_instructions` and
+//! `[skills.bundled] enabled` to true. The base configuration therefore sets
+//! `project_root_markers = []`, `[skills] include_instructions = false`, and
+//! `[skills.bundled] enabled = false`.
+//!
+//! Folder trust on startup, read in `openai/codex` at `rust-v0.177.4`: even with
+//! `project_root_markers = []`, `codex-rs/tui/src/config_update.rs`
+//! (`read_remote_project_trust`) still checks `default_project_root_markers()` (`[".git"]`)
+//! when deciding whether `cwd` is projectless, and blocks startup on the interactive folder
+//! trust prompt whenever an ancestor holds `.git/HEAD` unless `cwd` has
+//! `[projects.<folder>] trust_level = "trusted"`. Each seat's profile therefore marks its
+//! own table-created folder trusted, matching Claude Code's `hasTrustDialogAccepted`. That
+//! does not widen permissions or load ancestor configuration: `sandbox_mode = "read-only"`
+//! (`config_toml.rs` `derive_permission_profile`) and `approval_policy = "never"`
+//! (`core/src/config/mod.rs`) remain explicit, and `project_root_markers = []` keeps
+//! project-layer discovery scoped to the seat's own folder alone (which has no `.codex`).
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -135,7 +168,7 @@ pub const PINNED: [Pin; 2] = [
     },
     Pin {
         client: Client::Codex,
-        version: "0.177.3",
+        version: "0.177.4",
         model: "gpt-6.2-sol",
         effort: "high",
     },
@@ -1679,6 +1712,8 @@ fn codex_profile(
          model_reasoning_effort = {}\n\
          model_catalog_json = {}\n\
          developer_instructions = {}\n\n\
+         [projects.{}]\n\
+         trust_level = \"trusted\"\n\n\
          [mcp_servers.{SERVER}]\n\
          command = {}\n\
          args = [\"--seat\", {}]\n\
@@ -1692,6 +1727,7 @@ fn codex_profile(
         toml_string(pin.effort),
         toml_string(&catalog.to_string_lossy()),
         toml_string(&role_instructions(seat.role)),
+        toml_string(&seat.folder.to_string_lossy()),
         toml_string(&seat.bridge.to_string_lossy()),
         toml_string(&seat.launch.to_string_lossy()),
         toml_string(token),
@@ -1727,7 +1763,7 @@ fn seat_key(launch: &Path) -> String {
 }
 
 /// Sign the Codex home `home` in with the owner's one sign-in in `root`: its `auth.json`
-/// is a link to the root's. Codex 0.177.3 reads through the link, saves a refreshed token
+/// is a link to the root's. Codex 0.177.4 reads through the link, saves a refreshed token
 /// onto the link's target by rename, so the link stays, and commits a refresh under a lock
 /// beside that target, compared with what it read, as for sessions sharing one home
 /// (openai/codex `login/src/auth/storage.rs`, `storage_file.rs`, `storage_commit.rs`).
@@ -1753,8 +1789,8 @@ fn share_sign_in(root: &Path, home: &Path) -> Result<(), String> {
 }
 
 /// The seats' Codex home's own configuration: subscription sign-in only, the OpenAI
-/// provider, no shell, web, apps, plugins, subagents or project instructions, and a
-/// read-only sandbox that never asks.
+/// provider, no shell, web, apps, plugins, subagents, skills or ancestor project
+/// discovery, and a read-only sandbox that never asks.
 const CODEX_BASE: &str = "# The seats' Codex home, written by Campaign Unfolded's table.
 forced_login_method = \"chatgpt\"
 cli_auth_credentials_store = \"file\"
@@ -1763,6 +1799,13 @@ approval_policy = \"never\"
 sandbox_mode = \"read-only\"
 web_search = \"disabled\"
 project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
 
 [features]
 shell_tool = false

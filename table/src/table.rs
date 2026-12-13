@@ -947,7 +947,7 @@ impl Table {
         self.log.cause(Cause::of(seat, "session", Some(op)));
         let asked = Asked {
             seat,
-            client: self.clients.get(seat).copied().flatten(),
+            client: control.client,
             epoch: control.epoch,
             identity: identity.to_owned(),
             op,
@@ -1120,7 +1120,7 @@ impl Table {
     }
 
     /// The seat `caller` acts for. A session acts for its seat only while the control it
-    /// was granted, seat, role and epoch, is the seat's current one.
+    /// was granted, seat, role, client and epoch, is the seat's current one.
     fn seat_of(&self, caller: Caller) -> Result<&'static str, Refused> {
         match caller {
             Caller::Owner { seat } => self.owners(seat),

@@ -109,7 +109,7 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
     served.map_err(|error| error.to_string())
 }
 
-/// Leave the seat before a signal ends this process. Codex 0.177.3 quits by sending its
+/// Leave the seat before a signal ends this process. Codex 0.177.4 quits by sending its
 /// tool server `SIGTERM` with the server's input still open, so serving never reaches its
 /// own leave; without this the owner is never told the session ended, and the seat stays
 /// held. A signal this process inherited as ignored stays ignored.
