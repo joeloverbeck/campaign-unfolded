@@ -6,7 +6,7 @@ This is the live evidence for [ticket #15](https://github.com/joeloverbeck/campa
 | --- | --- |
 | **Decision** | Whether a client holds a seat's wait for 30 minutes or more, wakes it on the table's events and spends no model call while it waits. #15 is accepted for each client separately. |
 | **Why live** | The tests show the table's side with an injected clock and short real waits: an open decision does not change, and only a relevant event ends a wait. Only a real client shows whether its waiting model resumes, and what it spends. |
-| **Burden** | Per client, about 1½ hours elapsed and 20 minutes of the owner's attention: setup, three moves, reading the report. Two sessions play, each woken a few times in each cycle. |
+| **Burden** | Per client, about 2 hours elapsed, setup included, and 20 minutes of the owner's attention: setup, three moves, reading the report. Two sessions play, each woken a few times in each cycle. |
 | **Stop** | Stop that client's run at its first failure: a wait that ends with no event, a model turn while a wait is held, a seat that keeps calling after the scene ended, a changed decision, a lost sign-in, a usage limit, or anything that would charge past the plan without your consent. A warning that offers credits or extra usage is not a failure while extra usage is off: decline it, record when it appeared and what it offered, and go on. Record what happened and how far the run got. |
 
 ## Set up one client
@@ -31,11 +31,11 @@ Keep the machine awake throughout and leave the client windows alone. Note any s
 
 ## Three wait/wake cycles
 
-Each cycle leaves Ilse's decision pending at least 30 minutes while both sessions wait.
+Each cycle leaves Ilse's decision pending at least 30 minutes while both sessions wait. Time each wait from when `/seats` shows both seats `waiting for the table`, and wait at least 31 minutes before the cycle's move. The report counts only waits woken after 30 minutes or more, so a wait timed to the minute could come out a few seconds short and go uncounted.
 
-1. **Speech.** After 30 minutes, check that `/seats` still shows both waiting and that Ilse's decision has the same number and options. Halfway through, type `/seats`: it should wake nobody. Then say something in character. Both seats wake. Let them answer if they choose, then wait until both are waiting again. The decision stays open.
-2. **First choice.** After 30 more minutes, check again, then `/choose` an option. The GM wakes to narrate, Garrow wakes to hear it, and the GM poses the next decision.
-3. **Second choice.** After 30 more minutes, check again, then choose. The GM narrates the end of the scene.
+1. **Speech.** After 31 minutes, check that `/seats` still shows both waiting and that Ilse's decision has the same number and options. Halfway through, type `/seats`: it should wake nobody. Then say something in character. Both seats wake. Let them answer if they choose, then wait until both are waiting again. The decision stays open.
+2. **First choice.** Once both seats are waiting again, wait 31 more minutes, check again, then `/choose` an option. The GM wakes to narrate, Garrow wakes to hear it, and the GM poses the next decision.
+3. **Second choice.** Once both seats are waiting again, wait 31 more minutes, check again, then choose. The GM narrates the end of the scene.
 
 If a wait breaks, the console says so and shows the words or command that resume the session. A session restarted with `--resume` starts idle: type the line the launcher shows into its window. A broken wait fails that cycle; record it and resume if you continue.
 

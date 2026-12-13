@@ -209,10 +209,8 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             client.title()
         );
     }
-    // 2.1.346 has no way to keep `/exit` or `/quit` while `--disable-slash-commands`
-    // turns every other command off.
-    if client == admission::Client::ClaudeCode {
-        eprintln!("It has no slash commands, so close it with Ctrl-C twice.");
+    if let Some(closing) = session.closing {
+        eprintln!("{closing}");
     }
     // The session runs as this process's child, so that its runtime folder can be removed
     // once it ends.

@@ -10,6 +10,17 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
+/// How a Claude Code seat's session is closed, as the launcher tells the owner: Claude
+/// Code 2.1.346 keeps no `/exit` or `/quit` while `--disable-slash-commands` turns every
+/// other command off.
+pub const CLAUDE_CLOSES: &str = "It has no slash commands, so close it with Ctrl-C twice.";
+
+/// What the launcher shows the owner as it starts a Claude Code seat whose owner types
+/// `line` into its window.
+pub fn claude_starts_idle(line: &str) -> String {
+    format!("Claude Code starts idle. Type this line into its window: {line}\n{CLAUDE_CLOSES}")
+}
+
 /// Put `script` at `path` as an executable stand-in for a program on the owner's PATH.
 ///
 /// The script is copied into place by a separate `install` process, so this test process

@@ -522,7 +522,8 @@ fn lines(count: usize) -> String {
 
 /// A whole number of minutes in words, such as `30 minutes`.
 fn minutes(millis: u64) -> String {
-    format!("{} minutes", millis / 60_000)
+    let count = millis / 60_000;
+    format!("{count} minute{}", if count == 1 { "" } else { "s" })
 }
 
 /// A length of time in hours, minutes and seconds.
@@ -560,4 +561,15 @@ fn date(millis: u64) -> String {
         of_day / 60 % 60,
         of_day % 60
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::minutes;
+
+    #[test]
+    fn a_whole_number_of_minutes_reads_as_words() {
+        assert_eq!(minutes(60_000), "1 minute");
+        assert_eq!(minutes(30 * 60_000), "30 minutes");
+    }
 }
