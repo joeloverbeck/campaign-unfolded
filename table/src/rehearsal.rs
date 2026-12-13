@@ -16,8 +16,11 @@
 //! shared document the situation does not name, such as the expedition's opening.
 //!
 //! **Its own history.** The rehearsal keeps its own store, by default
-//! `rehearsal.sqlite` beside the original scene's, and records its scene as
-//! `rehearsal/<id>`, which no other table opens. The archive is only read.
+//! `rehearsal.sqlite` beside the original scene's. The preparation records the digests of
+//! the situation file and the archive, and the rehearsal plays only while both still
+//! match. Its scene is recorded as `rehearsal/<id>/<situation>-<archive>`, with the start
+//! of each digest, which no other table and no other preparation opens: a store keeps the
+//! history of one preparation alone. The archive is only read.
 //!
 //! **What the owner sees.** Preparation and refusals show counts, positions, paths and
 //! the archive's digest, never a title, heading or passage of the archive or situation:
@@ -25,8 +28,7 @@
 
 use crate::scene::{Dossier, GM, Outcome, Part, Pc, Scene, Secret, Step, same_title};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -115,24 +117,59 @@ struct Archive {
     shared: BTreeMap<String, String>,
 }
 
+/// What a rehearsal is read from: the situation file and the party archive it names,
+/// each with its SHA-256 in hex.
+#[derive(Serialize, Deserialize)]
+struct Sources {
+    situation: PathBuf,
+    situation_sha256: String,
+    archive: PathBuf,
+    archive_sha256: String,
+}
+
 /// The private record of a preparation, beside the rehearsal's store.
-fn record_path(store: &Path) -> PathBuf {
-    store.with_extension("prepared.json")
+#[derive(Serialize, Deserialize)]
+struct Prepared {
+    #[serde(flatten)]
+    sources: Sources,
+    /// When, in seconds since the Unix epoch.
+    prepared: u64,
+}
+
+impl Prepared {
+    fn path(store: &Path) -> PathBuf {
+        store.with_extension("prepared.json")
+    }
+
+    /// The record of the preparation for the table kept at `store`, if there is one.
+    fn read(store: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(Self::path(store)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
 }
 
 /// Prepare the rehearsal `situation` describes for the table kept at `store`: read and
-/// check the situation and its archive, and record the archive's digest privately. What
-/// to tell the owner.
+/// check the situation and its archive, and record both digests privately. A store that
+/// holds the history of another preparation is refused, so that each rehearsal's history
+/// is its own. What to tell the owner.
 pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<String, String> {
     outside_checkout(store, "The rehearsal's store")?;
-    let (read, digest, archive_path) = read(situation)?;
-    let record = record_path(store);
-    let text = json!({
-        "situation": situation,
-        "archive": archive_path,
-        "sha256": digest,
-        "prepared": clock.unix_seconds(),
-    });
+    let (read, sources) = read(situation)?;
+    if crate::store::recorded_scene(store).is_some_and(|held| held != read.id) {
+        return Err(format!(
+            "The rehearsal's store, {}, holds the history of another preparation: of another \
+             situation or archive, or of another scene. A rehearsal keeps a history of its own: \
+             prepare it at a fresh store with --store PATH, and rehearse with the same --store.",
+            store.display()
+        ));
+    }
+    let digest = sources.archive_sha256.clone();
+    let record = Prepared::path(store);
+    let prepared = Prepared {
+        sources,
+        prepared: clock.unix_seconds(),
+    };
+    let text = serde_json::to_string(&prepared).expect("A preparation is JSON");
     crate::private::write(&record, &format!("{text}\n"))?;
     let samples: usize = read
         .dossiers
@@ -158,32 +195,45 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
 /// archive it was prepared from.
 pub fn load(situation: &Path, store: &Path) -> Result<Rehearsal, String> {
     outside_checkout(store, "The rehearsal's store")?;
-    let (read, digest, _) = read(situation)?;
+    let (read, sources) = read(situation)?;
     let again = format!(
-        "campaign-table --prepare-rehearsal {}",
-        crate::admission::shell_word(situation.display())
+        "campaign-table --prepare-rehearsal {} --store {}",
+        crate::admission::shell_word(situation.display()),
+        crate::admission::shell_word(store.display())
     );
-    let record = std::fs::read_to_string(record_path(store))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .ok_or_else(|| {
-            format!("This rehearsal has not been prepared. Prepare it first: {again}")
-        })?;
-    if record["sha256"].as_str() != Some(digest.as_str()) {
+    let prepared = Prepared::read(store).ok_or_else(|| {
+        format!("This rehearsal has not been prepared. Prepare it first: {again}")
+    })?;
+    if prepared.sources.archive_sha256 != sources.archive_sha256 {
         return Err(format!(
             "The party archive is not the copy this rehearsal was prepared from. Prepare it \
              again: {again}"
         ));
     }
+    if prepared.sources.situation_sha256 != sources.situation_sha256 {
+        return Err(format!(
+            "The situation file is not the one this rehearsal was prepared from. Prepare it \
+             again: {again}"
+        ));
+    }
     Ok(Rehearsal {
         scene: Box::leak(Box::new(read)),
-        digest,
+        digest: sources.archive_sha256,
     })
 }
 
-/// The scene the situation file at `path` describes, read with its archive: the scene,
-/// the archive's digest, and the archive's path.
-fn read(path: &Path) -> Result<(Scene, String, PathBuf), String> {
+/// The SHA-256 of `bytes`, in hex.
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The scene the situation file at `path` describes, read with its archive, and what it
+/// was read from.
+fn read(path: &Path) -> Result<(Scene, Sources), String> {
     outside_checkout(path, "The situation file")?;
     let text = std::fs::read_to_string(path)
         .map_err(|_| "The situation file cannot be read.".to_owned())?;
@@ -201,9 +251,15 @@ fn read(path: &Path) -> Result<(Scene, String, PathBuf), String> {
         |folder| folder.join(&situation.archive),
     );
     outside_checkout(&archive_path, "The party archive")?;
-    let (archive, digest) = read_archive(&archive_path)?;
-    let scene = scene(&situation, &archive)?;
-    Ok((scene, digest, archive_path))
+    let (archive, archive_sha256) = read_archive(&archive_path)?;
+    let sources = Sources {
+        situation: path.to_owned(),
+        situation_sha256: sha256(text.as_bytes()),
+        archive: archive_path,
+        archive_sha256,
+    };
+    let scene = scene(&situation, &archive, &sources)?;
+    Ok((scene, sources))
 }
 
 /// Refuse `path`, which `what` names, when it lies inside the checkout this table was
@@ -345,13 +401,7 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
     if bytes.len() as u64 > LIMIT {
         return Err(TOO_LARGE.to_owned());
     }
-    let digest = {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    };
+    let digest = sha256(&bytes);
     let unreadable = || "The party archive cannot be read as a ZIP archive.".to_owned();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| unreadable())?;
     let mut archive = Archive {
@@ -404,8 +454,10 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
     Ok((archive, digest))
 }
 
-/// The scene the situation describes, with what the archive says about each PC.
-fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
+/// The scene the situation describes, with what the archive says about each PC. Its id
+/// names the situation and both digests, so that a store keeps the history of one
+/// preparation alone.
+fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<Scene, String> {
     let named = situation.pcs.len();
     let unnamed = archive
         .players
@@ -525,7 +577,12 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         })
         .collect::<Vec<_>>();
     Ok(Scene {
-        id: leak(format!("rehearsal/{}", situation.id.trim())),
+        id: leak(format!(
+            "rehearsal/{}/{}-{}",
+            situation.id.trim(),
+            &sources.situation_sha256[..12],
+            &sources.archive_sha256[..12]
+        )),
         title: leak(situation.title.trim().to_owned()),
         framing: leak(situation.framing.trim().to_owned()),
         pcs: Box::leak(pcs.into_boxed_slice()),

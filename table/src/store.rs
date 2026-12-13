@@ -99,6 +99,18 @@ pub struct Store {
     scene: &'static Scene,
 }
 
+/// The id of the scene the store at `path` holds, when it can be read and holds one. The
+/// store is only read: nothing is created or changed.
+pub(crate) fn recorded_scene(path: &Path) -> Option<String> {
+    let connection =
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    connection
+        .query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
+            row.get(0)
+        })
+        .ok()
+}
+
 impl Store {
     /// Open the store at `path`, starting `scene` in it when it is new. A store of an
     /// earlier schema is brought up to this one.

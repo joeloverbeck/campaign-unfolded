@@ -855,11 +855,11 @@ fn the_rehearsal_keeps_its_own_history_and_leaves_the_original_scene_and_archive
         &["--rehearsal", situation, "--store", original_store],
         "/quit\n",
     );
-    let (prepared, _) = party.table(
+    let (prepared, refused) = party.table(
         &["--prepare-rehearsal", situation, "--store", original_store],
         "",
     );
-    let (crossed, refused) = party.table(
+    let (crossed, still_unprepared) = party.table(
         &["--rehearsal", situation, "--store", original_store],
         "/quit\n",
     );
@@ -894,18 +894,20 @@ fn the_rehearsal_keeps_its_own_history_and_leaves_the_original_scene_and_archive
         !rehearsal.contains(&mark("alder", "sample-chosen")),
         "{rehearsal}"
     );
-    // A rehearsal never plays in the original scene's store.
+    // A rehearsal is never prepared or played in the original scene's store.
     assert!(!unprepared, "{not_yet}");
     assert!(
         not_yet.contains("This rehearsal has not been prepared."),
         "{not_yet}"
     );
-    assert!(prepared);
-    assert!(!crossed, "{refused}");
+    assert!(!prepared, "{refused}");
     assert!(
-        refused.contains("this store holds the scene hollins-reach/1, not rehearsal/salt-toll"),
+        refused.contains(&format!(
+            "The rehearsal's store, {original_store}, holds the history of another preparation"
+        )),
         "{refused}"
     );
+    assert!(!crossed, "{still_unprepared}");
     assert!(party.data().join("rehearsal.sqlite").exists());
     // The archive is only read.
     assert_eq!(sha256sum(&party.archive()), digest);
@@ -1051,4 +1053,70 @@ fn the_table_refuses_a_rehearsal_and_its_preparation_named_together() {
         );
     }
     assert!(!party.data().join("rehearsal.prepared.json").exists());
+}
+
+#[test]
+fn an_edited_situation_asks_for_a_new_preparation_before_it_plays() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+    party.write_situation(|situation| {
+        situation["steps"][0]["question"] = json!("Gold for the toll now. What does Alder do?");
+    });
+
+    let (played, said) = party.table(&["--rehearsal", situation, "--seat", "alder"], "/quit\n");
+
+    assert!(!played, "{said}");
+    assert!(
+        said.contains("The situation file is not the one this rehearsal was prepared from."),
+        "{said}"
+    );
+    assert!(!said.contains("Gold for the toll"), "{said}");
+}
+
+#[test]
+fn a_rehearsal_prepared_again_from_an_edited_situation_keeps_no_earlier_history() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+    let (played, _) = party.table(
+        &["--rehearsal", situation, "--seat", "alder"],
+        "Two coins, no more.\n/choose 1\n/quit\n",
+    );
+    assert!(played);
+    party.write_situation(|situation| {
+        situation["steps"][0]["question"] = json!("Gold for the toll now. What does Alder do?");
+    });
+    let fresh = party.path("second/rehearsal.sqlite");
+    let fresh = fresh.to_str().unwrap();
+
+    let (again, refused) = party.table(&["--prepare-rehearsal", situation], "");
+    let (prepared, _) = party.table(&["--prepare-rehearsal", situation, "--store", fresh], "");
+    let (rehearsed, shown) = party.table(
+        &[
+            "--rehearsal",
+            situation,
+            "--store",
+            fresh,
+            "--seat",
+            "alder",
+        ],
+        "/quit\n",
+    );
+
+    assert!(!again, "{refused}");
+    assert!(
+        refused.contains("holds the history of another preparation"),
+        "{refused}"
+    );
+    assert!(refused.contains("--store"), "{refused}");
+    assert!(prepared && rehearsed, "{shown}");
+    assert!(shown.contains("Gold for the toll now."), "{shown}");
+    assert!(!shown.contains("Two coins, no more."), "{shown}");
+    assert!(
+        !shown.contains("Alder Quay acts: Pay for everyone."),
+        "{shown}"
+    );
 }
