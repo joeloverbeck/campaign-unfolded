@@ -20,3 +20,14 @@ if grep -E '^bevy(_[a-z0-9_]+)? ' <<<"$tree"; then
   echo "error: the workspace reaches Bevy" >&2
   exit 1
 fi
+
+# A change to the code that builds the seats' launch profiles also runs the client checks
+# against stand-in models, where both pinned clients are installed. CI has neither client,
+# so it skips this; the launcher still refuses a profile whose check is not recorded.
+profile_sources=(table/src/admission.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
+if [[ -z ${CI:-} ]] && command -v claude >/dev/null && command -v codex >/dev/null &&
+  base=$(git merge-base HEAD origin/main 2>/dev/null) &&
+  ! git diff --quiet "$base" -- "${profile_sources[@]}"; then
+  echo "check-workspace: the launch profile's sources changed; running scripts/check-clients"
+  scripts/check-clients all --no-record
+fi
