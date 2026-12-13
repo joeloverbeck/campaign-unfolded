@@ -9,5 +9,5 @@ A test, guard or stand-in check that claims a property of a client or the table 
 Flag:
 - a test that asserts only that a flag or variable is set, where the claim is about what the client does with it;
 - a guard that skips the case it names, such as a `connect` filter that ignores local sockets;
-- `unwrap_or_default()` or similar on the observed artefact, with no assertion that it exists;
+- `unwrap_or_default()`, an empty capture, or a `for` loop over observed requests or logs that passes when the input is missing or empty;
 - docs or runbooks claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim.

@@ -9,4 +9,4 @@ Check every flag, setting and environment variable in a seat's launch profile (`
 
 A setting's documented side effects count as much as its purpose: in Claude Code 2.1.346, `CLAUDE_CODE_SKIP_PROMPT_HISTORY` also turns off session transcripts, and so breaks `--resume`.
 
-After a profile change, show its effect red before green in the stand-in checks (`scripts/check-clients`), and confirm what only the subscription route shows in a live run.
+After a profile change, encode a negative control run in `pinned_claude.rs` or `codex_live.rs` that strips or reverts the new setting and fails unless the check goes red, then confirm what only the subscription route shows in a live run.

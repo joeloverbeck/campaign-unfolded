@@ -7,6 +7,9 @@
 //! CAMPAIGN_CODEX_LIVE=1 cargo test -p campaign-table --test codex_live
 //! ```
 //!
+//! `CAMPAIGN_CODEX_LIVE` accepts `1` or `all` for the full profile check (which
+//! `scripts/check-clients codex` requires), or a comma-separated subset of `check`,
+//! `resume`, and `pause` to iterate on one section during development.
 //! `CAMPAIGN_CODEX_LIVE_BLOCK` sets how long, in seconds, the stand-in seat server holds
 //! `wait_for_event` (300 by default). Each request the stand-in model received is kept,
 //! with its tools and instructions, in the folder the check prints.
@@ -148,6 +151,65 @@ fn forbidden_calls() -> Vec<Value> {
     ]
 }
 
+/// Which sections of `codex_live` to run, parsed from `CAMPAIGN_CODEX_LIVE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Selection {
+    check: bool,
+    resume: bool,
+    pause: bool,
+}
+
+impl Selection {
+    fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed == "1" || trimmed.eq_ignore_ascii_case("all") {
+            return Ok(Self {
+                check: true,
+                resume: true,
+                pause: true,
+            });
+        }
+        let mut selection = Self {
+            check: false,
+            resume: false,
+            pause: false,
+        };
+        let mut any = false;
+        for part in trimmed.split(',') {
+            match part.trim() {
+                "check" => {
+                    selection.check = true;
+                    any = true;
+                }
+                "resume" => {
+                    selection.resume = true;
+                    any = true;
+                }
+                "pause" => {
+                    selection.pause = true;
+                    any = true;
+                }
+                other => {
+                    return Err(format!(
+                        "unknown CAMPAIGN_CODEX_LIVE section {other:?}; use 1, all, or comma-separated check,resume,pause"
+                    ));
+                }
+            }
+        }
+        if !any {
+            return Err(
+                "CAMPAIGN_CODEX_LIVE is empty; use 1, all, or comma-separated check,resume,pause"
+                    .to_owned(),
+            );
+        }
+        Ok(selection)
+    }
+
+    fn is_full(self) -> bool {
+        self.check && self.resume && self.pause
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(at) = args.iter().position(|arg| arg == "--seat") {
@@ -155,16 +217,31 @@ fn main() {
         return;
     }
     verify_judges();
-    if std::env::var_os("CAMPAIGN_CODEX_LIVE").is_none() {
+    let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
-            "codex_live: skipped. Set CAMPAIGN_CODEX_LIVE=1, with Codex {} installed, to run it.",
+            "codex_live: skipped. Set CAMPAIGN_CODEX_LIVE=1 (or check,resume,pause), with Codex {} installed, to run it.",
             Client::Codex.pin().version
         );
         return;
+    };
+    let raw = raw.to_string_lossy();
+    let selection = match Selection::parse(&raw) {
+        Ok(selection) => selection,
+        Err(message) => {
+            eprintln!("codex_live: {message}");
+            std::process::exit(1);
+        }
+    };
+    let mut problems = Vec::new();
+    if selection.check {
+        problems.extend(check());
     }
-    let mut problems = check();
-    problems.extend(resume_check());
-    problems.extend(paused_checks());
+    if selection.resume {
+        problems.extend(resume_check());
+    }
+    if selection.pause {
+        problems.extend(paused_checks());
+    }
     if !problems.is_empty() {
         eprintln!("codex_live: the Codex seat's profile fails:");
         for problem in &problems {
@@ -172,7 +249,13 @@ fn main() {
         }
         std::process::exit(1);
     }
-    println!("codex_live: the Codex seat's profile passes.");
+    if selection.is_full() {
+        println!("codex_live: the Codex seat's profile passes.");
+    } else {
+        println!(
+            "codex_live: selected check(s) passed ({raw}); run with CAMPAIGN_CODEX_LIVE=1 for the full profile check."
+        );
+    }
 }
 
 /// What a stand-in seat server is told: how long to hold a wait, and where to log.
@@ -2748,4 +2831,16 @@ fn verify_judges() {
         problems.is_empty(),
         "a red negative control must satisfy both isolation control assertions: {problems:?}"
     );
+
+    // Self-check CAMPAIGN_CODEX_LIVE section selection: partial runs never satisfy is_full(),
+    // and empty or unknown values fail instead of silently skipping.
+    assert!(Selection::parse("1").unwrap().is_full());
+    assert!(Selection::parse("all").unwrap().is_full());
+    let resume_only = Selection::parse("resume").unwrap();
+    assert!(resume_only.resume && !resume_only.check && !resume_only.pause);
+    assert!(!resume_only.is_full());
+    let pair = Selection::parse("check, pause").unwrap();
+    assert!(pair.check && !pair.resume && pair.pause && !pair.is_full());
+    assert!(Selection::parse("").is_err());
+    assert!(Selection::parse("bogus").is_err());
 }

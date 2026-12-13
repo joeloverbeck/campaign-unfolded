@@ -14,6 +14,8 @@ In Codex, follow the global subagent policy. Recommend `gpt-6.2-sol` unless the 
 
 In Claude Code, follow its global subagent policy and the owner's standing choices from 2026-12-12. Use Opus 5.5 at default effort for implementers and live-run drivers, and at high effort for code reviewers.
 
+In Antigravity, follow its global subagent policy and the owner's standing choices from 2026-12-13. Use `inherit` for implementers, live-run drivers and code reviewers, and `flash` for read-only lookups.
+
 ## Agent skills
 
 ### Issue tracker

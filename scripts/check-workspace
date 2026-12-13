@@ -7,6 +7,7 @@ cd "$(git rev-parse --show-toplevel)"
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 
 revisions=$(grep -o 'unfolded-tabletop?rev=[0-9a-f]*' Cargo.lock | sort -u)
 if [[ $(wc -l <<<"$revisions") -ne 1 ]] || ! grep -qE 'rev=[0-9a-f]{40}$' <<<"$revisions"; then
@@ -21,13 +22,22 @@ if grep -E '^bevy(_[a-z0-9_]+)? ' <<<"$tree"; then
   exit 1
 fi
 
-# A change to the code that builds the seats' launch profiles also runs the client checks
-# against stand-in models, where both pinned clients are installed. CI has neither client,
-# so it skips this; the launcher still refuses a profile whose check is not recorded.
+# A change to the seats' launch profile sources or stand-in checks runs each affected
+# client's check against stand-in models, where that client is installed. CI has neither
+# client, so it skips this; the launcher still refuses a profile whose check is not recorded.
 profile_sources=(table/src/admission.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
-if [[ -z ${CI:-} ]] && command -v claude >/dev/null && command -v codex >/dev/null &&
-  base=$(git merge-base HEAD origin/main 2>/dev/null) &&
-  ! git diff --quiet "$base" -- "${profile_sources[@]}"; then
-  echo "check-workspace: the launch profile's sources changed; running scripts/check-clients"
-  scripts/check-clients all --no-record
+claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs table/tests/support)
+codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs table/tests/support)
+if [[ -z ${CI:-} ]] && base=$(git merge-base HEAD origin/main 2>/dev/null); then
+  changed=()
+  if command -v claude >/dev/null && ! git diff --quiet "$base" -- "${claude_sources[@]}"; then
+    changed+=(claude)
+  fi
+  if command -v codex >/dev/null && ! git diff --quiet "$base" -- "${codex_sources[@]}"; then
+    changed+=(codex)
+  fi
+  for client in "${changed[@]}"; do
+    echo "check-workspace: $client's launch profile or stand-in checks changed; running scripts/check-clients $client --no-record"
+    scripts/check-clients "$client" --no-record
+  done
 fi
