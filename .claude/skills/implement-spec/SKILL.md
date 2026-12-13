@@ -34,7 +34,7 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
-   - calls the Skill tool with `tdd` to build the ticket;
+   - calls the Skill tool with `tdd` to build the ticket, showing each new check red before green, opt-in and stand-in checks included;
    - merges the integration branch tip into its own branch before reporting done;
    - waits out a build-hook refusal (the hook names the build it is waiting on), and stops to report on any other hook or permission refusal.
 
@@ -44,6 +44,6 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 
 7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
 
-8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
+8. Merge: once the code review's fixes pass the check command, the code review is the review. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it, mark it ready and merge it yourself after the repository's merge rules (in this repository, read `AUTH-1`, `AUTH-2`, `AUTH-3`, `OPS-6`, `OPS-7` and `PUB-1`, then post a publication record naming the exact commits and each decision with who accepted it). Pull the default branch. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 
 9. Clean up all **implementer subagent** worktrees.
