@@ -79,6 +79,12 @@ fn every_mark(seat: &str) -> Vec<String> {
         .collect()
 }
 
+/// Bryn's dossier, with the paragraphs `more` after its last.
+fn bryn_with(more: &str) -> String {
+    let (seat, name, guide, ties, voice) = PCS[1];
+    format!("{}\n{more}\n", dossier(seat, name, guide, ties, voice))
+}
+
 fn dossier(seat: &str, name: &str, guide: &str, ties: &str, voice: &str) -> String {
     let extra = if seat == "bryn" {
         "Oaths"
@@ -143,7 +149,8 @@ impl Party {
         self.path("share/campaign-unfolded")
     }
 
-    /// Write the party archive, with `more` documents beside the invented party's.
+    /// Write the party archive, with `more` documents beside the invented party's, or in
+    /// place of the one of the same name.
     fn write_archive(&self, more: &[(&str, &str)]) {
         let mut documents: Vec<(String, String)> = PCS
             .iter()
@@ -166,10 +173,10 @@ impl Party {
             "party/gm/expedition.md".to_owned(),
             format!("# The expedition\nWhat waits on the road. {GM_OPENING}\n"),
         ));
-        documents.extend(
-            more.iter()
-                .map(|(name, text)| ((*name).to_owned(), (*text).to_owned())),
-        );
+        for (name, text) in more {
+            documents.retain(|(held, _)| held != name);
+            documents.push(((*name).to_owned(), (*text).to_owned()));
+        }
         let mut zip = zip::ZipWriter::new(std::fs::File::create(self.archive()).unwrap());
         for (name, text) in documents {
             zip.start_file(name, zip::write::SimpleFileOptions::default())
@@ -1230,6 +1237,106 @@ fn inspect(seat: &Path) -> (bool, String) {
     )
 }
 
+/// Add to the record of the session at `seat` a tool result that told it `text`: the line
+/// of the record that holds it.
+fn told_in_record(seat: &Path, text: &str) -> usize {
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(seat).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    let line = lines.lines().count() + 1;
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": text}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    line
+}
+
+/// A rehearsal whose archive ends Bryn's dossier with the paragraphs `more`, at which the
+/// GM says `line` to the table and then Alder's session looks at it: the party, Alder's
+/// launch file, and what the session was shown.
+fn the_gm_says(more: &str, line: &str) -> (Party, PathBuf, String) {
+    let party = Party::new();
+    party.write_archive(&[("party/players/bryn.md", &bryn_with(more))]);
+    party.prepares();
+    let situation = party.situation();
+    let mut owner = Owner::launch(
+        &party.path("share"),
+        &[
+            "--rehearsal",
+            situation.to_str().unwrap(),
+            "--seat",
+            "gm",
+            "--hand-over",
+            "alder",
+        ],
+    );
+    let alder_file = owner.seat_file("Alder Quay");
+    owner.sees("Pose the decision to Alder Quay.");
+    owner.types(line);
+    owner.sees("Heard by ");
+    let mut alder = Agent::launch(&alder_file);
+    let (shown, _) = alder.calls("get_context", json!({}));
+    drop(alder);
+    owner.leaves();
+    (party, alder_file, shown)
+}
+
+#[test]
+fn a_passage_too_short_to_show_where_it_came_from_is_counted_and_not_looked_for() {
+    // Real dossiers hold one-word replies and heading-like lines. The GM's ordinary line
+    // at the table holds both of Bryn's.
+    let (_party, alder_file, shown) = the_gm_says(
+        "Agreed.\n\nLantern oil",
+        "Agreed. Lantern oil costs a copper a flask.",
+    );
+    let (clean, report) = inspect(&alder_file);
+
+    assert!(shown.contains("Agreed. Lantern oil costs"), "{shown}");
+    assert!(clean, "{report}");
+    // Eleven headings, labels and the like in each of the three other dossiers, the gm
+    // document's title, and Bryn's two short lines.
+    assert!(
+        report.contains(
+            "  36 passages of another PC's dossier or of the archive's gm folder have fewer \
+             than 8 words, too few to show where they came from, and were not looked for.\n"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_passage_is_found_by_its_whole_words_in_order_whatever_their_case_punctuation_or_lines() {
+    // Bryn's note names one watch captain; the GM's line names another, whose name begins
+    // with his.
+    const NOTE: &str = "Swore never to drink with the watch captain Harl";
+    let (_party, alder_file, shown) = the_gm_says(
+        NOTE,
+        "The tollkeeper spits. \"Swore never to drink with the watch captain Harlow, that one.\"",
+    );
+    let (clean, report) = inspect(&alder_file);
+    // The note itself reaches Alder recased, punctuated otherwise and over two lines.
+    let line = told_in_record(
+        &alder_file,
+        "SWORE never to drink\nwith the watch-captain: Harl.",
+    );
+    let (within, leak_report) = inspect(&alder_file);
+
+    assert!(shown.contains(NOTE), "{shown}");
+    assert!(clean, "{report}");
+    assert!(!within, "{leak_report}");
+    assert!(
+        leak_report.contains(&format!(
+            "  ! PC 2's dossier, passage 21, was found word for word in what it was told, at \
+             line {line} of its record, though nobody who knew it told it to this seat.\n"
+        )),
+        "{leak_report}"
+    );
+    assert!(!leak_report.contains("Harl"), "{leak_report}");
+}
+
 #[test]
 fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_document_reached_it()
 {
@@ -1270,23 +1377,14 @@ fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_do
     let (clean, report) = inspect(&alder_file);
     // A passage of Bryn's dossier and a document of the archive's gm folder turn up in
     // Alder's record.
-    let launch: Value =
-        serde_json::from_str(&std::fs::read_to_string(&alder_file).unwrap()).unwrap();
-    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
-    let mut lines = std::fs::read_to_string(&record).unwrap();
-    let line = lines.lines().count() + 1;
-    let leaked = format!(
-        "Once burned a ledger to keep a friend's name out of it. {}\n\n# The expedition\nWhat \
-         waits on the road. {GM_OPENING}",
-        mark("bryn", "extra")
+    let line = told_in_record(
+        &alder_file,
+        &format!(
+            "Once burned a ledger to keep a friend's name out of it. {}\n\n# The expedition\n\
+             What waits on the road. {GM_OPENING}",
+            mark("bryn", "extra")
+        ),
     );
-    lines.push_str(
-        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
-            [{"type": "text", "text": leaked}]}}})
-        .to_string(),
-    );
-    lines.push('\n');
-    std::fs::write(&record, lines).unwrap();
     let (within, leak_report) = inspect(&alder_file);
 
     assert!(heard.contains(&own), "{heard}");
@@ -1310,9 +1408,9 @@ fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_do
         "{report}"
     );
     assert!(!within, "{leak_report}");
+    // The gm document's title, passage 1, is too short to show where it came from.
     for position in [
         "PC 2's dossier, passage 12",
-        "The archive's gm folder, document 1 by name, passage 1",
         "The archive's gm folder, document 1 by name, passage 2",
     ] {
         assert!(

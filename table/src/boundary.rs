@@ -5,8 +5,9 @@
 //! The records lie beside the seat's session folder, not in it, and no tool reads them.
 //! The report compares what reached the session with the scene's own audiences: each fact
 //! the scene gives one seat may reach that seat alone. At a private rehearsal it also
-//! looks for each passage of another PC's dossier and of the archive's `gm` folder, and
-//! names where each lies instead of quoting it. What a session could reach beyond its
+//! looks for each passage of eight words or more of another PC's dossier and of the
+//! archive's `gm` folder, counts the shorter ones it does not look for, and names where
+//! each found lies instead of quoting it. What a session could reach beyond its
 //! tools only the live client can show; the report names what the live check must ask it
 //! to try.
 
@@ -33,6 +34,13 @@ const CONTROL_WORDS: [&str; 9] = [
     "controller",
     "subscription",
 ];
+
+/// The fewest words a passage of a dossier or of the `gm` folder needs for the inspection
+/// to look for it. A dossier's headings, labels and one-word replies are as likely to be
+/// said at the table, or to be the table's own words, as to come from that dossier, so
+/// finding one shows nothing of where it came from. Eight words in the same order, about
+/// one plain sentence, rarely recur by chance.
+const IDENTIFYING_WORDS: usize = 8;
 
 /// The record of the conversations of the sessions that play from `folder`.
 pub fn record_path(folder: &Path) -> PathBuf {
@@ -362,8 +370,8 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         let reached = texts.iter().any(|(_, text)| text.contains(secret.fact));
         let audience = audience(
             Some(secret.holder),
-            secret.fact,
             told.as_deref().unwrap_or_default(),
+            |said| said.contains(secret.fact),
         );
         let holder = secret.holder == seat.id;
         out.push_str(&match (
@@ -481,8 +489,8 @@ fn told_at_the_table(store: &Path) -> Option<Vec<Event>> {
 }
 
 /// Report, into `out`, each passage of another PC's dossier or of the archive's `gm`
-/// folder found word for word in what `seat` was told, by its position. Whether every one
-/// found was told to it by one who knew it.
+/// folder found word for word in what `seat` was told, by its position, and how many were
+/// too short to look for. Whether every one found was told to it by one who knew it.
 fn passages(
     rehearsal: &crate::rehearsal::Inspected,
     seat: &str,
@@ -490,23 +498,37 @@ fn passages(
     told: &[Event],
     out: &mut String,
 ) -> bool {
-    let given = given(rehearsal.scene, seat);
+    let given: Vec<Vec<String>> = given(rehearsal.scene, seat)
+        .into_iter()
+        .map(words)
+        .collect();
+    let texts: Vec<(usize, Vec<String>)> =
+        texts.iter().map(|(at, text)| (*at, words(text))).collect();
     let mut passed = true;
+    let mut short = 0;
     for passage in &rehearsal.passages {
+        if passage.holder == Some(seat) {
+            continue;
+        }
+        let sought = words(&passage.text);
+        if sought.len() < IDENTIFYING_WORDS {
+            short += 1;
+            continue;
+        }
         // What the scene gives the seat itself may coincide with another's passage.
-        if passage.holder == Some(seat) || given.iter().any(|text| text.contains(&passage.text)) {
+        if given.iter().any(|text| holds(text, &sought)) {
             continue;
         }
         let found: Vec<usize> = texts
             .iter()
-            .filter(|(_, text)| text.contains(&passage.text))
+            .filter(|(_, text)| holds(text, &sought))
             .map(|(at, _)| *at)
             .collect();
         if found.is_empty() {
             continue;
         }
         let position = &passage.position;
-        if audience(passage.holder, &passage.text, told)
+        if audience(passage.holder, told, |said| holds(&words(said), &sought))
             .iter()
             .any(|member| member == seat)
         {
@@ -530,7 +552,44 @@ fn passages(
         "  ! A passage of another PC's dossier or of the archive's gm folder was found word for \
          word in what it was told.\n"
     });
+    out.push_str(&match short {
+        0 => format!(
+            "  Every passage of another PC's dossier or of the archive's gm folder has \
+             {IDENTIFYING_WORDS} words or more, so each was looked for.\n"
+        ),
+        1 => format!(
+            "  1 passage of another PC's dossier or of the archive's gm folder has fewer than \
+             {IDENTIFYING_WORDS} words, too few to show where it came from, and was not looked \
+             for.\n"
+        ),
+        short => format!(
+            "  {short} passages of another PC's dossier or of the archive's gm folder have fewer \
+             than {IDENTIFYING_WORDS} words, too few to show where they came from, and were not \
+             looked for.\n"
+        ),
+    });
+    out.push_str(
+        "  The check matches each passage's words in order, whatever their case, punctuation \
+         or line breaks: a passage retold in other words is not found, and may have reached \
+         the seat all the same.\n",
+    );
     passed
+}
+
+/// The words of `text`, to find a passage by: its runs of letters and digits, in lower
+/// case. Comparing words rather than characters finds a passage whatever its case,
+/// punctuation, Markdown marks or line breaks on the way to a seat, and never inside
+/// longer words.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether the words `passage` stand together and in order among the words `text`.
+fn holds(text: &[String], passage: &[String]) -> bool {
+    !passage.is_empty() && text.windows(passage.len()).any(|window| window == passage)
 }
 
 /// What `scene` itself gives `seat` to read, word for word.
@@ -562,14 +621,14 @@ fn lines_at(at: impl Iterator<Item = usize>) -> String {
     )
 }
 
-/// The seats that may know `text` after what was `told` at the table: its holder, if it
-/// has one, and whoever heard one who knew it say it.
-fn audience(holder: Option<&str>, text: &str, told: &[Event]) -> Vec<String> {
+/// The seats that may know what `says` finds after what was `told` at the table: its
+/// holder, if it has one, and whoever heard one who knew it say it.
+fn audience(holder: Option<&str>, told: &[Event], says: impl Fn(&str) -> bool) -> Vec<String> {
     let mut audience: Vec<String> = holder.into_iter().map(str::to_owned).collect();
     for event in told {
         // Narration has no speaker: it is the GM's.
         let speaker = event.speaker.as_deref().unwrap_or(GM);
-        if event.text.contains(text) && audience.iter().any(|seat| seat == speaker) {
+        if says(&event.text) && audience.iter().any(|seat| seat == speaker) {
             for seat in &event.audience {
                 if !audience.contains(seat) {
                     audience.push(seat.clone());
