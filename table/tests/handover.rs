@@ -884,14 +884,16 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     assert!(
         failure.contains(
             "Claude Code starts idle. Type this line into its window: \
-             Take your seat at the table: call get_context."
+             Take your seat at the table: call get_context.\n\
+             It has no slash commands, so close it with Ctrl-C twice."
         ),
         "{failure}"
     );
     assert!(
         resume_failure.contains(
             "Claude Code starts idle. Type this line into its window: \
-             Return to the table: call get_context."
+             Return to the table: call get_context.\n\
+             It has no slash commands, so close it with Ctrl-C twice."
         ),
         "{resume_failure}"
     );
