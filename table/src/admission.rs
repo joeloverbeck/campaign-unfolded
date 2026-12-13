@@ -519,6 +519,10 @@ impl Host {
                 // The subscription route's `advisor` tool: see the README's admission
                 // section.
                 ("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1".into()),
+                // No prompt suggestions: each is a model call after the turn, which the
+                // table never sees. The variable outranks the `promptSuggestionEnabled`
+                // setting. See the README's admission section.
+                ("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "false".into()),
                 // No plugin marketplace registers itself in the seats' home.
                 (
                     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
