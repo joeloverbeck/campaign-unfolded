@@ -103,6 +103,8 @@ impl Call {
 pub enum Op {
     /// `get_context`.
     Context,
+    /// `read_dossier`.
+    Dossier,
     /// `wait_for_event`.
     Wait,
     /// The seat's MCP server left: its client ended.
@@ -124,6 +126,7 @@ impl Op {
     fn name(self) -> &'static str {
         match self {
             Self::Context => "context",
+            Self::Dossier => "dossier",
             Self::Wait => "wait",
             Self::Leave => "leave",
             Self::Speak => "speak",
@@ -490,6 +493,7 @@ fn tool(call: &Call) -> String {
     let gm = call.seat == crate::scene::GM;
     match call.op {
         Op::Context => "get_context",
+        Op::Dossier => "read_dossier",
         Op::Wait => "wait_for_event",
         Op::Speak if gm => "narrate",
         Op::Speak => "speak",

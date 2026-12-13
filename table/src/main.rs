@@ -3,8 +3,8 @@
 
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
-use campaign_table::scene::ORIGINAL;
-use campaign_table::{Caller, Console, Running, Table, waits};
+use campaign_table::scene::{ORIGINAL, Scene};
+use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, waits};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -17,6 +17,9 @@ fn usage() -> String {
     format!(
         "usage: campaign-table [--seat {seats}] [--hand-over SEAT[=claude|codex]]...
                       [--store PATH]
+       campaign-table --prepare-rehearsal SITUATION [--store PATH]
+       campaign-table --rehearsal SITUATION [--seat SEAT] [--hand-over SEAT[=claude|codex]]...
+                      [--store PATH]
        campaign-table --readiness [--store PATH]
        campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
        campaign-table --record-client-check claude|codex [--store PATH]
@@ -27,6 +30,14 @@ another seat: a PC, or the GM. The table is kept in PATH, by default
 $XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite, and resumes from it. While it
 runs, agent seats reach it on a socket beside PATH. While nobody holds the GM's seat,
 the scene's prepared words stand in for the GM.
+
+--prepare-rehearsal reads the private situation file SITUATION and the party archive it
+names, checks them, and records the archive's SHA-256 privately beside the rehearsal's
+store. --rehearsal plays that situation with the party's PCs, from the archive it was
+prepared from, at a table of its own: by default
+$XDG_DATA_HOME/campaign-unfolded/rehearsal.sqlite. Without its archive the rehearsal does
+not start; the original scene still plays. Keep the situation, the archive and the store
+outside this checkout.
 
 --hand-over SEAT=claude or =codex hands that seat to an agent session of that client: the
 table checks the client and shows the command that starts its session, which checks the
@@ -61,8 +72,10 @@ fn main() -> ExitCode {
 }
 
 fn play() -> Result<(), String> {
-    let mut seat = ORIGINAL.pcs[0].id.to_owned();
+    let mut seat = None;
     let mut store = None;
+    let mut situation = None;
+    let mut prepare = false;
     let mut hand_over = Vec::new();
     let mut readiness = false;
     let mut confirm = None;
@@ -71,7 +84,11 @@ fn play() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--seat" | "--pc" => seat = args.next().ok_or_else(usage)?,
+            "--seat" | "--pc" => seat = Some(args.next().ok_or_else(usage)?),
+            "--rehearsal" | "--prepare-rehearsal" => {
+                prepare = arg == "--prepare-rehearsal";
+                situation = Some(PathBuf::from(args.next().ok_or_else(usage)?));
+            }
             "--store" => store = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             "--hand-over" => {
                 let named = args.next().ok_or_else(usage)?;
@@ -110,6 +127,7 @@ fn play() -> Result<(), String> {
     }
     let store = match store {
         Some(store) => store,
+        None if situation.is_some() => private_data()?.join("rehearsal.sqlite"),
         None => private_data()?.join("original-scene.sqlite"),
     };
     let store = std::path::absolute(&store)
@@ -140,12 +158,41 @@ fn play() -> Result<(), String> {
         print!("{}", waits::report(&waits::read(&kept)?));
         return Ok(());
     }
-    let known = |seat: &str| ORIGINAL.seat(seat).is_some();
-    if !known(&seat) {
-        return Err(format!("the scene has no seat {seat}\n{}", usage()));
+    if let Some(situation) = situation.as_deref().filter(|_| prepare) {
+        let situation = std::path::absolute(situation)
+            .map_err(|error| format!("cannot find {}: {error}", situation.display()))?;
+        print!(
+            "{}",
+            rehearsal::prepare(&situation, &store, &Clock::system())?
+        );
+        return Ok(());
     }
-    if let Some((unknown, _)) = hand_over.iter().find(|(held, _)| !known(held)) {
-        return Err(format!("the scene has no seat {unknown}\n{}", usage()));
+    let scene: &'static Scene = match &situation {
+        Some(situation) => {
+            let situation = std::path::absolute(situation)
+                .map_err(|error| format!("cannot find {}: {error}", situation.display()))?;
+            let rehearsal = rehearsal::load(&situation, &store)?;
+            println!(
+                "A private rehearsal, from the party archive with SHA-256 {}.",
+                rehearsal.digest
+            );
+            rehearsal.scene
+        }
+        None => &ORIGINAL,
+    };
+    let seat = seat.unwrap_or_else(|| scene.pcs[0].id.to_owned());
+    let known = |seat: &str| scene.seat(seat).is_some();
+    let seats: Vec<&str> = scene.seats().map(|seat| seat.id).collect();
+    let seats = match seats.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => seats.join(""),
+    };
+    let unknown = |seat: &str| format!("the scene has no seat {seat}; its seats are {seats}");
+    if !known(&seat) {
+        return Err(unknown(&seat));
+    }
+    if let Some((held, _)) = hand_over.iter().find(|(held, _)| !known(held)) {
+        return Err(unknown(held));
     }
     if hand_over.iter().any(|(held, _)| *held == seat) {
         return Err(format!("You play {seat}. Hand over another seat."));
@@ -154,7 +201,8 @@ fn play() -> Result<(), String> {
     // one stops before touching the store.
     let socket = store.with_extension("sock");
     let running = Running::open(&socket)?;
-    let mut table = Table::open(&store).map_err(|error| error.to_string())?;
+    let mut table =
+        Table::open_scene(&store, scene, Clock::system()).map_err(|error| error.to_string())?;
     std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
     table.record_waits(&kept)?;
