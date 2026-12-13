@@ -1030,3 +1030,25 @@ fn a_seat_the_situation_does_not_name_is_refused_with_the_rehearsals_own_seats()
         "{said}"
     );
 }
+
+#[test]
+fn the_table_refuses_a_rehearsal_and_its_preparation_named_together() {
+    let party = Party::new();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    for (first, second) in [
+        ("--prepare-rehearsal", "--rehearsal"),
+        ("--rehearsal", "--prepare-rehearsal"),
+        ("--rehearsal", "--rehearsal"),
+    ] {
+        let (ran, said) = party.table(&[first, situation, second, situation], "/quit\n");
+
+        assert!(!ran, "{first} {second}: {said}");
+        assert!(
+            said.contains("Name one situation, with --prepare-rehearsal or --rehearsal."),
+            "{first} {second}: {said}"
+        );
+    }
+    assert!(!party.data().join("rehearsal.prepared.json").exists());
+}
