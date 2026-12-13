@@ -511,10 +511,9 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
         "Claude Code resumes idle: {claude_args:?}"
     );
     assert!(
-        claude_said.contains(
-            "Claude Code starts idle. Type this line into its window: \
-             Return to the table: call get_context."
-        ),
+        claude_said.contains(&support::claude_starts_idle(
+            "Return to the table: call get_context."
+        )),
         "The owner is told what to type: {claude_said}"
     );
     let mcp = claude_folder.join("mcp.json").display().to_string();

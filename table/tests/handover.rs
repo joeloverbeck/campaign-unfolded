@@ -882,17 +882,15 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     );
     assert_eq!(claude_resume, format!("{claude_launch}--continue\n"));
     assert!(
-        failure.contains(
-            "Claude Code starts idle. Type this line into its window: \
-             Take your seat at the table: call get_context."
-        ),
+        failure.contains(&support::claude_starts_idle(
+            "Take your seat at the table: call get_context."
+        )),
         "{failure}"
     );
     assert!(
-        resume_failure.contains(
-            "Claude Code starts idle. Type this line into its window: \
-             Return to the table: call get_context."
-        ),
+        resume_failure.contains(&support::claude_starts_idle(
+            "Return to the table: call get_context."
+        )),
         "{resume_failure}"
     );
     // The same session, joining again, finds the GM's work where its tool server left it.

@@ -427,6 +427,10 @@ fn line(call: &Call) -> String {
     format!("{mark}{}  {what}", date(call.asked))
 }
 
+/// The shortest pause AC-08 asks a pending decision to survive, in milliseconds: the
+/// report counts the waits woken after at least this long.
+const LONG_WAIT: u64 = 30 * 60 * 1000;
+
 /// The held waits, idle calls and calls after the scene ended of one client's seat.
 fn summary(group: &[&Call]) -> String {
     let held: Vec<&&Call> = group
@@ -436,7 +440,7 @@ fn summary(group: &[&Call]) -> String {
     let woken = held.iter().filter(|call| call.outcome == "woken");
     let long = woken
         .clone()
-        .filter(|call| call.lasted() >= 2 * 60 * 60 * 1000)
+        .filter(|call| call.lasted() >= LONG_WAIT)
         .count();
     let longest = held.iter().map(|call| call.lasted()).max();
     let idle: Vec<String> = group
@@ -450,9 +454,10 @@ fn summary(group: &[&Call]) -> String {
         .map(|call| tool(call))
         .collect();
     let mut out = format!(
-        "  Waits held: {}; woken: {}; woken after two hours or more: {long}",
+        "  Waits held: {}; woken: {}; woken after {} or more: {long}",
         held.len(),
-        woken.count()
+        woken.count(),
+        minutes(LONG_WAIT)
     );
     if let Some(longest) = longest {
         out.push_str(&format!("; longest: {}", duration(longest)));
@@ -515,6 +520,12 @@ fn lines(count: usize) -> String {
     format!("{count} new line{}", if count == 1 { "" } else { "s" })
 }
 
+/// A whole number of minutes in words, such as `30 minutes`.
+fn minutes(millis: u64) -> String {
+    let count = millis / 60_000;
+    format!("{count} minute{}", if count == 1 { "" } else { "s" })
+}
+
 /// A length of time in hours, minutes and seconds.
 fn duration(millis: u64) -> String {
     let seconds = millis / 1000;
@@ -550,4 +561,15 @@ fn date(millis: u64) -> String {
         of_day / 60 % 60,
         of_day % 60
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::minutes;
+
+    #[test]
+    fn a_whole_number_of_minutes_reads_as_words() {
+        assert_eq!(minutes(60_000), "1 minute");
+        assert_eq!(minutes(30 * 60_000), "30 minutes");
+    }
 }

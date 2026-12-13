@@ -281,6 +281,11 @@ fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
     assert_eq!(codex.args.last(), Some(&OsString::from(OPENING)));
     assert_eq!(codex.typed, None);
     assert_eq!(codex_resumed.typed, Some(RESUMING));
+    // A Claude Code seat has no slash commands: the owner is told how to close it.
+    assert_eq!(fresh.closing, Some(support::CLAUDE_CLOSES));
+    assert_eq!(resumed.closing, Some(support::CLAUDE_CLOSES));
+    assert_eq!(codex.closing, None);
+    assert_eq!(codex_resumed.closing, None);
 }
 
 #[test]
