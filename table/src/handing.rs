@@ -75,6 +75,17 @@ impl Handing {
     /// Write the launch file of `control`'s seat for its controller epoch, readable only
     /// by the owner, and say how to start the session that plays it.
     pub fn announce(&self, control: &HandedOver) -> Result<String, String> {
+        self.announce_seat(control, false)
+    }
+
+    /// Write the launch file of `control`'s seat, which stayed handed over from an
+    /// earlier run of the table, and say how to resume its existing session or start a
+    /// fresh one.
+    pub fn announce_existing(&self, control: &HandedOver) -> Result<String, String> {
+        self.announce_seat(control, true)
+    }
+
+    fn announce_seat(&self, control: &HandedOver, existing: bool) -> Result<String, String> {
         let file = self.file(control);
         let client = control.client;
         let stem = self.store.file_stem().map_or_else(
@@ -104,13 +115,19 @@ impl Handing {
         let file = admission::shell_word(file.display());
         // A client's session reaches the seat only through the launcher, which checks the
         // client first. The bare seat server is the stand-in the owner drives by hand.
-        let out = match client {
-            Some(client) => format!(
+        let out = match (client, existing) {
+            (Some(client), true) => format!(
+                "{name}'s seat is handed over to {title}.\n\
+                 To go on with the same {title} session in a terminal of its own:\n  {bridge} --resume {file}\n\
+                 To start a fresh one:\n  {bridge} --launch {file}\n{unbuilt}\n",
+                title = client.title()
+            ),
+            (Some(client), false) => format!(
                 "{name}'s seat is handed over to {title}.\n\
                  Start its {title} session in a terminal of its own:\n  {bridge} --launch {file}\n{unbuilt}\n",
                 title = client.title()
             ),
-            None => format!(
+            (None, _) => format!(
                 "{name}'s seat is handed over to a stand-in you drive by hand, not to an agent \
                  session. To stand in, run its seat server in a second terminal and paste MCP \
                  requests into it:\n  {bridge} --seat {file}\n{unbuilt}\

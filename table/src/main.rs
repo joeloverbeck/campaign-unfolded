@@ -158,9 +158,9 @@ fn play() -> Result<(), String> {
     std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
     table.record_waits(&kept)?;
-    let handed = table.handed_over().map_err(|refused| refused.0)?;
+    let prior = table.handed_over().map_err(|refused| refused.0)?;
     for (held, client) in &hand_over {
-        let current = handed.iter().find(|control| control.seat == held);
+        let current = prior.iter().find(|control| control.seat == held);
         if current.is_none_or(|control| client.is_some() && control.client != *client) {
             table
                 .hand_over_to(held, *client)
@@ -186,7 +186,15 @@ fn play() -> Result<(), String> {
     }
     let mut console = Console::sit(&mut table, &seat);
     for control in handed {
-        print!("{}", handing.announce(&control)?);
+        let kept = prior
+            .iter()
+            .any(|earlier| earlier.seat == control.seat && earlier.epoch == control.epoch);
+        let notice = if kept {
+            handing.announce_existing(&control)?
+        } else {
+            handing.announce(&control)?
+        };
+        print!("{notice}");
         console.resume_with(control.seat, handing.resume(&control));
     }
     let mut console = console.handing(handing);

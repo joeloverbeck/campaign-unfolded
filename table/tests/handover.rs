@@ -187,8 +187,14 @@ impl Agent {
     /// starts it from the profile its launcher wrote: the session's own identifier is in
     /// its environment.
     fn admitted(seat: &Path, session: &str) -> Self {
+        Self::admitted_as(seat, "CLAUDE_CODE_SESSION_ID", session)
+    }
+
+    /// The bridge of a client's seat with `variable` set to `session`, as Claude Code
+    /// (`CLAUDE_CODE_SESSION_ID`) or Codex (`CODEX_THREAD_ID`) gives its tool server.
+    fn admitted_as(seat: &Path, variable: &str, session: &str) -> Self {
         let mut bridge = support::profile_server(seat);
-        bridge.env("CLAUDE_CODE_SESSION_ID", session);
+        bridge.env(variable, session);
         Self::start(bridge)
     }
 
@@ -739,19 +745,23 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
     assert!(after.contains("The scene has ended."), "{after}");
 }
 
-/// Claude Code's stand-in on the owner's PATH: it answers the version and sign-in checks
-/// as `claude` documents them, and records the arguments and folder of any session it is
-/// asked to start. It starts no model turn.
-const CLAUDE: &str = r#"#!/bin/sh
-case "$1" in
-  --version) echo "2.1.346 (Claude Code)" ;;
-  auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
-  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/claude-args"; pwd > "$(dirname "$0")/../home/claude-folder" ;;
+/// Stand-ins for Claude Code and Codex on the owner's PATH: they answer the version and
+/// sign-in status calls as each client documents them, Codex its model catalog too, and
+/// record the arguments and folder of any session they are asked to start. They start no
+/// model turn.
+const CLIENT: &str = r#"#!/bin/sh
+name=$(basename "$0")
+case "$1 $2" in
+  "--version ") [ "$name" = claude ] && echo "2.1.346 (Claude Code)" || echo "codex-cli 0.177.3" ;;
+  "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+  "login status") echo "Logged in using ChatGPT" ;;
+  "debug models") echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
+  *) printf '%s\n' "$@" > "$(dirname "$0")/../home/$name-args"; pwd > "$(dirname "$0")/../home/$name-folder" ;;
 esac
 "#;
 
-/// A machine whose Claude Code is the stand-in, confirmed by the owner to allow no
-/// charges past the plan.
+/// A machine whose Claude Code and Codex are the stand-ins, confirmed by the owner to
+/// allow no charges past the plan.
 struct Machine {
     dir: support::Scratch,
 }
@@ -762,12 +772,16 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        support::install_script(&dir.path().join("bin/claude"), CLAUDE);
+        for client in ["claude", "codex"] {
+            support::install_script(&dir.path().join("bin").join(client), CLIENT);
+        }
         let machine = Self { dir };
-        for record in ["--confirm-no-extra-usage", "--record-client-check"] {
-            let (recorded, said) =
-                machine.runs(env!("CARGO_BIN_EXE_campaign-table"), &[record, "claude"]);
-            assert!(recorded, "{said}");
+        for client in ["claude", "codex"] {
+            for record in ["--confirm-no-extra-usage", "--record-client-check"] {
+                let (recorded, said) =
+                    machine.runs(env!("CARGO_BIN_EXE_campaign-table"), &[record, client]);
+                assert!(recorded, "{said}");
+            }
         }
         machine
     }
@@ -792,6 +806,8 @@ impl Machine {
             .args(args)
             .env("XDG_DATA_HOME", self.path("share"))
             .envs(self.env())
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -912,4 +928,380 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
         follow_up.contains("The GM tells: Halfway across, the guide rope snaps."),
         "{follow_up}"
     );
+}
+
+/// The line of `shown` that runs `campaign-seat` with `flag`, and its launch file.
+fn command_with(shown: &str, flag: &str) -> Option<PathBuf> {
+    shown.lines().find_map(|line| {
+        line.trim()
+            .split_once(&format!("campaign-seat {flag} "))
+            .map(|(_, file)| PathBuf::from(file))
+    })
+}
+
+/// The part of the table's startup output that announces `name`'s seat, up to the blank
+/// line that ends it.
+fn seat_notice<'a>(banner: &'a str, name: &str) -> &'a str {
+    let heading = format!("{name}'s seat is handed over");
+    let start = banner
+        .find(&heading)
+        .unwrap_or_else(|| panic!("No {heading:?} in:\n{banner}"));
+    let rest = &banner[start..];
+    rest.split("\n\n").next().unwrap_or(rest)
+}
+
+#[test]
+fn closing_the_table_and_every_client_mid_decision_and_resuming_keeps_the_decision_and_finishes_the_scene()
+ {
+    let machine = Machine::new();
+    let launcher = env!("CARGO_BIN_EXE_campaign-seat");
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &[
+            "--seat",
+            "garrow",
+            "--hand-over",
+            "gm=codex",
+            "--hand-over",
+            "ilse=claude",
+        ],
+        &machine.env(),
+    );
+    let fresh_banner = owner.sees("You are playing Garrow Teague.");
+    owner.sees("Nothing needs your response now.");
+    let gm_notice = seat_notice(&fresh_banner, "The GM");
+    let ilse_notice = seat_notice(&fresh_banner, "Ilse Varrow");
+    let gm_file = command_with(gm_notice, "--launch").unwrap_or_else(|| panic!("{gm_notice}"));
+    let ilse_file =
+        command_with(ilse_notice, "--launch").unwrap_or_else(|| panic!("{ilse_notice}"));
+    // Fresh hand-overs show only --launch, never --resume.
+    assert_eq!(command_with(gm_notice, "--resume"), None, "{gm_notice}");
+    assert_eq!(command_with(ilse_notice, "--resume"), None, "{ilse_notice}");
+
+    let gm_arg = gm_file.to_str().unwrap();
+    let ilse_arg = ilse_file.to_str().unwrap();
+    let (gm_launched, gm_launch_said) = machine.runs(launcher, &["--launch", gm_arg]);
+    assert!(gm_launched, "{gm_launch_said}");
+    let (_, gm_folder) = machine.started("codex");
+    let (ilse_launched, ilse_launch_said) = machine.runs(launcher, &["--launch", ilse_arg]);
+    assert!(ilse_launched, "{ilse_launch_said}");
+    let (ilse_launch_args, ilse_folder) = machine.started("claude");
+
+    let mut gm = Agent::admitted_as(&gm_file, "CODEX_THREAD_ID", "gm-thread");
+    let mut ilse = Agent::admitted_as(&ilse_file, "CLAUDE_CODE_SESSION_ID", "ilse-session");
+
+    // Play into a mid-scene decision with a private confidence and a sibling confidence.
+    let (posing, _) = gm.calls("get_context", json!({}));
+    gm.calls(
+        "pose_choice",
+        json!({"decision": number_after(&posing, "(decision "), "question": "Silver for the crossing, Ilse?"}),
+    );
+    owner.sees("> ");
+    owner.types(&format!("/tell Ilse {CLAIM}"));
+    owner.sees("Heard privately by Ilse Varrow and the GM.");
+    owner.types(&format!("/tell Maren {SIBLING}"));
+    owner.sees("Heard privately by Maren Esk and the GM.");
+    let (first_decision, _) = ilse.calls("get_context", json!({}));
+    assert!(
+        first_decision.contains("Silver for the crossing, Ilse?"),
+        "{first_decision}"
+    );
+    ilse.calls(
+        "choose_option",
+        json!({"decision": number_after(&first_decision, "(decision "), "option": 1}),
+    );
+    let (narrating, _) = gm.calls("get_context", json!({}));
+    let follows = note(&narrating, "What follows: ").to_owned();
+    gm.calls(
+        "narrate_outcome",
+        json!({"decision": number_after(&narrating, "(decision "), "words": format!("The GM tells: {follows}")}),
+    );
+    owner.sees("The GM tells: Halfway across, the guide rope snaps.");
+    let (to_pose, _) = gm.calls("get_context", json!({}));
+    let follow_up_question = "The raft swings for the weir. Pole or rope, Ilse?";
+    gm.calls(
+        "pose_choice",
+        json!({"decision": number_after(&to_pose, "(decision "), "question": follow_up_question}),
+    );
+
+    // Snapshot every seat's exact view with the follow-up decision pending for Ilse.
+    let (ilse_before, ilse_before_err) = ilse.calls("get_context", json!({}));
+    assert!(!ilse_before_err, "{ilse_before}");
+    assert!(
+        ilse_before.contains(follow_up_question)
+            && ilse_before.contains("Drive the pole into the riverbed")
+            && ilse_before.contains("Lash herself to the raft"),
+        "{ilse_before}"
+    );
+    let open = number_after(&ilse_before, "(decision ");
+    let (gm_before, gm_before_err) = gm.calls("get_context", json!({}));
+    assert!(!gm_before_err, "{gm_before}");
+    let gm_wait = gm.waits();
+    owner.until_seats(
+        "The GM: handed over to Codex on gpt-6.2-sol at high effort, held by a session: waiting",
+    );
+    owner.until_seats(
+        "Ilse Varrow: handed over to Claude Code on opus at high effort, held by a session: connected",
+    );
+
+    // Take a break the way the owner does: close the table and every client.
+    owner.leaves();
+    let (closed, closed_err) = gm.woken(gm_wait);
+    assert!(!closed_err, "{closed}");
+    assert!(closed.starts_with("The table has closed."), "{closed}");
+    gm.ends();
+    drop(gm);
+    ilse.ends();
+    drop(ilse);
+
+    // Restart the table from its store without re-handing any seat over.
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &["--seat", "garrow"],
+        &machine.env(),
+    );
+    let restarted_banner = owner.sees("The Ford at Hollin's Reach");
+    let owner_after = owner.sees("> ");
+
+    let restarted_gm = seat_notice(&restarted_banner, "The GM");
+    let restarted_ilse = seat_notice(&restarted_banner, "Ilse Varrow");
+    assert_eq!(
+        command_with(restarted_gm, "--resume").as_ref(),
+        Some(&gm_file),
+        "Restarted table shows --resume for The GM:\n{restarted_gm}"
+    );
+    assert_eq!(
+        command_with(restarted_gm, "--launch").as_ref(),
+        Some(&gm_file),
+        "Restarted table also shows --launch for The GM:\n{restarted_gm}"
+    );
+    assert!(
+        restarted_gm.find("--resume") < restarted_gm.find("--launch"),
+        "Restarted table puts --resume before --launch:\n{restarted_gm}"
+    );
+    assert_eq!(
+        command_with(restarted_ilse, "--resume").as_ref(),
+        Some(&ilse_file),
+        "Restarted table shows --resume for Ilse Varrow:\n{restarted_ilse}"
+    );
+    assert_eq!(
+        command_with(restarted_ilse, "--launch").as_ref(),
+        Some(&ilse_file),
+        "Restarted table also shows --launch for Ilse Varrow:\n{restarted_ilse}"
+    );
+    assert!(
+        restarted_ilse.find("--resume") < restarted_ilse.find("--launch"),
+        "Restarted table puts --resume before --launch:\n{restarted_ilse}"
+    );
+
+    // Resume each seat through campaign-seat --resume and reconnect its admitted bridge.
+    let (gm_resumed, gm_resume_said) = machine.runs(launcher, &["--resume", gm_arg]);
+    assert!(gm_resumed, "{gm_resume_said}");
+    let (gm_resume_args, gm_resumed_folder) = machine.started("codex");
+    let gm_resume_lines: Vec<&str> = gm_resume_args.lines().collect();
+    assert_eq!(gm_resumed_folder, gm_folder);
+    assert_eq!(
+        &gm_resume_lines[..2],
+        ["resume", "--last"],
+        "{gm_resume_args}"
+    );
+    assert!(
+        gm_resume_lines
+            .windows(2)
+            .any(|pair| pair == ["--profile", "campaign-original-scene-gm-1"]),
+        "{gm_resume_args}"
+    );
+    assert_eq!(
+        gm_resume_lines.last().copied(),
+        Some(gm_folder.as_str()),
+        "{gm_resume_args}"
+    );
+    assert!(
+        gm_resume_said.contains(
+            "Codex starts idle. Type this line into its window: Return to the table: call \
+             get_context."
+        ),
+        "{gm_resume_said}"
+    );
+
+    let (ilse_resumed, ilse_resume_said) = machine.runs(launcher, &["--resume", ilse_arg]);
+    assert!(ilse_resumed, "{ilse_resume_said}");
+    let (ilse_resume_args, ilse_resumed_folder) = machine.started("claude");
+    assert_eq!(ilse_resumed_folder, ilse_folder);
+    assert_eq!(ilse_resume_args, format!("{ilse_launch_args}--continue\n"));
+    assert!(
+        ilse_resume_said.contains(&support::claude_starts_idle(
+            "Return to the table: call get_context."
+        )),
+        "{ilse_resume_said}"
+    );
+
+    let mut gm = Agent::admitted_as(&gm_file, "CODEX_THREAD_ID", "gm-thread");
+    let mut ilse = Agent::admitted_as(&ilse_file, "CLAUDE_CODE_SESSION_ID", "ilse-session");
+
+    // The same decision, options, visible history and turn rights return unchanged.
+    let (ilse_after, ilse_after_err) = ilse.calls("get_context", json!({}));
+    assert!(!ilse_after_err, "{ilse_after}");
+    assert_eq!(
+        ilse_after, ilse_before,
+        "Ilse's pending decision, options, visible history and turn right stayed identical across the break"
+    );
+    let (gm_after, gm_after_err) = gm.calls("get_context", json!({}));
+    assert!(!gm_after_err, "{gm_after}");
+    assert_eq!(
+        gm_after, gm_before,
+        "The GM's visible history and turn right stayed identical across the break"
+    );
+    assert!(
+        owner_after.contains("The GM tells: Halfway across, the guide rope snaps.")
+            && owner_after.contains("Ilse Varrow acts: Pay the ferryman and cross tonight.")
+            && owner_after.contains("Nothing needs your response now."),
+        "{owner_after}"
+    );
+    // Garrow still holds no turn right to answer Ilse's decision.
+    owner.types("/choose 1");
+    let not_garrows_turn = owner.sees("> ");
+    assert!(
+        not_garrows_turn.contains("Nothing needs your response now."),
+        "{not_garrows_turn}"
+    );
+    let seats = owner.until_seats(
+        "Ilse Varrow: handed over to Claude Code on opus at high effort, held by a session: connected",
+    );
+    assert!(
+        seats.contains(
+            "The GM: handed over to Codex on gpt-6.2-sol at high effort, held by a session: connected"
+        ),
+        "{seats}"
+    );
+
+    // Complete the pending exchange and carry the scene to its end.
+    let gm_wait = gm.waits();
+    owner.until_seats(
+        "The GM: handed over to Codex on gpt-6.2-sol at high effort, held by a session: waiting",
+    );
+    let (chosen, chose_err) = ilse.calls("choose_option", json!({"decision": open, "option": 1}));
+    assert!(!chose_err, "{chosen}");
+    let (woken, woken_err) = gm.woken(gm_wait);
+    assert!(!woken_err, "{woken}");
+    assert!(
+        woken.contains("Narrate what follows Ilse Varrow's choice."),
+        "{woken}"
+    );
+    let (narrated, narrate_err) = gm.calls(
+        "narrate_outcome",
+        json!({
+            "decision": number_after(&woken, "(decision "),
+            "words": format!("The GM tells: {}", note(&woken, "What follows: "))
+        }),
+    );
+    assert!(!narrate_err, "{narrated}");
+    let ended = owner.sees("The scene has ended.");
+    let (final_ilse, _) = ilse.calls("get_context", json!({}));
+    let (final_gm, _) = gm.calls("get_context", json!({}));
+    owner.leaves();
+
+    assert!(ended.contains("The GM tells: The pole bites."), "{ended}");
+    assert!(final_ilse.contains("The scene has ended."), "{final_ilse}");
+    assert!(final_gm.contains("The scene has ended."), "{final_gm}");
+    assert_eq!(
+        final_ilse.matches("Ilse Varrow acts:").count(),
+        2,
+        "{final_ilse}"
+    );
+    assert_eq!(
+        final_ilse.matches("The pole bites.").count(),
+        1,
+        "{final_ilse}"
+    );
+    for kept in [CONFIDENCE, GM_FACT, SIBLING] {
+        assert!(
+            !ilse.everything().contains(kept),
+            "{kept:?} reached Ilse Varrow's resumed session"
+        );
+    }
+    names_no_controller(&ilse.everything());
+    names_no_controller(&gm.everything());
+}
+
+#[test]
+fn restarting_the_table_shows_resume_only_for_client_seats_that_kept_their_hand_over() {
+    let machine = Machine::new();
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &[
+            "--seat",
+            "maren",
+            "--hand-over",
+            "ilse=claude",
+            "--hand-over",
+            "gm=codex",
+            "--hand-over",
+            "garrow",
+        ],
+        &machine.env(),
+    );
+    let fresh = owner.sees("You are playing Maren Esk.");
+    owner.leaves();
+
+    for seat in ["Ilse Varrow", "The GM"] {
+        let notice = seat_notice(&fresh, seat);
+        assert!(command_with(notice, "--launch").is_some(), "{notice}");
+        assert_eq!(command_with(notice, "--resume"), None, "{notice}");
+    }
+    let fresh_garrow = seat_notice(&fresh, "Garrow Teague");
+    assert!(
+        command_with(fresh_garrow, "--seat").is_some(),
+        "{fresh_garrow}"
+    );
+    assert_eq!(
+        command_with(fresh_garrow, "--resume"),
+        None,
+        "{fresh_garrow}"
+    );
+
+    // Restart: Ilse keeps her Claude hand-over (same flag repeated), the GM switches to a
+    // new client (fresh epoch), and Garrow stays a stand-in driven by hand.
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
+        &[
+            "--seat",
+            "maren",
+            "--hand-over",
+            "ilse=claude",
+            "--hand-over",
+            "gm=claude",
+        ],
+        &machine.env(),
+    );
+    let restarted = owner.sees("You are playing Maren Esk.");
+    owner.leaves();
+
+    let ilse = seat_notice(&restarted, "Ilse Varrow");
+    assert_eq!(
+        command_with(ilse, "--resume"),
+        command_with(ilse, "--launch"),
+        "Kept client seat shows both --resume and --launch for the same launch file:\n{ilse}"
+    );
+    assert!(
+        command_with(ilse, "--resume")
+            .is_some_and(|file| file.ends_with("original-scene.ilse.1.seat")),
+        "{ilse}"
+    );
+
+    let gm = seat_notice(&restarted, "The GM");
+    assert_eq!(
+        command_with(gm, "--resume"),
+        None,
+        "A seat switched to another client starts a fresh epoch and shows no --resume:\n{gm}"
+    );
+    assert!(
+        command_with(gm, "--launch").is_some_and(|file| file.ends_with("original-scene.gm.2.seat")),
+        "{gm}"
+    );
+
+    let garrow = seat_notice(&restarted, "Garrow Teague");
+    assert!(command_with(garrow, "--seat").is_some(), "{garrow}");
+    assert_eq!(command_with(garrow, "--resume"), None, "{garrow}");
+    assert_eq!(command_with(garrow, "--launch"), None, "{garrow}");
 }
