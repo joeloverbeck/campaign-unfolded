@@ -1217,10 +1217,11 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
         profile.contains(&format!("model_catalog_json = \"{}\"", catalog.display())),
         "{profile}"
     );
+    let trusted_folder = std::fs::canonicalize(&folder).unwrap();
     assert!(
         profile.contains(&format!(
             "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
-            folder.display()
+            trusted_folder.display()
         )),
         "{profile}"
     );
@@ -1264,6 +1265,98 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
     ] {
         assert!(base.contains(table), "{table} in\n{base}");
     }
+}
+
+#[test]
+fn a_codex_seat_trusts_the_canonical_path_of_a_symlinked_seat_folder() {
+    let machine = Machine::new().confirmed();
+    let real_seats = machine.host.data.join("real-seats");
+    let link_seats = machine.host.data.join("link-seats");
+    std::fs::create_dir_all(&real_seats).unwrap();
+    std::os::unix::fs::symlink(&real_seats, &link_seats).unwrap();
+    let launch = machine.launch_file();
+    let folder = link_seats.join("ilse-1");
+
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+
+    let canonical = std::fs::canonicalize(&folder).unwrap();
+    assert_ne!(canonical, folder, "test must exercise a symlinked path");
+    let home = machine.host.data.join("clients/codex/seats/table.ilse");
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    assert!(
+        profile.contains(&format!(
+            "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+            canonical.display()
+        )),
+        "expected canonical trust key {} in:\n{profile}",
+        canonical.display()
+    );
+    assert!(
+        !profile.contains(&format!("[projects.\"{}\"]", folder.display())),
+        "symlinked trust key must not replace canonical key in:\n{profile}"
+    );
+}
+
+#[test]
+fn a_codex_seat_escapes_quotes_backslashes_and_del_in_toml_project_keys() {
+    let machine = Machine::new().confirmed();
+    let launch = machine.launch_file();
+    let folder = machine
+        .host
+        .data
+        .join("table.seats/ilse-\"quoted\"\\slash-\x7f-1");
+
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+
+    let canonical = std::fs::canonicalize(&folder).unwrap();
+    let home = machine.host.data.join("clients/codex/seats/table.ilse");
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    assert!(
+        !profile.as_bytes().contains(&0x7f),
+        "TOML 1.0 basic strings must not contain unescaped U+007F:\n{profile:?}"
+    );
+    let lines: Vec<&str> = profile.lines().collect();
+    let idx = lines
+        .iter()
+        .position(|line| line.starts_with("[projects."))
+        .unwrap_or_else(|| panic!("no [projects.*] header in:\n{profile}"));
+    assert_eq!(
+        lines.get(idx + 1).copied(),
+        Some("trust_level = \"trusted\""),
+        "expected trust_level under [projects.*] in:\n{profile}"
+    );
+    let header = lines[idx];
+    let raw_key = header
+        .strip_prefix("[projects.")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or_else(|| panic!("malformed project header: {header}"));
+    let canonical_str = canonical.to_string_lossy();
+    let expected_key = format!(
+        "\"{}\"",
+        canonical_str
+            .replace('\\', r"\\")
+            .replace('"', r#"\""#)
+            .replace('\x7f', r"\u007f")
+    );
+    assert_eq!(raw_key, expected_key);
+    assert!(
+        raw_key
+            .bytes()
+            .all(|b| b != 0x7f && !(b < 0x20 && b != b'\t')),
+        "key contains unescaped TOML control bytes: {raw_key:?}"
+    );
+    let decoded: String = serde_json::from_str(raw_key).expect("valid escaped string");
+    assert_eq!(decoded, canonical_str);
 }
 
 #[test]

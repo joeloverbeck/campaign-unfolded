@@ -131,19 +131,27 @@
 //! `codex-rs/config/src/config_toml.rs` default `[skills] include_instructions` and
 //! `[skills.bundled] enabled` to true. The base configuration therefore sets
 //! `project_root_markers = []`, `[skills] include_instructions = false`, and
-//! `[skills.bundled] enabled = false`.
+//! `[skills.bundled] enabled = false`. `table/tests/codex_live.rs` verifies this against
+//! the pinned Codex 0.177.4 with an ancestor `.git/HEAD`, `.codex/config.toml`, and
+//! `.agents/skills/owner-bait/SKILL.md` planted in the stand-in owner's home, together
+//! with a built-in negative control that strips those three settings and confirms Codex
+//! opens ancestor `.codex/config.toml`, scans `.agents/skills`, and injects
+//! `<skills_instructions>` naming `owner-bait` into model requests.
 //!
 //! Folder trust on startup, read in `openai/codex` at `rust-v0.177.4`: even with
 //! `project_root_markers = []`, `codex-rs/tui/src/config_update.rs`
 //! (`read_remote_project_trust`) still checks `default_project_root_markers()` (`[".git"]`)
 //! when deciding whether `cwd` is projectless, and blocks startup on the interactive folder
 //! trust prompt whenever an ancestor holds `.git/HEAD` unless `cwd` has
-//! `[projects.<folder>] trust_level = "trusted"`. Each seat's profile therefore marks its
-//! own table-created folder trusted, matching Claude Code's `hasTrustDialogAccepted`. That
-//! does not widen permissions or load ancestor configuration: `sandbox_mode = "read-only"`
-//! (`config_toml.rs` `derive_permission_profile`) and `approval_policy = "never"`
-//! (`core/src/config/mod.rs`) remain explicit, and `project_root_markers = []` keeps
-//! project-layer discovery scoped to the seat's own folder alone (which has no `.codex`).
+//! `[projects.<folder>] trust_level = "trusted"`. `codex-rs/config/src/loader/mod.rs`
+//! (`normalized_project_trust_keys` / `project_trust_key`) looks up the canonicalized path
+//! first (and solely, once `cwd` is canonicalized on Linux), so each seat's profile marks
+//! its canonicalized table-created folder trusted, matching Claude Code's
+//! `hasTrustDialogAccepted`. That does not widen permissions or load ancestor
+//! configuration: `sandbox_mode = "read-only"` (`config_toml.rs`
+//! `derive_permission_profile`) and `approval_policy = "never"` (`core/src/config/mod.rs`)
+//! remain explicit, and `project_root_markers = []` keeps project-layer discovery scoped
+//! to the seat's own folder alone (which has no `.codex`).
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -1215,8 +1223,9 @@ impl Profile {
 pub fn launch_profile(client: Client) -> Result<Profile, String> {
     let scratch = std::env::temp_dir().join(format!("campaign-profile-{}", crate::key::fresh(8)));
     private::folder(&scratch)?;
-    let made = profile_in(client, &scratch);
-    let _ = std::fs::remove_dir_all(&scratch);
+    let canonical = std::fs::canonicalize(&scratch).unwrap_or_else(|_| scratch.clone());
+    let made = profile_in(client, &canonical);
+    let _ = std::fs::remove_dir_all(&canonical);
     made
 }
 
@@ -1706,6 +1715,10 @@ fn codex_profile(
         .map(|name| toml_string(name))
         .collect();
     let pin = Client::Codex.pin();
+    // Codex matches `[projects.<path>]` via `normalized_project_trust_keys`, trying the
+    // canonicalized path first (and solely, once `cwd` is canonicalized on Linux).
+    let trusted_folder =
+        std::fs::canonicalize(seat.folder).unwrap_or_else(|_| seat.folder.to_path_buf());
     let text = format!(
         "# One seat's session, written by Campaign Unfolded's table.\n\
          model = {}\n\
@@ -1727,7 +1740,7 @@ fn codex_profile(
         toml_string(pin.effort),
         toml_string(&catalog.to_string_lossy()),
         toml_string(&role_instructions(seat.role)),
-        toml_string(&seat.folder.to_string_lossy()),
+        toml_string(&trusted_folder.to_string_lossy()),
         toml_string(&seat.bridge.to_string_lossy()),
         toml_string(&seat.launch.to_string_lossy()),
         toml_string(token),
@@ -1843,9 +1856,12 @@ pub fn role_instructions(role: crate::bridge::Role) -> String {
     )
 }
 
-/// `text` as a TOML basic string. JSON's string escapes are TOML's.
+/// `text` as a TOML 1.0 basic string. JSON's string escapes match TOML 1.0's except for
+/// U+007F (DEL), which JSON leaves unescaped and TOML 1.0 forbids unescaped in basic strings.
 fn toml_string(text: &str) -> String {
-    serde_json::to_string(text).expect("A string is JSON")
+    serde_json::to_string(text)
+        .expect("A string is JSON")
+        .replace('\x7f', r"\u007f")
 }
 
 /// `word` as one shell word, to show the owner a command they can paste: bare when the
@@ -1913,7 +1929,7 @@ fn first_run_answered(home: &Path, folder: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::shell_word;
+    use super::{shell_word, toml_string};
 
     #[test]
     fn a_word_the_shell_reads_as_itself_is_shown_bare_and_any_other_is_quoted() {
@@ -1941,6 +1957,17 @@ mod tests {
                 "'KEY=value'",
                 "'$HOME'",
             ]
+        );
+    }
+
+    #[test]
+    fn toml_string_escapes_quotes_backslashes_controls_and_del() {
+        assert_eq!(toml_string("plain/path"), "\"plain/path\"");
+        assert_eq!(toml_string("a\"b\\c"), r#""a\"b\\c""#);
+        assert_eq!(toml_string("\x7f"), r#""\u007f""#);
+        assert_eq!(
+            toml_string("\n\r\t\x00\x1f\x7f"),
+            r#""\n\r\t\u0000\u001f\u007f""#
         );
     }
 }
