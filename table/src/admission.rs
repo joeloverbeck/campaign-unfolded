@@ -170,6 +170,10 @@ pub const OPENING: &str = "Take your seat at the table: call get_context.";
 /// was broken.
 pub const RESUMING: &str = "Return to the table: call get_context.";
 
+/// How the owner closes a Claude Code seat's session. 2.1.346 has no way to keep `/exit`
+/// or `/quit` while `--disable-slash-commands` turns every other command off.
+const CLAUDE_CODE_CLOSES: &str = "It has no slash commands, so close it with Ctrl-C twice.";
+
 /// The owner's environment a session inherits. Everything else is left out: `HOME`, the
 /// XDG base folders and the runtime folder are the session's own instead, the session bus
 /// is none, and `TMPDIR` falls back to the system's. Neither display is inherited: what
@@ -1342,6 +1346,8 @@ pub struct Session {
     /// What the owner types into the session once it shows its prompt, when the client
     /// is not given it at launch.
     pub typed: Option<&'static str>,
+    /// How the owner closes the session, when the client's own way of ending it is off.
+    pub closing: Option<&'static str>,
 }
 
 impl Session {
@@ -1445,6 +1451,10 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
         env: host.session_env(client, &home, seat.folder, &runtime),
         folder: seat.folder.to_owned(),
         typed,
+        closing: match client {
+            Client::ClaudeCode => Some(CLAUDE_CODE_CLOSES),
+            Client::Codex => None,
+        },
     })
 }
 

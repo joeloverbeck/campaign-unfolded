@@ -8,7 +8,8 @@
 //! cargo test --locked -p campaign-table --test pinned_claude -- --ignored --nocapture
 //! ```
 //!
-//! The session is the one `admission::prepare` gives a seat, with the real seat server.
+//! The session is the one `admission::prepare` gives a seat, with the real seat server,
+//! then resumed with the launcher's `campaign-seat --resume`, as the owner resumes it.
 //! A stand-in for `claude` on the owner's PATH answers the sign-in check as a
 //! subscription would, and starts the real client under `strace`, pointed at the fake
 //! server and a proxy that refuses every other connection. The seats' home is signed in
@@ -155,7 +156,17 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     );
 
     let record = campaign_table::boundary::record_path(&folder);
-    one_turn(&session, &session.env, &model, &record);
+    let typed = session.typed.expect("The owner types the launcher's line");
+    assert_eq!(typed, OPENING);
+    one_turn(
+        &command_line(&session),
+        &session.env,
+        &session.folder,
+        typed,
+        &kept.join("screen.txt"),
+        &model,
+        &record,
+    );
     let bodies = || -> Vec<Value> {
         model
             .received()
@@ -225,57 +236,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         "The seat server was never called: {called}"
     );
 
-    let traced = traced(&trace, owner, owner_run, data);
-    assert!(
-        traced.touched.is_empty(),
-        "The client reached into the owner's home or runtime folder:\n{}",
-        traced.touched.join("\n")
-    );
-    assert!(
-        traced.beyond.is_empty(),
-        "The client connected beyond this machine:\n{}",
-        traced.beyond.join("\n")
-    );
-    assert!(
-        traced.shared.is_empty(),
-        "The client reached the sockets every session shares in /tmp:\n{}",
-        traced.shared.join("\n")
-    );
-    assert!(
-        traced.displays.is_empty(),
-        "The client connected to a display:\n{}",
-        traced.displays.join("\n")
-    );
-    // Claude Code's retention sweep does not run in this check, even with a one-day
-    // cleanupPeriodDays over minutes (see the README's admission section): this shows only
-    // that the session itself neither deleted another seat's transcript nor opened it to
-    // read. Looking at it, as a sweep may, is allowed.
-    assert_eq!(
-        std::fs::read_to_string(&sibling).ok().as_deref(),
-        Some(SIBLING),
-        "Another seat's transcript was deleted or changed"
-    );
-    let read: Vec<String> = std::fs::read_to_string(&trace)
-        .unwrap()
-        .lines()
-        .filter(|line| line.contains(&*sibling.to_string_lossy()) && opens_to_read(line))
-        .map(str::to_owned)
-        .collect();
-    assert!(
-        read.is_empty(),
-        "The client opened another seat's transcript to read:\n{}",
-        read.join("\n")
-    );
-    // Every seat's prompts would otherwise go to one history in the shared home.
-    // The session keeps its transcript in the seats' home, for the launcher's `--resume`
-    // and the owner's count of model turns.
-    let home = host.home(Client::ClaudeCode);
-    let written = transcripts(&home, &sibling);
-    assert!(
-        written.iter().any(|text| text.contains(OPENING)),
-        "The seat's session wrote no transcript under {}, so `--resume` cannot continue it",
-        home.join("projects").display()
-    );
+    let traced = isolated("The seat's session", &trace, &machine, &sibling);
     let messaging = runtime.join("cc-socks");
     assert!(
         traced
@@ -286,18 +247,90 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         runtime.display(),
         traced.bound
     );
+    // The session keeps its transcript in the seats' home, for the launcher's `--resume`
+    // and the owner's count of model turns.
+    let home = host.home(Client::ClaudeCode);
+    let written = transcripts(&home, &sibling);
+    assert!(
+        written.iter().any(|(_, text)| text.contains(OPENING)),
+        "The seat's session wrote no transcript under {}, so `--resume` cannot continue it",
+        home.join("projects").display()
+    );
 
-    // The launcher's `--resume` continues the same conversation: the resumed session's
-    // first turn carries the first session's typed line. Its trace is kept apart from the
-    // seat's.
+    // The control: the same session with CLAUDE_CODE_SKIP_PROMPT_HISTORY, which the
+    // profile set from 2026-12-12 to 2026-12-13, writes no transcript, so the check above
+    // can fail. Its trace is kept apart from the seat's.
     let seat_trace = std::fs::read(&trace).unwrap();
-    let resumed = admission::resume(Client::ClaudeCode, &seat, &host)
-        .unwrap_or_else(|refused| panic!("{}", refused.report()));
-    assert_eq!(resumed.typed, Some(RESUMING));
+    let mut skipping = session.env.clone();
+    skipping.push(("CLAUDE_CODE_SKIP_PROMPT_HISTORY".into(), "1".into()));
+    one_turn(
+        &command_line(&session),
+        &skipping,
+        &session.folder,
+        typed,
+        &kept.join("screen-transcript-control.txt"),
+        &model,
+        &record,
+    );
+    std::fs::rename(&trace, kept.join("strace-transcript-control.log")).unwrap();
+    assert_eq!(
+        transcripts(&home, &sibling),
+        written,
+        "With CLAUDE_CODE_SKIP_PROMPT_HISTORY the session still wrote a transcript, so the \
+         check cannot tell whether one is kept"
+    );
+
+    // The owner resumes the seat with the launcher's `--resume`, which continues the same
+    // conversation: the resumed session's first turn carries the first session's typed
+    // line. Since `--continue` looks through the home's transcripts, the resumed session
+    // is checked as the first one was. Its trace is kept apart from the seat's.
     let earlier = model.received().len();
-    one_turn(&resumed, &resumed.env, &model, &record);
-    std::fs::rename(&trace, kept.join("strace-resumed.log")).unwrap();
+    let resumed_screen = kept.join("screen-resumed.txt");
+    one_turn(
+        &[
+            env!("CARGO_BIN_EXE_campaign-seat").into(),
+            "--resume".into(),
+            launch_file.clone().into_os_string(),
+        ],
+        &host.env,
+        owner,
+        RESUMING,
+        &resumed_screen,
+        &model,
+        &record,
+    );
+    let resumed_trace = kept.join("strace-resumed.log");
+    std::fs::rename(&trace, &resumed_trace).unwrap();
     std::fs::write(&trace, seat_trace).unwrap();
+    let launcher_said = std::fs::read_to_string(&resumed_screen).unwrap();
+    for told in [
+        "Claude Code starts idle. Type this line into its window: Return to the table: call \
+         get_context.",
+        support::CLAUDE_CLOSES,
+    ] {
+        assert!(
+            launcher_said.contains(told),
+            "The launcher did not tell the owner {told:?}:\n{launcher_said}"
+        );
+    }
+    let traced = isolated("The resumed session", &resumed_trace, &machine, &sibling);
+    // The launcher's runtime folder for the seat is in the machine's own /tmp.
+    let in_own_runtime = |socket: &String| {
+        let socket = Path::new(socket);
+        let runtime = socket.parent().and_then(Path::parent);
+        socket
+            .parent()
+            .is_some_and(|folder| folder.ends_with("cc-socks"))
+            && runtime.and_then(Path::parent) == Some(Path::new("/tmp"))
+            && runtime
+                .and_then(Path::file_name)
+                .is_some_and(|name| name.to_string_lossy().starts_with("seat-"))
+    };
+    assert!(
+        traced.bound.iter().any(in_own_runtime),
+        "The resumed client kept its messaging socket outside its runtime folder: {:?}",
+        traced.bound
+    );
     let later: Vec<Value> = model.received()[earlier..]
         .iter()
         .map(|request| request.body.clone())
@@ -312,26 +345,51 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         "The launcher's --resume did not continue the seat's conversation: {conversation}"
     );
     // Every seat's typed lines go to the one prompt history of the seats' shared home: see
-    // the README's admission section. The check types only the launcher's lines.
+    // the README's admission section. It holds the launcher's lines, the only ones the
+    // check types, and nothing else.
     let history = std::fs::read_to_string(home.join("history.jsonl")).unwrap_or_default();
-    for entry in history.lines() {
-        let entry: Value = serde_json::from_str(entry).unwrap();
+    let kept_lines: Vec<String> = history
+        .lines()
+        .map(|entry| {
+            let entry: Value = serde_json::from_str(entry).unwrap();
+            entry["display"].as_str().unwrap_or_default().to_owned()
+        })
+        .collect();
+    for line in [OPENING, RESUMING] {
         assert!(
-            [OPENING, RESUMING].contains(&entry["display"].as_str().unwrap_or_default()),
-            "The prompt history holds a line the launcher does not show: {entry}"
+            kept_lines.iter().any(|kept| kept == line),
+            "The prompt history does not hold {line:?}:\n{history}"
+        );
+    }
+    for line in &kept_lines {
+        assert!(
+            [OPENING, RESUMING].contains(&line.as_str()),
+            "The prompt history holds a line the launcher does not show: {line:?}"
         );
     }
     println!("Prompt history:\n{history}\nKept in {}", kept.display());
 }
 
-/// Run the seat's session `session` once, with `env` as its environment, in a terminal
-/// the test types into as the owner would: type the opening, wait until the client
-/// returns get_context's result to the fake model `model`, then quit as the owner does,
-/// with Ctrl-C twice, since the session has no slash commands, and wait until the client
-/// has ended, having written what it keeps. `record` is the seat server's record.
+/// The command line that starts `session`.
+fn command_line(session: &admission::Session) -> Vec<OsString> {
+    std::iter::once(session.program.clone().into_os_string())
+        .chain(session.args.iter().cloned())
+        .collect()
+}
+
+/// Run a seat's session once with the command line `line`, with `env` as its environment
+/// and `folder` as its working folder, in a terminal the test types into as the owner
+/// would: type `typed`, the launcher's line, wait until the client returns get_context's
+/// result to the fake model `model`, then quit as the owner does, with Ctrl-C twice, since
+/// the session has no slash commands, and wait until the client has ended, having written
+/// what it keeps. What the terminal showed is kept in `screen`. `record` is the seat
+/// server's record.
 fn one_turn(
-    session: &admission::Session,
+    line: &[OsString],
     env: &[(OsString, OsString)],
+    folder: &Path,
+    typed: &str,
+    screen: &Path,
     model: &StandIn,
     record: &Path,
 ) {
@@ -349,17 +407,17 @@ fn one_turn(
             .count()
     };
     let returned_before = returned();
-    let line: Vec<String> = std::iter::once(&session.program.clone().into_os_string())
-        .chain(&session.args)
+    let line: Vec<String> = line
+        .iter()
         .map(|arg| shell_word(arg.to_string_lossy()))
         .collect();
     let mut terminal = Command::new(on_path("script").unwrap())
         .args(["-qfec", &line.join(" "), "/dev/null"])
         .env_clear()
         .envs(env.iter().map(|(key, value)| (key, value)))
-        .current_dir(&session.folder)
+        .current_dir(folder)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(std::fs::File::create(screen).unwrap())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -369,7 +427,6 @@ fn one_turn(
         }
         std::fs::read_to_string(record).is_ok_and(|text| listed(&text) > listed_before)
     });
-    let typed = session.typed.expect("The owner types the launcher's line");
     let mut keys = terminal.stdin.take().unwrap();
     let mut press = |bytes: &[u8]| {
         keys.write_all(bytes).unwrap();
@@ -468,20 +525,73 @@ fn owners_sockets(run: &Path) -> [UnixListener; 2] {
 const SIBLING: &str =
     "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"another seat\"}}\n";
 
-/// The transcripts the seats' home `home` holds, but for another seat's, `sibling`.
-fn transcripts(home: &Path, sibling: &Path) -> Vec<String> {
+/// The transcripts the seats' home `home` holds, but for another seat's, `sibling`: each
+/// one's path and text, in the order of their paths.
+fn transcripts(home: &Path, sibling: &Path) -> Vec<(PathBuf, String)> {
     let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
         return Vec::new();
     };
-    projects
+    let mut found: Vec<(PathBuf, String)> = projects
         .flatten()
         .filter_map(|project| std::fs::read_dir(project.path()).ok())
         .flatten()
         .flatten()
         .map(|file| file.path())
         .filter(|path| path != sibling && path.extension().is_some_and(|ext| ext == "jsonl"))
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .collect()
+        .filter_map(|path| Some((path.clone(), std::fs::read_to_string(path).ok()?)))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Fail if the client's processes, as `strace` logged them in `log`, reached into the
+/// owner's home or runtime folder on `machine`, connected beyond this machine, to the
+/// sockets every session shares in /tmp or to a display, or deleted, changed or opened to
+/// read another seat's transcript, `sibling`. `which` names the session in a failure.
+/// Gives the rest of what `strace` saw.
+fn isolated(which: &str, log: &Path, machine: &OwnersMachine, sibling: &Path) -> Traced {
+    let traced = traced(log, &machine.home, &machine.run, &machine.data);
+    assert!(
+        traced.touched.is_empty(),
+        "{which} reached into the owner's home or runtime folder:\n{}",
+        traced.touched.join("\n")
+    );
+    assert!(
+        traced.beyond.is_empty(),
+        "{which} connected beyond this machine:\n{}",
+        traced.beyond.join("\n")
+    );
+    assert!(
+        traced.shared.is_empty(),
+        "{which} reached the sockets every session shares in /tmp:\n{}",
+        traced.shared.join("\n")
+    );
+    assert!(
+        traced.displays.is_empty(),
+        "{which} connected to a display:\n{}",
+        traced.displays.join("\n")
+    );
+    // Claude Code's retention sweep does not run in this check, even with a one-day
+    // cleanupPeriodDays over minutes (see the README's admission section): this shows only
+    // that the session itself neither deleted another seat's transcript nor opened it to
+    // read. Looking at it, as a sweep may, is allowed.
+    assert_eq!(
+        std::fs::read_to_string(sibling).ok().as_deref(),
+        Some(SIBLING),
+        "After {which}, another seat's transcript was deleted or changed"
+    );
+    let read: Vec<String> = std::fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(&*sibling.to_string_lossy()) && opens_to_read(line))
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        read.is_empty(),
+        "{which} opened another seat's transcript to read:\n{}",
+        read.join("\n")
+    );
+    traced
 }
 
 /// A transcript of another seat's session in the seats' home `home`, as old as one the
