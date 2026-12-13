@@ -7,6 +7,7 @@
 
 mod support;
 
+use campaign_table::admission::Client;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -399,21 +400,31 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
 
 /// Claude Code's stand-in: it answers the version and sign-in status calls as `claude`
 /// documents them, and otherwise exits. It starts no model turn.
-const CLAUDE: &str = r#"#!/bin/sh
+fn claude_stand_in() -> String {
+    format!(
+        r#"#!/bin/sh
 case "$1" in
-  --version) echo "2.1.346 (Claude Code)" ;;
-  auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+  --version) echo "{version}" ;;
+  auth) printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR" ;;
 esac
-"#;
+"#,
+        version = support::version_line(Client::ClaudeCode)
+    )
+}
 
 /// Codex's stand-in, likewise, with the model catalog it ships.
-const CODEX: &str = r#"#!/bin/sh
+fn codex_stand_in() -> String {
+    format!(
+        r#"#!/bin/sh
 case "$1" in
-  --version) echo "codex-cli 0.177.3" ;;
+  --version) echo "{version}" ;;
   login) echo "Logged in using ChatGPT" >&2 ;;
-  debug) echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
+  debug) echo '{{"models": [{{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}}]}}' ;;
 esac
-"#;
+"#,
+        version = support::version_line(Client::Codex)
+    )
+}
 
 /// The tools each role's session may call, as the seat's tool server offers them.
 const PC_TOOLS: &str = "get_context, speak, choose_option, wait_for_event";
@@ -616,7 +627,8 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
     for folder in ["bin", "home", "share"] {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
     }
-    for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
+    let (claude, codex) = (claude_stand_in(), codex_stand_in());
+    for (name, script) in [("claude", claude.as_str()), ("codex", codex.as_str())] {
         support::install_script(&dir.path().join("bin").join(name), script);
     }
     let table = env!("CARGO_BIN_EXE_campaign-table");

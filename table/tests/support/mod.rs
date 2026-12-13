@@ -6,9 +6,20 @@
 pub mod pause;
 pub mod play;
 
+use campaign_table::admission::Client;
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
+
+/// What a stand-in for `client` prints for `--version`, formatted from its manifest pin so
+/// non-admission tests do not scatter version literals.
+pub fn version_line(client: Client) -> String {
+    let version = client.pin().version;
+    match client {
+        Client::ClaudeCode => format!("{version} (Claude Code)"),
+        Client::Codex => format!("codex-cli {version}"),
+    }
+}
 
 /// How a Claude Code seat's session is closed, as the launcher tells the owner: Claude
 /// Code 2.1.346 keeps no `/exit` or `/quit` while `--disable-slash-commands` turns every

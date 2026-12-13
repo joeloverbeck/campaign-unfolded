@@ -5,6 +5,7 @@
 
 mod support;
 
+use campaign_table::admission::Client;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -749,16 +750,22 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
 /// sign-in status calls as each client documents them, Codex its model catalog too, and
 /// record the arguments and folder of any session they are asked to start. They start no
 /// model turn.
-const CLIENT: &str = r#"#!/bin/sh
+fn client_stand_in() -> String {
+    format!(
+        r#"#!/bin/sh
 name=$(basename "$0")
 case "$1 $2" in
-  "--version ") [ "$name" = claude ] && echo "2.1.346 (Claude Code)" || echo "codex-cli 0.177.3" ;;
-  "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+  "--version ") [ "$name" = claude ] && echo "{claude}" || echo "{codex}" ;;
+  "auth status") printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR" ;;
   "login status") echo "Logged in using ChatGPT" ;;
-  "debug models") echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
+  "debug models") echo '{{"models": [{{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}}]}}' ;;
   *) printf '%s\n' "$@" > "$(dirname "$0")/../home/$name-args"; pwd > "$(dirname "$0")/../home/$name-folder" ;;
 esac
-"#;
+"#,
+        claude = support::version_line(Client::ClaudeCode),
+        codex = support::version_line(Client::Codex)
+    )
+}
 
 /// A machine whose Claude Code and Codex are the stand-ins, confirmed by the owner to
 /// allow no charges past the plan.
@@ -772,8 +779,9 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
+        let script = client_stand_in();
         for client in ["claude", "codex"] {
-            support::install_script(&dir.path().join("bin").join(client), CLIENT);
+            support::install_script(&dir.path().join("bin").join(client), &script);
         }
         let machine = Self { dir };
         for client in ["claude", "codex"] {

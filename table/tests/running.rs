@@ -6,6 +6,7 @@ mod support;
 
 use support::play::{Agent, Owner, PATIENCE};
 
+use campaign_table::admission::Client;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -465,7 +466,7 @@ fn a_client_that_quits_by_terminating_its_tool_server_tells_the_owner_its_sessio
     let mut agent = Agent::launch(&seat);
     agent.calls("get_context", json!({}));
 
-    // Codex 0.177.3 quits by sending its tool server SIGTERM, its input still open.
+    // Codex 0.177.4 quits by sending its tool server SIGTERM, its input still open.
     let terminated = Command::new("kill")
         .args(["-TERM", &agent.bridge.id().to_string()])
         .status()
@@ -486,12 +487,14 @@ fn a_client_that_quits_by_terminating_its_tool_server_tells_the_owner_its_sessio
 /// calls from files beside it, as `claude` documents them, and records how a session was
 /// started. A session started while `limit` is beside it runs until `reached` appears
 /// there, then stops at a simulated usage limit. It starts no model turn.
-const CLAUDE: &str = r#"#!/bin/sh
+fn claude_stand_in() -> String {
+    format!(
+        r#"#!/bin/sh
 here=$(dirname "$0")
 case "$1" in
-  --version) echo "2.1.346 (Claude Code)" ;;
+  --version) echo "{version}" ;;
   auth)
-    printf '{"loggedIn": %s, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' \
+    printf '{{"loggedIn": %s, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' \
       "$(cat "$here/logged-in")" "$CLAUDE_CONFIG_DIR"
     [ "$(cat "$here/logged-in")" = true ] ;;
   *) printf '%s\n' "$@" > "$(dirname "$0")/../home/session-args"; env > "$(dirname "$0")/../home/session-env"; pwd > "$(dirname "$0")/../home/session-cwd"
@@ -502,7 +505,10 @@ case "$1" in
        exit 1
      fi ;;
 esac
-"#;
+"#,
+        version = support::version_line(Client::ClaudeCode)
+    )
+}
 
 /// A machine with Claude Code's stand-in signed in, and an API key in the owner's shell.
 struct Machine {
@@ -515,7 +521,7 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        support::install_script(&dir.path().join("bin/claude"), CLAUDE);
+        support::install_script(&dir.path().join("bin/claude"), &claude_stand_in());
         let machine = Self { dir };
         machine.signed_in(true);
         machine
@@ -571,7 +577,10 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
         &["--seat", "garrow", "--hand-over", "ilse=claude"],
         machine.owners_env(),
     );
-    owner.sees("Claude Code (2.1.346): not ready");
+    owner.sees(&format!(
+        "Claude Code ({}): not ready",
+        Client::ClaudeCode.pin().version
+    ));
     owner.sees("campaign-table --confirm-no-extra-usage claude");
     owner.sees("Ilse Varrow's seat is handed over to Claude Code.");
     owner.sees("Start its Claude Code session in a terminal of its own:\n");

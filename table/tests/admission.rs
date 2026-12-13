@@ -44,7 +44,7 @@ esac
 "#;
 
 /// The catalog the stand-in Codex says it ships with, `codex debug models --bundled`: the
-/// pinned model as 0.177.3 ships it, which runs every tool through code mode, and another.
+/// pinned model as 0.177.4 ships it, which runs every tool through code mode, and another.
 const BUNDLED_MODELS: &str = r#"{"models": [
   {"slug": "gpt-6.3-astra", "tool_mode": "code_mode_only"},
   {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "tool_mode": "code_mode_only",
@@ -110,7 +110,7 @@ impl Machine {
         machine.set("claude-version", "2.1.346 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
-        machine.set("codex-version", "codex-cli 0.177.3");
+        machine.set("codex-version", "codex-cli 0.177.4");
         machine.set("codex-status", "Logged in using ChatGPT");
         machine.set("codex-models", BUNDLED_MODELS);
         machine
@@ -1139,7 +1139,7 @@ fn the_seats_claude_code_settings_that_could_bill_or_reroute_a_session_are_refus
 #[test]
 fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can_do() {
     let machine = Machine::new().confirmed();
-    machine.set("codex-version", "codex-cli 0.177.0");
+    machine.set("codex-version", "codex-cli 0.177.3");
     let (launch, folder) = (machine.launch_file(), machine.folder());
 
     let codex = admission::readiness(Client::Codex, &machine.host);
@@ -1149,15 +1149,15 @@ fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can
         &seat(&machine, &launch, &folder),
         &machine.host,
     );
-    machine.set("codex-version", "codex-cli 0.177.3");
+    machine.set("codex-version", "codex-cli 0.177.4");
     let pinned = admission::readiness(Client::Codex, &machine.host);
 
     assert!(!codex.ready, "{}", codex.report());
-    assert_eq!(codex.version.as_deref(), Some("0.177.0"));
+    assert_eq!(codex.version.as_deref(), Some("0.177.3"));
     assert!(
         codex.refused.iter().any(|why| why
-            == "This table admits Codex 0.177.3 alone, the version its launch profile was \
-                checked with; 0.177.0 is installed."),
+            == "This table admits Codex 0.177.4 alone, the version its launch profile was \
+                checked with; 0.177.3 is installed."),
         "{}",
         codex.report()
     );
@@ -1165,12 +1165,12 @@ fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can
         codex
             .fix
             .iter()
-            .any(|fix| fix.contains("Install Codex 0.177.3") && fix.contains("live check")),
+            .any(|fix| fix.contains("Install Codex 0.177.4") && fix.contains("live check")),
         "{}",
         codex.report()
     );
     let refused = confirmed.expect_err("No confirmation for a version the table does not admit");
-    assert!(refused.contains("0.177.0"), "{refused}");
+    assert!(refused.contains("0.177.3"), "{refused}");
     assert!(prepared.is_err());
     assert!(!folder.exists(), "Nothing is written for a refused version");
     assert!(
@@ -1217,6 +1217,14 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
         profile.contains(&format!("model_catalog_json = \"{}\"", catalog.display())),
         "{profile}"
     );
+    let trusted_folder = std::fs::canonicalize(&folder).unwrap();
+    assert!(
+        profile.contains(&format!(
+            "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+            trusted_folder.display()
+        )),
+        "{profile}"
+    );
     // The seat's model only, as the pinned client ships it, but called directly: no code
     // mode, no patch tool, no tool search and none of the model's own extra tools.
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&catalog).unwrap()).unwrap();
@@ -1232,11 +1240,12 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
     assert_eq!(written, expected);
     let base = std::fs::read_to_string(home.join("config.toml")).unwrap();
     for line in [
+        "project_root_markers = []",
         "view_image = false",
         "sleep_tool = false",
         "goals = false",
         "shell_snapshot = false",
-        // Codex 0.177.3 deprecates `multi_agent`; with this off, `[agents]` disables
+        // Codex 0.177.4 deprecates `multi_agent`; with this off, `[agents]` disables
         // subagent tools whatever the model selects.
         "multi_agent_v2 = false",
     ] {
@@ -1247,6 +1256,8 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
         "{base}"
     );
     for table in [
+        "[skills]\ninclude_instructions = false\n",
+        "[skills.bundled]\nenabled = false\n",
         "[agents]\nenabled = false\n",
         "[tools.experimental_request_user_input]\nenabled = false\n",
         // The client's own thread tools give way to a server of their name that never runs.
@@ -1254,6 +1265,98 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
     ] {
         assert!(base.contains(table), "{table} in\n{base}");
     }
+}
+
+#[test]
+fn a_codex_seat_trusts_the_canonical_path_of_a_symlinked_seat_folder() {
+    let machine = Machine::new().confirmed();
+    let real_seats = machine.host.data.join("real-seats");
+    let link_seats = machine.host.data.join("link-seats");
+    std::fs::create_dir_all(&real_seats).unwrap();
+    std::os::unix::fs::symlink(&real_seats, &link_seats).unwrap();
+    let launch = machine.launch_file();
+    let folder = link_seats.join("ilse-1");
+
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+
+    let canonical = std::fs::canonicalize(&folder).unwrap();
+    assert_ne!(canonical, folder, "test must exercise a symlinked path");
+    let home = machine.host.data.join("clients/codex/seats/table.ilse");
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    assert!(
+        profile.contains(&format!(
+            "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+            canonical.display()
+        )),
+        "expected canonical trust key {} in:\n{profile}",
+        canonical.display()
+    );
+    assert!(
+        !profile.contains(&format!("[projects.\"{}\"]", folder.display())),
+        "symlinked trust key must not replace canonical key in:\n{profile}"
+    );
+}
+
+#[test]
+fn a_codex_seat_escapes_quotes_backslashes_and_del_in_toml_project_keys() {
+    let machine = Machine::new().confirmed();
+    let launch = machine.launch_file();
+    let folder = machine
+        .host
+        .data
+        .join("table.seats/ilse-\"quoted\"\\slash-\x7f-1");
+
+    admission::prepare(
+        Client::Codex,
+        &seat(&machine, &launch, &folder),
+        &machine.host,
+    )
+    .expect("Codex may play");
+
+    let canonical = std::fs::canonicalize(&folder).unwrap();
+    let home = machine.host.data.join("clients/codex/seats/table.ilse");
+    let profile = std::fs::read_to_string(home.join("campaign-ilse.config.toml")).unwrap();
+    assert!(
+        !profile.as_bytes().contains(&0x7f),
+        "TOML 1.0 basic strings must not contain unescaped U+007F:\n{profile:?}"
+    );
+    let lines: Vec<&str> = profile.lines().collect();
+    let idx = lines
+        .iter()
+        .position(|line| line.starts_with("[projects."))
+        .unwrap_or_else(|| panic!("no [projects.*] header in:\n{profile}"));
+    assert_eq!(
+        lines.get(idx + 1).copied(),
+        Some("trust_level = \"trusted\""),
+        "expected trust_level under [projects.*] in:\n{profile}"
+    );
+    let header = lines[idx];
+    let raw_key = header
+        .strip_prefix("[projects.")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or_else(|| panic!("malformed project header: {header}"));
+    let canonical_str = canonical.to_string_lossy();
+    let expected_key = format!(
+        "\"{}\"",
+        canonical_str
+            .replace('\\', r"\\")
+            .replace('"', r#"\""#)
+            .replace('\x7f', r"\u007f")
+    );
+    assert_eq!(raw_key, expected_key);
+    assert!(
+        raw_key
+            .bytes()
+            .all(|b| b != 0x7f && !(b < 0x20 && b != b'\t')),
+        "key contains unescaped TOML control bytes: {raw_key:?}"
+    );
+    let decoded: String = serde_json::from_str(raw_key).expect("valid escaped string");
+    assert_eq!(decoded, canonical_str);
 }
 
 #[test]
@@ -1415,10 +1518,10 @@ fn readiness_refuses_a_codex_seat_home_signed_in_any_other_way_than_by_the_owner
 fn a_change_to_any_part_of_a_clients_launch_profile_changes_its_fingerprint() {
     // A flag, a configuration key, an environment variable and a catalog override of each
     // client's profile, as the table writes them.
-    let parts = [
+    let parts: [(Client, &[&str]); 2] = [
         (
             Client::ClaudeCode,
-            [
+            &[
                 "--effort",
                 "forceLoginMethod",
                 "ENABLE_TOOL_SEARCH=false",
@@ -1427,9 +1530,13 @@ fn a_change_to_any_part_of_a_clients_launch_profile_changes_its_fingerprint() {
         ),
         (
             Client::Codex,
-            [
+            &[
                 "--profile",
                 "model_reasoning_effort",
+                "project_root_markers = []",
+                "[skills]\ninclude_instructions = false",
+                "[skills.bundled]\nenabled = false",
+                "[projects.\"<data>/table.seats/pc-1\"]\ntrust_level = \"trusted\"",
                 "GIT_CEILING_DIRECTORIES=",
                 "\"tool_mode\":\"direct\"",
             ],
@@ -1592,7 +1699,7 @@ fn a_check_recorded_with_another_launch_profile_is_refused() {
 
     let codex = admission::readiness(Client::Codex, &machine.host);
 
-    assert_eq!(codex.version.as_deref(), Some("0.177.3"));
+    assert_eq!(codex.version.as_deref(), Some("0.177.4"));
     assert!(!codex.ready, "{}", codex.report());
     assert!(
         codex
