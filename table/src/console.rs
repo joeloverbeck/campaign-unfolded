@@ -10,8 +10,9 @@ use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
                        it privately to one companion (the GM hears it too), `/choose N` to \
-                       answer with option N, `/stop` to end the scene for the party, or `/quit` \
-                       to leave the table.";
+                       answer with option N, `/dossier` or `/dossier SECTION` to read more of \
+                       what is written about your PC, `/stop` to end the scene for the party, \
+                       or `/quit` to leave the table.";
 
 const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
                        `/outcome WORDS` to narrate what follows a choice, `/stop` to end the \
@@ -161,6 +162,7 @@ impl Console {
         let mut out = String::new();
         if self.shown == 0 {
             out.push_str(&format!("{}\n\n", view.scene));
+            out.push_str(&crate::render::briefing(&view));
         }
         out.push_str(&self.heard(&view));
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
@@ -198,6 +200,13 @@ impl Console {
         let answer = match (command, rest) {
             ("/quit", "") => return None,
             ("/seats", "") => return Some(seats(table)),
+            ("/dossier", section) => {
+                let section = Some(section).filter(|section| !section.is_empty());
+                return Some(match table.dossier(caller, section) {
+                    Ok(text) => format!("{text}\n"),
+                    Err(refused) => format!("{}\n", refused.0),
+                });
+            }
             ("/stop", "") => {
                 let stopped = table.stop(caller, &key);
                 return Some(self.added(table, stopped));

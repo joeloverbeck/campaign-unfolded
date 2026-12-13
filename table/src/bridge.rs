@@ -32,7 +32,8 @@ const LATEST: &str = "2025-11-25";
 const KNOWN: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
-     your PC, who hears you, what your PC knows and what needs your response. Speak in \
+     your PC, who hears you, what your PC knows and what needs your response, with whatever is \
+     written about your PC; read_dossier reads more of what is written. Speak in \
      character with speak; name one companion in its `to` to say it to them privately: the \
      other PCs do not hear it, but the GM hears it too. What your PC knows stays theirs \
      unless they choose to tell it. Answer a decision with \
@@ -460,7 +461,7 @@ fn rendered(answer: &Value) -> Value {
             &format!("{} {STOP}", answer["reason"].as_str().unwrap_or("")),
             false,
         ),
-        Some("accepted") => tool_result(answer["text"].as_str().unwrap_or(""), false),
+        Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
         _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
     }
 }
@@ -510,6 +511,11 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
     Some(match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
         (_, "wait_for_event") => Ok(json!({"op": "wait"})),
+        (Role::Pc, "read_dossier") => match &arguments["section"] {
+            Value::Null => Ok(json!({"op": "dossier"})),
+            Value::String(section) => Ok(json!({"op": "dossier", "section": section})),
+            _ => Err("read_dossier's section is a section's title.".to_owned()),
+        },
         (Role::Pc, "speak") | (Role::Gm, "narrate") => said(),
         (Role::Pc, "choose_option") => match (decision(), arguments["option"].as_u64()) {
             (Ok(decision), Some(option)) => Ok(json!({
@@ -612,6 +618,19 @@ fn tools(role: Role) -> Value {
     match role {
         Role::Pc => json!([
             get_context,
+            {
+                "name": "read_dossier",
+                "description": "Read more of what is written about your PC: with no section, \
+                                the titles of its sections; with one of those titles, that \
+                                section.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "section": {"type": "string", "description": "A section's title, as read_dossier lists them."},
+                    },
+                    "additionalProperties": false,
+                },
+            },
             {
                 "name": "speak",
                 "description": "Say something in character. Everyone get_context lists as \

@@ -776,7 +776,7 @@ fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
     );
     assert!(
         profile.contains(
-            "enabled_tools = [\"get_context\", \"speak\", \"choose_option\", \"wait_for_event\"]"
+            "enabled_tools = [\"get_context\", \"read_dossier\", \"speak\", \"choose_option\", \"wait_for_event\"]"
         ),
         "{profile}"
     );

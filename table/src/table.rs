@@ -98,6 +98,22 @@ pub struct View {
     pub knows: Vec<String>,
     /// The GM's preparation for the work in hand. A PC has none.
     pub notes: Vec<String>,
+    /// What is written for this seat beyond the scene. The original scene has none.
+    #[serde(default)]
+    pub briefing: Briefing,
+}
+
+/// What a seat is given to read before it plays, apart from what happens at the table:
+/// none of it is an event here, and none of it counts among the lines it has heard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Briefing {
+    /// The common history every seat is given.
+    pub common: Vec<String>,
+    /// A PC's own quick guide, sheet, relationships and voice direction, as its dossier
+    /// words them.
+    pub own: Vec<String>,
+    /// The PC's speech samples: illustrations of how it might speak elsewhere.
+    pub samples: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,7 +503,50 @@ impl Play {
             ended: self.ended(),
             knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
             notes: if seat == GM { self.notes() } else { Vec::new() },
+            briefing: self.briefing(seat),
         })
+    }
+
+    /// What is written for `seat`: the common history, and a PC's briefing from its own
+    /// dossier, never another's.
+    fn briefing(&self, seat: &str) -> Briefing {
+        let dossier = self.scene.dossier(seat);
+        Briefing {
+            common: self.scene.common.to_vec(),
+            own: dossier.map_or_else(Vec::new, |dossier| dossier.briefing.clone()),
+            samples: dossier.map_or_else(Vec::new, |dossier| dossier.samples.clone()),
+        }
+    }
+
+    /// A section of `seat`'s own dossier, or the titles of its sections when `section` is
+    /// `None`.
+    fn dossier(&self, seat: &str, section: Option<&str>) -> Result<String, Refused> {
+        if seat == GM {
+            return Err(Refused("The GM has no dossier at this table.".to_owned()));
+        }
+        let name = self.name(seat);
+        let Some(dossier) = self.scene.dossier(seat) else {
+            return Ok(format!("Nothing more is written about {name}."));
+        };
+        let titles: Vec<String> = dossier
+            .sections
+            .iter()
+            .map(|(title, _)| format!("  - {title}"))
+            .collect();
+        let titles = titles.join("\n");
+        let Some(section) = section.map(str::trim).filter(|section| !section.is_empty()) else {
+            return Ok(format!("The sections of {name}'s dossier:\n{titles}"));
+        };
+        dossier
+            .sections
+            .iter()
+            .find(|(title, _)| title.to_lowercase() == section.to_lowercase())
+            .map(|(_, text)| text.clone())
+            .ok_or_else(|| {
+                Refused(format!(
+                    "{name}'s dossier has no section by that name. Its sections:\n{titles}"
+                ))
+            })
     }
 
     /// The GM's preparation for the work in hand.
@@ -557,6 +616,11 @@ enum Request {
     Context {
         identity: String,
     },
+    Dossier {
+        identity: String,
+        #[serde(default)]
+        section: Option<String>,
+    },
     Wait {
         identity: String,
     },
@@ -602,6 +666,7 @@ impl Request {
         match self {
             Self::Join { .. } => None,
             Self::Context { identity }
+            | Self::Dossier { identity, .. }
             | Self::Wait { identity }
             | Self::Leave { identity }
             | Self::Speak { identity, .. }
@@ -617,6 +682,7 @@ impl Request {
         Some(match self {
             Self::Join { .. } => return None,
             Self::Context { .. } => Op::Context,
+            Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
             Self::Leave { .. } => Op::Leave,
             Self::Speak { .. } => Op::Speak,
@@ -659,7 +725,16 @@ impl Table {
 
     /// Open the table stored at `path`, telling the time by `clock`.
     pub fn open_with_clock(path: &Path, clock: Clock) -> Result<Self, StoreError> {
-        let scene = &ORIGINAL;
+        Self::open_scene(path, &ORIGINAL, clock)
+    }
+
+    /// Open the table stored at `path` for `scene`, starting it when the store is new. A
+    /// store that holds another scene is refused.
+    pub fn open_scene(
+        path: &Path,
+        scene: &'static Scene,
+        clock: Clock,
+    ) -> Result<Self, StoreError> {
         let store = Store::open(path, scene)?;
         let open = store.open_work()?;
         let step = match open.step {
@@ -987,6 +1062,12 @@ impl Table {
                     Err(Refused(reason)) => refused(&reason),
                 }
             }
+            Request::Dossier { identity, section } => {
+                match self.dossier(session(&identity), section.as_deref()) {
+                    Ok(text) => json!({"status": "dossier", "text": text}),
+                    Err(Refused(reason)) => refused(&reason),
+                }
+            }
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
                 if let Some(seat) = self.seats.seat(&identity).copied() {
@@ -1145,6 +1226,14 @@ impl Table {
     pub fn view(&self, caller: Caller) -> Result<View, Refused> {
         let seat = self.seat_of(caller)?;
         self.play.view(seat).map_err(unavailable)
+    }
+
+    /// The section `section` of the dossier of `caller`'s own PC, or the titles of its
+    /// sections when `section` is `None`. No request names whose dossier: a seat reads its
+    /// own PC's alone.
+    pub fn dossier(&self, caller: Caller, section: Option<&str>) -> Result<String, Refused> {
+        let seat = self.seat_of(caller)?;
+        self.play.dossier(seat, section)
     }
 
     /// `caller`'s PC answers the decision at revision `decision` with `option`, counted

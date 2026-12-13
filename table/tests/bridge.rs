@@ -87,7 +87,13 @@ fn the_tools_are_the_ones_this_exchange_needs() {
         .collect();
     assert_eq!(
         names,
-        ["get_context", "speak", "choose_option", "wait_for_event"]
+        [
+            "get_context",
+            "read_dossier",
+            "speak",
+            "choose_option",
+            "wait_for_event"
+        ]
     );
 }
 

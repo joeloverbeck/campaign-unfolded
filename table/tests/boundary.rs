@@ -393,7 +393,7 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     );
     assert!(
         garrow_report
-            .contains("Its tool server offered: get_context, speak, choose_option, wait_for_event"),
+            .contains("Its tool server offered: get_context, read_dossier, speak, choose_option, wait_for_event"),
         "{garrow_report}"
     );
 }
@@ -427,7 +427,7 @@ esac
 }
 
 /// The tools each role's session may call, as the seat's tool server offers them.
-const PC_TOOLS: &str = "get_context, speak, choose_option, wait_for_event";
+const PC_TOOLS: &str = "get_context, read_dossier, speak, choose_option, wait_for_event";
 const GM_TOOLS: &str = "get_context, narrate, pose_choice, narrate_outcome, wait_for_event";
 
 /// Run one of the table's programs on a machine whose clients are the stand-ins in `bin`

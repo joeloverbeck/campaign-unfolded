@@ -11,10 +11,11 @@ pub fn entry(entry: &Entry) -> String {
     }
 }
 
-/// The whole view: the scene, what the seat has seen and heard, how many lines that is,
-/// and its status.
+/// The whole view: the scene, what is written for the seat, what it has seen and heard,
+/// how many lines that is, and its status.
 pub fn view(view: &View) -> String {
     let mut out = format!("{}\n\n", view.scene);
+    out.push_str(&briefing(view));
     for line in &view.history {
         out.push_str(&entry(line));
         out.push('\n');
@@ -24,6 +25,46 @@ pub fn view(view: &View) -> String {
         lines(view.history.len())
     ));
     out.push_str(&status(view));
+    out
+}
+
+/// What is written for the seat beyond the scene: the common history and, for a PC, its
+/// own briefing and speech samples, which are illustrations, not events here. Nothing
+/// when nothing is written.
+pub fn briefing(view: &View) -> String {
+    let briefing = &view.briefing;
+    let pc = &view.pc;
+    let mut out = String::new();
+    let mut part = |heading: String, texts: &[String]| {
+        if texts.is_empty() {
+            return;
+        }
+        out.push_str(&heading);
+        out.push_str("\n\n");
+        for text in texts {
+            out.push_str(text);
+            out.push_str("\n\n");
+        }
+    };
+    part(
+        "The common history, as every seat at this table has it:".to_owned(),
+        &briefing.common,
+    );
+    part(
+        format!(
+            "What is written about {pc}, for you alone. More of {pc}'s dossier is there to \
+             read when a moment calls for it."
+        ),
+        &briefing.own,
+    );
+    part(
+        format!(
+            "Speech samples: each shows how {pc} might speak in other circumstances. None of \
+             them happened at this table. Anyone else in them answers for themselves here, so \
+             speak and act only as {pc}."
+        ),
+        &briefing.samples,
+    );
     out
 }
 

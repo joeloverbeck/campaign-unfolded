@@ -46,6 +46,22 @@ pub struct Secret {
     pub fact: &'static str,
 }
 
+/// What is written about one PC beyond the scene: part of the owner's character dossier,
+/// for that PC's seat alone.
+#[derive(Debug)]
+pub struct Dossier {
+    /// The PC's seat.
+    pub seat: &'static str,
+    /// What its controller is given from the first decision on, as the dossier words it:
+    /// the PC's quick guide, sheet, relationships and voice direction.
+    pub briefing: Vec<String>,
+    /// The speech samples the scene calls for. Each illustrates how the PC might speak in
+    /// other circumstances; none is an event at this table.
+    pub samples: Vec<String>,
+    /// Every section of the dossier, by title, for its seat to read when it asks.
+    pub sections: Vec<(String, String)>,
+}
+
 #[derive(Debug)]
 pub struct Scene {
     /// Recorded with a table, which refuses to open with another scene.
@@ -56,6 +72,10 @@ pub struct Scene {
     pub first: &'static str,
     pub steps: &'static [Step],
     pub secrets: &'static [Secret],
+    /// The common history every seat is given, the GM's included.
+    pub common: &'static [String],
+    /// What is written about each PC, for its own seat.
+    pub dossiers: &'static [Dossier],
 }
 
 /// The GM's seat, named as the table names it to the players.
@@ -85,6 +105,12 @@ impl Scene {
 
     pub fn step(&self, id: &str) -> Option<&'static Step> {
         self.steps.iter().find(|step| step.id == id)
+    }
+
+    /// What is written about the PC seated at `id`, if anything is.
+    pub fn dossier(&self, id: &str) -> Option<&'static Dossier> {
+        let dossiers: &'static [Dossier] = self.dossiers;
+        dossiers.iter().find(|dossier| dossier.seat == id)
     }
 
     /// The facts the seat `id` alone knows when the scene begins.
@@ -192,4 +218,6 @@ pub static ORIGINAL: Scene = Scene {
             ],
         },
     ],
+    common: &[],
+    dossiers: &[],
 };
