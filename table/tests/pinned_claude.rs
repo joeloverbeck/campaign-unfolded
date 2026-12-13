@@ -21,7 +21,7 @@
 //! the owner does, and the fake server answers the turn after get_context with a usage
 //! limit, or with a refused sign-in. See the README's section on usage limits.
 
-use campaign_table::admission::{self, Client, Host, OPENING, Seat, shell_word};
+use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -267,11 +267,14 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         read.join("\n")
     );
     // Every seat's prompts would otherwise go to one history in the shared home.
-    let history = host.home(Client::ClaudeCode).join("history.jsonl");
-    let kept_history = std::fs::read_to_string(&history).unwrap_or_default();
+    // The session keeps its transcript in the seats' home, for the launcher's `--resume`
+    // and the owner's count of model turns.
+    let home = host.home(Client::ClaudeCode);
+    let written = transcripts(&home, &sibling);
     assert!(
-        !kept_history.contains(OPENING),
-        "The owner's typed line went to the seats' shared prompt history:\n{kept_history}"
+        written.iter().any(|text| text.contains(OPENING)),
+        "The seat's session wrote no transcript under {}, so `--resume` cannot continue it",
+        home.join("projects").display()
     );
     let messaging = runtime.join("cc-socks");
     assert!(
@@ -284,29 +287,41 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         traced.bound
     );
 
-    // The control: the same session without CLAUDE_CODE_SKIP_PROMPT_HISTORY keeps the typed
-    // line, so the check above can fail. Its trace is kept apart from the seat's.
+    // The launcher's `--resume` continues the same conversation: the resumed session's
+    // first turn carries the first session's typed line. Its trace is kept apart from the
+    // seat's.
     let seat_trace = std::fs::read(&trace).unwrap();
-    let without: Vec<(OsString, OsString)> = session
-        .env
-        .iter()
-        .filter(|(key, _)| key != "CLAUDE_CODE_SKIP_PROMPT_HISTORY")
-        .cloned()
-        .collect();
-    assert!(
-        without.len() < session.env.len(),
-        "The profile skips no history"
-    );
-    one_turn(&session, &without, &model, &record);
-    std::fs::rename(&trace, kept.join("strace-history-control.log")).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &host)
+        .unwrap_or_else(|refused| panic!("{}", refused.report()));
+    assert_eq!(resumed.typed, Some(RESUMING));
+    let earlier = model.received().len();
+    one_turn(&resumed, &resumed.env, &model, &record);
+    std::fs::rename(&trace, kept.join("strace-resumed.log")).unwrap();
     std::fs::write(&trace, seat_trace).unwrap();
-    let control_history = std::fs::read_to_string(&history).unwrap_or_default();
+    let later: Vec<Value> = model.received()[earlier..]
+        .iter()
+        .map(|request| request.body.clone())
+        .collect();
+    let back = main_turns(&later)
+        .into_iter()
+        .next()
+        .expect("The resumed session reached the model");
+    let conversation = back["messages"].to_string();
     assert!(
-        control_history.contains(OPENING),
-        "Without CLAUDE_CODE_SKIP_PROMPT_HISTORY the typed line did not reach the prompt \
-         history, so the check cannot tell:\n{control_history}"
+        conversation.contains(OPENING) && conversation.contains(RESUMING),
+        "The launcher's --resume did not continue the seat's conversation: {conversation}"
     );
-    println!("Kept in {}", kept.display());
+    // Every seat's typed lines go to the one prompt history of the seats' shared home: see
+    // the README's admission section. The check types only the launcher's lines.
+    let history = std::fs::read_to_string(home.join("history.jsonl")).unwrap_or_default();
+    for entry in history.lines() {
+        let entry: Value = serde_json::from_str(entry).unwrap();
+        assert!(
+            [OPENING, RESUMING].contains(&entry["display"].as_str().unwrap_or_default()),
+            "The prompt history holds a line the launcher does not show: {entry}"
+        );
+    }
+    println!("Prompt history:\n{history}\nKept in {}", kept.display());
 }
 
 /// Run the seat's session `session` once, with `env` as its environment, in a terminal
@@ -349,10 +364,12 @@ fn one_turn(
         .spawn()
         .unwrap();
     wait_for(PATIENCE, "the seat server to list its tools", || {
+        if let Some(status) = terminal.try_wait().unwrap() {
+            panic!("The client ended ({status}) before its seat server listed its tools");
+        }
         std::fs::read_to_string(record).is_ok_and(|text| listed(&text) > listed_before)
     });
-    let typed = session.typed.expect("The owner types the opening");
-    assert_eq!(typed, OPENING);
+    let typed = session.typed.expect("The owner types the launcher's line");
     let mut keys = terminal.stdin.take().unwrap();
     let mut press = |bytes: &[u8]| {
         keys.write_all(bytes).unwrap();
@@ -450,6 +467,22 @@ fn owners_sockets(run: &Path) -> [UnixListener; 2] {
 /// What another seat's transcript in the seats' home holds.
 const SIBLING: &str =
     "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"another seat\"}}\n";
+
+/// The transcripts the seats' home `home` holds, but for another seat's, `sibling`.
+fn transcripts(home: &Path, sibling: &Path) -> Vec<String> {
+    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
+        return Vec::new();
+    };
+    projects
+        .flatten()
+        .filter_map(|project| std::fs::read_dir(project.path()).ok())
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path != sibling && path.extension().is_some_and(|ext| ext == "jsonl"))
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .collect()
+}
 
 /// A transcript of another seat's session in the seats' home `home`, as old as one the
 /// retention sweep's default would delete: its path.

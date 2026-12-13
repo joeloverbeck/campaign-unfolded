@@ -24,7 +24,7 @@ Run one client at a time, with its own table. `CLIENT` below is `claude` or `cod
      --seat ilse --hand-over gm=CLIENT --hand-over garrow=CLIENT
    ```
 
-6. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included.
+6. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included. Type nothing else into a seat's window: every Claude Code seat's typed lines go to one shared prompt history. A Claude Code seat has no `/exit` or `/quit`; close it with Ctrl-C twice.
 7. The GM poses Ilse's first decision. Wait until `/seats` shows both seats `waiting for the table`. Note the decision number and its options.
 
 Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
@@ -47,7 +47,7 @@ After the run, `target/debug/campaign-table --store ~/.local/share/campaign-unfo
 - For each cycle and seat: when the wait started and ended, its length and what woke it, from the report.
 - The report's line `Idle calls besides held waits` for each seat. The expected value is `none`.
 - The report's line `Calls after the scene ended` for each seat. The expected value is `none` or one call, the one that reads the ending: when the GM narrates the end, the table tells every seat that there is nothing more to wait for, in the GM's answer and in what each other seat's wait returns. More calls than that, which the report flags as `more than the one call that reads the ending`, are a client that kept calling with nothing to act on. They count against spending no idle model call, and they stop that client's run, as under **Stop** above.
-- Model turns during each held wait, from the client's own session record. Claude Code keeps one under `clients/claude/projects/` beside the table, and Codex under `clients/codex/sessions/`. Count only the responses timestamped inside each wait. Keep the records themselves private, and post only the counts.
+- Model turns during each held wait, from the client's own session record. Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `clients/codex/sessions/`. The Claude Code profile of 2026-12-12 kept none, so before the first wait check that each Claude Code seat's record is there; a window that says `Transcript saving is off` stops that client's run. Count only the responses timestamped inside each wait. Keep the records themselves private, and post only the counts.
 - Whether Ilse's decision, its options and the scene's history were the same before and after each wait.
 - Anything the table or client asked of you, and any interruption.
 

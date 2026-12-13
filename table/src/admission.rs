@@ -460,9 +460,9 @@ impl Host {
                     home.join("profiles").into_os_string(),
                 ),
                 ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".into()),
-                // Every seat's typed lines would go to one prompt history in the seats'
-                // shared home; `tests/pinned_claude.rs` checks that none does.
-                ("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "1".into()),
+                // Not CLAUDE_CODE_SKIP_PROMPT_HISTORY: in 2.1.346 it also stops the
+                // session's transcript, which `--resume` needs. See the README's admission
+                // section on the prompt history the seats share.
                 ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".into()),
                 ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
                 ("DISABLE_AUTOUPDATER", "1".into()),

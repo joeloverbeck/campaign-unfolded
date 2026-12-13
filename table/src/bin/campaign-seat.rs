@@ -19,7 +19,8 @@ names the table's socket and the seat's credential.
 --launch checks the client chosen for the seat and starts its session for the seat, in
 this terminal: a fresh session whose only tools are the seat's. It starts nothing when
 the client may not play. Codex is asked to take its seat. Claude Code starts idle, and
-this shows one short line to type into its window.
+this shows one short line to type into its window. A Claude Code seat has no slash
+commands, so `/exit` and `/quit` do not close it: press Ctrl-C twice.
 
 --resume checks the client and continues the seat's own session where it stopped, as
 when its wait was broken or its client closed: the same conversation, in the seat's
@@ -207,6 +208,11 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             "{} starts idle. Type this line into its window: {words}",
             client.title()
         );
+    }
+    // 2.1.346 has no way to keep `/exit` or `/quit` while `--disable-slash-commands`
+    // turns every other command off.
+    if client == admission::Client::ClaudeCode {
+        eprintln!("It has no slash commands, so close it with Ctrl-C twice.");
     }
     // The session runs as this process's child, so that its runtime folder can be removed
     // once it ends.

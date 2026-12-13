@@ -513,7 +513,8 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
     assert!(
         claude_said.contains(
             "Claude Code starts idle. Type this line into its window: \
-             Return to the table: call get_context."
+             Return to the table: call get_context.\n\
+             It has no slash commands, so close it with Ctrl-C twice."
         ),
         "The owner is told what to type: {claude_said}"
     );
