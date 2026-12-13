@@ -10,19 +10,9 @@ When handing a local document to the owner, include a clickable link, its absolu
 
 ## Development subagents
 
-This section governs Codex sessions. A Claude Code session follows its global subagent rule instead, with Jon's standing choices of 2026-12-12: implementer subagents and live-run drivers on Opus 5.5 at default effort, code reviewers on Opus 5.5 at high effort.
+In Codex, follow the global subagent policy. Recommend `gpt-6.2-sol` unless the work warrants `gpt-6.3-astra`. Get the owner's model and reasoning effort for each agent, and get the separate named batch confirmation for Astra. Apply both settings explicitly and continue inline if the client cannot do so.
 
-Before launching, relaunching or resuming development subagents, list each proposed agent, its job, and the recommended model and reasoning effort. Recommend GPT-6.2 Sol unless the work warrants Astra. Explain when the model or effort affects the evidence. Ask the owner to choose both settings for each agent in one batch and wait for those choices.
-
-If the owner selects Astra, list the named agents and their selected efforts. Ask the owner to copy the following line as their entire reply, without a period. Show it in its own code block.
-
-```text
-Confirm Astra for this batch
-```
-
-Wait for that reply before activating those agents. It covers the named agents and efforts for this batch. Report each launch only after the spawn succeeds. Ask again for a later Astra batch.
-
-Pass the selected model (`gpt-6.2-sol` or `gpt-6.2-astra`) and reasoning effort explicitly on every spawn. Resume an agent only when its settings match the owner's choices. Use a fresh agent with a concise brief when either setting differs or a fork would require inheriting the parent's settings. If the client cannot apply both settings explicitly, continue inline.
+In Claude Code, follow its global subagent policy and the owner's standing choices from 2026-12-12. Use Opus 5.5 at default effort for implementers and live-run drivers, and at high effort for code reviewers.
 
 ## Agent skills
 
