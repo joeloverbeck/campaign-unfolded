@@ -5,6 +5,8 @@
 //! GM's preparation. A GM seat poses the decisions and narrates what follows in its own
 //! words. While nobody holds the GM's seat, these authored words stand in for it.
 
+use serde::{Deserialize, Serialize};
+
 /// The GM's seat.
 pub const GM: &str = "gm";
 
@@ -60,6 +62,19 @@ pub struct Dossier {
     pub samples: Vec<String>,
     /// The whole dossier in parts, in order, for its seat to read when it asks.
     pub parts: Vec<Part>,
+}
+
+/// What a seat is given to read before it plays, apart from what happens at the table:
+/// none of it is an event here, and none of it counts among the lines it has heard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Briefing {
+    /// The common history every seat is given.
+    pub common: Vec<String>,
+    /// A PC's own quick guide, sheet, relationships and voice direction, as its dossier
+    /// words them.
+    pub own: Vec<String>,
+    /// The PC's speech samples: illustrations of how it might speak elsewhere.
+    pub samples: Vec<String>,
 }
 
 /// One part of a dossier, under its title.
@@ -148,6 +163,17 @@ impl Scene {
     pub fn dossier(&self, id: &str) -> Option<&'static Dossier> {
         let dossiers: &'static [Dossier] = self.dossiers;
         dossiers.iter().find(|dossier| dossier.seat == id)
+    }
+
+    /// What is written for the seat `id`: the common history, and a PC's briefing from its
+    /// own dossier, never another's.
+    pub fn briefing(&self, id: &str) -> Briefing {
+        let dossier = self.dossier(id);
+        Briefing {
+            common: self.common.to_vec(),
+            own: dossier.map_or_else(Vec::new, |dossier| dossier.briefing.clone()),
+            samples: dossier.map_or_else(Vec::new, |dossier| dossier.samples.clone()),
+        }
     }
 
     /// The facts the seat `id` alone knows when the scene begins.

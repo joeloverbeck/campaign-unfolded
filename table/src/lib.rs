@@ -21,8 +21,9 @@ pub mod waits;
 pub use clock::Clock;
 pub use console::{Console, Resume};
 pub use running::Running;
+pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Answer, Briefing, Caller, Choice, Controller, Decision, Entry, Lapse, Refused,
-    SeatControl, Table, View, capitalized,
+    Act, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, Refused, SeatControl, Table,
+    View, capitalized,
 };
