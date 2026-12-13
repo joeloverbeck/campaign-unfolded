@@ -61,26 +61,49 @@ Keep everything below outside the checkout: the archive, the situation file, the
    - `pcs` lists every dossier in the archive's `players` folder, once each. The table refuses a situation that leaves an authored PC out. `seat` is the short name you type, in lowercase letters, digits, `-` or `_`.
    - `quick_guide`, `sheet`, `relationships` and `voice` each name one of the dossier's level-two section titles. Two parts may name the same section. `samples` names the level-three titles under the dossier's `Speech bank` that bear on this situation.
    - `steps` are the GM's preparation: each decision belongs to one PC, and `next` names the decision that follows an option, or `null` to end the scene. `secrets` gives one seat a fact of its own, a PC's or the GM's. The GM is given this preparation and the common history, nothing from the archive's `gm` folder and no PC's dossier.
-3. `target/debug/campaign-table --prepare-rehearsal SITUATION`. It checks the situation against the archive and shows only counts, positions and paths. It never reads the archive's `gm` folder. It prints the archive's SHA-256 and records it privately in `rehearsal.prepared.json` beside the rehearsal's store, `~/.local/share/campaign-unfolded/rehearsal.sqlite` by default. Fix any refusal in the situation file and prepare again.
+3. Prepare a store of its own for each part of the run: each round of pairings and the mixed exchange. Keep them in the table's data folder, where the clients' sign-ins are, so that no client needs a new one:
 
-The rehearsal plays only the archive copy it was prepared from. A missing archive blocks it, and a changed one asks for a new preparation. The original scene still plays either way.
+   ```sh
+   data=~/.local/share/campaign-unfolded
+   for run in 1 2 mixed; do
+     target/debug/campaign-table --prepare-rehearsal SITUATION --store "$data/rehearsal-$run.sqlite"
+   done
+   ```
+
+   Each preparation checks the situation against the archive and shows only counts, positions and paths. It prints the archive's SHA-256 and records it privately, with the situation file's, in `rehearsal-RUN.prepared.json` beside the store. Fix any refusal in the situation file and prepare again.
+
+The rehearsal plays only the archive copy and the situation file it was prepared from. A missing archive blocks it, and a changed archive or situation asks for a new preparation. A store keeps the history of one preparation: after a change, prepare at a fresh store, as the table tells you. The original scene still plays either way.
 
 ## Rehearse
 
-The rehearsal is a table of its own: `rehearsal.sqlite` with its own socket, launch files, seat folders and Codex seat homes. The original scene's store and any campaign history stay untouched. Each PC's controller sees, before its first decision and again after every hand-over, the common history, the PC's quick guide, sheet, relationships and voice direction, and the chosen speech samples. The samples are marked as illustrations that did not happen at this table. A PC's session reads more of its own dossier with `read_dossier`, and at the console you use `/dossier` or `/dossier SECTION`. Neither reaches another PC's dossier.
+Each run's store is a table of its own, with its own history, socket, launch files, seat folders and Codex seat homes. The original scene's store and any campaign history stay untouched. Each PC's controller sees, before its first decision and again after every hand-over, the common history, the PC's quick guide, sheet, relationships and voice direction, and the chosen speech samples. The samples are marked as illustrations that did not happen at this table. A PC's session reads more of its own dossier with `read_dossier`, and at the console you use `/dossier` or `/dossier SECTION`. The whole of the dossier can be read that way, its speech bank under the same mark. Neither reaches another PC's dossier.
 
-**Eight pairings.** Play the GM at the console and give each PC to a client:
+**Eight pairings.** Two rounds, each at its own store, so that no PC's controller hears another client's response to the same invitation. For the first, play the GM at the console and give each PC to a client:
 
 ```sh
-target/debug/campaign-table --rehearsal SITUATION --seat gm \
+target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-1.sqlite" --seat gm \
   --hand-over pc1=claude --hand-over pc2=codex --hand-over pc3=claude --hand-over pc4=codex
 ```
 
-Start each session with the `campaign-seat --launch` command the table shows, in a terminal of its own. Narrate the framing as plain text and invite the party to respond. Record each PC's response as it arrives. Then swap every PC's client at the console with `/hand-over pc1=codex`, `/hand-over pc2=claude`, `/hand-over pc3=codex` and `/hand-over pc4=claude`. Close the outgoing sessions, start the fresh ones, invite the party again and record the second four responses.
+Start each session with the `campaign-seat --launch` command the table shows, in a terminal of its own. Narrate the framing as plain text and invite the party to respond. Record each PC's response as it arrives. Then `/quit` the table and close every session. For the second round, swap every PC's client at a fresh table:
 
-**Mixed exchange.** Choose one PC for yourself. Hand the GM to a client with `/hand-over gm=CLIENT` and start its session, then `/take-back` your PC. The other PCs stay with the clients you choose. Play a short exchange through at least one decision and its consequence. Then hand one seat to the other client and play the follow-up, to judge continuity after a consequence and a hand-over.
+```sh
+target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-2.sqlite" --seat gm \
+  --hand-over pc1=codex --hand-over pc2=claude --hand-over pc3=codex --hand-over pc4=claude
+```
 
-`/seats` shows who plays each seat. `--waits --rehearsal SITUATION` reports the rehearsal's waits. `campaign-seat --inspect` reports on the original scene's seats only. To check what a rehearsal seat was told, search its private record, `rehearsal.seats/SEAT-EPOCH.jsonl` beside the store, for a phrase only a sibling's dossier holds.
+Start the fresh sessions, invite the party in the same words and record the second four responses.
+
+**Mixed exchange.** At the third store, choose one PC for yourself and give the GM and the other PCs to the clients you choose:
+
+```sh
+target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-mixed.sqlite" --seat pc1 \
+  --hand-over gm=CLIENT --hand-over pc2=CLIENT --hand-over pc3=CLIENT --hand-over pc4=CLIENT
+```
+
+Play a short exchange through at least one decision and its consequence. Then hand one seat to the other client with `/hand-over SEAT=CLIENT` and play the follow-up, to judge continuity after a consequence and a hand-over.
+
+`/seats` shows who plays each seat. `--waits --store STORE` reports a run's waits. `campaign-seat --inspect` reports on the original scene's seats only. To check what a rehearsal seat was told, search its private record, `rehearsal.seats/SEAT-EPOCH.jsonl` beside the store, for a phrase only a sibling's dossier holds.
 
 ## Record privately
 

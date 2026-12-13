@@ -1120,3 +1120,50 @@ fn a_rehearsal_prepared_again_from_an_edited_situation_keeps_no_earlier_history(
         "{shown}"
     );
 }
+
+#[test]
+fn each_round_of_pairings_at_a_store_of_its_own_starts_with_none_of_the_others_words() {
+    let party = Party::new();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+    // The runbook's rounds: one store each, in the folder that keeps the clients' homes.
+    let rounds = ["rehearsal-1.sqlite", "rehearsal-2.sqlite"]
+        .map(|name| party.data().join(name).to_str().unwrap().to_owned());
+
+    let mut sessions = Vec::new();
+    for (round, store) in rounds.iter().enumerate() {
+        let (prepared, said) =
+            party.table(&["--prepare-rehearsal", situation, "--store", store], "");
+        assert!(prepared, "{said}");
+        let mut owner = Owner::launch(
+            &party.path("share"),
+            &[
+                "--rehearsal",
+                situation,
+                "--store",
+                store,
+                "--seat",
+                "gm",
+                "--hand-over",
+                "alder",
+            ],
+        );
+        let file = owner.seat_file("Alder Quay");
+        let mut alder = Agent::launch(&file);
+        let (context, _) = alder.calls("get_context", json!({}));
+        let words = format!("Round {} answer.", round + 1);
+        alder.calls(
+            "speak",
+            json!({"words": words, "heard": number_after(&context, "You have heard ")}),
+        );
+        owner.sees(&format!("Alder Quay: \"{words}\""));
+        drop(alder);
+        owner.leaves();
+        sessions.push((file, context));
+    }
+
+    let ((first, _), (second, context)) = (&sessions[0], &sessions[1]);
+    assert!(!context.contains("Round 1 answer."), "{context}");
+    assert!(context.contains("You have heard 0 lines."), "{context}");
+    assert_ne!(first, second);
+}
