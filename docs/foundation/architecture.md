@@ -65,7 +65,7 @@ The shared client can exchange requests with a headless local server. On the ser
 
 | Checkout and inspected commit | Behavior traced and decision for G1 |
 | --- | --- |
-| unfolded-tabletop `ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80` | Reuse headless seat bookkeeping and compatible client operations. The wait ADR reports a Codex wait of about 15 minutes under a different approval configuration and a Claude Code background wake. Run the two-hour case in the actual Campaign profiles. |
+| unfolded-tabletop `ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80` | Reuse headless seat bookkeeping and compatible client operations. The wait ADR reports a Codex wait of about 15 minutes under a different approval configuration and a Claude Code background wake. Run the 30-minute case in the actual Campaign profiles. |
 | baseball-highlights-unfolded `3fdca9c140a05263ed475160d0964486f0948653` | The manager launcher separates private choices and public in-character talk. Its client tests cover reconnect and persisted conversation. Use the same kind of observation at the Campaign seat. |
 | cuba-libre-unfolded `5282c75afe37237e706af3cf03f8698138878727` | The faction client exercises shared claims, waits and takeback. Faction briefs ground choices in current state. Build the RPG's role context from its own sources. |
 | arkham-unfolded `d5281780c9b355f79e023da86e243d54c256f623` | Partner tests exercise takeover, disconnected waits and recovery of table talk. Campaign must wake a seat for relevant events regardless of who controls the speaker. |
