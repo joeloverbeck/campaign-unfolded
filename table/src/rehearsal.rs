@@ -111,11 +111,22 @@ struct SituationSecret {
     fact: String,
 }
 
-/// The documents the rehearsal unpacks from the archive: every PC dossier, and every
-/// shared document, by file name. The `gm` folder's documents are left unpacked.
+/// The documents unpacked from the archive, by file name: every PC dossier and every
+/// shared document. The `gm` folder's documents are left unpacked for play, and only the
+/// owner's inspection of a seat unpacks them.
 struct Archive {
     players: BTreeMap<String, String>,
     shared: BTreeMap<String, String>,
+    gm: BTreeMap<String, String>,
+}
+
+/// What a reading of the archive unpacks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unpack {
+    /// The players' and shared documents: all a rehearsal plays from.
+    ForPlay,
+    /// Those and the `gm` folder's, for the owner's inspection of a seat alone.
+    ForInspection,
 }
 
 /// What a rehearsal is read from: the situation file and the party archive it names,
@@ -235,6 +246,13 @@ fn sha256(bytes: &[u8]) -> String {
 /// The scene the situation file at `path` describes, read with its archive, and what it
 /// was read from.
 fn read(path: &Path) -> Result<(Scene, Sources), String> {
+    let (situation, archive, sources) = read_sources(path, Unpack::ForPlay)?;
+    let scene = scene(&situation, &archive, &sources)?;
+    Ok((scene, sources))
+}
+
+/// The situation file at `path`, checked, and its archive, as `unpack` asks.
+fn read_sources(path: &Path, unpack: Unpack) -> Result<(Situation, Archive, Sources), String> {
     outside_checkout(path, "The situation file")?;
     let text = std::fs::read_to_string(path)
         .map_err(|_| "The situation file cannot be read.".to_owned())?;
@@ -252,15 +270,118 @@ fn read(path: &Path) -> Result<(Scene, Sources), String> {
         |folder| folder.join(&situation.archive),
     );
     outside_checkout(&archive_path, "The party archive")?;
-    let (archive, archive_sha256) = read_archive(&archive_path)?;
+    let (archive, archive_sha256) = read_archive(&archive_path, unpack)?;
     let sources = Sources {
         situation: path.to_owned(),
         situation_sha256: sha256(text.as_bytes()),
         archive: archive_path,
         archive_sha256,
     };
-    let scene = scene(&situation, &archive, &sources)?;
-    Ok((scene, sources))
+    Ok((situation, archive, sources))
+}
+
+/// What the owner's inspection of a rehearsal seat compares its record with: the
+/// rehearsal as it was prepared, and every passage of the PCs' dossiers and of the
+/// archive's `gm` folder.
+pub struct Inspected {
+    pub scene: &'static Scene,
+    pub passages: Vec<Passage>,
+}
+
+/// One block of a dossier or a `gm` document: a heading, a paragraph, a quotation, a list
+/// or a code block, as its source words it.
+pub struct Passage {
+    /// Where it lies, in words that quote none of it.
+    pub position: String,
+    /// The seat of the PC whose dossier holds it; `None` for the `gm` folder's.
+    pub holder: Option<&'static str>,
+    pub text: String,
+}
+
+/// For the owner's inspection of a seat at the rehearsal whose store, `store`, holds the
+/// scene `held`: the rehearsal as it was prepared, with its passages. This alone unpacks
+/// the archive's `gm` folder.
+pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
+    let prepared = Prepared::read(store).ok_or_else(|| {
+        format!(
+            "The record of the rehearsal's preparation, {}, cannot be read, so its seats \
+             cannot be inspected.",
+            Prepared::path(store).display()
+        )
+    })?;
+    let (situation, archive, sources) =
+        read_sources(&prepared.sources.situation, Unpack::ForInspection)?;
+    if sources.situation_sha256 != prepared.sources.situation_sha256
+        || sources.archive_sha256 != prepared.sources.archive_sha256
+    {
+        return Err(
+            "The situation file or the party archive has changed since the rehearsal \
+                    was prepared, so what its seats were told cannot be compared with them."
+                .to_owned(),
+        );
+    }
+    let scene: &'static Scene = Box::leak(Box::new(scene(&situation, &archive, &sources)?));
+    if scene.id != held {
+        return Err(format!(
+            "The rehearsal's store, {}, holds the history of another preparation than the one \
+             recorded beside it, so its seats cannot be inspected.",
+            store.display()
+        ));
+    }
+    let mut found = Vec::new();
+    for (number, (pc, seat)) in situation.pcs.iter().zip(scene.pcs).enumerate() {
+        let text = archive.players.get(&pc.dossier).map_or("", String::as_str);
+        found.extend(
+            passages(text)
+                .into_iter()
+                .enumerate()
+                .map(|(passage, text)| Passage {
+                    position: format!("PC {}'s dossier, passage {}", number + 1, passage + 1),
+                    holder: Some(seat.id),
+                    text,
+                }),
+        );
+    }
+    for (number, text) in archive.gm.values().enumerate() {
+        found.extend(
+            passages(text)
+                .into_iter()
+                .enumerate()
+                .map(|(passage, text)| Passage {
+                    position: format!(
+                        "The archive's gm folder, document {} by name, passage {}",
+                        number + 1,
+                        passage + 1
+                    ),
+                    holder: None,
+                    text,
+                }),
+        );
+    }
+    Ok(Inspected {
+        scene,
+        passages: found,
+    })
+}
+
+/// The blocks of `markdown`, in order, each as its source words it.
+fn passages(markdown: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut depth = 0usize;
+    for (event, range) in Parser::new(markdown).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    found.push(markdown[range].trim().to_owned());
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    found.retain(|passage| !passage.is_empty());
+    found
 }
 
 /// Refuse `path`, which `what` names, when it lies inside the checkout this table was
@@ -388,8 +509,9 @@ fn check(situation: &Situation) -> Result<(), String> {
     Ok(())
 }
 
-/// Read the archive at `path` whole, once: its documents and its SHA-256.
-fn read_archive(path: &Path) -> Result<(Archive, String), String> {
+/// Read the archive at `path` whole, once: the documents `unpack` asks for, and its
+/// SHA-256.
+fn read_archive(path: &Path, unpack: Unpack) -> Result<(Archive, String), String> {
     let file = std::fs::File::open(path).map_err(|_| MISSING.to_owned())?;
     let size = file.metadata().map_err(|_| MISSING.to_owned())?.len();
     if size > LIMIT {
@@ -408,6 +530,7 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
     let mut archive = Archive {
         players: BTreeMap::new(),
         shared: BTreeMap::new(),
+        gm: BTreeMap::new(),
     };
     let mut root = None;
     let mut remaining = LIMIT;
@@ -437,8 +560,9 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
         let documents = match folder.file_name().and_then(|folder| folder.to_str()) {
             Some("players") => &mut archive.players,
             Some("shared") => &mut archive.shared,
-            // The GM's documents, the expedition's among them, are left unpacked.
-            Some("gm") => continue,
+            // The GM's documents, the expedition's among them, are left unpacked for play.
+            Some("gm") if unpack == Unpack::ForPlay => continue,
+            Some("gm") => &mut archive.gm,
             _ => return Err(LAYOUT.to_owned()),
         };
         if entry.size() > remaining {

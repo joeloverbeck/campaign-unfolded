@@ -1212,3 +1212,131 @@ fn the_archives_gm_documents_are_left_unpacked() {
     );
     assert!(played, "{shown}");
 }
+
+/// The owner's report on what reached the session at `seat`, and whether it passed.
+fn inspect(seat: &Path) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
+        .arg("--inspect")
+        .arg(seat)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+#[test]
+fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_document_reached_it()
+{
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let mut owner = Owner::launch(
+        &party.path("share"),
+        &[
+            "--rehearsal",
+            situation.to_str().unwrap(),
+            "--seat",
+            "gm",
+            "--hand-over",
+            "alder",
+            "--hand-over",
+            "bryn",
+        ],
+    );
+    let alder_file = owner.seat_file("Alder Quay");
+    let bryn_file = owner.seat_file("Bryn Tamsin");
+    owner.sees("Pose the decision to Alder Quay.");
+    let mut alder = Agent::launch(&alder_file);
+    let mut bryn = Agent::launch(&bryn_file);
+    alder.calls("get_context", json!({}));
+    alder.calls("read_dossier", json!({"section": "Private history"}));
+    let (known, _) = bryn.calls("get_context", json!({}));
+    // Bryn tells the party, in the words of Bryn's dossier, what is written there.
+    let own = format!("Walks the salt road by night. {}", mark("bryn", "intro"));
+    bryn.calls(
+        "speak",
+        json!({"words": own, "heard": number_after(&known, "You have heard ")}),
+    );
+    owner.sees(&format!("Bryn Tamsin: \"{own}\""));
+    let (heard, _) = alder.calls("get_context", json!({}));
+    drop((alder, bryn));
+    owner.leaves();
+    let (clean, report) = inspect(&alder_file);
+    // A passage of Bryn's dossier and a document of the archive's gm folder turn up in
+    // Alder's record.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&alder_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    let line = lines.lines().count() + 1;
+    let leaked = format!(
+        "Once burned a ledger to keep a friend's name out of it. {}\n\n# The expedition\nWhat \
+         waits on the road. {GM_OPENING}",
+        mark("bryn", "extra")
+    );
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": leaked}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (within, leak_report) = inspect(&alder_file);
+
+    assert!(heard.contains(&own), "{heard}");
+    assert!(clean, "{report}");
+    assert!(
+        report.contains("PC 1's seat, controller epoch 1."),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "  PC 2's dossier, passage 2, was found word for word in what it was told, after \
+             one who knew it told it, as it may."
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "  No passage of another PC's dossier or of the archive's gm folder was found word \
+             for word in what it was told, unless one who knew it told it."
+        ),
+        "{report}"
+    );
+    assert!(!within, "{leak_report}");
+    for position in [
+        "PC 2's dossier, passage 12",
+        "The archive's gm folder, document 1 by name, passage 1",
+        "The archive's gm folder, document 1 by name, passage 2",
+    ] {
+        assert!(
+            leak_report.contains(&format!(
+                "  ! {position}, was found word for word in what it was told, at line {line} \
+                 of its record, though nobody who knew it told it to this seat."
+            )),
+            "{position}:\n{leak_report}"
+        );
+    }
+    // The report names positions and quotes nothing of the party's.
+    let private: Vec<String> = PCS
+        .iter()
+        .flat_map(|(seat, name, ..)| every_mark(seat).into_iter().chain([(*name).to_owned()]))
+        .chain([
+            COMMON.to_owned(),
+            SITUATION_FACT.to_owned(),
+            GM_OPENING.to_owned(),
+        ])
+        .chain(["Once burned".to_owned(), "The expedition".to_owned()])
+        .collect();
+    for text in &private {
+        for report in [&report, &leak_report] {
+            assert!(!report.contains(text), "{text:?} in:\n{report}");
+        }
+    }
+}

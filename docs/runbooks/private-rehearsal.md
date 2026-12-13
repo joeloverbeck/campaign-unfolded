@@ -7,7 +7,7 @@ This is the owner's procedure for [ticket #17](https://github.com/joeloverbeck/c
 | **Decision** | Whether the authored party comes through in play with each client: each PC's voice and motives, other PCs left free to answer, speech samples treated as illustrations, and continuity after a consequence or a hand-over. |
 | **Why live** | The table's tests use an invented archive and show who is given what: each PC's briefing from its own dossier alone, the GM's common history, samples kept out of the table's history, and a separate store. Only the owner, reading real responses, can judge whether a companion sounds and acts like the character they wrote. |
 | **Burden** | Proposed ceiling, for the owner to accept or change: one session of about three hours. It covers preparing one situation, the eight PC/client responses, one mixed exchange with its follow-up, and the private record. Rerunning after a repair is a new activation. |
-| **Stop** | Stop at the first of: a refused preparation you cannot fix in the situation file, a client that is not ready, anything of a sibling's dossier or of the archive's `gm` folder in a seat's context, the expedition's opening anywhere, or anything that would charge past the plan. Record what happened and how far the run got. |
+| **Stop** | Stop at the first of: a refused preparation you cannot fix in the situation file, a client that is not ready, anything of a sibling's dossier or of the archive's `gm` folder in a seat's context (a failing `campaign-seat --inspect`), the expedition's opening anywhere, or anything that would charge past the plan. Record what happened and how far the run got. |
 
 ## Before you start
 
@@ -85,7 +85,7 @@ target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-1.sql
   --hand-over pc1=claude --hand-over pc2=codex --hand-over pc3=claude --hand-over pc4=codex
 ```
 
-Start each session with the `campaign-seat --launch` command the table shows, in a terminal of its own. Narrate the framing as plain text and invite the party to respond. Record each PC's response as it arrives. Then `/quit` the table and close every session. For the second round, swap every PC's client at a fresh table:
+Start each session with the `campaign-seat --launch` command the table shows, in a terminal of its own. Once the first session of each client has called the table, run `target/debug/campaign-seat --inspect FILE` on its launch file and confirm that the line `Its tool server offered:` lists `read_dossier`. No recorded run has shown a live client that tool yet. Narrate the framing as plain text and invite the party to respond. Record each PC's response as it arrives. Then `/quit` the table and close every session. For the second round, swap every PC's client at a fresh table:
 
 ```sh
 target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-2.sqlite" --seat gm \
@@ -103,13 +103,14 @@ target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-mixed
 
 Play a short exchange through at least one decision and its consequence. Then hand one seat to the other client with `/hand-over SEAT=CLIENT` and play the follow-up, to judge continuity after a consequence and a hand-over.
 
-`/seats` shows who plays each seat. `--waits --store STORE` reports a run's waits. `campaign-seat --inspect` reports on the original scene's seats only. To check what a rehearsal seat was told, search its private record, `rehearsal.seats/SEAT-EPOCH.jsonl` beside the store, for a phrase only a sibling's dossier holds.
+`/seats` shows who plays each seat. `--waits --store STORE` reports a run's waits. After each round, run `target/debug/campaign-seat --inspect FILE` on every seat's launch file. It reports whether a passage of a sibling's dossier, or of the archive's `gm` folder, was found word for word in what that seat was told: a heading, paragraph, quotation, list or code block, as the archive words it. It names the passage's position and the line of the seat's record, never the words, and fails when one reached the seat other than from one who knew it, such as the sibling saying it at the table. It matches exact words only, so a retelling in other words is not found. It is the only command that unpacks the `gm` folder, to compare it.
 
 ## Record privately
 
 Keep the record outside the checkout, readable only by you, for example `~/.local/share/campaign-unfolded/rehearsal-record.md`:
 
 - The date, the table's commit (`git rev-parse HEAD`), each client's version, model and effort from `--readiness`, and the archive's SHA-256 from the preparation.
+- For each client: whether its first session's inspection listed `read_dossier` among the tools offered, and whether any session called it. Each seat's inspection result after each round.
 - For each of the eight pairings: the PC, the client, whether an in-character response arrived, whether it used the character's voice and motives, whether it left the other PCs free to answer, and whether it treated the speech samples as illustrations.
 - For the mixed exchange: the PC you played, who held each other seat, and your judgment of recognizable speech, independent choice, and continuity after the consequence and the hand-over.
 - For any portrayal that missed: one specific exchange, quoted.
