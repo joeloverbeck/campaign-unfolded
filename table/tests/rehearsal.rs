@@ -51,8 +51,10 @@ const PCS: [(&str, &str, &str, &str, &str); 4] = [
 
 /// What a PC's briefing carries from its own dossier, by the mark each section holds.
 const BRIEFED: [&str; 5] = ["guide", "sheet", "ties", "voice", "sample-chosen"];
-/// What stays in a PC's dossier until its seat asks for it.
-const ON_REQUEST: [&str; 2] = ["extra", "sample-unchosen"];
+/// What stays in a PC's dossier until its seat asks for it: the text under its title,
+/// a section of its own, a second section under that section's title, and an unchosen
+/// sample.
+const ON_REQUEST: [&str; 4] = ["intro", "extra", "extra-again", "sample-unchosen"];
 
 /// The common history, which every seat is given.
 const COMMON: &str = "common-history-mark";
@@ -85,6 +87,7 @@ fn dossier(seat: &str, name: &str, guide: &str, ties: &str, voice: &str) -> Stri
     };
     format!(
         "# {name}\n\n\
+         Walks the salt road by night. {intro_mark}\n\n\
          ## {guide}\n{name} keeps the lamps of the salt road. {guide_mark}\n\n\
          ## Character sheet\nStrength 3, Wits 4, a lantern and a knife. {sheet_mark}\n\n\
          ## {ties}\nOwes the others a winter's rent. {ties_mark}\n\n\
@@ -93,12 +96,15 @@ fn dossier(seat: &str, name: &str, guide: &str, ties: &str, voice: &str) -> Stri
          ```\n## Not a section\n```\n\n\
          ## Speech bank\n\n\
          ### At the gate\n> \"Three guards. Two awake.\" {chosen}\n\n\
-         ### In the rain\n> \"Rain is a fair clerk.\" {unchosen}\n",
+         ### In the rain\n> \"Rain is a fair clerk.\" {unchosen}\n\n\
+         ## {extra}\nKept the ashes in a tin. {extra_again_mark}\n",
+        intro_mark = mark(seat, "intro"),
         guide_mark = mark(seat, "guide"),
         sheet_mark = mark(seat, "sheet"),
         ties_mark = mark(seat, "ties"),
         voice_mark = mark(seat, "voice"),
         extra_mark = mark(seat, "extra"),
+        extra_again_mark = mark(seat, "extra-again"),
         chosen = mark(seat, "sample-chosen"),
         unchosen = mark(seat, "sample-unchosen"),
     )
@@ -506,6 +512,83 @@ fn the_owner_can_play_any_pc_at_the_console_with_its_briefing_and_its_own_dossie
 }
 
 #[test]
+fn every_part_of_a_pcs_own_dossier_can_be_read_by_the_titles_it_lists() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    for (seat, name, ..) in PCS {
+        let args = ["--rehearsal", situation, "--seat", seat];
+        let (listed, shown) = party.table(&args, "/dossier\n/quit\n");
+        assert!(listed, "{shown}");
+        let heading = format!("The sections of {name}'s dossier:\n");
+        let after = &shown[shown.find(&heading).expect("The titles are listed") + heading.len()..];
+        let titles: Vec<&str> = after
+            .lines()
+            .map_while(|line| line.strip_prefix("  - "))
+            .collect();
+        let typed: String = titles
+            .iter()
+            .map(|title| format!("/dossier {title}\n"))
+            .collect();
+        let (read, parts) = party.table(&args, &format!("{typed}/quit\n"));
+
+        assert!(read, "{parts}");
+        for part in ON_REQUEST {
+            assert!(
+                parts.contains(&mark(seat, part)),
+                "{part} of {seat}, under {titles:?}:\n{parts}"
+            );
+        }
+    }
+}
+
+#[test]
+fn speech_samples_read_from_a_dossier_are_marked_as_illustrations() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    let (played, shown) = party.table(
+        &["--rehearsal", situation, "--seat", "bryn"],
+        "/dossier speech bank\n/quit\n",
+    );
+    let mut owner = Owner::launch(
+        &party.path("share"),
+        &[
+            "--rehearsal",
+            situation,
+            "--seat",
+            "gm",
+            "--hand-over",
+            "alder",
+        ],
+    );
+    let alder_file = owner.seat_file("Alder Quay");
+    let mut alder = Agent::launch(&alder_file);
+    let (bank, refused) = alder.calls("read_dossier", json!({"section": "Speech bank"}));
+    drop(alder);
+    owner.leaves();
+
+    let note = "None of them happened at this table.";
+    assert!(played, "{shown}");
+    // Once over the chosen samples in the briefing, and once over the whole bank.
+    assert_eq!(shown.matches(note).count(), 2, "{shown}");
+    assert!(shown.contains(&mark("bryn", "sample-unchosen")), "{shown}");
+    assert!(!refused, "{bank}");
+    let (marked, sample) = (
+        bank.find(note),
+        bank.find(&mark("alder", "sample-unchosen")),
+    );
+    assert!(
+        marked.is_some() && sample.is_some() && marked < sample,
+        "{bank}"
+    );
+}
+
+#[test]
 fn a_pcs_session_is_briefed_at_its_first_decision_and_reads_its_own_dossier_alone() {
     let party = Party::new();
     party.prepares();
@@ -772,11 +855,11 @@ fn the_rehearsal_keeps_its_own_history_and_leaves_the_original_scene_and_archive
         &["--rehearsal", situation, "--store", original_store],
         "/quit\n",
     );
-    let (prepared, _) = party.table(
+    let (prepared, refused) = party.table(
         &["--prepare-rehearsal", situation, "--store", original_store],
         "",
     );
-    let (crossed, refused) = party.table(
+    let (crossed, still_unprepared) = party.table(
         &["--rehearsal", situation, "--store", original_store],
         "/quit\n",
     );
@@ -811,18 +894,20 @@ fn the_rehearsal_keeps_its_own_history_and_leaves_the_original_scene_and_archive
         !rehearsal.contains(&mark("alder", "sample-chosen")),
         "{rehearsal}"
     );
-    // A rehearsal never plays in the original scene's store.
+    // A rehearsal is never prepared or played in the original scene's store.
     assert!(!unprepared, "{not_yet}");
     assert!(
         not_yet.contains("This rehearsal has not been prepared."),
         "{not_yet}"
     );
-    assert!(prepared);
-    assert!(!crossed, "{refused}");
+    assert!(!prepared, "{refused}");
     assert!(
-        refused.contains("this store holds the scene hollins-reach/1, not rehearsal/salt-toll"),
+        refused.contains(&format!(
+            "The rehearsal's store, {original_store}, holds the history of another preparation"
+        )),
         "{refused}"
     );
+    assert!(!crossed, "{still_unprepared}");
     assert!(party.data().join("rehearsal.sqlite").exists());
     // The archive is only read.
     assert_eq!(sha256sum(&party.archive()), digest);
@@ -946,4 +1031,312 @@ fn a_seat_the_situation_does_not_name_is_refused_with_the_rehearsals_own_seats()
         said.contains("the scene has no seat ilse; its seats are gm, alder, bryn, corin and dace"),
         "{said}"
     );
+}
+
+#[test]
+fn the_table_refuses_a_rehearsal_and_its_preparation_named_together() {
+    let party = Party::new();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    for (first, second) in [
+        ("--prepare-rehearsal", "--rehearsal"),
+        ("--rehearsal", "--prepare-rehearsal"),
+        ("--rehearsal", "--rehearsal"),
+    ] {
+        let (ran, said) = party.table(&[first, situation, second, situation], "/quit\n");
+
+        assert!(!ran, "{first} {second}: {said}");
+        assert!(
+            said.contains("Name one situation, with --prepare-rehearsal or --rehearsal."),
+            "{first} {second}: {said}"
+        );
+    }
+    assert!(!party.data().join("rehearsal.prepared.json").exists());
+}
+
+#[test]
+fn an_edited_situation_asks_for_a_new_preparation_before_it_plays() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+    party.write_situation(|situation| {
+        situation["steps"][0]["question"] = json!("Gold for the toll now. What does Alder do?");
+    });
+
+    let (played, said) = party.table(&["--rehearsal", situation, "--seat", "alder"], "/quit\n");
+
+    assert!(!played, "{said}");
+    assert!(
+        said.contains("The situation file is not the one this rehearsal was prepared from."),
+        "{said}"
+    );
+    assert!(!said.contains("Gold for the toll"), "{said}");
+}
+
+#[test]
+fn a_rehearsal_prepared_again_from_an_edited_situation_keeps_no_earlier_history() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+    let (played, _) = party.table(
+        &["--rehearsal", situation, "--seat", "alder"],
+        "Two coins, no more.\n/choose 1\n/quit\n",
+    );
+    assert!(played);
+    party.write_situation(|situation| {
+        situation["steps"][0]["question"] = json!("Gold for the toll now. What does Alder do?");
+    });
+    let fresh = party.path("second/rehearsal.sqlite");
+    let fresh = fresh.to_str().unwrap();
+
+    let (again, refused) = party.table(&["--prepare-rehearsal", situation], "");
+    let (prepared, _) = party.table(&["--prepare-rehearsal", situation, "--store", fresh], "");
+    let (rehearsed, shown) = party.table(
+        &[
+            "--rehearsal",
+            situation,
+            "--store",
+            fresh,
+            "--seat",
+            "alder",
+        ],
+        "/quit\n",
+    );
+
+    assert!(!again, "{refused}");
+    assert!(
+        refused.contains("holds the history of another preparation"),
+        "{refused}"
+    );
+    assert!(refused.contains("--store"), "{refused}");
+    assert!(prepared && rehearsed, "{shown}");
+    assert!(shown.contains("Gold for the toll now."), "{shown}");
+    assert!(!shown.contains("Two coins, no more."), "{shown}");
+    assert!(
+        !shown.contains("Alder Quay acts: Pay for everyone."),
+        "{shown}"
+    );
+}
+
+#[test]
+fn each_round_of_pairings_at_a_store_of_its_own_starts_with_none_of_the_others_words() {
+    let party = Party::new();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+    // The runbook's rounds: one store each, in the folder that keeps the clients' homes.
+    let rounds = ["rehearsal-1.sqlite", "rehearsal-2.sqlite"]
+        .map(|name| party.data().join(name).to_str().unwrap().to_owned());
+
+    let mut sessions = Vec::new();
+    for (round, store) in rounds.iter().enumerate() {
+        let (prepared, said) =
+            party.table(&["--prepare-rehearsal", situation, "--store", store], "");
+        assert!(prepared, "{said}");
+        let mut owner = Owner::launch(
+            &party.path("share"),
+            &[
+                "--rehearsal",
+                situation,
+                "--store",
+                store,
+                "--seat",
+                "gm",
+                "--hand-over",
+                "alder",
+            ],
+        );
+        let file = owner.seat_file("Alder Quay");
+        let mut alder = Agent::launch(&file);
+        let (context, _) = alder.calls("get_context", json!({}));
+        let words = format!("Round {} answer.", round + 1);
+        alder.calls(
+            "speak",
+            json!({"words": words, "heard": number_after(&context, "You have heard ")}),
+        );
+        owner.sees(&format!("Alder Quay: \"{words}\""));
+        drop(alder);
+        owner.leaves();
+        sessions.push((file, context));
+    }
+
+    let ((first, _), (second, context)) = (&sessions[0], &sessions[1]);
+    assert!(!context.contains("Round 1 answer."), "{context}");
+    assert!(context.contains("You have heard 0 lines."), "{context}");
+    assert_ne!(first, second);
+}
+
+#[test]
+fn the_archives_gm_documents_are_left_unpacked() {
+    const SEALED: &str = "sealed-gm-document-mark";
+    let party = Party::new();
+    // A GM document stored as it is, then damaged: unpacking it fails its checksum.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(party.archive())
+        .unwrap();
+    let mut zip = zip::ZipWriter::new_append(file).unwrap();
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("party/gm/sealed.md", stored).unwrap();
+    zip.write_all(format!("# Sealed\n{SEALED}\n").as_bytes())
+        .unwrap();
+    zip.finish().unwrap();
+    let mut bytes = std::fs::read(party.archive()).unwrap();
+    let at = bytes
+        .windows(SEALED.len())
+        .position(|window| window == SEALED.as_bytes())
+        .expect("The GM document is stored as it is");
+    bytes[at] = b'S';
+    std::fs::write(party.archive(), &bytes).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(party.archive()).unwrap()).unwrap();
+    let mut unpacked = String::new();
+    let damaged = std::io::Read::read_to_string(
+        &mut archive.by_name("party/gm/sealed.md").unwrap(),
+        &mut unpacked,
+    );
+    assert!(damaged.is_err(), "{unpacked}");
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    let (prepared, said) = party.table(&["--prepare-rehearsal", situation], "");
+    let (played, shown) = party.table(&["--rehearsal", situation, "--seat", "alder"], "/quit\n");
+
+    assert!(prepared, "{said}");
+    assert!(
+        said.contains("The archive's gm folder was left unpacked."),
+        "{said}"
+    );
+    assert!(played, "{shown}");
+}
+
+/// The owner's report on what reached the session at `seat`, and whether it passed.
+fn inspect(seat: &Path) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_campaign-seat"))
+        .arg("--inspect")
+        .arg(seat)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+#[test]
+fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_document_reached_it()
+{
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let mut owner = Owner::launch(
+        &party.path("share"),
+        &[
+            "--rehearsal",
+            situation.to_str().unwrap(),
+            "--seat",
+            "gm",
+            "--hand-over",
+            "alder",
+            "--hand-over",
+            "bryn",
+        ],
+    );
+    let alder_file = owner.seat_file("Alder Quay");
+    let bryn_file = owner.seat_file("Bryn Tamsin");
+    owner.sees("Pose the decision to Alder Quay.");
+    let mut alder = Agent::launch(&alder_file);
+    let mut bryn = Agent::launch(&bryn_file);
+    alder.calls("get_context", json!({}));
+    alder.calls("read_dossier", json!({"section": "Private history"}));
+    let (known, _) = bryn.calls("get_context", json!({}));
+    // Bryn tells the party, in the words of Bryn's dossier, what is written there.
+    let own = format!("Walks the salt road by night. {}", mark("bryn", "intro"));
+    bryn.calls(
+        "speak",
+        json!({"words": own, "heard": number_after(&known, "You have heard ")}),
+    );
+    owner.sees(&format!("Bryn Tamsin: \"{own}\""));
+    let (heard, _) = alder.calls("get_context", json!({}));
+    drop((alder, bryn));
+    owner.leaves();
+    let (clean, report) = inspect(&alder_file);
+    // A passage of Bryn's dossier and a document of the archive's gm folder turn up in
+    // Alder's record.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&alder_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    let line = lines.lines().count() + 1;
+    let leaked = format!(
+        "Once burned a ledger to keep a friend's name out of it. {}\n\n# The expedition\nWhat \
+         waits on the road. {GM_OPENING}",
+        mark("bryn", "extra")
+    );
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": leaked}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (within, leak_report) = inspect(&alder_file);
+
+    assert!(heard.contains(&own), "{heard}");
+    assert!(clean, "{report}");
+    assert!(
+        report.contains("PC 1's seat, controller epoch 1."),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "  PC 2's dossier, passage 2, was found word for word in what it was told, after \
+             one who knew it told it, as it may."
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "  No passage of another PC's dossier or of the archive's gm folder was found word \
+             for word in what it was told, unless one who knew it told it."
+        ),
+        "{report}"
+    );
+    assert!(!within, "{leak_report}");
+    for position in [
+        "PC 2's dossier, passage 12",
+        "The archive's gm folder, document 1 by name, passage 1",
+        "The archive's gm folder, document 1 by name, passage 2",
+    ] {
+        assert!(
+            leak_report.contains(&format!(
+                "  ! {position}, was found word for word in what it was told, at line {line} \
+                 of its record, though nobody who knew it told it to this seat."
+            )),
+            "{position}:\n{leak_report}"
+        );
+    }
+    // The report names positions and quotes nothing of the party's.
+    let private: Vec<String> = PCS
+        .iter()
+        .flat_map(|(seat, name, ..)| every_mark(seat).into_iter().chain([(*name).to_owned()]))
+        .chain([
+            COMMON.to_owned(),
+            SITUATION_FACT.to_owned(),
+            GM_OPENING.to_owned(),
+        ])
+        .chain(["Once burned".to_owned(), "The expedition".to_owned()])
+        .collect();
+    for text in &private {
+        for report in [&report, &leak_report] {
+            assert!(!report.contains(text), "{text:?} in:\n{report}");
+        }
+    }
 }

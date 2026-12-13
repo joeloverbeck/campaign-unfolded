@@ -71,11 +71,20 @@ fn main() -> ExitCode {
     }
 }
 
+/// The table the command line asks for.
+enum Asked {
+    /// The original scene.
+    Original,
+    /// The preparation of the private rehearsal the situation file describes.
+    Prepare(PathBuf),
+    /// The private rehearsal the situation file describes.
+    Rehearse(PathBuf),
+}
+
 fn play() -> Result<(), String> {
     let mut seat = None;
     let mut store = None;
-    let mut situation = None;
-    let mut prepare = false;
+    let mut asked = Asked::Original;
     let mut hand_over = Vec::new();
     let mut readiness = false;
     let mut confirm = None;
@@ -86,8 +95,19 @@ fn play() -> Result<(), String> {
         match arg.as_str() {
             "--seat" | "--pc" => seat = Some(args.next().ok_or_else(usage)?),
             "--rehearsal" | "--prepare-rehearsal" => {
-                prepare = arg == "--prepare-rehearsal";
-                situation = Some(PathBuf::from(args.next().ok_or_else(usage)?));
+                if !matches!(asked, Asked::Original) {
+                    return Err(
+                        "Name one situation, with --prepare-rehearsal or --rehearsal.".to_owned(),
+                    );
+                }
+                let situation = PathBuf::from(args.next().ok_or_else(usage)?);
+                let situation = std::path::absolute(&situation)
+                    .map_err(|error| format!("cannot find {}: {error}", situation.display()))?;
+                asked = if arg == "--prepare-rehearsal" {
+                    Asked::Prepare(situation)
+                } else {
+                    Asked::Rehearse(situation)
+                };
             }
             "--store" => store = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             "--hand-over" => {
@@ -125,10 +145,10 @@ fn play() -> Result<(), String> {
             _ => return Err(usage()),
         }
     }
-    let store = match store {
-        Some(store) => store,
-        None if situation.is_some() => private_data()?.join("rehearsal.sqlite"),
-        None => private_data()?.join("original-scene.sqlite"),
+    let store = match (store, &asked) {
+        (Some(store), _) => store,
+        (None, Asked::Original) => private_data()?.join("original-scene.sqlite"),
+        (None, _) => private_data()?.join("rehearsal.sqlite"),
     };
     let store = std::path::absolute(&store)
         .map_err(|error| format!("cannot find {}: {error}", store.display()))?;
@@ -158,27 +178,23 @@ fn play() -> Result<(), String> {
         print!("{}", waits::report(&waits::read(&kept)?));
         return Ok(());
     }
-    if let Some(situation) = situation.as_deref().filter(|_| prepare) {
-        let situation = std::path::absolute(situation)
-            .map_err(|error| format!("cannot find {}: {error}", situation.display()))?;
-        print!(
-            "{}",
-            rehearsal::prepare(&situation, &store, &Clock::system())?
-        );
-        return Ok(());
-    }
-    let scene: &'static Scene = match &situation {
-        Some(situation) => {
-            let situation = std::path::absolute(situation)
-                .map_err(|error| format!("cannot find {}: {error}", situation.display()))?;
-            let rehearsal = rehearsal::load(&situation, &store)?;
+    let scene: &'static Scene = match &asked {
+        Asked::Prepare(situation) => {
+            print!(
+                "{}",
+                rehearsal::prepare(situation, &store, &Clock::system())?
+            );
+            return Ok(());
+        }
+        Asked::Rehearse(situation) => {
+            let rehearsal = rehearsal::load(situation, &store)?;
             println!(
                 "A private rehearsal, from the party archive with SHA-256 {}.",
                 rehearsal.digest
             );
             rehearsal.scene
         }
-        None => &ORIGINAL,
+        Asked::Original => &ORIGINAL,
     };
     let seat = seat.unwrap_or_else(|| scene.pcs[0].id.to_owned());
     let known = |seat: &str| scene.seat(seat).is_some();
