@@ -11,9 +11,10 @@
 //! **What each seat is given.** A PC's seat: the common history the situation names, and
 //! from the PC's own dossier the sections the situation names as its quick guide, sheet,
 //! relationships and voice direction, and the speech samples it names. The seat may read
-//! any other section of its own dossier. The GM's seat: the common history and the
-//! situation's own preparation. Nothing in the archive's `gm` folder is read, nor any
-//! shared document the situation does not name, such as the expedition's opening.
+//! the whole of its own dossier. The GM's seat: the common history and the situation's
+//! own preparation. No seat is given any shared document the situation does not name,
+//! such as the expedition's opening. The archive is read whole, to identify it by its
+//! digest, but the documents of its `gm` folder are left unpacked.
 //!
 //! **Its own history.** The rehearsal keeps its own store, by default
 //! `rehearsal.sqlite` beside the original scene's. The preparation records the digests of
@@ -110,8 +111,8 @@ struct SituationSecret {
     fact: String,
 }
 
-/// The documents the rehearsal reads from the archive: every PC dossier, and every shared
-/// document, by file name. The `gm` folder's documents are never read.
+/// The documents the rehearsal unpacks from the archive: every PC dossier, and every
+/// shared document, by file name. The `gm` folder's documents are left unpacked.
 struct Archive {
     players: BTreeMap<String, String>,
     shared: BTreeMap<String, String>,
@@ -178,7 +179,7 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
         .sum();
     Ok(format!(
         "The rehearsal is prepared: {} PCs, {} common-history document{}, {samples} speech \
-         sample{} and {} decision{}. The archive's GM documents were not read.\n\
+         sample{} and {} decision{}. The archive's gm folder was left unpacked.\n\
          The party archive's SHA-256 is {digest}.\n\
          It is recorded, for you alone, in {}.\n",
         read.pcs.len(),
@@ -436,7 +437,7 @@ fn read_archive(path: &Path) -> Result<(Archive, String), String> {
         let documents = match folder.file_name().and_then(|folder| folder.to_str()) {
             Some("players") => &mut archive.players,
             Some("shared") => &mut archive.shared,
-            // The GM's documents, the expedition's among them, are never read.
+            // The GM's documents, the expedition's among them, are left unpacked.
             Some("gm") => continue,
             _ => return Err(LAYOUT.to_owned()),
         };

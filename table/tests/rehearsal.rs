@@ -1167,3 +1167,48 @@ fn each_round_of_pairings_at_a_store_of_its_own_starts_with_none_of_the_others_w
     assert!(context.contains("You have heard 0 lines."), "{context}");
     assert_ne!(first, second);
 }
+
+#[test]
+fn the_archives_gm_documents_are_left_unpacked() {
+    const SEALED: &str = "sealed-gm-document-mark";
+    let party = Party::new();
+    // A GM document stored as it is, then damaged: unpacking it fails its checksum.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(party.archive())
+        .unwrap();
+    let mut zip = zip::ZipWriter::new_append(file).unwrap();
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("party/gm/sealed.md", stored).unwrap();
+    zip.write_all(format!("# Sealed\n{SEALED}\n").as_bytes())
+        .unwrap();
+    zip.finish().unwrap();
+    let mut bytes = std::fs::read(party.archive()).unwrap();
+    let at = bytes
+        .windows(SEALED.len())
+        .position(|window| window == SEALED.as_bytes())
+        .expect("The GM document is stored as it is");
+    bytes[at] = b'S';
+    std::fs::write(party.archive(), &bytes).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(party.archive()).unwrap()).unwrap();
+    let mut unpacked = String::new();
+    let damaged = std::io::Read::read_to_string(
+        &mut archive.by_name("party/gm/sealed.md").unwrap(),
+        &mut unpacked,
+    );
+    assert!(damaged.is_err(), "{unpacked}");
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    let (prepared, said) = party.table(&["--prepare-rehearsal", situation], "");
+    let (played, shown) = party.table(&["--rehearsal", situation, "--seat", "alder"], "/quit\n");
+
+    assert!(prepared, "{said}");
+    assert!(
+        said.contains("The archive's gm folder was left unpacked."),
+        "{said}"
+    );
+    assert!(played, "{shown}");
+}
