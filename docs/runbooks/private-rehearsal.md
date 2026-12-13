@@ -78,14 +78,14 @@ The rehearsal plays only the archive copy and the situation file it was prepared
 
 Each run's store is a table of its own, with its own history, socket, launch files, seat folders and Codex seat homes. The original scene's store and any campaign history stay untouched. Each PC's controller sees, before its first decision and again after every hand-over, the common history, the PC's quick guide, sheet, relationships and voice direction, and the chosen speech samples. The samples are marked as illustrations that did not happen at this table. A PC's session reads more of its own dossier with `read_dossier`, and at the console you use `/dossier` or `/dossier SECTION`. The whole of the dossier can be read that way, its speech bank under the same mark. Neither reaches another PC's dossier.
 
-**Eight pairings.** Two rounds, each at its own store, so that no PC's controller hears another client's response to the same invitation. For the first, play the GM at the console and give each PC to a client:
+**Eight pairings.** Two rounds, each at its own store, so that no PC's controller hears another client's response to the same invitation. For the first, play the GM at the console and give each PC to a client, with `data` set as in preparation:
 
 ```sh
 target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-1.sqlite" --seat gm \
   --hand-over pc1=claude --hand-over pc2=codex --hand-over pc3=claude --hand-over pc4=codex
 ```
 
-Start each session with the `campaign-seat --launch` command the table shows, in a terminal of its own. Once the first session of each client has called the table, run `target/debug/campaign-seat --inspect FILE` on its launch file and confirm that the line `Its tool server offered:` lists `read_dossier`. No recorded run has shown a live client that tool yet. Narrate the framing as plain text and invite the party to respond. Record each PC's response as it arrives. Then `/quit` the table and close every session. For the second round, swap every PC's client at a fresh table:
+Start each session with the `campaign-seat --launch` command the table shows, in a terminal of its own. Once the first session of each client has called the table, run `target/debug/campaign-seat --inspect FILE` on its launch file and confirm that the line `Its tool server offered:` lists `read_dossier`. No recorded run has yet shown that tool reaching a live client. Narrate the framing as plain text and invite the party to respond. Record each PC's response as it arrives. Then `/quit` the table and close every session. For the second round, swap every PC's client at a fresh table:
 
 ```sh
 target/debug/campaign-table --rehearsal SITUATION --store "$data/rehearsal-2.sqlite" --seat gm \
