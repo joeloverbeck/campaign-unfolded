@@ -23,7 +23,7 @@
 //! the archive's digest, never a title, heading or passage of the archive or situation:
 //! their output may be shared when something goes wrong.
 
-use crate::scene::{Dossier, GM, Outcome, Pc, Scene, Secret, Step};
+use crate::scene::{Dossier, GM, Outcome, Part, Pc, Scene, Secret, Step, same_title};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use serde_json::json;
@@ -447,7 +447,7 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         ] {
             let section = sections
                 .iter()
-                .find(|section| section.level == 2 && same(&section.title, title))
+                .find(|section| section.level == 2 && same_title(&section.title, title))
                 .filter(|section| !section.body.trim().is_empty())
                 .ok_or_else(|| {
                     format!(
@@ -461,7 +461,7 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         }
         let bank = sections
             .iter()
-            .position(|section| section.level == 2 && same(&section.title, SPEECH_BANK))
+            .position(|section| section.level == 2 && same_title(&section.title, SPEECH_BANK))
             .ok_or_else(|| format!("PC {number}'s dossier has no {SPEECH_BANK} section."))?;
         let in_bank = sections[bank + 1..]
             .iter()
@@ -470,7 +470,7 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
         for (sample_number, title) in pc.samples.iter().enumerate() {
             let sample = in_bank
                 .clone()
-                .find(|section| section.level == 3 && same(&section.title, title))
+                .find(|section| section.level == 3 && same_title(&section.title, title))
                 .filter(|section| !section.body.trim().is_empty())
                 .ok_or_else(|| {
                     format!(
@@ -481,20 +481,11 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
                 })?;
             samples.push(sample.text.clone());
         }
-        let mut readable: Vec<(String, String)> = sections
-            .iter()
-            .filter(|section| section.level == 2)
-            .map(|section| (section.title.clone(), section.text.clone()))
-            .collect();
-        let opening = &text[..sections.first().map_or(text.len(), |first| first.start)];
-        if !opening.trim().is_empty() {
-            readable.insert(0, (pc.name.trim().to_owned(), opening.trim().to_owned()));
-        }
         dossiers.push(Dossier {
             seat: leak(pc.seat.clone()),
             briefing,
             samples,
-            sections: readable,
+            parts: parts(text, &sections, pc.name.trim()),
         });
     }
     let pcs = situation
@@ -546,6 +537,39 @@ fn scene(situation: &Situation, archive: &Archive) -> Result<Scene, String> {
     })
 }
 
+/// The whole of `markdown`, a dossier, in parts: the text before its first heading of
+/// level one or two, under `opening`, then each such heading with what follows it up to
+/// the next. Every line lies in one part; a part with nothing under its heading is left
+/// out.
+fn parts(markdown: &str, sections: &[Section], opening: &str) -> Vec<Part> {
+    let tops: Vec<&Section> = sections
+        .iter()
+        .filter(|section| section.level <= 2)
+        .collect();
+    let mut parts = Vec::new();
+    let first = tops.first().map_or(markdown.len(), |top| top.start);
+    if !markdown[..first].trim().is_empty() {
+        parts.push(Part {
+            title: opening.to_owned(),
+            text: markdown[..first].trim().to_owned(),
+            samples: false,
+        });
+    }
+    for (index, top) in tops.iter().enumerate() {
+        let end = tops
+            .get(index + 1)
+            .map_or(markdown.len(), |next| next.start);
+        if !markdown[top.heading_end.min(end)..end].trim().is_empty() {
+            parts.push(Part {
+                title: top.title.clone(),
+                text: markdown[top.start..end].trim().to_owned(),
+                samples: top.level == 2 && same_title(&top.title, SPEECH_BANK),
+            });
+        }
+    }
+    parts
+}
+
 /// One heading of a dossier and what follows it, up to the next heading at its level or
 /// above.
 struct Section {
@@ -553,6 +577,8 @@ struct Section {
     title: String,
     /// Where its heading starts.
     start: usize,
+    /// Where its heading ends.
+    heading_end: usize,
     /// The heading and what follows it.
     text: String,
     /// What follows the heading.
@@ -595,6 +621,7 @@ fn sections(markdown: &str) -> Vec<Section> {
                 level: *level,
                 title: title.clone(),
                 start: range.start,
+                heading_end: range.end,
                 text: markdown[range.start..end].trim().to_owned(),
                 body: markdown[range.end.min(end)..end].to_owned(),
             }
@@ -611,11 +638,6 @@ fn level_number(level: HeadingLevel) -> usize {
         HeadingLevel::H5 => 5,
         HeadingLevel::H6 => 6,
     }
-}
-
-/// Whether two titles name the same section, whatever their case or surrounding space.
-fn same(title: &str, named: &str) -> bool {
-    title.trim().to_lowercase() == named.trim().to_lowercase()
 }
 
 /// The rehearsal's scene lives as long as the table that plays it: the whole process.

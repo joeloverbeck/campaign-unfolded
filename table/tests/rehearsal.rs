@@ -51,8 +51,10 @@ const PCS: [(&str, &str, &str, &str, &str); 4] = [
 
 /// What a PC's briefing carries from its own dossier, by the mark each section holds.
 const BRIEFED: [&str; 5] = ["guide", "sheet", "ties", "voice", "sample-chosen"];
-/// What stays in a PC's dossier until its seat asks for it.
-const ON_REQUEST: [&str; 2] = ["extra", "sample-unchosen"];
+/// What stays in a PC's dossier until its seat asks for it: the text under its title,
+/// a section of its own, a second section under that section's title, and an unchosen
+/// sample.
+const ON_REQUEST: [&str; 4] = ["intro", "extra", "extra-again", "sample-unchosen"];
 
 /// The common history, which every seat is given.
 const COMMON: &str = "common-history-mark";
@@ -85,6 +87,7 @@ fn dossier(seat: &str, name: &str, guide: &str, ties: &str, voice: &str) -> Stri
     };
     format!(
         "# {name}\n\n\
+         Walks the salt road by night. {intro_mark}\n\n\
          ## {guide}\n{name} keeps the lamps of the salt road. {guide_mark}\n\n\
          ## Character sheet\nStrength 3, Wits 4, a lantern and a knife. {sheet_mark}\n\n\
          ## {ties}\nOwes the others a winter's rent. {ties_mark}\n\n\
@@ -93,12 +96,15 @@ fn dossier(seat: &str, name: &str, guide: &str, ties: &str, voice: &str) -> Stri
          ```\n## Not a section\n```\n\n\
          ## Speech bank\n\n\
          ### At the gate\n> \"Three guards. Two awake.\" {chosen}\n\n\
-         ### In the rain\n> \"Rain is a fair clerk.\" {unchosen}\n",
+         ### In the rain\n> \"Rain is a fair clerk.\" {unchosen}\n\n\
+         ## {extra}\nKept the ashes in a tin. {extra_again_mark}\n",
+        intro_mark = mark(seat, "intro"),
         guide_mark = mark(seat, "guide"),
         sheet_mark = mark(seat, "sheet"),
         ties_mark = mark(seat, "ties"),
         voice_mark = mark(seat, "voice"),
         extra_mark = mark(seat, "extra"),
+        extra_again_mark = mark(seat, "extra-again"),
         chosen = mark(seat, "sample-chosen"),
         unchosen = mark(seat, "sample-unchosen"),
     )
@@ -503,6 +509,83 @@ fn the_owner_can_play_any_pc_at_the_console_with_its_briefing_and_its_own_dossie
             );
         }
     }
+}
+
+#[test]
+fn every_part_of_a_pcs_own_dossier_can_be_read_by_the_titles_it_lists() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    for (seat, name, ..) in PCS {
+        let args = ["--rehearsal", situation, "--seat", seat];
+        let (listed, shown) = party.table(&args, "/dossier\n/quit\n");
+        assert!(listed, "{shown}");
+        let heading = format!("The sections of {name}'s dossier:\n");
+        let after = &shown[shown.find(&heading).expect("The titles are listed") + heading.len()..];
+        let titles: Vec<&str> = after
+            .lines()
+            .map_while(|line| line.strip_prefix("  - "))
+            .collect();
+        let typed: String = titles
+            .iter()
+            .map(|title| format!("/dossier {title}\n"))
+            .collect();
+        let (read, parts) = party.table(&args, &format!("{typed}/quit\n"));
+
+        assert!(read, "{parts}");
+        for part in ON_REQUEST {
+            assert!(
+                parts.contains(&mark(seat, part)),
+                "{part} of {seat}, under {titles:?}:\n{parts}"
+            );
+        }
+    }
+}
+
+#[test]
+fn speech_samples_read_from_a_dossier_are_marked_as_illustrations() {
+    let party = Party::new();
+    party.prepares();
+    let situation = party.situation();
+    let situation = situation.to_str().unwrap();
+
+    let (played, shown) = party.table(
+        &["--rehearsal", situation, "--seat", "bryn"],
+        "/dossier speech bank\n/quit\n",
+    );
+    let mut owner = Owner::launch(
+        &party.path("share"),
+        &[
+            "--rehearsal",
+            situation,
+            "--seat",
+            "gm",
+            "--hand-over",
+            "alder",
+        ],
+    );
+    let alder_file = owner.seat_file("Alder Quay");
+    let mut alder = Agent::launch(&alder_file);
+    let (bank, refused) = alder.calls("read_dossier", json!({"section": "Speech bank"}));
+    drop(alder);
+    owner.leaves();
+
+    let note = "None of them happened at this table.";
+    assert!(played, "{shown}");
+    // Once over the chosen samples in the briefing, and once over the whole bank.
+    assert_eq!(shown.matches(note).count(), 2, "{shown}");
+    assert!(shown.contains(&mark("bryn", "sample-unchosen")), "{shown}");
+    assert!(!refused, "{bank}");
+    let (marked, sample) = (
+        bank.find(note),
+        bank.find(&mark("alder", "sample-unchosen")),
+    );
+    assert!(
+        marked.is_some() && sample.is_some() && marked < sample,
+        "{bank}"
+    );
 }
 
 #[test]

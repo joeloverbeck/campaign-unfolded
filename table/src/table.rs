@@ -529,24 +529,25 @@ impl Play {
             return Ok(format!("Nothing more is written about {name}."));
         };
         let titles: Vec<String> = dossier
-            .sections
+            .titles()
             .iter()
-            .map(|(title, _)| format!("  - {title}"))
+            .map(|title| format!("  - {title}"))
             .collect();
         let titles = titles.join("\n");
         let Some(section) = section.map(str::trim).filter(|section| !section.is_empty()) else {
             return Ok(format!("The sections of {name}'s dossier:\n{titles}"));
         };
-        dossier
-            .sections
+        let parts = dossier.read(section);
+        if parts.is_empty() {
+            return Err(Refused(format!(
+                "{name}'s dossier has no section by that name. Its sections:\n{titles}"
+            )));
+        }
+        let texts: Vec<String> = parts
             .iter()
-            .find(|(title, _)| title.to_lowercase() == section.to_lowercase())
-            .map(|(_, text)| text.clone())
-            .ok_or_else(|| {
-                Refused(format!(
-                    "{name}'s dossier has no section by that name. Its sections:\n{titles}"
-                ))
-            })
+            .map(|part| crate::render::dossier_part(name, part))
+            .collect();
+        Ok(texts.join("\n\n"))
     }
 
     /// The GM's preparation for the work in hand.

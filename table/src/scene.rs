@@ -58,8 +58,45 @@ pub struct Dossier {
     /// The speech samples the scene calls for. Each illustrates how the PC might speak in
     /// other circumstances; none is an event at this table.
     pub samples: Vec<String>,
-    /// Every section of the dossier, by title, for its seat to read when it asks.
-    pub sections: Vec<(String, String)>,
+    /// The whole dossier in parts, in order, for its seat to read when it asks.
+    pub parts: Vec<Part>,
+}
+
+/// One part of a dossier, under its title.
+#[derive(Debug)]
+pub struct Part {
+    pub title: String,
+    pub text: String,
+    /// Whether it holds the PC's speech samples, which illustrate how the PC might speak
+    /// elsewhere and never happened at this table.
+    pub samples: bool,
+}
+
+impl Dossier {
+    /// The titles of its parts, in order, each once.
+    pub fn titles(&self) -> Vec<&str> {
+        let mut titles: Vec<&str> = Vec::new();
+        for part in &self.parts {
+            if !titles.iter().any(|title| same_title(title, &part.title)) {
+                titles.push(&part.title);
+            }
+        }
+        titles
+    }
+
+    /// Every part under `title`, in order.
+    pub fn read(&self, title: &str) -> Vec<&Part> {
+        self.parts
+            .iter()
+            .filter(|part| same_title(&part.title, title))
+            .collect()
+    }
+}
+
+/// Whether two titles name the same part of a dossier, whatever their case or surrounding
+/// space.
+pub fn same_title(title: &str, named: &str) -> bool {
+    title.trim().to_lowercase() == named.trim().to_lowercase()
 }
 
 #[derive(Debug)]
