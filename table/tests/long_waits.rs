@@ -7,6 +7,7 @@ mod support;
 
 use support::pause::assert_table_succeeds;
 
+use campaign_table::admission::Client;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -382,16 +383,22 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
 /// Stand-ins for Claude Code and Codex on the owner's PATH: they answer the version and
 /// sign-in status calls as each client documents them, Codex its model catalog too, and
 /// record how a session was started. They start no model turn.
-const CLIENT: &str = r#"#!/bin/sh
+fn client_stand_in() -> String {
+    format!(
+        r#"#!/bin/sh
 name=$(basename "$0")
 case "$1 $2" in
-  "--version ") [ "$name" = claude ] && echo "2.1.346 (Claude Code)" || echo "codex-cli 0.177.4" ;;
-  "auth status") printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+  "--version ") [ "$name" = claude ] && echo "{claude}" || echo "{codex}" ;;
+  "auth status") printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR" ;;
   "login status") echo "Logged in using ChatGPT" ;;
-  "debug models") echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
+  "debug models") echo '{{"models": [{{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}}]}}' ;;
   *) printf '%s\n' "$@" > "$(dirname "$0")/../home/$name-args"; pwd > "$(dirname "$0")/../home/$name-cwd" ;;
 esac
-"#;
+"#,
+        claude = support::version_line(Client::ClaudeCode),
+        codex = support::version_line(Client::Codex)
+    )
+}
 
 /// A machine with both clients' stand-ins signed in.
 struct Machine {
@@ -404,8 +411,9 @@ impl Machine {
         for folder in ["bin", "home", "share"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
+        let script = client_stand_in();
         for client in ["claude", "codex"] {
-            support::install_script(&dir.path().join("bin").join(client), CLIENT);
+            support::install_script(&dir.path().join("bin").join(client), &script);
         }
         Self { dir }
     }
