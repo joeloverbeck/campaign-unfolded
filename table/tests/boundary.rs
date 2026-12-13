@@ -409,7 +409,7 @@ esac
 /// Codex's stand-in, likewise, with the model catalog it ships.
 const CODEX: &str = r#"#!/bin/sh
 case "$1" in
-  --version) echo "codex-cli 0.177.3" ;;
+  --version) echo "codex-cli 0.177.4" ;;
   login) echo "Logged in using ChatGPT" >&2 ;;
   debug) echo '{"models": [{"slug": "gpt-6.2-sol", "tool_mode": "code_mode_only"}]}' ;;
 esac

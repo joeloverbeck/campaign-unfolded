@@ -544,6 +544,126 @@ fn the_one_call_that_reads_the_ending_is_not_flagged() {
     );
 }
 
+#[test]
+fn superseded_calls_and_leave_after_take_back_keep_the_outgoing_sessions_client() {
+    let (mut waiting, _gm, garrow) = Waiting::ilse_to_decide();
+    waiting
+        .table
+        .take_back("garrow")
+        .expect("The owner takes back Garrow");
+
+    let late = waiting.ask(json!({"op": "context", "identity": garrow}));
+    let left = waiting.ask(json!({"op": "leave", "identity": garrow}));
+
+    assert_eq!(late["status"], "refused", "{late}");
+    assert_eq!(left["status"], "left", "{left}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    let garrow_calls: Vec<&waits::Call> =
+        calls.iter().filter(|call| call.seat == "garrow").collect();
+    assert!(
+        garrow_calls
+            .iter()
+            .any(|call| call.op == Op::Context && call.outcome == "superseded"),
+        "Superseded get_context must be recorded: {garrow_calls:#?}"
+    );
+    assert!(
+        garrow_calls.iter().any(|call| call.op == Op::Leave),
+        "Outgoing leave must be recorded: {garrow_calls:#?}"
+    );
+    for call in &garrow_calls {
+        assert_eq!(
+            call.client,
+            Some(Client::ClaudeCode),
+            "Every outgoing call must stay attributed to Claude Code: {call:#?}"
+        );
+    }
+    let report = waits::report(&calls);
+    assert!(
+        !report.contains("No client named"),
+        "Taken-back session must not split into No client named:\n{report}"
+    );
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
+    assert!(
+        garrow_part.contains("get_context, answered at once: superseded"),
+        "{garrow_part}"
+    );
+    assert!(
+        garrow_part.contains("(its MCP server left: the client ended), answered at once: left"),
+        "{garrow_part}"
+    );
+}
+
+#[test]
+fn superseded_calls_and_leave_after_hand_over_to_another_client_keep_the_outgoing_sessions_client()
+{
+    let mut waiting = Waiting::new();
+    let codex_gm = waiting.seated("gm", "codex");
+    waiting.context(&codex_gm);
+    let claude_gm = waiting.seated("gm", "claude");
+
+    let late = waiting.ask(json!({"op": "context", "identity": codex_gm}));
+    let left = waiting.ask(json!({"op": "leave", "identity": codex_gm}));
+    waiting.context(&claude_gm);
+
+    assert_eq!(late["status"], "refused", "{late}");
+    assert_eq!(left["status"], "left", "{left}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    let epoch1: Vec<&waits::Call> = calls
+        .iter()
+        .filter(|call| call.seat == "gm" && call.epoch == 1)
+        .collect();
+    let epoch2: Vec<&waits::Call> = calls
+        .iter()
+        .filter(|call| call.seat == "gm" && call.epoch == 2)
+        .collect();
+    assert!(
+        epoch1
+            .iter()
+            .any(|call| call.op == Op::Context && call.outcome == "superseded"),
+        "Outgoing superseded get_context must be recorded: {epoch1:#?}"
+    );
+    assert!(
+        epoch1.iter().any(|call| call.op == Op::Leave),
+        "Outgoing leave must be recorded: {epoch1:#?}"
+    );
+    assert!(
+        !epoch2.is_empty(),
+        "Incoming session call must be recorded: {calls:#?}"
+    );
+    for call in &epoch1 {
+        assert_eq!(
+            call.client,
+            Some(Client::Codex),
+            "Epoch 1 call must stay attributed to Codex: {call:#?}"
+        );
+    }
+    for call in &epoch2 {
+        assert_eq!(
+            call.client,
+            Some(Client::ClaudeCode),
+            "Epoch 2 call must be attributed to Claude Code: {call:#?}"
+        );
+    }
+    let report = waits::report(&calls);
+    let codex_part = seat_part(&report, "Codex, seat gm");
+    assert!(
+        codex_part.contains("Controller 1")
+            && codex_part.contains("get_context, answered at once: superseded")
+            && codex_part
+                .contains("(its MCP server left: the client ended), answered at once: left")
+            && !codex_part.contains("Controller 2"),
+        "{codex_part}"
+    );
+    let claude_part = seat_part(&report, "Claude Code, seat gm");
+    assert!(
+        claude_part.contains("Controller 2")
+            && !claude_part.contains("Controller 1")
+            && !claude_part.contains("superseded")
+            && !claude_part.contains("its MCP server left"),
+        "{claude_part}"
+    );
+}
+
 /// The part of the owner's report `report` that the heading `heading` starts, up to the
 /// next client's seat.
 fn seat_part<'a>(report: &'a str, heading: &str) -> &'a str {

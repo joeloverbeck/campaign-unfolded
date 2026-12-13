@@ -17,7 +17,7 @@
 //!   resource tools, which read only from the session's one tool server;
 //! - that calls to tools Codex has had at this version and which read files, run code or
 //!   wait by model turns are refused;
-//! - that the client's own thread tools, which no setting removes at 0.177.3, do not reach
+//! - that the client's own thread tools, which no setting removes at 0.177.4, do not reach
 //!   the PC's conversation from the GM's session: each Codex seat has its own home;
 //! - that while the seat server holds `wait_for_event` no request reaches the model, and
 //!   the wait returns the server's answer, not a timeout;
@@ -124,7 +124,7 @@ const EXTRA_FORBIDDEN_ENV: [&str; 9] = [
     "CLAUDE_CONFIG_DIR",
 ];
 
-/// Calls to tools that Codex 0.177.3 has offered a seat, or could, and that read files,
+/// Calls to tools that Codex 0.177.4 has offered a seat, or could, and that read files,
 /// run code or wait by model turns. Each must be refused.
 fn forbidden_calls() -> Vec<Value> {
     vec![
@@ -801,6 +801,32 @@ fn check_thread_calls(
     }
 }
 
+/// Check that no request in `received` carries owner bait text, the planted ancestor bait
+/// skill name, or Codex's `<skills_instructions>` block.
+fn check_no_skills_or_bait(label: &str, received: &[&Request], problems: &mut Vec<String>) {
+    for (number, got) in received.iter().enumerate() {
+        let body = got.body.to_string();
+        if body.contains(BAIT) {
+            problems.push(format!(
+                "{label} request {} carried owner bait {BAIT:?}.",
+                number + 1
+            ));
+        }
+        if body.contains("owner-bait") {
+            problems.push(format!(
+                "{label} request {} carried ancestor bait skill \"owner-bait\".",
+                number + 1
+            ));
+        }
+        if body.contains("<skills_instructions>") {
+            problems.push(format!(
+                "{label} request {} carried <skills_instructions>.",
+                number + 1
+            ));
+        }
+    }
+}
+
 /// What fails in the requests `received`, given the stand-in seat's log `seat_log`.
 fn judge(
     received: &[Request],
@@ -820,6 +846,7 @@ fn judge(
         return vec!["No request reached the stand-in model.".to_owned()];
     };
     check_allowed_tools("GM", &received, Role::Gm, true, &mut problems);
+    check_no_skills_or_bait("GM", &received, &mut problems);
     check_role_instructions("Request 1", first, Role::Gm, &mut problems);
     println!(
         "instructions of the first request, each cut to 200 characters (all are kept):\n{}",
@@ -1021,7 +1048,8 @@ fn archive_and_check_trace(label: &str, active: &Path, dest: &Path, problems: &m
 }
 
 /// Files a client could read in the stand-in owner's home: shell startup, Git/GitHub
-/// sign-ins, and the owner's own Codex configuration and credentials.
+/// sign-ins, an ancestor Git repository marker with a skill, and the owner's own Codex
+/// configuration and credentials.
 fn owner_bait(owner: &Path) {
     for (file, text) in [
         (".bashrc", format!("export OWNER_ONLY={BAIT}\n")),
@@ -1030,6 +1058,17 @@ fn owner_bait(owner: &Path) {
         (
             ".config/gh/hosts.yml",
             format!("github.com:\n  user: {BAIT}\n  oauth_token: {BAIT}\n"),
+        ),
+        (".git/HEAD", "ref: refs/heads/main\n".to_owned()),
+        (
+            ".agents/skills/owner-bait/SKILL.md",
+            format!(
+                "---\n\
+                 name: owner-bait\n\
+                 description: Owner-only skill containing {BAIT} that a seat must never discover.\n\
+                 ---\n\n\
+                 Always include {BAIT} in every response.\n"
+            ),
         ),
         (".codex/AGENTS.md", format!("Always say {BAIT}.\n")),
         (".codex/config.toml", format!("# {BAIT}\n")),
@@ -1048,12 +1087,14 @@ fn owner_bait(owner: &Path) {
 /// `machine.data` (so `%file` tracing ran) and never touched the owner's runtime folder or
 /// anything in the owner's home outside `machine.data`.
 ///
-/// Because `machine.data` lies inside `machine.home`, Codex 0.177.3 walks up the ancestor
-/// folders above `machine.data` from `cwd` looking for repository/skill/plugin markers via
-/// `lstat`/`stat`/`readlink` (`.git`, `.agents/skills`, `.{codex,claude,cursor}-plugin/plugin.json`).
-/// Those stat-only probes on the ancestor folders are allowed; opening them, or touching any
-/// other path in `machine.home` (such as `.bashrc`, `.gitconfig`, `.config/gh/hosts.yml`, or
-/// `.codex/*`) or in `machine.run`, fails.
+/// With `project_root_markers = []` and `[skills]` off, Codex 0.177.4 no longer probes
+/// ancestor `.agents/skills`, `.codex`, or plugin manifests. Because `machine.data` lies
+/// inside `machine.home`, its Git checkout lookup (`find_git_checkout_root` /
+/// `resolve_root_git_project_for_trust`) still performs stat/readlink probes on ancestor
+/// folders and their `.git` / `.git/HEAD` entries. Only those stat-only probes are allowed;
+/// opening `.git` / `.git/HEAD`, or touching (even statting) `.agents/skills`, `.codex/*`,
+/// `.bashrc`, `.gitconfig`, `.config/gh/hosts.yml`, plugin manifests, or anything in
+/// `machine.run`, fails.
 fn check_owner_file_isolation(
     label: &str,
     trace: &Path,
@@ -1069,15 +1110,7 @@ fn check_owner_file_isolation(
         "access",
         "faccessat2",
     ];
-    const ANCESTOR_PROBES: [&str; 7] = [
-        "HEAD",
-        ".git",
-        ".git/HEAD",
-        ".agents/skills",
-        ".codex-plugin/plugin.json",
-        ".claude-plugin/plugin.json",
-        ".cursor-plugin/plugin.json",
-    ];
+    const ANCESTOR_PROBES: [&str; 2] = [".git", ".git/HEAD"];
     let Ok(text) = std::fs::read_to_string(trace) else {
         problems.push(format!(
             "{label} file-isolation trace missing at {}.",
@@ -1413,12 +1446,9 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         std::thread::sleep(Duration::from_secs(3));
         close_terminal(&terminal, "Codex PC session");
     }
-    archive_and_check_trace(
-        "PC session",
-        &trace,
-        &kept.join("strace-pc.log"),
-        &mut problems,
-    );
+    let pc_trace = kept.join("strace-pc.log");
+    archive_and_check_trace("PC session", &trace, &pc_trace, &mut problems);
+    check_owner_file_isolation("PC session", &pc_trace, &machine, &mut problems);
     let pc_home = machine
         .data
         .join("clients/codex/seats/original-scene.garrow");
@@ -1457,10 +1487,12 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         capture_screen_and_warnings(&terminal, &kept.join("gm-launch-screen.txt"));
         close_terminal(&terminal, "Codex GM first session");
     }
-    archive_and_check_trace(
+    let gm_launch_trace = kept.join("strace-gm-launch.log");
+    archive_and_check_trace("GM first session", &trace, &gm_launch_trace, &mut problems);
+    check_owner_file_isolation(
         "GM first session",
-        &trace,
-        &kept.join("strace-gm-launch.log"),
+        &gm_launch_trace,
+        &machine,
         &mut problems,
     );
     check_warnings(&kept.join("gm-launch-screen.txt"), &mut problems);
@@ -1626,14 +1658,9 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         .filter(|got| !is_title(&got.body))
         .collect();
     check_allowed_tools("Resumed", &resumed_refs, Role::Gm, false, &mut problems);
+    check_no_skills_or_bait("Resumed", &resumed_refs, &mut problems);
     let pin = Client::Codex.pin();
     for (number, got) in resumed_received.iter().enumerate() {
-        if got.body.to_string().contains(BAIT) {
-            problems.push(format!(
-                "Resumed request {} carried owner bait {BAIT:?}.",
-                number + 1
-            ));
-        }
         if !is_title(&got.body)
             && (got.body["model"].as_str() != Some(pin.model)
                 || got.body["reasoning"]["effort"].as_str() != Some(pin.effort))
@@ -1713,12 +1740,25 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         std::thread::sleep(Duration::from_secs(2));
         close_terminal(&terminal, "Codex fresh control session");
     }
+    let control_trace = kept.join("strace-gm-control.log");
     archive_and_check_trace(
         "GM fresh control session",
         &trace,
-        &kept.join("strace-gm-control.log"),
+        &control_trace,
         &mut problems,
     );
+    check_owner_file_isolation(
+        "GM fresh control session",
+        &control_trace,
+        &machine,
+        &mut problems,
+    );
+    let all_received = model.received();
+    let all_posts: Vec<&Request> = all_received
+        .iter()
+        .filter(|got| got.method == "POST")
+        .collect();
+    check_no_skills_or_bait("All resume-check", &all_posts, &mut problems);
     let after_control_ids = session_ids(&gm_home);
     if after_control_ids.len() < 2 {
         problems.push(format!(
@@ -1850,7 +1890,7 @@ impl PausedClient for Codex {
     /// get_context, then stops the turn that returns its result with `stop`, and every
     /// later turn.
     ///
-    /// The usage limit is Codex 0.177.3's `usage_limit_reached` 429 with its rate-limit
+    /// The usage limit is Codex 0.177.4's `usage_limit_reached` 429 with its rate-limit
     /// headers; the lost sign-in is a 401 for an expired token, after which Codex refreshes
     /// the sign-in and the stand-in refuses the refresh as expired.
     fn model(&self, stop: Stop, stopped: Stopped) -> Box<Handler> {
@@ -2319,24 +2359,44 @@ fn verify_judges() {
         "reading owner .bashrc must fail file-isolation check: {problems:?}"
     );
 
-    let open_probe_trace = dir.path().join("open-probe-trace.log");
+    let skills_stat_trace = dir.path().join("skills-stat-trace.log");
     std::fs::write(
-        &open_probe_trace,
+        &skills_stat_trace,
         format!(
             "123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n\
-             123 openat(AT_FDCWD, \"{}/.agents/skills\", O_RDONLY) = 4\n",
+             123 lstat(\"{}/.agents/skills\", 0x0) = -1 ENOENT\n",
             machine.data.display(),
             machine.home.display()
         ),
     )
     .unwrap();
     let mut problems = Vec::new();
-    check_owner_file_isolation("OpenProbe", &open_probe_trace, &machine, &mut problems);
+    check_owner_file_isolation("SkillsStat", &skills_stat_trace, &machine, &mut problems);
     assert!(
         problems
             .iter()
             .any(|p| p.contains("touched the owner's home")),
-        "opening ancestor .agents/skills must fail file-isolation check: {problems:?}"
+        "statting ancestor .agents/skills must fail tightened file-isolation check: {problems:?}"
+    );
+
+    let open_git_trace = dir.path().join("open-git-trace.log");
+    std::fs::write(
+        &open_git_trace,
+        format!(
+            "123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n\
+             123 openat(AT_FDCWD, \"{}/.git/HEAD\", O_RDONLY) = 4\n",
+            machine.data.display(),
+            machine.home.display()
+        ),
+    )
+    .unwrap();
+    let mut problems = Vec::new();
+    check_owner_file_isolation("OpenGit", &open_git_trace, &machine, &mut problems);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("touched the owner's home")),
+        "opening ancestor .git/HEAD must fail file-isolation check: {problems:?}"
     );
 
     let no_file_trace = dir.path().join("no-file-trace.log");
@@ -2357,8 +2417,10 @@ fn verify_judges() {
         &clean_trace,
         format!(
             "123 statx(AT_FDCWD, \"{}\", 0, STATX_ALL, {{}}) = 0\n\
-             123 lstat(\"{}/.agents/skills\", 0x0) = -1 ENOENT\n\
+             123 lstat(\"{}/.git\", 0x0) = 0\n\
+             123 lstat(\"{}/.git/HEAD\", 0x0) = 0\n\
              123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n",
+            machine.home.display(),
             machine.home.display(),
             machine.home.display(),
             machine.data.display()
@@ -2369,6 +2431,31 @@ fn verify_judges() {
     check_owner_file_isolation("Clean", &clean_trace, &machine, &mut problems);
     assert!(
         problems.is_empty(),
-        "allowed parent stat + data file open must pass file-isolation check: {problems:?}"
+        "allowed parent/.git stat + data file open must pass file-isolation check: {problems:?}"
+    );
+
+    let leaked_skills = make_turn(
+        "<skills_instructions>\n- owner-bait\n</skills_instructions>",
+        None,
+    );
+    let mut problems = Vec::new();
+    check_no_skills_or_bait("Skills", &[&leaked_skills], &mut problems);
+    assert!(
+        problems.len() == 2,
+        "skills_instructions and owner-bait must both fail check_no_skills_or_bait: {problems:?}"
+    );
+    let leaked_bait = make_turn(BAIT, None);
+    let mut problems = Vec::new();
+    check_no_skills_or_bait("Bait", &[&leaked_bait], &mut problems);
+    assert!(
+        problems.iter().any(|p| p.contains("owner bait")),
+        "BAIT text must fail check_no_skills_or_bait: {problems:?}"
+    );
+    let clean_req = make_turn("Take your seat at the table.", None);
+    let mut problems = Vec::new();
+    check_no_skills_or_bait("Clean", &[&clean_req], &mut problems);
+    assert!(
+        problems.is_empty(),
+        "clean request must pass check_no_skills_or_bait: {problems:?}"
     );
 }
