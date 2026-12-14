@@ -328,6 +328,26 @@ fn a_claude_code_seat_switches_the_advisor_off() {
     }
 }
 
+/// Claude Code's prompt suggestions, each a model call after the turn that the table never
+/// sees, are off in fresh and resumed sessions; see the README's admission section. The
+/// pinned check (`tests/pinned_claude.rs`) observes that no call is made.
+#[test]
+fn a_claude_code_seat_switches_prompt_suggestions_off() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let fresh = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
+
+    for session in [&fresh, &resumed] {
+        assert_eq!(
+            env_of(session, "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION").as_deref(),
+            Some("false")
+        );
+    }
+}
+
 /// No session is given the owner's session bus, runtime folder or display; see the
 /// README's admission section.
 #[test]
@@ -776,7 +796,7 @@ fn codex_plays_a_seat_from_its_own_home_signed_in_with_chatgpt_only() {
     );
     assert!(
         profile.contains(
-            "enabled_tools = [\"get_context\", \"speak\", \"choose_option\", \"wait_for_event\"]"
+            "enabled_tools = [\"get_context\", \"read_dossier\", \"speak\", \"choose_option\", \"wait_for_event\"]"
         ),
         "{profile}"
     );

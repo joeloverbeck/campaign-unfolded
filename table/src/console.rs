@@ -5,13 +5,14 @@
 
 use crate::admission::Client;
 use crate::handing::Handing;
-use crate::table::{Caller, Controller, Lapse, Refused, Table};
+use crate::table::{Again, Caller, Controller, Lapse, Refused, Table};
 use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
                        it privately to one companion (the GM hears it too), `/choose N` to \
-                       answer with option N, `/stop` to end the scene for the party, or `/quit` \
-                       to leave the table.";
+                       answer with option N, `/dossier` or `/dossier SECTION` to read more of \
+                       what is written about your PC, `/stop` to end the scene for the party, \
+                       or `/quit` to leave the table.";
 
 const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
                        `/outcome WORDS` to narrate what follows a choice, `/stop` to end the \
@@ -30,6 +31,9 @@ pub struct Console {
     shown: usize,
     /// The revision of the open work the owner was last shown, if it was theirs.
     revision: Option<u64>,
+    /// Whether the owner's seat had had its say when they were last shown it, and what
+    /// would give its line back.
+    had_its_say: Option<Again>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
@@ -59,6 +63,7 @@ impl Console {
             seat: seat.to_owned(),
             shown: 0,
             revision: None,
+            had_its_say: None,
             handing: None,
             resumes: HashMap::new(),
         }
@@ -161,9 +166,11 @@ impl Console {
         let mut out = String::new();
         if self.shown == 0 {
             out.push_str(&format!("{}\n\n", view.scene));
+            out.push_str(&crate::render::briefing(&view));
         }
         out.push_str(&self.heard(&view));
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
+        self.had_its_say = view.had_its_say;
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         out
@@ -181,11 +188,15 @@ impl Console {
     }
 
     /// What is new at the table since the owner was last shown it, if anything: what
-    /// other seats did that the owner's seat saw or heard, or work that became theirs.
+    /// other seats did that the owner's seat saw or heard, work that became theirs, or
+    /// their line given back.
     pub fn news(&mut self, table: &Table) -> Option<String> {
         let view = table.view(Caller::Owner { seat: &self.seat }).ok()?;
         let revision = view.pending.as_ref().map(|pending| pending.revision);
-        (view.history.len() > self.shown || revision != self.revision).then(|| self.show(table))
+        (view.history.len() > self.shown
+            || revision != self.revision
+            || view.had_its_say != self.had_its_say)
+            .then(|| self.show(table))
     }
 
     /// Act on one line the owner typed: what to print, or `None` when they leave.
@@ -198,6 +209,13 @@ impl Console {
         let answer = match (command, rest) {
             ("/quit", "") => return None,
             ("/seats", "") => return Some(seats(table)),
+            ("/dossier", section) => {
+                let section = Some(section).filter(|section| !section.is_empty());
+                return Some(match table.dossier(caller, section) {
+                    Ok(text) => format!("{text}\n"),
+                    Err(refused) => format!("{}\n", refused.0),
+                });
+            }
             ("/stop", "") => {
                 let stopped = table.stop(caller, &key);
                 return Some(self.added(table, stopped));
@@ -217,7 +235,9 @@ impl Console {
                 let Some((to, words)) = companion(table, &self.seat, named) else {
                     return Some(format!("{}\n", self.help()));
                 };
-                table.confide(caller, &key, self.shown, &to, &words)
+                table
+                    .confide(caller, &key, self.shown, &to, &words)
+                    .map_err(Refused::from)
             }
             ("/pose", question) => match self.revision {
                 Some(revision) => table.pose(caller, &key, revision, question),
@@ -248,7 +268,9 @@ impl Console {
             }
             ("", "") => return Some(String::new()),
             (command, _) if command.starts_with('/') => return Some(format!("{}\n", self.help())),
-            _ => table.speak(caller, &key, self.shown, line),
+            _ => table
+                .speak(caller, &key, self.shown, line)
+                .map_err(Refused::from),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),

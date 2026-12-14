@@ -5,6 +5,8 @@
 //! GM's preparation. A GM seat poses the decisions and narrates what follows in its own
 //! words. While nobody holds the GM's seat, these authored words stand in for it.
 
+use serde::{Deserialize, Serialize};
+
 /// The GM's seat.
 pub const GM: &str = "gm";
 
@@ -46,6 +48,72 @@ pub struct Secret {
     pub fact: &'static str,
 }
 
+/// What is written about one PC beyond the scene: part of the owner's character dossier,
+/// for that PC's seat alone.
+#[derive(Debug)]
+pub struct Dossier {
+    /// The PC's seat.
+    pub seat: &'static str,
+    /// What its controller is given from the first decision on, as the dossier words it:
+    /// the PC's quick guide, sheet, relationships and voice direction.
+    pub briefing: Vec<String>,
+    /// The speech samples the scene calls for. Each illustrates how the PC might speak in
+    /// other circumstances; none is an event at this table.
+    pub samples: Vec<String>,
+    /// The whole dossier in parts, in order, for its seat to read when it asks.
+    pub parts: Vec<Part>,
+}
+
+/// What a seat is given to read before it plays, apart from what happens at the table:
+/// none of it is an event here, and none of it counts among the lines it has heard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Briefing {
+    /// The common history every seat is given.
+    pub common: Vec<String>,
+    /// A PC's own quick guide, sheet, relationships and voice direction, as its dossier
+    /// words them.
+    pub own: Vec<String>,
+    /// The PC's speech samples: illustrations of how it might speak elsewhere.
+    pub samples: Vec<String>,
+}
+
+/// One part of a dossier, under its title.
+#[derive(Debug)]
+pub struct Part {
+    pub title: String,
+    pub text: String,
+    /// Whether it holds the PC's speech samples, which illustrate how the PC might speak
+    /// elsewhere and never happened at this table.
+    pub samples: bool,
+}
+
+impl Dossier {
+    /// The titles of its parts, in order, each once.
+    pub fn titles(&self) -> Vec<&str> {
+        let mut titles: Vec<&str> = Vec::new();
+        for part in &self.parts {
+            if !titles.iter().any(|title| same_title(title, &part.title)) {
+                titles.push(&part.title);
+            }
+        }
+        titles
+    }
+
+    /// Every part under `title`, in order.
+    pub fn read(&self, title: &str) -> Vec<&Part> {
+        self.parts
+            .iter()
+            .filter(|part| same_title(&part.title, title))
+            .collect()
+    }
+}
+
+/// Whether two titles name the same part of a dossier, whatever their case or surrounding
+/// space.
+pub fn same_title(title: &str, named: &str) -> bool {
+    title.trim().to_lowercase() == named.trim().to_lowercase()
+}
+
 #[derive(Debug)]
 pub struct Scene {
     /// Recorded with a table, which refuses to open with another scene.
@@ -56,6 +124,10 @@ pub struct Scene {
     pub first: &'static str,
     pub steps: &'static [Step],
     pub secrets: &'static [Secret],
+    /// The common history every seat is given, the GM's included.
+    pub common: &'static [String],
+    /// What is written about each PC, for its own seat.
+    pub dossiers: &'static [Dossier],
 }
 
 /// The GM's seat, named as the table names it to the players.
@@ -87,6 +159,23 @@ impl Scene {
         self.steps.iter().find(|step| step.id == id)
     }
 
+    /// What is written about the PC seated at `id`, if anything is.
+    pub fn dossier(&self, id: &str) -> Option<&'static Dossier> {
+        let dossiers: &'static [Dossier] = self.dossiers;
+        dossiers.iter().find(|dossier| dossier.seat == id)
+    }
+
+    /// What is written for the seat `id`: the common history, and a PC's briefing from its
+    /// own dossier, never another's.
+    pub fn briefing(&self, id: &str) -> Briefing {
+        let dossier = self.dossier(id);
+        Briefing {
+            common: self.common.to_vec(),
+            own: dossier.map_or_else(Vec::new, |dossier| dossier.briefing.clone()),
+            samples: dossier.map_or_else(Vec::new, |dossier| dossier.samples.clone()),
+        }
+    }
+
     /// The facts the seat `id` alone knows when the scene begins.
     pub fn secrets_of<'a>(&self, id: &'a str) -> impl Iterator<Item = &'static str> + use<'a> {
         let secrets: &'static [Secret] = self.secrets;
@@ -94,6 +183,27 @@ impl Scene {
             .iter()
             .filter(move |secret| secret.holder == id)
             .map(|secret| secret.fact)
+    }
+
+    /// Everything the scene itself gives the seat `id` to read, word for word: what it
+    /// tells every seat, the seat's own facts, the common history and the whole of its own
+    /// dossier.
+    pub fn given(&self, id: &str) -> Vec<&'static str> {
+        let mut given = vec![self.title, self.framing];
+        let steps: &'static [Step] = self.steps;
+        for step in steps {
+            given.push(step.question);
+            for option in step.options {
+                given.extend([option.action, option.consequence]);
+            }
+        }
+        given.extend(self.secrets_of(id));
+        let common: &'static [String] = self.common;
+        given.extend(common.iter().map(String::as_str));
+        if let Some(dossier) = self.dossier(id) {
+            given.extend(dossier.parts.iter().map(|part| part.text.as_str()));
+        }
+        given
     }
 }
 
@@ -192,4 +302,6 @@ pub static ORIGINAL: Scene = Scene {
             ],
         },
     ],
+    common: &[],
+    dossiers: &[],
 };

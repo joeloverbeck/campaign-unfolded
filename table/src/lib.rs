@@ -9,6 +9,7 @@ mod console;
 pub mod handing;
 mod key;
 pub mod private;
+pub mod rehearsal;
 mod render;
 mod running;
 pub mod runtime;
@@ -20,8 +21,9 @@ pub mod waits;
 pub use clock::Clock;
 pub use console::{Console, Resume};
 pub use running::Running;
+pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, Refused, SeatControl, Table,
-    View, capitalized,
+    Act, Again, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, NotSaid, Refused,
+    SeatControl, Table, View, capitalized,
 };

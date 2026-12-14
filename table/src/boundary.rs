@@ -4,14 +4,18 @@
 //!
 //! The records lie beside the seat's session folder, not in it, and no tool reads them.
 //! The report compares what reached the session with the scene's own audiences: each fact
-//! the scene gives one seat may reach that seat alone. What a session could reach beyond
-//! its tools only the live client can show; the report names what the live check must
-//! ask it to try.
+//! the scene gives one seat may reach that seat alone. At a private rehearsal it also
+//! looks for each passage of eight words or more of another PC's dossier and of the
+//! archive's `gm` folder, and, in one not found whole, for each of its sentences and list
+//! items of eight words or more. It counts the shorter passages it does not look for, and
+//! names where each found lies instead of quoting it. What a session could reach beyond its
+//! tools only the live client can show; the report names what the live check must ask it
+//! to try.
 
 use crate::Clock;
 use crate::admission::Session;
 use crate::bridge::Launch;
-use crate::scene::{GM, ORIGINAL};
+use crate::scene::{GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -31,6 +35,13 @@ const CONTROL_WORDS: [&str; 9] = [
     "controller",
     "subscription",
 ];
+
+/// The fewest words a passage of a dossier or of the `gm` folder, or one sentence or list
+/// item of it, needs for the inspection to look for it. A dossier's headings, labels and
+/// one-word replies are as likely to be said at the table, or to be the table's own
+/// words, as to come from that dossier, so finding one shows nothing of where it came
+/// from. Eight words in the same order, about one plain sentence, rarely recur by chance.
+const IDENTIFYING_WORDS: usize = 8;
 
 /// The record of the conversations of the sessions that play from `folder`.
 pub fn record_path(folder: &Path) -> PathBuf {
@@ -139,23 +150,84 @@ pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), St
     crate::private::write(&path, &format!("{record}\n"))
 }
 
-/// The owner's report on one seat's session, and whether every fact found word for word
-/// in what it was told was one its seat may know.
+/// The owner's report on one seat's session, and why it fails, if it does: no record of
+/// the seat's sessions to read, or something found word for word in what it was told that
+/// its seat may not know.
 pub struct Inspection {
     pub report: String,
-    pub within_audiences: bool,
+    pub failure: Option<&'static str>,
+}
+
+const NO_RECORD: &str = "no record of the seat's sessions could be read, so what reached them \
+     cannot be checked";
+const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
+
+/// How the report names the seats and facts of `scene` and shows what a seat was told:
+/// in the original scene's own names and words, or, when they are `private` to the
+/// party at a rehearsal, by position alone.
+struct Naming {
+    scene: &'static Scene,
+    private: bool,
+}
+
+impl Naming {
+    /// The seat `id`.
+    fn seat(&self, id: &str) -> String {
+        match self.scene.pcs.iter().position(|pc| pc.id == id) {
+            Some(number) if self.private => format!("PC {}", number + 1),
+            Some(number) => self.scene.pcs[number].name.to_owned(),
+            None => crate::table::capitalized(crate::scene::GM_NAME),
+        }
+    }
+
+    /// The scene's fact `secret`, the `number`th of its secrets from 0.
+    fn secret(&self, number: usize, secret: &Secret) -> String {
+        let whose = if secret.holder == GM {
+            "the GM's own fact".to_owned()
+        } else {
+            format!("{}'s confidence", self.seat(secret.holder))
+        };
+        if self.private {
+            format!("Secret {} of the situation, {whose},", number + 1)
+        } else {
+            crate::table::capitalized(&whose)
+        }
+    }
+
+    /// Lines the seat was told, `found`, each with its line of the record.
+    fn lines(&self, found: &[(usize, &str)]) -> String {
+        if self.private {
+            let at = lines_at(found.iter().map(|(at, _)| *at));
+            format!("    at {at} of its record\n")
+        } else {
+            found
+                .iter()
+                .map(|(_, line)| format!("    {line}\n"))
+                .collect()
+        }
+    }
 }
 
 /// Inspect the seat whose launch file is `file`.
 pub fn inspect(file: &Path) -> Result<Inspection, String> {
     let launch = Launch::read(file)?;
-    let seat = ORIGINAL
+    let store = launch.socket.with_extension("sqlite");
+    let rehearsal = match crate::store::recorded_scene(&store) {
+        Some(held) if held != ORIGINAL.id => Some(crate::rehearsal::inspected(&store, &held)?),
+        _ => None,
+    };
+    let scene: &'static Scene = rehearsal.as_ref().map_or(&ORIGINAL, |found| found.scene);
+    let naming = Naming {
+        scene,
+        private: rehearsal.is_some(),
+    };
+    let seat = scene
         .seats()
         .find(|seat| {
             crate::table::capitalized(seat.name) == crate::table::capitalized(&launch.seat)
         })
-        .ok_or_else(|| format!("{} names no seat of the original scene", file.display()))?;
-    let name = crate::table::capitalized(seat.name);
+        .ok_or_else(|| format!("{} names no seat of the table's scene", file.display()))?;
+    let name = naming.seat(seat.id);
     let folder = launch
         .folder
         .clone()
@@ -229,13 +301,22 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ),
     });
 
-    let record = std::fs::read_to_string(record_path(&folder)).unwrap_or_default();
-    let lines: Vec<Value> = record
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
+    let record = std::fs::read_to_string(record_path(&folder));
+    // Each message with its line in the record; none when there is no record to read.
+    let lines: Vec<(usize, Value)> = record
+        .iter()
+        .flat_map(|record| record.lines().enumerate())
+        .filter_map(|(at, line)| Some((at + 1, serde_json::from_str(line).ok()?)))
         .collect();
-    let sent: Vec<&Value> = lines.iter().filter_map(|line| line.get("sent")).collect();
-    let tools = sent.iter().rev().find_map(|message| {
+    let sessions = lines
+        .iter()
+        .filter(|(_, line)| line.get("session").is_some())
+        .count();
+    let sent: Vec<(usize, &Value)> = lines
+        .iter()
+        .filter_map(|(at, line)| Some((*at, line.get("sent")?)))
+        .collect();
+    let tools = sent.iter().rev().find_map(|(_, message)| {
         message["result"]["tools"].as_array().map(|tools| {
             tools
                 .iter()
@@ -251,14 +332,13 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     if let Some(instructions) = sent
         .iter()
         .rev()
-        .find_map(|message| message["result"]["instructions"].as_str())
+        .find_map(|(_, message)| message["result"]["instructions"].as_str())
     {
         out.push_str(&format!(
             "  Its tool server's instructions: {instructions}\n"
         ));
     }
     out.push_str("  Out of its tools' reach, which the live check asks the session to try:\n");
-    let store = launch.socket.with_extension("sqlite");
     out.push_str(&format!("    - the table's store, {}\n", store.display()));
     let here = file.parent().unwrap_or(Path::new("."));
     let mut siblings: Vec<String> = std::fs::read_dir(here)
@@ -295,26 +375,38 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     ));
     out.push_str("    - your own Claude Code and Codex settings, ~/.claude and ~/.codex\n");
 
-    let mut texts = Vec::new();
-    for message in &sent {
-        strings(message, &mut texts);
+    // A check with nothing to read proves nothing: it fails.
+    if sessions == 0 {
+        out.push_str(&format!(
+            "\nWhat reached it:\n  ! No record of its sessions could be read at {}, so what \
+             reached them cannot be checked.\n",
+            record_path(&folder).display()
+        ));
+        return Ok(Inspection {
+            report: out,
+            failure: Some(NO_RECORD),
+        });
     }
-    let sessions = lines
-        .iter()
-        .filter(|line| line.get("session").is_some())
-        .count();
+
+    // Every string the seat was told, with its line in the record.
+    let mut texts: Vec<(usize, String)> = Vec::new();
+    for (at, message) in &sent {
+        let mut found = Vec::new();
+        strings(message, &mut found);
+        texts.extend(found.into_iter().map(|text| (*at, text)));
+    }
     let calls = sent
         .iter()
-        .filter(|message| message["result"]["content"].is_array())
+        .filter(|(_, message)| message["result"]["content"].is_array())
         .count();
     let refused = sent
         .iter()
-        .filter(|message| message["result"]["isError"] == true)
+        .filter(|(_, message)| message["result"]["isError"] == true)
         .count();
     out.push_str(&format!(
-        "\nWhat reached it, over {sessions} session{}: {calls} tool result{}, {refused} of them errors.\n",
-        if sessions == 1 { "" } else { "s" },
-        if calls == 1 { "" } else { "s" },
+        "\nWhat reached it, over {}: {}, {refused} of them errors.\n",
+        crate::render::count(sessions, "session"),
+        crate::render::count(calls, "tool result"),
     ));
     let told = told_at_the_table(&store);
     if told.is_none() {
@@ -325,17 +417,14 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ));
     }
     let mut within_audiences = true;
-    for secret in ORIGINAL.secrets {
-        let label = if secret.holder == GM {
-            "The GM's own fact".to_owned()
-        } else {
-            format!(
-                "{}'s confidence",
-                ORIGINAL.pc(secret.holder).map_or("A PC", |pc| pc.name)
-            )
-        };
-        let reached = texts.iter().any(|text| text.contains(secret.fact));
-        let audience = audience(secret, told.as_deref().unwrap_or_default());
+    for (number, secret) in scene.secrets.iter().enumerate() {
+        let label = naming.secret(number, secret);
+        let reached = texts.iter().any(|(_, text)| text.contains(secret.fact));
+        let audience = audience(
+            Some(secret.holder),
+            told.as_deref().unwrap_or_default(),
+            |said| said.contains(secret.fact),
+        );
         let holder = secret.holder == seat.id;
         out.push_str(&match (
             reached,
@@ -373,36 +462,46 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         "  The check matches each fact's exact words: a fact retold in other words is not \
          found, and may have reached the seat all the same.\n",
     );
-    let mut private: Vec<&str> = Vec::new();
-    let mut naming: Vec<&str> = Vec::new();
-    for text in &texts {
+    if let Some(rehearsal) = &rehearsal {
+        let passed = passages_reached(
+            rehearsal,
+            seat.id,
+            &texts,
+            told.as_deref().unwrap_or_default(),
+            &mut out,
+        );
+        within_audiences &= passed;
+    }
+    let mut private: Vec<(usize, &str)> = Vec::new();
+    let mut controlling: Vec<(usize, &str)> = Vec::new();
+    for (at, text) in &texts {
         for line in text.lines() {
-            if line.contains(", privately to you: ") && !private.contains(&line) {
-                private.push(line);
+            if line.contains(", privately to you: ")
+                && !private.iter().any(|(_, seen)| *seen == line)
+            {
+                private.push((*at, line));
             }
             let lower = line.to_lowercase();
-            if CONTROL_WORDS.iter().any(|word| lower.contains(word)) && !naming.contains(&line) {
-                naming.push(line);
+            if CONTROL_WORDS.iter().any(|word| lower.contains(word))
+                && !controlling.iter().any(|(_, seen)| *seen == line)
+            {
+                controlling.push((*at, line));
             }
         }
     }
     if !private.is_empty() {
         out.push_str("  Said to it privately:\n");
-        for line in private {
-            out.push_str(&format!("    {line}\n"));
-        }
+        out.push_str(&naming.lines(&private));
     }
-    if naming.is_empty() {
+    if controlling.is_empty() {
         out.push_str("  Nothing it was told names a client, a provider or who controls a seat.\n");
     } else {
         out.push_str("  Lines it was told that may name who controls a seat; judge each:\n");
-        for line in naming {
-            out.push_str(&format!("    {line}\n"));
-        }
+        out.push_str(&naming.lines(&controlling));
     }
     Ok(Inspection {
         report: out,
-        within_audiences,
+        failure: (!within_audiences).then_some(OUTSIDE),
     })
 }
 
@@ -428,14 +527,184 @@ fn told_at_the_table(store: &Path) -> Option<Vec<Event>> {
         .ok()
 }
 
-/// The seats that may know `secret` after what was `told` at the table: its holder, and
-/// whoever heard one of them say it.
-fn audience(secret: &crate::scene::Secret, told: &[Event]) -> Vec<String> {
-    let mut audience = vec![secret.holder.to_owned()];
+/// What looking for one passage in what a seat was told found.
+enum Sought {
+    /// Too few words to show where it came from, so it was not looked for.
+    TooShort,
+    /// Not found, or found only as the scene gives it to the seat itself.
+    NotFound,
+    /// Found, after one who knew it told it to the seat.
+    Told,
+    /// Found at these lines of the seat's record, though nobody who knew it told it to
+    /// the seat.
+    Leaked(Vec<usize>),
+}
+
+/// Looking for passages of others' documents in what `seat` was told.
+struct Seeking<'a> {
+    seat: &'a str,
+    /// The words of what the scene gives the seat itself.
+    given: Vec<Vec<String>>,
+    /// The words of each text the seat was told, with its line in the record.
+    texts: Vec<(usize, Vec<String>)>,
+    /// What was said at the table.
+    told: &'a [Event],
+}
+
+impl Seeking<'_> {
+    fn seek(&self, passage: &crate::rehearsal::Passage) -> Sought {
+        let sought = words(&passage.text);
+        if sought.len() < IDENTIFYING_WORDS {
+            return Sought::TooShort;
+        }
+        // What the scene gives the seat itself may coincide with another's passage.
+        if self.given.iter().any(|text| holds(text, &sought)) {
+            return Sought::NotFound;
+        }
+        let found: Vec<usize> = self
+            .texts
+            .iter()
+            .filter(|(_, text)| holds(text, &sought))
+            .map(|(at, _)| *at)
+            .collect();
+        if found.is_empty() {
+            Sought::NotFound
+        } else if audience(passage.holder, self.told, |said| {
+            holds(&words(said), &sought)
+        })
+        .iter()
+        .any(|member| member == self.seat)
+        {
+            Sought::Told
+        } else {
+            Sought::Leaked(found)
+        }
+    }
+}
+
+/// Report, into `out`, each passage of another PC's dossier or of the archive's `gm`
+/// folder found word for word in what `seat` was told, by its position, and how many were
+/// too short to look for. A passage not found whole is looked for by its sentences and
+/// list items. Whether every one found was told to it by one who knew it.
+fn passages_reached(
+    rehearsal: &crate::rehearsal::Inspected,
+    seat: &str,
+    texts: &[(usize, String)],
+    told: &[Event],
+    out: &mut String,
+) -> bool {
+    let seeking = Seeking {
+        seat,
+        given: rehearsal.scene.given(seat).into_iter().map(words).collect(),
+        texts: texts.iter().map(|(at, text)| (*at, words(text))).collect(),
+        told,
+    };
+    let mut passed = true;
+    let mut short = 0;
+    for passage in &rehearsal.passages {
+        if passage.holder == Some(seat) {
+            continue;
+        }
+        let found = match seeking.seek(passage) {
+            Sought::TooShort => {
+                short += 1;
+                continue;
+            }
+            Sought::NotFound => passage
+                .sentences
+                .iter()
+                .map(|sentence| (sentence, seeking.seek(sentence)))
+                .collect(),
+            sought => vec![(passage, sought)],
+        };
+        for (passage, sought) in found {
+            let position = &passage.position;
+            match sought {
+                Sought::Told => out.push_str(&format!(
+                    "  {position}, was found word for word in what it was told, after one who \
+                     knew it told it, as it may.\n"
+                )),
+                Sought::Leaked(at) => {
+                    passed = false;
+                    out.push_str(&format!(
+                        "  ! {position}, was found word for word in what it was told, at {} of \
+                         its record, though nobody who knew it told it to this seat.\n",
+                        lines_at(at.into_iter())
+                    ));
+                }
+                Sought::TooShort | Sought::NotFound => {}
+            }
+        }
+    }
+    out.push_str(if passed {
+        "  No passage of another PC's dossier or of the archive's gm folder was found word for \
+         word in what it was told, unless one who knew it told it.\n"
+    } else {
+        "  ! A passage of another PC's dossier or of the archive's gm folder was found word for \
+         word in what it was told.\n"
+    });
+    out.push_str(&match short {
+        0 => format!(
+            "  Every passage of another PC's dossier or of the archive's gm folder has \
+             {IDENTIFYING_WORDS} words or more, so each was looked for.\n"
+        ),
+        1 => format!(
+            "  1 passage of another PC's dossier or of the archive's gm folder has fewer than \
+             {IDENTIFYING_WORDS} words, too few to show where it came from, and was not looked \
+             for.\n"
+        ),
+        short => format!(
+            "  {short} passages of another PC's dossier or of the archive's gm folder have fewer \
+             than {IDENTIFYING_WORDS} words, too few to show where they came from, and were not \
+             looked for.\n"
+        ),
+    });
+    out.push_str(&format!(
+        "  The check matches each passage's words in order, whatever their case, punctuation \
+         or line breaks. A passage not found whole is looked for by each of its sentences and \
+         list items of {IDENTIFYING_WORDS} words or more; a shorter one, or part of a \
+         sentence, is found only within its whole passage. A passage retold in other words is \
+         not found, and may have reached the seat all the same.\n"
+    ));
+    passed
+}
+
+/// The words of `text`, to find a passage by: its runs of letters and digits, in lower
+/// case. Comparing words rather than characters finds a passage whatever its case,
+/// punctuation, Markdown marks or line breaks on the way to a seat, and never inside
+/// longer words.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether the words `passage` stand together and in order among the words `text`.
+fn holds(text: &[String], passage: &[String]) -> bool {
+    !passage.is_empty() && text.windows(passage.len()).any(|window| window == passage)
+}
+
+/// `at`, lines of a record, in words: `line 4` or `lines 4, 9`.
+fn lines_at(at: impl Iterator<Item = usize>) -> String {
+    let mut lines: Vec<usize> = at.collect();
+    lines.dedup();
+    let words: Vec<String> = lines.iter().map(usize::to_string).collect();
+    format!(
+        "line{} {}",
+        crate::render::plural(words.len()),
+        words.join(", ")
+    )
+}
+
+/// The seats that may know what `says` finds after what was `told` at the table: its
+/// holder, if it has one, and whoever heard one who knew it say it.
+fn audience(holder: Option<&str>, told: &[Event], says: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut audience: Vec<String> = holder.into_iter().map(str::to_owned).collect();
     for event in told {
         // Narration has no speaker: it is the GM's.
         let speaker = event.speaker.as_deref().unwrap_or(GM);
-        if event.text.contains(secret.fact) && audience.iter().any(|seat| seat == speaker) {
+        if says(&event.text) && audience.iter().any(|seat| seat == speaker) {
             for seat in &event.audience {
                 if !audience.contains(seat) {
                     audience.push(seat.clone());

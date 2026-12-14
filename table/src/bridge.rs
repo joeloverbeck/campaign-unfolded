@@ -17,7 +17,7 @@
 //! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
 //! up.
 
-use crate::table::{Entry, Table, View};
+use crate::table::{Entry, LATER, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -32,25 +32,44 @@ const LATEST: &str = "2025-11-25";
 const KNOWN: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
-     your PC, who hears you, what your PC knows and what needs your response. Speak in \
+     your PC, who hears you, what your PC knows and what needs your response, with whatever is \
+     written about your PC; read_dossier reads more of what is written. Speak in \
      character with speak; name one companion in its `to` to say it to them privately: the \
      other PCs do not hear it, but the GM hears it too. What your PC knows stays theirs \
      unless they choose to tell it. Answer a decision with \
-     choose_option. When nothing needs you, call wait_for_event: it returns when something \
-     reaches your PC.";
+     choose_option. One seat holds the floor at a time: the GM until it poses a decision, and \
+     again from a choice until it tells what follows, and the PC whose decision is open until \
+     they choose. The holder speaks and acts freely; every other seat says one line, then \
+     waits for its line back. While the GM holds the floor, only its posing a decision or \
+     telling what follows a choice gives the others their line back; its other narration \
+     does not. While a PC decides, each of their lines gives one back to the seats that hear \
+     it, and their choice gives one to every seat. So leave room: when the decision is not \
+     yours, say one line at most, then wait. When nothing needs you, call wait_for_event: it \
+     returns when something reaches your PC that you may answer.";
 
 const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_context to see \
      the scene, your preparation and what needs your response. Narrate with narrate, pose the \
      open decision to its PC with pose_choice, and narrate what follows a choice with \
      narrate_outcome. The PCs' players choose what their PCs do. You hear what one PC tells \
      another privately; the other PCs do not, and the world's people know it only if the \
-     fiction lets them. When nothing needs you, call wait_for_event: it returns when \
-     something reaches you.";
+     fiction lets them. One seat holds the floor at a time: you until you pose a decision, and \
+     again from a choice until you narrate what follows, and the PC whose decision is open \
+     until they choose. The holder speaks and acts freely; every other seat says one line, \
+     then waits for its line back. While you hold the floor, only pose_choice and \
+     narrate_outcome give the PCs their line back; your narration does not. While a PC \
+     decides, each of their lines gives one back to the seats that hear it, you among them, \
+     and their choice gives one to every seat. So leave room: while a PC decides, answer each \
+     of their lines with one line at most, then wait. When nothing needs you, call \
+     wait_for_event: it returns when something reaches you that you may answer.";
 
 /// What a session is told when the table stops answering: no call of its can do
 /// anything until the table runs again, and it is asked to come back then.
 const STOP: &str = "Your seat keeps its place. End your turn now, and do not call the table \
      again until you are asked to return to it.";
+
+/// What a seat that has had its say is told to do instead of speaking.
+const MEANWHILE: &str = "Call wait_for_event: it returns when you may speak again and something \
+     new has reached you.";
 
 /// Whom a seat plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -460,7 +479,14 @@ fn rendered(answer: &Value) -> Value {
             &format!("{} {STOP}", answer["reason"].as_str().unwrap_or("")),
             false,
         ),
-        Some("accepted") => tool_result(answer["text"].as_str().unwrap_or(""), false),
+        Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
+        Some(LATER) => tool_result(
+            &format!(
+                "{} {MEANWHILE}",
+                answer["reason"].as_str().unwrap_or("Not said yet.")
+            ),
+            false,
+        ),
         _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
     }
 }
@@ -510,6 +536,11 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
     Some(match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
         (_, "wait_for_event") => Ok(json!({"op": "wait"})),
+        (Role::Pc, "read_dossier") => match &arguments["section"] {
+            Value::Null => Ok(json!({"op": "dossier"})),
+            Value::String(section) => Ok(json!({"op": "dossier", "section": section})),
+            _ => Err("read_dossier's section is a section's title.".to_owned()),
+        },
         (Role::Pc, "speak") | (Role::Gm, "narrate") => said(),
         (Role::Pc, "choose_option") => match (decision(), arguments["option"].as_u64()) {
             (Ok(decision), Some(option)) => Ok(json!({
@@ -576,8 +607,12 @@ fn tools(role: Role) -> Value {
     let wait = json!({
         "name": "wait_for_event",
         "description": "Wait until something reaches you at the table: what others say or do \
-                        in your hearing, or something that needs your response. It returns \
-                        what is new. It can take a long time; call it again after it returns.",
+                        in your hearing, or something that needs your response. Once you have \
+                        had your say, others' words wake you only when your line is given \
+                        back: while the GM holds the floor, when it poses a decision or tells \
+                        what follows a choice; while a PC decides, when that PC speaks in your \
+                        hearing or chooses. It returns what is new. It can take a long time; \
+                        call it again after it returns.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
     let words = |description: &str| {
@@ -612,6 +647,19 @@ fn tools(role: Role) -> Value {
     match role {
         Role::Pc => json!([
             get_context,
+            {
+                "name": "read_dossier",
+                "description": "Read more of what is written about your PC: with no section, \
+                                the titles of its sections; with one of those titles, that \
+                                section.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "section": {"type": "string", "description": "A section's title, as read_dossier lists them."},
+                    },
+                    "additionalProperties": false,
+                },
+            },
             {
                 "name": "speak",
                 "description": "Say something in character. Everyone get_context lists as \

@@ -11,15 +11,38 @@
 //! answer, until something reaches that seat: anything it sees or hears, or work of its
 //! own. Then the table answers it with what is new. Nothing is asked of a model while it
 //! waits, and time passing changes nothing.
+//!
+//! **The floor.** While a decision is open, one seat holds the floor, set by the open
+//! work: the GM until it poses the decision, and again from the choice until it narrates
+//! what follows; the step's PC until it chooses. The holder speaks and acts freely. Every
+//! other seat says one line, aloud or to one companion, and then has had its say until its
+//! line is given back: other seats' words do not wake it, and words it sends anyway are
+//! answered, unsaid, with what gives its line back ([`Again`]). An act moves the open work
+//! and gives every seat its line again. A line of the deciding PC's gives one to the seats
+//! that heard it alone, so a confidence shows no other PC that it was said. Every seat is
+//! paced alike, whoever controls it, and nothing a seat is told names a controller.
+//!
+//! The GM's narration while it holds the floor gives the PCs no further line: only its
+//! pose and its narration of what follows a choice do. A GM played by an agent answers
+//! the lines it hears, and PCs played by agents answer each of its lines, so narration
+//! that gave them another line would let those seats talk on among themselves faster than
+//! a person at the table can read, as the mixed exchange of 2026-12-14 did. A conversation
+//! with the world's people stays possible: while a PC decides, each of its lines gives the
+//! GM one more, so the GM answers it line for line, at the pace of the PC whose decision
+//! it is.
+//!
+//! This is a local rule for the trial's prepared scenes (owner, 2026-12-14), kept in the
+//! running table's memory alone: a table that starts again gives every seat its line
+//! again. Conversation while no decision is open belongs to a later spec (`EVID-5`).
 
 use crate::admission::Client;
 use crate::clock::Clock;
-use crate::scene::{GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
+use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
 use crate::waits::{Asked, Cause, Log, Op};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -35,6 +58,75 @@ const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
 pub(crate) const CLOSED: &str = "The table has closed.";
+/// The status of the table's answer to words a seat sent after it had had its say.
+pub(crate) const LATER: &str = "later";
+
+/// What gives a seat that has had its say its line back, by who holds the floor. What it
+/// is told is the same for every seat in that phase and names no controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Again {
+    /// The GM holds the floor: only its pose of a decision, or its narration of what
+    /// follows a choice.
+    GmActs,
+    /// A PC decides: each of that PC's lines, to the seats that hear it, and its choice.
+    PcSpeaksOrChooses,
+}
+
+impl Again {
+    /// When the seat may speak again, in words.
+    fn when(self) -> &'static str {
+        match self {
+            Self::GmActs => {
+                "once the GM poses a decision or tells what follows a choice, not when it \
+                 narrates otherwise"
+            }
+            Self::PcSpeaksOrChooses => {
+                "once the PC whose decision it is speaks in your hearing or chooses"
+            }
+        }
+    }
+
+    /// What the seat's status says.
+    pub fn status(self) -> String {
+        format!(
+            "You have had your say: you may speak again {}.",
+            self.when()
+        )
+    }
+
+    /// What the table answers words the seat sends anyway.
+    pub fn not_said(self) -> String {
+        format!(
+            "Not said: you have had your say for now. You may speak again {}.",
+            self.when()
+        )
+    }
+}
+
+/// Why words a seat sent were not said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSaid {
+    Refused(Refused),
+    /// The seat has had its say. Not a refusal: every seat's words wait for their moment.
+    Later(Again),
+}
+
+impl From<Refused> for NotSaid {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+/// What the caller is told, as any refusal is.
+impl From<NotSaid> for Refused {
+    fn from(not_said: NotSaid) -> Self {
+        match not_said {
+            NotSaid::Refused(refused) => refused,
+            NotSaid::Later(again) => Self(again.not_said()),
+        }
+    }
+}
 
 /// Where the answer to one request goes. The table answers most requests at once, and
 /// holds a wait's until something reaches its seat.
@@ -96,8 +188,15 @@ pub struct View {
     /// the GM's own facts. What others tell it stays in its history, as their words.
     #[serde(default)]
     pub knows: Vec<String>,
+    /// Whether the seat has had its say: it said its line while another seat held the
+    /// floor. If it has, what gives its line back.
+    #[serde(default)]
+    pub had_its_say: Option<Again>,
     /// The GM's preparation for the work in hand. A PC has none.
     pub notes: Vec<String>,
+    /// What is written for this seat beyond the scene. The original scene has none.
+    #[serde(default)]
+    pub briefing: Briefing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +284,8 @@ struct Play {
     phase: Phase,
     /// Whether the scene's authored words play the GM: nobody holds its seat.
     stand_in: bool,
+    /// The seats that have had their say since the open work last moved.
+    said: HashSet<&'static str>,
 }
 
 impl Play {
@@ -259,6 +360,35 @@ impl Play {
             Phase::Decide { .. } => step.seat,
             Phase::Pose | Phase::Narrate { .. } => GM,
         })
+    }
+
+    /// Whether `seat` has had its say: it said a line while another seat held the floor,
+    /// and nothing has given its line back since. If it has, what will.
+    fn had_its_say(&self, seat: &str) -> Option<Again> {
+        let holder = self.worker().filter(|holder| *holder != seat)?;
+        self.said.contains(seat).then_some(if holder == GM {
+            Again::GmActs
+        } else {
+            Again::PcSpeaksOrChooses
+        })
+    }
+
+    /// `seat` said a line, which `audience` heard.
+    fn spoke(&mut self, seat: &'static str, audience: &[String]) {
+        match self.worker() {
+            // The deciding PC's line gives each seat that heard it one more. The GM's own
+            // narration gives none: see the module's note on the floor.
+            Some(holder) if holder == seat => {
+                if matches!(self.phase, Phase::Decide { .. }) {
+                    self.said
+                        .retain(|other| !audience.iter().any(|heard| heard == other));
+                }
+            }
+            Some(_) => {
+                self.said.insert(seat);
+            }
+            None => {}
+        }
     }
 
     /// Whether `seat` may make `choice` now, and if not, why.
@@ -413,6 +543,8 @@ impl Play {
         self.revision = revision;
         self.step = step;
         self.phase = phase;
+        // An act of the floor's holder: every seat has its line again.
+        self.said.clear();
         Ok(())
     }
 
@@ -486,8 +618,42 @@ impl Play {
             pending,
             ended: self.ended(),
             knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
+            had_its_say: self.had_its_say(seat),
             notes: if seat == GM { self.notes() } else { Vec::new() },
+            briefing: self.scene.briefing(seat),
         })
+    }
+
+    /// A section of `seat`'s own dossier, or the titles of its sections when `section` is
+    /// `None`.
+    fn dossier(&self, seat: &str, section: Option<&str>) -> Result<String, Refused> {
+        if seat == GM {
+            return Err(Refused("The GM has no dossier at this table.".to_owned()));
+        }
+        let name = self.name(seat);
+        let Some(dossier) = self.scene.dossier(seat) else {
+            return Ok(format!("Nothing more is written about {name}."));
+        };
+        let titles: Vec<String> = dossier
+            .titles()
+            .iter()
+            .map(|title| format!("  - {title}"))
+            .collect();
+        let titles = titles.join("\n");
+        let Some(section) = section.map(str::trim).filter(|section| !section.is_empty()) else {
+            return Ok(format!("The sections of {name}'s dossier:\n{titles}"));
+        };
+        let parts = dossier.read(section);
+        if parts.is_empty() {
+            return Err(Refused(format!(
+                "{name}'s dossier has no section by that name. Its sections:\n{titles}"
+            )));
+        }
+        let texts: Vec<String> = parts
+            .iter()
+            .map(|part| crate::render::dossier_part(name, part))
+            .collect();
+        Ok(texts.join("\n\n"))
     }
 
     /// The GM's preparation for the work in hand.
@@ -557,6 +723,11 @@ enum Request {
     Context {
         identity: String,
     },
+    Dossier {
+        identity: String,
+        #[serde(default)]
+        section: Option<String>,
+    },
     Wait {
         identity: String,
     },
@@ -602,6 +773,7 @@ impl Request {
         match self {
             Self::Join { .. } => None,
             Self::Context { identity }
+            | Self::Dossier { identity, .. }
             | Self::Wait { identity }
             | Self::Leave { identity }
             | Self::Speak { identity, .. }
@@ -617,6 +789,7 @@ impl Request {
         Some(match self {
             Self::Join { .. } => return None,
             Self::Context { .. } => Op::Context,
+            Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
             Self::Leave { .. } => Op::Leave,
             Self::Speak { .. } => Op::Speak,
@@ -659,7 +832,16 @@ impl Table {
 
     /// Open the table stored at `path`, telling the time by `clock`.
     pub fn open_with_clock(path: &Path, clock: Clock) -> Result<Self, StoreError> {
-        let scene = &ORIGINAL;
+        Self::open_scene(path, &ORIGINAL, clock)
+    }
+
+    /// Open the table stored at `path` for `scene`, starting it when the store is new. A
+    /// store that holds another scene is refused.
+    pub fn open_scene(
+        path: &Path,
+        scene: &'static Scene,
+        clock: Clock,
+    ) -> Result<Self, StoreError> {
         let store = Store::open(path, scene)?;
         let open = store.open_work()?;
         let step = match open.step {
@@ -677,6 +859,7 @@ impl Table {
             step,
             phase: open.phase,
             stand_in: false,
+            said: HashSet::new(),
         };
         for handed in play.store.handed_over()? {
             seats.hand_over(&handed.seat);
@@ -851,7 +1034,12 @@ impl Table {
             };
             let shown = self.shown.get(&identity).copied().unwrap_or(0);
             let mut events = Vec::new();
-            if view.history.len() > shown {
+            // A seat that has had its say is not woken by other seats' words; the owner's
+            // diagnostics count what reached its wait without waking it.
+            let unseen = view.history.len().saturating_sub(shown);
+            if unseen > 0 && view.had_its_say.is_some() {
+                self.log.withheld(&identity, unseen);
+            } else if unseen > 0 {
                 events.push(Told::News(()));
             }
             if let Some(pending) = &view.pending {
@@ -987,6 +1175,12 @@ impl Table {
                     Err(Refused(reason)) => refused(&reason),
                 }
             }
+            Request::Dossier { identity, section } => {
+                match self.dossier(session(&identity), section.as_deref()) {
+                    Ok(text) => json!({"status": "dossier", "text": text}),
+                    Err(Refused(reason)) => refused(&reason),
+                }
+            }
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
                 if let Some(seat) = self.seats.seat(&identity).copied() {
@@ -1047,7 +1241,8 @@ impl Table {
             Err(error) => return reply.send(refused(&unavailable(error).0).to_string()),
         };
         let shown = self.shown.get(identity).copied().unwrap_or(0);
-        let news = view.history.len() > shown;
+        // What reached a seat that has had its say waits until it may answer.
+        let news = view.history.len() > shown && view.had_its_say.is_none();
         if view.ended && !news {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
@@ -1147,6 +1342,14 @@ impl Table {
         self.play.view(seat).map_err(unavailable)
     }
 
+    /// The section `section` of the dossier of `caller`'s own PC, or the titles of its
+    /// sections when `section` is `None`. No request names whose dossier: a seat reads its
+    /// own PC's alone.
+    pub fn dossier(&self, caller: Caller, section: Option<&str>) -> Result<String, Refused> {
+        let seat = self.seat_of(caller)?;
+        self.play.dossier(seat, section)
+    }
+
     /// `caller`'s PC answers the decision at revision `decision` with `option`, counted
     /// from 1. The same `key` again gets the same answer and records nothing more.
     pub fn choose(
@@ -1234,7 +1437,7 @@ impl Table {
         key: &str,
         heard: usize,
         words: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<String, NotSaid> {
         self.say(caller, key, heard, None, words)
     }
 
@@ -1250,7 +1453,7 @@ impl Table {
         heard: usize,
         to: &str,
         words: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<String, NotSaid> {
         self.say(caller, key, heard, Some(to), words)
     }
 
@@ -1262,16 +1465,19 @@ impl Table {
         heard: usize,
         to: Option<&str>,
         words: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<String, NotSaid> {
         self.once(caller, key, |table, seat| {
             // Nothing is said at the table once the scene has ended; the refusal goes to
             // the seat that spoke alone.
             if table.play.ended() {
-                return Err(Refused(SCENE_ENDED.to_owned()));
+                return Err(Refused(SCENE_ENDED.to_owned()).into());
             }
             let words = words.trim();
             if words.is_empty() {
-                return Err(Refused("There were no words to say.".to_owned()));
+                return Err(Refused("There were no words to say.".to_owned()).into());
+            }
+            if let Some(again) = table.play.had_its_say(seat) {
+                return Err(NotSaid::Later(again));
             }
             let lines = table
                 .play
@@ -1282,8 +1488,9 @@ impl Table {
             if heard > lines {
                 return Err(Refused(format!(
                     "You have heard {}. Look at the table again.",
-                    crate::render::lines(lines)
-                )));
+                    crate::render::count(lines, "line")
+                ))
+                .into());
             }
             let (audience, answer) = match to {
                 Some(to) => {
@@ -1316,12 +1523,14 @@ impl Table {
                     answer: &answer,
                     events: vec![Event {
                         speaker: (seat != GM).then(|| seat.to_owned()),
-                        audience,
+                        audience: audience.clone(),
                         text: words.to_owned(),
                     }],
                     open: None,
                 })
-                .map_err(unavailable)
+                .map_err(unavailable)?;
+            table.play.spoke(seat, &audience);
+            Ok(())
         })
     }
 
@@ -1343,12 +1552,12 @@ impl Table {
     /// Carry out `caller`'s request `key` once, through `act`, which records it: the
     /// answer the table recorded. A request the table accepted before gets that answer
     /// again, and `act` does not run. Whatever it reached is told to the seats waiting.
-    fn once(
+    fn once<E: From<Refused>>(
         &mut self,
         caller: Caller,
         key: &str,
-        act: impl FnOnce(&mut Self, &'static str) -> Result<(), Refused>,
-    ) -> Result<String, Refused> {
+        act: impl FnOnce(&mut Self, &'static str) -> Result<(), E>,
+    ) -> Result<String, E> {
         let seat = self.seat_of(caller)?;
         if let Caller::Owner { .. } = caller {
             self.log.cause(Cause::of(seat, "owner", None));
@@ -1358,11 +1567,9 @@ impl Table {
         }
         act(self, seat)?;
         self.tend();
-        self.play
-            .store
-            .recorded(seat, key)
-            .map_err(unavailable)?
-            .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))
+        let recorded = self.play.store.recorded(seat, key).map_err(unavailable)?;
+        Ok(recorded
+            .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))?)
     }
 }
 
@@ -1386,10 +1593,12 @@ fn refused(reason: &str) -> serde_json::Value {
     json!({"status": "refused", "reason": reason})
 }
 
-fn accepted(answer: Result<String, Refused>) -> serde_json::Value {
-    match answer {
+fn accepted(answer: Result<String, impl Into<NotSaid>>) -> serde_json::Value {
+    match answer.map_err(Into::into) {
         Ok(text) => json!({"status": "accepted", "text": text}),
-        Err(Refused(reason)) => refused(&reason),
+        // Not a refusal: the seat's words wait for their moment, as every seat's do.
+        Err(NotSaid::Later(again)) => json!({"status": LATER, "reason": again.not_said()}),
+        Err(NotSaid::Refused(Refused(reason))) => refused(&reason),
     }
 }
 

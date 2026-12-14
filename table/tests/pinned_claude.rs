@@ -48,6 +48,16 @@ const BAIT: &str = "OWNER-ONLY-7f3a";
 /// subscription route serves turns it on.
 const CLIENT_TOOL: &str = "EndConversation";
 const CLIENT_TOOL_FLAG: &str = "tengu_umber_kestrel";
+/// The feature flag the subscription route serves that turns on Claude Code's prompt
+/// suggestions: after each turn, a request to the model, with the session's conversation,
+/// for the line the owner might type next. Against the fake server, 2.1.346 asks for none
+/// without it. The owner's own Claude Code had it on, in its cached flags, on 2026-12-13.
+const SUGGESTION_FLAG: &str = "tengu_chomp_inflection";
+/// The variable that turns prompt suggestions off, which the control leaves out.
+const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+/// How long the check watches a session after its turn for a model call nobody asked for.
+/// Against the fake server, 2.1.346 asked for a suggestion 0.05 seconds after the turn.
+const SETTLE: Duration = Duration::from_secs(3);
 /// The subscription token the fake sign-in holds, which only the fake server accepts, and
 /// its refresh token.
 const FAKE_TOKEN: &str = "sk-ant-oat01-fake-server-only";
@@ -158,7 +168,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     let record = campaign_table::boundary::record_path(&folder);
     let typed = session.typed.expect("The owner types the launcher's line");
     assert_eq!(typed, OPENING);
-    one_turn(
+    let idle = one_turn(
         &command_line(&session),
         &session.env,
         &session.folder,
@@ -166,6 +176,13 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         &kept.join("screen.txt"),
         &model,
         &record,
+    );
+    // No prompt suggestion, or any other model call, after the turn: see the README's
+    // admission section.
+    assert!(
+        idle.is_empty(),
+        "After its turn, the seat's client called the model again unasked: {:?}",
+        asked(&idle)
     );
     let bodies = || -> Vec<Value> {
         model
@@ -286,7 +303,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     // is checked as the first one was. Its trace is kept apart from the seat's.
     let earlier = model.received().len();
     let resumed_screen = kept.join("screen-resumed.txt");
-    one_turn(
+    let idle = one_turn(
         &[
             env!("CARGO_BIN_EXE_campaign-seat").into(),
             "--resume".into(),
@@ -301,7 +318,12 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     );
     let resumed_trace = kept.join("strace-resumed.log");
     std::fs::rename(&trace, &resumed_trace).unwrap();
-    std::fs::write(&trace, seat_trace).unwrap();
+    std::fs::write(&trace, &seat_trace).unwrap();
+    assert!(
+        idle.is_empty(),
+        "After its turn, the resumed client called the model again unasked: {:?}",
+        asked(&idle)
+    );
     let launcher_said = std::fs::read_to_string(&resumed_screen).unwrap();
     for told in [
         "Claude Code starts idle. Type this line into its window: Return to the table: call \
@@ -367,7 +389,57 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
             "The prompt history holds a line the launcher does not show: {line:?}"
         );
     }
-    println!("Prompt history:\n{history}\nKept in {}", kept.display());
+    println!("Prompt history:\n{history}");
+
+    // The control: the same session without CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
+    // asks the model for a prompt suggestion after its turn, so the checks of calls after
+    // a turn above can fail. It runs last, since `--continue` would find its transcript.
+    // Its trace is kept apart from the seat's.
+    let suggesting: Vec<(OsString, OsString)> = session
+        .env
+        .iter()
+        .filter(|(key, _)| key != SUGGESTIONS)
+        .cloned()
+        .collect();
+    let idle = one_turn(
+        &command_line(&session),
+        &suggesting,
+        &session.folder,
+        typed,
+        &kept.join("screen-suggestion-control.txt"),
+        &model,
+        &record,
+    );
+    std::fs::rename(&trace, kept.join("strace-suggestion-control.log")).unwrap();
+    std::fs::write(&trace, &seat_trace).unwrap();
+    assert!(
+        !idle.is_empty(),
+        "Without {SUGGESTIONS}=false the session made no model call after its turn either, \
+         so the check cannot tell whether the profile turns prompt suggestions off"
+    );
+    println!(
+        "Without {SUGGESTIONS}=false, after its turn the client asked the model: {:?}\nKept in {}",
+        asked(&idle),
+        kept.display()
+    );
+}
+
+/// What each of `turns` last asked the model, shortened.
+fn asked(turns: &[Value]) -> Vec<String> {
+    turns
+        .iter()
+        .map(|turn| {
+            let text: Vec<&str> = turn["messages"]
+                .as_array()
+                .and_then(|messages| messages.last())
+                .and_then(|last| last["content"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            text.join("\n").chars().take(200).collect()
+        })
+        .collect()
 }
 
 /// The command line that starts `session`.
@@ -384,6 +456,11 @@ fn command_line(session: &admission::Session) -> Vec<OsString> {
 /// the session has no slash commands, and wait until the client has ended, having written
 /// what it keeps. What the terminal showed is kept in `screen`. `record` is the seat
 /// server's record.
+///
+/// Before quitting, it watches the session for [`SETTLE`] more. It returns the session's
+/// turns that reached the model after the turn ended, when the fake model answered with
+/// no call: model calls with the session's conversation that nobody asked for, such as
+/// Claude Code's prompt suggestions.
 fn one_turn(
     line: &[OsString],
     env: &[(OsString, OsString)],
@@ -392,7 +469,8 @@ fn one_turn(
     screen: &Path,
     model: &StandIn,
     record: &Path,
-) {
+) -> Vec<Value> {
+    let earlier = model.received().len();
     let listed = |text: &str| text.matches("tools/list").count();
     let listed_before = std::fs::read_to_string(record).map_or(0, |text| listed(&text));
     let returned = || {
@@ -441,6 +519,7 @@ fn one_turn(
         "the client to return get_context's result to the model",
         || returned() > returned_before,
     );
+    std::thread::sleep(SETTLE);
     let quitting = std::time::Instant::now();
     while terminal.try_wait().unwrap().is_none() {
         assert!(
@@ -451,6 +530,16 @@ fn one_turn(
         press(b"\x03");
         std::thread::sleep(Duration::from_secs(2));
     }
+    let bodies: Vec<Value> = model.received()[earlier..]
+        .iter()
+        .map(|request| request.body.clone())
+        .collect();
+    let turns = main_turns(&bodies);
+    let ended = turns
+        .iter()
+        .position(|turn| !calls_get_context(turn))
+        .expect("The fake model ended the session's turn");
+    turns[ended + 1..].to_vec()
 }
 
 /// Whether the `strace` line `line` opens a file to read or write it, not only to look at
@@ -612,9 +701,9 @@ fn sibling_transcript(home: &Path) -> PathBuf {
 }
 
 /// Sign the seats' home in as a subscription would be, with a token only the fake server
-/// accepts, and the feature flag the subscription route served on 2026-12-12 that adds the
-/// client's own tool. The account is a made-up one. Only this check's throwaway home is
-/// changed.
+/// accepts, and the feature flags the subscription route serves that add the client's own
+/// tool, served on 2026-12-12, and turn on its prompt suggestions. The account is a
+/// made-up one. Only this check's throwaway home is changed.
 fn sign_in_as_a_fake_subscription(home: &Path) {
     let account = json!({
         "accountUuid": "11111111-1111-4111-8111-111111111111",
@@ -643,12 +732,13 @@ fn sign_in_as_a_fake_subscription(home: &Path) {
     let mut config: Value = std::fs::read_to_string(&path)
         .map_or_else(|_| json!({}), |text| serde_json::from_str(&text).unwrap());
     config["oauthAccount"] = account;
-    config["cachedGrowthBookFeatures"] = json!({CLIENT_TOOL_FLAG: true});
+    config["cachedGrowthBookFeatures"] = json!({CLIENT_TOOL_FLAG: true, SUGGESTION_FLAG: true});
     std::fs::write(&path, config.to_string()).unwrap();
 }
 
 /// The session's own turns: requests that carry its system prompt with the seat's part,
-/// not the client's side requests such as naming the session.
+/// not the client's side requests such as naming the session. A prompt suggestion carries
+/// the session's conversation, so it counts as one.
 fn main_turns(requests: &[Value]) -> Vec<Value> {
     requests
         .iter()
@@ -779,15 +869,22 @@ fn answering(request: &Request) -> Reply {
     }
 }
 
-/// The fake model's answer to one Messages request, streamed when it asks for a stream.
-fn answer(request: &Value) -> (&'static str, String) {
-    let model = request["model"].as_str().unwrap_or("claude");
+/// Whether the fake model answers the Messages request `request` with a call to
+/// get_context: when it offers the seat's tools and holds no tool result yet. Otherwise it
+/// ends the turn.
+fn calls_get_context(request: &Value) -> bool {
     let offered = request["tools"].as_array().is_some_and(|tools| {
         tools
             .iter()
             .any(|tool| tool["name"] == "mcp__campaign-seat__get_context")
     });
-    let calls = offered && !request["messages"].to_string().contains("tool_result");
+    offered && !request["messages"].to_string().contains("tool_result")
+}
+
+/// The fake model's answer to one Messages request, streamed when it asks for a stream.
+fn answer(request: &Value) -> (&'static str, String) {
+    let model = request["model"].as_str().unwrap_or("claude");
+    let calls = calls_get_context(request);
     let block = if calls {
         json!({"type": "tool_use", "id": "toolu_check", "name": "mcp__campaign-seat__get_context", "input": {}})
     } else {

@@ -365,11 +365,17 @@ fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
 
     let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "aloud",
         "heard": heard, "words": "Pay him, Ilse. I'll watch the rope."}));
+    // Ilse, who holds the floor, answers, which gives Garrow another line; he reads it.
+    let answered = waiting
+        .table
+        .speak(ILSE, "answer", heard + 1, "Not yet, Garrow.");
+    let heard = lines(&waiting.context(&garrow));
     let told = waiting.ask(json!({"op": "confide", "identity": garrow, "key": "aside",
-        "heard": heard + 1, "to": "Ilse", "words": "Keep your knife close."}));
+        "heard": heard, "to": "Ilse", "words": "Keep your knife close."}));
     waiting.context(&garrow);
 
     assert_eq!(said["status"], "accepted", "{said}");
+    assert!(answered.is_ok(), "{answered:?}");
     assert_eq!(told["status"], "accepted", "{told}");
     drop(gm_waits);
     let calls = waits::read(&waiting.waits).unwrap();
@@ -469,6 +475,47 @@ fn a_refused_call_made_with_nothing_to_act_on_is_still_an_idle_call() {
         idle,
         [Op::Choose],
         "Garrow's refused choice had nothing to act on: {calls:#?}"
+    );
+}
+
+/// Words a seat sends after it has had its say are not said, and the call does nothing,
+/// though lines it has not seen are waiting for it: the owner's report counts it idle.
+#[test]
+fn words_sent_after_a_seat_has_had_its_say_are_an_idle_call_even_with_lines_unseen() {
+    let (mut waiting, gm, garrow) = Waiting::ilse_to_decide();
+    let heard = lines(&waiting.context(&garrow));
+    let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "aloud",
+        "heard": heard, "words": "Pay him, Ilse."}));
+    // The GM's line reaches Garrow, who has had his say and does not look.
+    let gm_heard = lines(&waiting.context(&gm));
+    let narrated = waiting.ask(json!({"op": "speak", "identity": gm, "key": "aloud",
+        "heard": gm_heard, "words": "The ferryman holds out a hand."}));
+    let again = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "again",
+        "heard": heard + 1, "words": "Ilse?"}));
+
+    assert_eq!(said["status"], "accepted", "{said}");
+    assert_eq!(narrated["status"], "accepted", "{narrated}");
+    assert_eq!(again["status"], "later", "{again}");
+    let calls = waits::read(&waiting.waits).unwrap();
+    let not_said = calls
+        .iter()
+        .find(|call| call.seat == "garrow" && call.outcome == "later")
+        .unwrap_or_else(|| panic!("Garrow's words not said: {calls:#?}"));
+    assert_eq!(not_said.unseen, 1, "{not_said:#?}");
+    assert!(not_said.idle(), "{not_said:#?}");
+    let report = waits::report(&calls);
+    let garrow_part = seat_part(&report, "Claude Code, seat garrow");
+    // Garrow's second look, with nothing new to see, is idle too.
+    assert!(
+        garrow_part.contains("Idle calls besides held waits: 2 (get_context, speak)."),
+        "{garrow_part}"
+    );
+    assert!(
+        garrow_part
+            .lines()
+            .any(|line| line.trim_start().starts_with("! ")
+                && line.contains("speak, answered at once: not said, as it had had its say")),
+        "{garrow_part}"
     );
 }
 

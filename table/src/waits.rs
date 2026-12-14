@@ -4,9 +4,11 @@
 //! it: which seat and client, when it was asked and answered, whether the seat had
 //! anything to act on, and how it ended. For a wait the table held, that is when the wait
 //! started and ended and what ended it: what reached the seat and whose move it was, or
-//! that the client stopped waiting. Calls made while the seat had nothing to act on are
-//! what an idle session costs, as far as the table can see. Words the table accepts from a
-//! seat are play, never idle; a refused call is counted.
+//! that the client stopped waiting. It also counts the lines that reached the seat while
+//! the wait was held without waking it, because the seat had had its say. Calls made
+//! while the seat had nothing to act on are what an idle session costs, as far as the
+//! table can see. Words the table accepts from a seat are play, never idle; a refused
+//! call is counted, and so are words not said because the seat had had its say.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
 //! no words of the fiction, no credential and no session identity: sessions are numbered
@@ -20,7 +22,8 @@
 
 use crate::admission::Client;
 use crate::clock::Clock;
-use crate::table::{Answer, LEFT, SUPERSEDED};
+use crate::render::count;
+use crate::table::{Answer, LATER, LEFT, SUPERSEDED};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -64,17 +67,28 @@ pub struct Call {
     /// Whether the scene had ended when the table received it.
     #[serde(default)]
     pub ended: bool,
+    /// For a held wait: how many lines reached its seat while it was held without waking
+    /// it, because the seat had had its say.
+    #[serde(default)]
+    pub withheld: usize,
 }
 
 impl Call {
     /// Whether the session asked during play with nothing to act on: it had seen its
     /// seat, nothing new had reached it, and nothing needed its response. Words the table
     /// accepted, a PC's in character or the GM's narration, are play, never idle. A refused
-    /// call is idle like any other, such as a choice on a stale decision. A leave is the
-    /// client ending, not a model's call, and is never idle. A call after the scene ended
-    /// is counted apart, by [`Call::after_end`].
+    /// call is idle like any other, such as a choice on a stale decision. Words not said
+    /// because the seat had had its say are always idle: the call did nothing, and what
+    /// the seat had not seen was not its to answer yet. A leave is the client ending, not
+    /// a model's call, and is never idle. A call after the scene ended is counted apart, by
+    /// [`Call::after_end`].
     pub fn idle(&self) -> bool {
-        !self.ended && self.nothing_to_act_on()
+        !self.ended && (self.not_said() || self.nothing_to_act_on())
+    }
+
+    /// Whether the call was words the table did not say, because the seat had had its say.
+    pub fn not_said(&self) -> bool {
+        self.outcome == LATER
     }
 
     /// Whether the session asked after the scene had ended, with nothing new to see. The
@@ -103,6 +117,8 @@ impl Call {
 pub enum Op {
     /// `get_context`.
     Context,
+    /// `read_dossier`.
+    Dossier,
     /// `wait_for_event`.
     Wait,
     /// The seat's MCP server left: its client ended.
@@ -124,6 +140,7 @@ impl Op {
     fn name(self) -> &'static str {
         match self {
             Self::Context => "context",
+            Self::Dossier => "dossier",
             Self::Wait => "wait",
             Self::Leave => "leave",
             Self::Speak => "speak",
@@ -202,6 +219,9 @@ struct Book {
     /// The request the table is receiving now, by its place in arrival order.
     receiving: Option<u64>,
     arrived: u64,
+    /// For each session by its number, the lines that reached its held wait so far
+    /// without waking it.
+    withheld: HashMap<u64, usize>,
 }
 
 impl Log {
@@ -215,7 +235,19 @@ impl Log {
             cause: None,
             receiving: None,
             arrived: 0,
+            withheld: HashMap::new(),
         })))))
+    }
+
+    /// `count` lines in all have reached the held wait of the session `identity` without
+    /// waking it, because its seat has had its say.
+    pub fn withheld(&self, identity: &str, count: usize) {
+        if let Some(book) = &self.0 {
+            let mut book = book.lock().expect("Not poisoned");
+            if let Some(&session) = book.sessions.get(identity) {
+                book.withheld.insert(session, count);
+            }
+        }
     }
 
     /// Whether the table keeps its diagnostics.
@@ -263,6 +295,7 @@ impl Log {
                 new: 0,
                 decision: None,
                 ended: asked.ended,
+                withheld: 0,
             },
             arrived,
             book: book.clone(),
@@ -293,6 +326,9 @@ impl Noted {
         let call = &mut self.call;
         call.answered = self.clock.unix_millis();
         call.held = book.receiving != Some(self.arrived);
+        if call.op == Op::Wait {
+            call.withheld = book.withheld.remove(&call.session).unwrap_or(0);
+        }
         match answer.and_then(|line| serde_json::from_str::<Value>(line).ok()) {
             Some(answer) => {
                 let status = answer["status"].as_str().unwrap_or("unknown");
@@ -391,7 +427,7 @@ fn line(call: &Call) -> String {
     let what = if call.held {
         let ended = match call.outcome.as_str() {
             "woken" => {
-                let mut told = vec![lines(call.new)];
+                let mut told = vec![count(call.new, "new line")];
                 if let Some(decision) = call.decision {
                     told.push(format!("decision {decision}"));
                 }
@@ -409,13 +445,25 @@ fn line(call: &Call) -> String {
             "dropped" => "ended: the table let it go unanswered".to_owned(),
             other => format!("ended: {other}"),
         };
-        format!("{tool} held {}, {ended}", duration(call.lasted()))
+        let mut what = format!("{tool} held {}, {ended}", duration(call.lasted()));
+        if call.withheld > 0 {
+            what.push_str(&format!(
+                "; before that, {} reached it without waking it, as it had had its say",
+                count(call.withheld, "line")
+            ));
+        }
+        what
     } else {
-        let mut what = format!("{tool}, answered at once: {}", call.outcome);
+        let outcome = if call.not_said() {
+            "not said, as it had had its say"
+        } else {
+            &call.outcome
+        };
+        let mut what = format!("{tool}, answered at once: {outcome}");
         if call.owed {
             what.push_str(", with a response to make");
         } else if call.unseen > 0 {
-            what.push_str(&format!(", with {} unseen", lines(call.unseen)));
+            what.push_str(&format!(", with {} unseen", count(call.unseen, "new line")));
         } else if call.after_end() {
             what.push_str(", after the scene ended");
         } else if call.idle() {
@@ -463,6 +511,18 @@ fn summary(group: &[&Call]) -> String {
         out.push_str(&format!("; longest: {}", duration(longest)));
     }
     out.push_str(".\n");
+    let withheld: usize = held.iter().map(|call| call.withheld).sum();
+    let quieted = held.iter().filter(|call| call.withheld > 0).count();
+    out.push_str(&match withheld {
+        0 => "  Lines that reached a held wait without waking it, as the seat had had its say: \
+              none.\n"
+            .to_owned(),
+        _ => format!(
+            "  Lines that reached a held wait without waking it, as the seat had had its say: \
+             {withheld}, over {}.\n",
+            count(quieted, "wait")
+        ),
+    });
     out.push_str(&counted("Idle calls besides held waits", &idle, None));
     out.push_str(&counted(
         "Calls after the scene ended",
@@ -490,6 +550,7 @@ fn tool(call: &Call) -> String {
     let gm = call.seat == crate::scene::GM;
     match call.op {
         Op::Context => "get_context",
+        Op::Dossier => "read_dossier",
         Op::Wait => "wait_for_event",
         Op::Speak if gm => "narrate",
         Op::Speak => "speak",
@@ -516,14 +577,9 @@ fn cause(cause: Option<&Cause>) -> String {
     }
 }
 
-fn lines(count: usize) -> String {
-    format!("{count} new line{}", if count == 1 { "" } else { "s" })
-}
-
 /// A whole number of minutes in words, such as `30 minutes`.
 fn minutes(millis: u64) -> String {
-    let count = millis / 60_000;
-    format!("{count} minute{}", if count == 1 { "" } else { "s" })
+    count((millis / 60_000) as usize, "minute")
 }
 
 /// A length of time in hours, minutes and seconds.

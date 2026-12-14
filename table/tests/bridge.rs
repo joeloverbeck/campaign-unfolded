@@ -87,7 +87,13 @@ fn the_tools_are_the_ones_this_exchange_needs() {
         .collect();
     assert_eq!(
         names,
-        ["get_context", "speak", "choose_option", "wait_for_event"]
+        [
+            "get_context",
+            "read_dossier",
+            "speak",
+            "choose_option",
+            "wait_for_event"
+        ]
     );
 }
 
@@ -120,6 +126,54 @@ fn a_pcs_session_is_told_the_gm_hears_what_it_says_privately() {
         ),
         "{gm}"
     );
+}
+
+#[test]
+fn every_seat_is_told_what_gives_its_line_back_while_the_gm_holds_the_floor_and_while_a_pc_decides()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let mut table = fresh_table(&dir);
+    let credential = table.hand_over("ilse").unwrap();
+    let mut agent = Scripted::new(credential, &mut table);
+
+    let listed = agent.request(&mut table, "tools/list", json!({}));
+    let wait = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "wait_for_event")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pc = role_instructions(Role::Pc);
+    let gm = role_instructions(Role::Gm);
+
+    for (told, rule) in [
+        (
+            &pc,
+            "While the GM holds the floor, only its posing a decision or telling what follows a \
+             choice gives the others their line back; its other narration does not. While a PC \
+             decides, each of their lines gives one back to the seats that hear it, and their \
+             choice gives one to every seat.",
+        ),
+        (
+            &gm,
+            "While you hold the floor, only pose_choice and narrate_outcome give the PCs their \
+             line back; your narration does not. While a PC decides, each of their lines gives \
+             one back to the seats that hear it, you among them, and their choice gives one to \
+             every seat.",
+        ),
+        (
+            &wait,
+            "Once you have had your say, others' words wake you only when your line is given \
+             back: while the GM holds the floor, when it poses a decision or tells what follows \
+             a choice; while a PC decides, when that PC speaks in your hearing or chooses.",
+        ),
+    ] {
+        assert!(told.contains(rule), "{told}");
+        assert!(!told.contains("speaks or acts"), "{told}");
+    }
 }
 
 #[test]

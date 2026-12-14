@@ -409,11 +409,14 @@ fn the_owner_hands_their_pc_over_after_its_consequence_and_a_fresh_session_makes
         "speak",
         json!({"words": CLAIM, "heard": heard, "to": "Ilse"}),
     );
+    owner.sees(CLAIM);
+    // Ilse, who holds the floor, answers aloud, which gives Garrow another line.
+    owner.types("Then I'll mind the rope.");
+    owner.sees("Heard by Garrow Teague, Maren Esk and the GM.");
     garrow.calls(
         "speak",
         json!({"words": SIBLING, "heard": heard, "to": "Maren"}),
     );
-    owner.sees(CLAIM);
     owner.sees("> ");
     owner.types("/choose 1");
     let consequence = owner.sees("The raft is drifting toward the weir.");
@@ -612,10 +615,18 @@ fn a_gm_and_a_pc_replaced_mid_scene_recover_their_seats_from_the_table_alone() {
         "speak",
         json!({"words": CLAIM, "heard": heard, "to": "Ilse"}),
     );
-    garrow.calls(
+    // Ilse, who holds the floor, answers aloud, which gives Garrow another line.
+    let (answering, _) = ilse.calls("get_context", json!({}));
+    let (answered, _) = ilse.calls(
+        "speak",
+        json!({"words": "Then I'll mind the rope.", "heard": number_after(&answering, "You have heard ")}),
+    );
+    assert!(answered.starts_with("Heard by"), "{answered}");
+    let (told, _) = garrow.calls(
         "speak",
         json!({"words": SIBLING, "heard": heard, "to": "Maren"}),
     );
+    assert!(told.starts_with("Heard privately by"), "{told}");
     // The outgoing Ilse pays; the outgoing GM narrates what follows.
     let (deciding, _) = ilse.calls("get_context", json!({}));
     ilse.calls(
@@ -1007,6 +1018,14 @@ fn closing_the_table_and_every_client_mid_decision_and_resuming_keeps_the_decisi
     owner.sees("> ");
     owner.types(&format!("/tell Ilse {CLAIM}"));
     owner.sees("Heard privately by Ilse Varrow and the GM.");
+    // Ilse, who holds the floor, answers aloud, which gives Garrow another line.
+    let (answering, _) = ilse.calls("get_context", json!({}));
+    ilse.calls(
+        "speak",
+        json!({"words": "Then I'll mind the rope.", "heard": number_after(&answering, "You have heard ")}),
+    );
+    owner.sees("Ilse Varrow: \"Then I'll mind the rope.\"");
+    owner.sees("> ");
     owner.types(&format!("/tell Maren {SIBLING}"));
     owner.sees("Heard privately by Maren Esk and the GM.");
     let (first_decision, _) = ilse.calls("get_context", json!({}));

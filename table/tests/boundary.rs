@@ -393,7 +393,7 @@ fn each_fact_stays_with_its_audience_on_launch_after_a_confidence_and_on_a_fresh
     );
     assert!(
         garrow_report
-            .contains("Its tool server offered: get_context, speak, choose_option, wait_for_event"),
+            .contains("Its tool server offered: get_context, read_dossier, speak, choose_option, wait_for_event"),
         "{garrow_report}"
     );
 }
@@ -427,7 +427,7 @@ esac
 }
 
 /// The tools each role's session may call, as the seat's tool server offers them.
-const PC_TOOLS: &str = "get_context, speak, choose_option, wait_for_event";
+const PC_TOOLS: &str = "get_context, read_dossier, speak, choose_option, wait_for_event";
 const GM_TOOLS: &str = "get_context, narrate, pose_choice, narrate_outcome, wait_for_event";
 
 /// Run one of the table's programs on a machine whose clients are the stand-ins in `bin`
@@ -527,6 +527,32 @@ fn the_inspection_judges_each_fact_by_who_its_holder_told_and_lists_the_clients_
              knew it told it to this seat."
         ),
         "{leak_report}"
+    );
+}
+
+#[test]
+fn an_inspection_with_no_record_of_the_seats_sessions_to_read_fails() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--seat", "maren", "--hand-over", "ilse"]);
+    let ilse_file = owner.seat_file("Ilse Varrow");
+    owner.sees("You are playing Maren Esk.");
+    owner.leaves();
+    // No session ever played Ilse's seat, so its tool server kept no record.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ilse_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+
+    let (passed, report) = inspect(&ilse_file);
+
+    assert!(!record.exists(), "{}", record.display());
+    assert!(!passed, "{report}");
+    assert!(
+        report.contains(&format!(
+            "  ! No record of its sessions could be read at {}, so what reached them cannot \
+             be checked.\n",
+            record.display()
+        )),
+        "{report}"
     );
 }
 
@@ -673,8 +699,15 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
             let file = file.to_str().unwrap();
             let (started, said) = on_machine(dir.path(), seat, &["--launch", file], "");
             assert!(started, "{said}");
-            let (clean, report) = on_machine(dir.path(), seat, &["--inspect", file], "");
-            assert!(clean, "{report}");
+            // The stand-in clients exit without starting the seat's tool server, so it
+            // keeps no record of a session and the inspection cannot pass; it still shows
+            // how the launcher started the session.
+            let (passed, report) = on_machine(dir.path(), seat, &["--inspect", file], "");
+            assert!(!passed, "{report}");
+            assert!(
+                report.contains("! No record of its sessions could be read at "),
+                "{report}"
+            );
             reports.push((store, who, client, tools, report));
         }
     }
