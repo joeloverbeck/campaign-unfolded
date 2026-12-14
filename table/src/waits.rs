@@ -4,7 +4,8 @@
 //! it: which seat and client, when it was asked and answered, whether the seat had
 //! anything to act on, and how it ended. For a wait the table held, that is when the wait
 //! started and ended and what ended it: what reached the seat and whose move it was, or
-//! that the client stopped waiting. Calls made while the seat had nothing to act on are
+//! that the client stopped waiting. It also counts the lines that reached the seat while
+//! the wait was held without waking it, because the seat had had its say. Calls made while the seat had nothing to act on are
 //! what an idle session costs, as far as the table can see. Words the table accepts from a
 //! seat are play, never idle; a refused call is counted.
 //!
@@ -64,6 +65,10 @@ pub struct Call {
     /// Whether the scene had ended when the table received it.
     #[serde(default)]
     pub ended: bool,
+    /// For a held wait: how many lines reached its seat while it was held without waking
+    /// it, because the seat had had its say.
+    #[serde(default)]
+    pub withheld: usize,
 }
 
 impl Call {
@@ -205,6 +210,9 @@ struct Book {
     /// The request the table is receiving now, by its place in arrival order.
     receiving: Option<u64>,
     arrived: u64,
+    /// For each session by its number, the lines that reached its held wait so far
+    /// without waking it.
+    withheld: HashMap<u64, usize>,
 }
 
 impl Log {
@@ -218,7 +226,19 @@ impl Log {
             cause: None,
             receiving: None,
             arrived: 0,
+            withheld: HashMap::new(),
         })))))
+    }
+
+    /// `count` lines in all have reached the held wait of the session `identity` without
+    /// waking it, because its seat has had its say.
+    pub fn withheld(&self, identity: &str, count: usize) {
+        if let Some(book) = &self.0 {
+            let mut book = book.lock().expect("Not poisoned");
+            if let Some(&session) = book.sessions.get(identity) {
+                book.withheld.insert(session, count);
+            }
+        }
     }
 
     /// Whether the table keeps its diagnostics.
@@ -266,6 +286,7 @@ impl Log {
                 new: 0,
                 decision: None,
                 ended: asked.ended,
+                withheld: 0,
             },
             arrived,
             book: book.clone(),
@@ -296,6 +317,9 @@ impl Noted {
         let call = &mut self.call;
         call.answered = self.clock.unix_millis();
         call.held = book.receiving != Some(self.arrived);
+        if call.op == Op::Wait {
+            call.withheld = book.withheld.remove(&call.session).unwrap_or(0);
+        }
         match answer.and_then(|line| serde_json::from_str::<Value>(line).ok()) {
             Some(answer) => {
                 let status = answer["status"].as_str().unwrap_or("unknown");
@@ -412,9 +436,20 @@ fn line(call: &Call) -> String {
             "dropped" => "ended: the table let it go unanswered".to_owned(),
             other => format!("ended: {other}"),
         };
-        format!("{tool} held {}, {ended}", duration(call.lasted()))
+        let mut what = format!("{tool} held {}, {ended}", duration(call.lasted()));
+        if call.withheld > 0 {
+            what.push_str(&format!(
+                "; before that, {} reached it without waking it, as it had had its say",
+                count(call.withheld, "line")
+            ));
+        }
+        what
     } else {
-        let mut what = format!("{tool}, answered at once: {}", call.outcome);
+        let outcome = match call.outcome.as_str() {
+            "later" => "not said, as it had had its say",
+            other => other,
+        };
+        let mut what = format!("{tool}, answered at once: {outcome}");
         if call.owed {
             what.push_str(", with a response to make");
         } else if call.unseen > 0 {
@@ -466,6 +501,18 @@ fn summary(group: &[&Call]) -> String {
         out.push_str(&format!("; longest: {}", duration(longest)));
     }
     out.push_str(".\n");
+    let withheld: usize = held.iter().map(|call| call.withheld).sum();
+    let quieted = held.iter().filter(|call| call.withheld > 0).count();
+    out.push_str(&match withheld {
+        0 => "  Lines that reached a held wait without waking it, as the seat had had its say: \
+              none.\n"
+            .to_owned(),
+        _ => format!(
+            "  Lines that reached a held wait without waking it, as the seat had had its say: \
+             {withheld}, over {}.\n",
+            count(quieted, "wait")
+        ),
+    });
     out.push_str(&counted("Idle calls besides held waits", &idle, None));
     out.push_str(&counted(
         "Calls after the scene ended",
@@ -522,6 +569,11 @@ fn cause(cause: Option<&Cause>) -> String {
 
 fn lines(count: usize) -> String {
     format!("{count} new line{}", if count == 1 { "" } else { "s" })
+}
+
+/// `number` of `thing`, in words, such as `2 lines`.
+fn count(number: usize, thing: &str) -> String {
+    format!("{number} {thing}{}", if number == 1 { "" } else { "s" })
 }
 
 /// A whole number of minutes in words, such as `30 minutes`.

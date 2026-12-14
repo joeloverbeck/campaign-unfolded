@@ -37,21 +37,34 @@ const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get
      character with speak; name one companion in its `to` to say it to them privately: the \
      other PCs do not hear it, but the GM hears it too. What your PC knows stays theirs \
      unless they choose to tell it. Answer a decision with \
-     choose_option. When nothing needs you, call wait_for_event: it returns when something \
-     reaches your PC.";
+     choose_option. One seat holds the floor at a time: the GM until it poses a decision, and \
+     again from a choice until it tells what follows, and the PC whose decision is open until \
+     they choose. The holder speaks and acts freely; every other seat says one line \
+     each time the holder speaks or acts. So leave room: when the decision is not yours, say \
+     one line at most, then wait. When nothing needs you, call wait_for_event: it returns \
+     when something reaches your PC that you may answer.";
 
 const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_context to see \
      the scene, your preparation and what needs your response. Narrate with narrate, pose the \
      open decision to its PC with pose_choice, and narrate what follows a choice with \
      narrate_outcome. The PCs' players choose what their PCs do. You hear what one PC tells \
      another privately; the other PCs do not, and the world's people know it only if the \
-     fiction lets them. When nothing needs you, call wait_for_event: it returns when \
-     something reaches you.";
+     fiction lets them. One seat holds the floor at a time: you until you pose a decision, and \
+     again from a choice until you narrate what follows, and the PC whose decision is open \
+     until they choose. The holder speaks and acts freely; every other seat says one line \
+     each time the holder speaks or acts. Your narration gives the PCs no new line; only \
+     pose_choice and narrate_outcome do. So leave room: while a PC decides, answer each of \
+     their lines with one line at most, then wait. When nothing needs you, call \
+     wait_for_event: it returns when something reaches you that you may answer.";
 
 /// What a session is told when the table stops answering: no call of its can do
 /// anything until the table runs again, and it is asked to come back then.
 const STOP: &str = "Your seat keeps its place. End your turn now, and do not call the table \
      again until you are asked to return to it.";
+
+/// What a seat that has had its say is told to do instead of speaking.
+const LATER: &str = "Call wait_for_event: it returns when you may speak again and something new \
+     has reached you.";
 
 /// Whom a seat plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,6 +475,13 @@ fn rendered(answer: &Value) -> Value {
             false,
         ),
         Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
+        Some("later") => tool_result(
+            &format!(
+                "{} {LATER}",
+                answer["reason"].as_str().unwrap_or("Not said yet.")
+            ),
+            false,
+        ),
         _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
     }
 }
@@ -582,8 +602,10 @@ fn tools(role: Role) -> Value {
     let wait = json!({
         "name": "wait_for_event",
         "description": "Wait until something reaches you at the table: what others say or do \
-                        in your hearing, or something that needs your response. It returns \
-                        what is new. It can take a long time; call it again after it returns.",
+                        in your hearing, or something that needs your response. Once you have \
+                        had your say, others' words wake you only after the seat that holds \
+                        the floor speaks or acts. It returns what is new. It can take a long \
+                        time; call it again after it returns.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
     let words = |description: &str| {

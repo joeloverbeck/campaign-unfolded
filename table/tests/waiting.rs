@@ -365,11 +365,17 @@ fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
 
     let said = waiting.ask(json!({"op": "speak", "identity": garrow, "key": "aloud",
         "heard": heard, "words": "Pay him, Ilse. I'll watch the rope."}));
+    // Ilse, who holds the floor, answers, which gives Garrow another line; he reads it.
+    let answered = waiting
+        .table
+        .speak(ILSE, "answer", heard + 1, "Not yet, Garrow.");
+    let heard = lines(&waiting.context(&garrow));
     let told = waiting.ask(json!({"op": "confide", "identity": garrow, "key": "aside",
-        "heard": heard + 1, "to": "Ilse", "words": "Keep your knife close."}));
+        "heard": heard, "to": "Ilse", "words": "Keep your knife close."}));
     waiting.context(&garrow);
 
     assert_eq!(said["status"], "accepted", "{said}");
+    assert!(answered.is_ok(), "{answered:?}");
     assert_eq!(told["status"], "accepted", "{told}");
     drop(gm_waits);
     let calls = waits::read(&waiting.waits).unwrap();
