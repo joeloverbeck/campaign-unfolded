@@ -24,7 +24,7 @@ Run one client at a time, with its own table. `CLIENT` below is `claude` or `cod
      --seat ilse --hand-over gm=CLIENT --hand-over garrow=CLIENT
    ```
 
-6. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows. A Claude Code seat starts idle, and the launcher shows one short line to type into its window. You type it again only after a hand-over to Claude Code or a restart, `--resume` included. Type nothing else into a seat's window: every Claude Code seat's typed lines go to one shared prompt history. A Claude Code seat has no `/exit` or `/quit`; close it with Ctrl-C twice.
+6. In two other terminals, start each seat's session with the `campaign-seat --launch` command the table shows, or start both in one with `scripts/seat-windows open --store ~/.local/share/campaign-unfolded/ac08-CLIENT.sqlite`, which runs them in tmux windows and prints how to watch them; see the README's [client section](../../README.md#play-a-seat-with-claude-code-or-codex). A Claude Code seat starts idle, and the launcher shows one short line to type into its window; `scripts/seat-windows` types it for you once the seat is ready. You type it again only after a hand-over to Claude Code or a restart, `--resume` included. Type nothing else into a seat's window: every Claude Code seat's typed lines go to one shared prompt history. A Claude Code seat has no `/exit` or `/quit`; close it with Ctrl-C twice.
 7. The GM poses Ilse's first decision. Wait until `/seats` shows both seats `waiting for the table`. Note the decision number and its options.
 
 Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
@@ -37,7 +37,7 @@ Each cycle leaves Ilse's decision pending at least 30 minutes while both session
 2. **First choice.** Once both seats are waiting again, wait 31 more minutes, check again, then `/choose` an option. The GM wakes to narrate, Garrow wakes to hear it, and the GM poses the next decision.
 3. **Second choice.** Once both seats are waiting again, wait 31 more minutes, check again, then choose. The GM narrates the end of the scene.
 
-If a wait breaks, the console says so and shows the words or command that resume the session. A session restarted with `--resume` starts idle: type the line the launcher shows into its window. A broken wait fails that cycle; record it and resume if you continue.
+If a wait breaks, the console says so and shows the words or command that resume the session. A session restarted with `--resume` starts idle: type the line the launcher shows into its window, or restart it with `scripts/seat-windows open --resume SEAT --store …`, which types it for you. A broken wait fails that cycle; record it and resume if you continue.
 
 ## What to record
 
