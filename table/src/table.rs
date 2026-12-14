@@ -1010,31 +1010,26 @@ impl Table {
         // A store that cannot be written leaves the work open, for the next request.
         let _ = self.play.stand_in_now();
         let mut views = HashMap::new();
-        let play = &self.play;
-        let shown = &self.shown;
-        let log = &self.log;
         let frame = self.seats.frame(
             |reply| reply.hung_up(),
             |identity, &seat| {
-                let Ok(view) = play.view(seat) else {
+                let Ok(view) = self.play.view(seat) else {
                     return Vec::new();
                 };
-                let seen = shown.get(identity).copied().unwrap_or(0);
+                let shown = self.shown.get(identity).copied().unwrap_or(0);
                 let mut events = Vec::new();
                 // A seat that has had its say is not woken by other seats' words; the
                 // owner's diagnostics count what reached its wait without waking it.
-                let unseen = view.history.len().saturating_sub(seen);
+                let unseen = view.history.len().saturating_sub(shown);
                 if unseen > 0 && view.had_its_say.is_some() {
-                    log.withheld(identity, unseen);
+                    self.log.withheld(identity, unseen);
                 } else if unseen > 0 {
                     events.push(Told::News(()));
                 }
                 if let Some(pending) = &view.pending {
                     events.push(Told::Decision(pending.revision));
                 }
-                if !events.is_empty() {
-                    views.insert(identity.to_owned(), (view, seen));
-                }
+                views.insert(identity.to_owned(), (view, shown));
                 events
             },
             now,
@@ -1043,10 +1038,10 @@ impl Table {
             self.lapses.push((seat, Lapse::StoppedWaiting));
         }
         for woken in frame.answers {
-            if let Some((view, seen)) = views.remove(&woken.identity) {
+            if let Some((view, shown)) = views.remove(&woken.identity) {
                 woken
                     .reply
-                    .send(self.woken(&woken.identity, view, seen).to_string());
+                    .send(self.woken(&woken.identity, view, shown).to_string());
             }
         }
     }
@@ -1068,7 +1063,7 @@ impl Table {
             reply.send(refused("The table did not understand that request.").to_string());
             return;
         };
-        let seated = match request.identity() {
+        let seat = match request.identity() {
             Some(identity) => {
                 if self.grant(identity).is_none() {
                     // Sessions are the running table's alone: after a restart it knows none,
@@ -1093,11 +1088,11 @@ impl Table {
                 let acting = request.identity().map(str::to_owned);
                 let before = acting
                     .as_deref()
-                    .zip(seated)
+                    .zip(seat)
                     .and_then(|(identity, seat)| self.seen(identity, seat));
-                let answer = self.answer(request, seated);
+                let answer = self.answer(request, seat);
                 // What a session's own request did, its answer told it: no news to it.
-                if let (Some(identity), Some(seat), Some(true)) = (&acting, seated, before)
+                if let (Some(identity), Some(seat), Some(true)) = (&acting, seat, before)
                     && answer["status"] == "accepted"
                     && let Ok(view) = self.play.view(seat)
                 {
@@ -1161,7 +1156,7 @@ impl Table {
         Some(self.shown.get(identity).copied().unwrap_or(0) >= view.history.len())
     }
 
-    fn answer(&mut self, request: Request, seated: Option<&'static str>) -> serde_json::Value {
+    fn answer(&mut self, request: Request, seat: Option<&'static str>) -> serde_json::Value {
         match request {
             Request::Join {
                 credential,
@@ -1190,7 +1185,7 @@ impl Table {
             }
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
-                if let Some(seat) = seated {
+                if let Some(seat) = seat {
                     self.lapses.push((seat, Lapse::Ended));
                 }
                 if let Some(ended) = self.seats.leave(&identity)
