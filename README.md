@@ -89,7 +89,7 @@ Each seat gets a fresh session whose only tools are its seat's, started from a f
 
 A Claude Code seat starts idle, and the launcher shows one short line for you to type into its window: `Take your seat at the table: call get_context.`, or `Return to the table: call get_context.` when it resumes. You type it again only after a hand-over to Claude Code or a restart, `--resume` included. A Claude Code seat runs with no slash commands, so `/exit` and `/quit` are unknown there: close it with Ctrl-C twice, as the launcher reminds you. 2.1.346 has no way to keep those two while turning the others off. Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server has connected, so that first turn would reach the model with no tools. Codex takes its opening at launch. The table also answers Claude Code's first-run questions for the seats' home: the colour theme, the welcome steps and trust in each seat's folder. It keeps Claude Code's official plugin marketplace from installing itself there.
 
-Instead of a terminal for each seat, `scripts/seat-windows` runs these launcher commands in tmux windows of their own, on a tmux server of the table's own, not yours:
+Instead of a terminal for each seat, `scripts/seat-windows` runs these launcher commands for you, each in a tmux window, on a tmux server of the table's own rather than yours:
 
 ```sh
 scripts/seat-windows open --store STORE            # every seat handed over to a client
