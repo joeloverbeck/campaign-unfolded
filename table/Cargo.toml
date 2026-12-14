@@ -20,8 +20,8 @@ sha2 = "0.10"
 # the archive's layout, and its dossiers' sections.
 pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "266c58db60523cdf6a2d6e875abedcac7576b50f" }
-unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "266c58db60523cdf6a2d6e875abedcac7576b50f" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e1f4c46af5ebaf03498c28d712ed006640b8a0c" }
+unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e1f4c46af5ebaf03498c28d712ed006640b8a0c" }
 
 [dev-dependencies]
 tempfile = "3"
