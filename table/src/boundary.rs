@@ -15,7 +15,7 @@
 use crate::Clock;
 use crate::admission::Session;
 use crate::bridge::Launch;
-use crate::scene::{GM, ORIGINAL, Scene};
+use crate::scene::{GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -162,6 +162,52 @@ const NO_RECORD: &str = "no record of the seat's sessions could be read, so what
      cannot be checked";
 const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
 
+/// How the report names the seats and facts of `scene` and shows what a seat was told:
+/// in the original scene's own names and words, or, when they are `private` to the
+/// party at a rehearsal, by position alone.
+struct Naming {
+    scene: &'static Scene,
+    private: bool,
+}
+
+impl Naming {
+    /// The seat `id`.
+    fn seat(&self, id: &str) -> String {
+        match self.scene.pcs.iter().position(|pc| pc.id == id) {
+            Some(number) if self.private => format!("PC {}", number + 1),
+            Some(number) => self.scene.pcs[number].name.to_owned(),
+            None => crate::table::capitalized(crate::scene::GM_NAME),
+        }
+    }
+
+    /// The scene's fact `secret`, the `number`th of its secrets from 0.
+    fn secret(&self, number: usize, secret: &Secret) -> String {
+        let whose = if secret.holder == GM {
+            "the GM's own fact".to_owned()
+        } else {
+            format!("{}'s confidence", self.seat(secret.holder))
+        };
+        if self.private {
+            format!("Secret {} of the situation, {whose},", number + 1)
+        } else {
+            crate::table::capitalized(&whose)
+        }
+    }
+
+    /// Lines the seat was told, `found`, each with its line of the record.
+    fn lines(&self, found: &[(usize, &str)]) -> String {
+        if self.private {
+            let at = lines_at(found.iter().map(|(at, _)| *at));
+            format!("    at {at} of its record\n")
+        } else {
+            found
+                .iter()
+                .map(|(_, line)| format!("    {line}\n"))
+                .collect()
+        }
+    }
+}
+
 /// Inspect the seat whose launch file is `file`.
 pub fn inspect(file: &Path) -> Result<Inspection, String> {
     let launch = Launch::read(file)?;
@@ -171,19 +217,17 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         _ => None,
     };
     let scene: &'static Scene = rehearsal.as_ref().map_or(&ORIGINAL, |found| found.scene);
+    let naming = Naming {
+        scene,
+        private: rehearsal.is_some(),
+    };
     let seat = scene
         .seats()
         .find(|seat| {
             crate::table::capitalized(seat.name) == crate::table::capitalized(&launch.seat)
         })
         .ok_or_else(|| format!("{} names no seat of the table's scene", file.display()))?;
-    // A rehearsal's seats are named by position: the party's names stay private.
-    let named = |id: &str| match (&rehearsal, scene.pcs.iter().position(|pc| pc.id == id)) {
-        (Some(_), Some(number)) => format!("PC {}", number + 1),
-        (None, Some(number)) => scene.pcs[number].name.to_owned(),
-        (_, None) => crate::table::capitalized(crate::scene::GM_NAME),
-    };
-    let name = named(seat.id);
+    let name = naming.seat(seat.id);
     let folder = launch
         .folder
         .clone()
@@ -360,9 +404,9 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         .filter(|(_, message)| message["result"]["isError"] == true)
         .count();
     out.push_str(&format!(
-        "\nWhat reached it, over {sessions} session{}: {calls} tool result{}, {refused} of them errors.\n",
-        if sessions == 1 { "" } else { "s" },
-        if calls == 1 { "" } else { "s" },
+        "\nWhat reached it, over {}: {}, {refused} of them errors.\n",
+        crate::render::count(sessions, "session"),
+        crate::render::count(calls, "tool result"),
     ));
     let told = told_at_the_table(&store);
     if told.is_none() {
@@ -374,18 +418,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     }
     let mut within_audiences = true;
     for (number, secret) in scene.secrets.iter().enumerate() {
-        let label = match (&rehearsal, secret.holder == GM) {
-            (None, true) => "The GM's own fact".to_owned(),
-            (None, false) => format!("{}'s confidence", named(secret.holder)),
-            (Some(_), true) => {
-                format!("Secret {} of the situation, the GM's own fact,", number + 1)
-            }
-            (Some(_), false) => format!(
-                "Secret {} of the situation, {}'s confidence,",
-                number + 1,
-                named(secret.holder)
-            ),
-        };
+        let label = naming.secret(number, secret);
         let reached = texts.iter().any(|(_, text)| text.contains(secret.fact));
         let audience = audience(
             Some(secret.holder),
@@ -440,7 +473,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         within_audiences &= passed;
     }
     let mut private: Vec<(usize, &str)> = Vec::new();
-    let mut naming: Vec<(usize, &str)> = Vec::new();
+    let mut controlling: Vec<(usize, &str)> = Vec::new();
     for (at, text) in &texts {
         for line in text.lines() {
             if line.contains(", privately to you: ")
@@ -450,34 +483,21 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             }
             let lower = line.to_lowercase();
             if CONTROL_WORDS.iter().any(|word| lower.contains(word))
-                && !naming.iter().any(|(_, seen)| *seen == line)
+                && !controlling.iter().any(|(_, seen)| *seen == line)
             {
-                naming.push((*at, line));
+                controlling.push((*at, line));
             }
         }
     }
-    // At a rehearsal, what was said is the party's: name where it lies instead.
-    let shown = |found: &[(usize, &str)]| -> String {
-        match rehearsal {
-            Some(_) => format!(
-                "    at {} of its record\n",
-                lines_at(found.iter().map(|(at, _)| *at))
-            ),
-            None => found
-                .iter()
-                .map(|(_, line)| format!("    {line}\n"))
-                .collect(),
-        }
-    };
     if !private.is_empty() {
         out.push_str("  Said to it privately:\n");
-        out.push_str(&shown(&private));
+        out.push_str(&naming.lines(&private));
     }
-    if naming.is_empty() {
+    if controlling.is_empty() {
         out.push_str("  Nothing it was told names a client, a provider or who controls a seat.\n");
     } else {
         out.push_str("  Lines it was told that may name who controls a seat; judge each:\n");
-        out.push_str(&shown(&naming));
+        out.push_str(&naming.lines(&controlling));
     }
     Ok(Inspection {
         report: out,
@@ -672,7 +692,7 @@ fn lines_at(at: impl Iterator<Item = usize>) -> String {
     let words: Vec<String> = lines.iter().map(usize::to_string).collect();
     format!(
         "line{} {}",
-        if words.len() == 1 { "" } else { "s" },
+        crate::render::plural(words.len()),
         words.join(", ")
     )
 }

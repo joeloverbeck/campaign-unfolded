@@ -27,6 +27,7 @@
 //! the archive's digest, never a title, heading or passage of the archive or situation:
 //! their output may be shared when something goes wrong.
 
+use crate::render::count;
 use crate::scene::{Dossier, GM, Outcome, Part, Pc, Scene, Secret, Step, same_title};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -46,9 +47,6 @@ const MISSING: &str = "The party archive the situation names cannot be read, so 
 const LAYOUT: &str = "The party archive's layout is not one the table reads: Markdown documents \
                       in players, shared and gm folders under one root.";
 const TOO_LARGE: &str = "The party archive exceeds the 32 MiB the table reads.";
-const CHANGED_SINCE: &str = "The situation file or the party archive has changed since the \
-                             rehearsal was prepared, so what its seats were told cannot be \
-                             compared with them.";
 
 /// A rehearsal ready to play: its scene, and the digest of the archive it was read from.
 pub struct Rehearsal {
@@ -142,6 +140,20 @@ struct Sources {
     archive_sha256: String,
 }
 
+impl Sources {
+    /// Which of the files read is not the one `prepared` records, by its digest, in
+    /// words; `None` when both are.
+    fn changed_since(&self, prepared: &Self) -> Option<&'static str> {
+        if self.archive_sha256 != prepared.archive_sha256 {
+            Some("The party archive is not the copy this rehearsal was prepared from.")
+        } else if self.situation_sha256 != prepared.situation_sha256 {
+            Some("The situation file is not the one this rehearsal was prepared from.")
+        } else {
+            None
+        }
+    }
+}
+
 /// The private record of a preparation, beside the rehearsal's store.
 #[derive(Serialize, Deserialize)]
 struct Prepared {
@@ -192,16 +204,14 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
         .map(|dossier| dossier.samples.len())
         .sum();
     Ok(format!(
-        "The rehearsal is prepared: {} PCs, {} common-history document{}, {samples} speech \
-         sample{} and {} decision{}. The archive's gm folder was left unpacked.\n\
+        "The rehearsal is prepared: {} PCs, {}, {} and {}. The archive's gm folder was \
+         left unpacked.\n\
          The party archive's SHA-256 is {digest}.\n\
          It is recorded, for you alone, in {}.\n",
         read.pcs.len(),
-        read.common.len(),
-        plural(read.common.len()),
-        plural(samples),
-        read.steps.len(),
-        plural(read.steps.len()),
+        count(read.common.len(), "common-history document"),
+        count(samples, "speech sample"),
+        count(read.steps.len(), "decision"),
         record.display()
     ))
 }
@@ -219,17 +229,8 @@ pub fn load(situation: &Path, store: &Path) -> Result<Rehearsal, String> {
     let prepared = Prepared::read(store).ok_or_else(|| {
         format!("This rehearsal has not been prepared. Prepare it first: {again}")
     })?;
-    if prepared.sources.archive_sha256 != sources.archive_sha256 {
-        return Err(format!(
-            "The party archive is not the copy this rehearsal was prepared from. Prepare it \
-             again: {again}"
-        ));
-    }
-    if prepared.sources.situation_sha256 != sources.situation_sha256 {
-        return Err(format!(
-            "The situation file is not the one this rehearsal was prepared from. Prepare it \
-             again: {again}"
-        ));
+    if let Some(changed) = sources.changed_since(&prepared.sources) {
+        return Err(format!("{changed} Prepare it again: {again}"));
     }
     Ok(Rehearsal {
         scene: Box::leak(Box::new(read)),
@@ -317,10 +318,10 @@ pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
     })?;
     let (situation, archive, sources) =
         read_sources(&prepared.sources.situation, Unpack::ForInspection)?;
-    if sources.situation_sha256 != prepared.sources.situation_sha256
-        || sources.archive_sha256 != prepared.sources.archive_sha256
-    {
-        return Err(CHANGED_SINCE.to_owned());
+    if let Some(changed) = sources.changed_since(&prepared.sources) {
+        return Err(format!(
+            "{changed} What its seats were told cannot be compared with it."
+        ));
     }
     let scene: &'static Scene = Box::leak(Box::new(scene(&situation, &archive, &sources)?));
     if scene.id != held {
@@ -360,15 +361,15 @@ fn passages(markdown: &str, place: &str, holder: Option<&'static str>) -> Vec<Pa
         .enumerate()
         .map(|(number, block)| {
             let position = format!("{place}, passage {}", number + 1);
-            let mut sentences = sentences(&block);
-            if sentences.len() < 2 {
-                sentences.clear();
+            let mut within = sentences(&block);
+            if within.len() < 2 {
+                within.clear();
             }
-            let sentences = sentences
+            let within = within
                 .into_iter()
                 .map(|(at, text)| passage(format!("{position}, {at}"), text, Vec::new()))
                 .collect();
-            passage(position, block, sentences)
+            passage(position, block, within)
         })
         .collect()
 }
@@ -707,10 +708,9 @@ fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<
         .count();
     if unnamed > 0 {
         return Err(format!(
-            "The archive holds {} PC dossier{} the situation does not name, beside the {named} \
-             it names. Every authored PC takes part in the rehearsal.",
-            unnamed,
-            plural(unnamed)
+            "The archive holds {} the situation does not name, beside the {named} it names. \
+             Every authored PC takes part in the rehearsal.",
+            count(unnamed, "PC dossier")
         ));
     }
     let mut common = Vec::new();
@@ -941,8 +941,4 @@ fn level_number(level: HeadingLevel) -> usize {
 /// The rehearsal's scene lives as long as the table that plays it: the whole process.
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
-}
-
-fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }

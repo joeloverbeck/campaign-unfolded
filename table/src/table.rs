@@ -1488,7 +1488,7 @@ impl Table {
             if heard > lines {
                 return Err(Refused(format!(
                     "You have heard {}. Look at the table again.",
-                    crate::render::lines(lines)
+                    crate::render::count(lines, "line")
                 ))
                 .into());
             }

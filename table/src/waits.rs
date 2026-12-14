@@ -22,6 +22,7 @@
 
 use crate::admission::Client;
 use crate::clock::Clock;
+use crate::render::count;
 use crate::table::{Answer, LATER, LEFT, SUPERSEDED};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -426,7 +427,7 @@ fn line(call: &Call) -> String {
     let what = if call.held {
         let ended = match call.outcome.as_str() {
             "woken" => {
-                let mut told = vec![lines(call.new)];
+                let mut told = vec![count(call.new, "new line")];
                 if let Some(decision) = call.decision {
                     told.push(format!("decision {decision}"));
                 }
@@ -462,7 +463,7 @@ fn line(call: &Call) -> String {
         if call.owed {
             what.push_str(", with a response to make");
         } else if call.unseen > 0 {
-            what.push_str(&format!(", with {} unseen", lines(call.unseen)));
+            what.push_str(&format!(", with {} unseen", count(call.unseen, "new line")));
         } else if call.after_end() {
             what.push_str(", after the scene ended");
         } else if call.idle() {
@@ -576,19 +577,9 @@ fn cause(cause: Option<&Cause>) -> String {
     }
 }
 
-fn lines(count: usize) -> String {
-    format!("{count} new line{}", if count == 1 { "" } else { "s" })
-}
-
-/// `number` of `thing`, in words, such as `2 lines`.
-fn count(number: usize, thing: &str) -> String {
-    format!("{number} {thing}{}", if number == 1 { "" } else { "s" })
-}
-
 /// A whole number of minutes in words, such as `30 minutes`.
 fn minutes(millis: u64) -> String {
-    let count = millis / 60_000;
-    format!("{count} minute{}", if count == 1 { "" } else { "s" })
+    count((millis / 60_000) as usize, "minute")
 }
 
 /// A length of time in hours, minutes and seconds.

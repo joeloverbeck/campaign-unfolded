@@ -23,7 +23,7 @@ pub fn view(view: &View) -> String {
     }
     out.push_str(&format!(
         "\nYou have heard {}.\n",
-        lines(view.history.len())
+        count(view.history.len(), "line")
     ));
     out.push_str(&status(view));
     out
@@ -93,7 +93,10 @@ pub fn news(new: &[Entry], view: &View) -> String {
         }
         out.push('\n');
     }
-    out.push_str(&format!("You have heard {}.\n", lines(view.history.len())));
+    out.push_str(&format!(
+        "You have heard {}.\n",
+        count(view.history.len(), "line")
+    ));
     out.push_str(&status(view));
     out
 }
@@ -159,7 +162,12 @@ pub fn either(names: &[String]) -> String {
     }
 }
 
-/// `count` lines, in words.
-pub fn lines(count: usize) -> String {
-    format!("{count} line{}", if count == 1 { "" } else { "s" })
+/// `number` of `thing`, in words, such as `1 line` or `2 lines`.
+pub fn count(number: usize, thing: &str) -> String {
+    format!("{number} {thing}{}", plural(number))
+}
+
+/// The ending of a plural noun counting `number`.
+pub fn plural(number: usize) -> &'static str {
+    if number == 1 { "" } else { "s" }
 }
