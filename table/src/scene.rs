@@ -184,6 +184,27 @@ impl Scene {
             .filter(move |secret| secret.holder == id)
             .map(|secret| secret.fact)
     }
+
+    /// Everything the scene itself gives the seat `id` to read, word for word: what it
+    /// tells every seat, the seat's own facts, the common history and the whole of its own
+    /// dossier.
+    pub fn given(&self, id: &str) -> Vec<&'static str> {
+        let mut given = vec![self.title, self.framing];
+        let steps: &'static [Step] = self.steps;
+        for step in steps {
+            given.push(step.question);
+            for option in step.options {
+                given.extend([option.action, option.consequence]);
+            }
+        }
+        given.extend(self.secrets_of(id));
+        let common: &'static [String] = self.common;
+        given.extend(common.iter().map(String::as_str));
+        if let Some(dossier) = self.dossier(id) {
+            given.extend(dossier.parts.iter().map(|part| part.text.as_str()));
+        }
+        given
+    }
 }
 
 pub static ORIGINAL: Scene = Scene {
