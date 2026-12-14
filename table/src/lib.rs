@@ -24,6 +24,6 @@ pub use running::Running;
 pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, Refused, SeatControl, Table,
-    View, capitalized,
+    Act, Again, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, NotSaid, Refused,
+    SeatControl, Table, View, capitalized,
 };

@@ -27,6 +27,7 @@
 //! the archive's digest, never a title, heading or passage of the archive or situation:
 //! their output may be shared when something goes wrong.
 
+use crate::render::count;
 use crate::scene::{Dossier, GM, Outcome, Part, Pc, Scene, Secret, Step, same_title};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -46,9 +47,6 @@ const MISSING: &str = "The party archive the situation names cannot be read, so 
 const LAYOUT: &str = "The party archive's layout is not one the table reads: Markdown documents \
                       in players, shared and gm folders under one root.";
 const TOO_LARGE: &str = "The party archive exceeds the 32 MiB the table reads.";
-const CHANGED_SINCE: &str = "The situation file or the party archive has changed since the \
-                             rehearsal was prepared, so what its seats were told cannot be \
-                             compared with them.";
 
 /// A rehearsal ready to play: its scene, and the digest of the archive it was read from.
 pub struct Rehearsal {
@@ -142,6 +140,20 @@ struct Sources {
     archive_sha256: String,
 }
 
+impl Sources {
+    /// Which of the files read is not the one `prepared` records, by its digest, in
+    /// words; `None` when both are.
+    fn changed_since(&self, prepared: &Self) -> Option<&'static str> {
+        if self.archive_sha256 != prepared.archive_sha256 {
+            Some("The party archive is not the copy this rehearsal was prepared from.")
+        } else if self.situation_sha256 != prepared.situation_sha256 {
+            Some("The situation file is not the one this rehearsal was prepared from.")
+        } else {
+            None
+        }
+    }
+}
+
 /// The private record of a preparation, beside the rehearsal's store.
 #[derive(Serialize, Deserialize)]
 struct Prepared {
@@ -192,16 +204,14 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
         .map(|dossier| dossier.samples.len())
         .sum();
     Ok(format!(
-        "The rehearsal is prepared: {} PCs, {} common-history document{}, {samples} speech \
-         sample{} and {} decision{}. The archive's gm folder was left unpacked.\n\
+        "The rehearsal is prepared: {} PCs, {}, {} and {}. The archive's gm folder was \
+         left unpacked.\n\
          The party archive's SHA-256 is {digest}.\n\
          It is recorded, for you alone, in {}.\n",
         read.pcs.len(),
-        read.common.len(),
-        plural(read.common.len()),
-        plural(samples),
-        read.steps.len(),
-        plural(read.steps.len()),
+        count(read.common.len(), "common-history document"),
+        count(samples, "speech sample"),
+        count(read.steps.len(), "decision"),
         record.display()
     ))
 }
@@ -219,17 +229,8 @@ pub fn load(situation: &Path, store: &Path) -> Result<Rehearsal, String> {
     let prepared = Prepared::read(store).ok_or_else(|| {
         format!("This rehearsal has not been prepared. Prepare it first: {again}")
     })?;
-    if prepared.sources.archive_sha256 != sources.archive_sha256 {
-        return Err(format!(
-            "The party archive is not the copy this rehearsal was prepared from. Prepare it \
-             again: {again}"
-        ));
-    }
-    if prepared.sources.situation_sha256 != sources.situation_sha256 {
-        return Err(format!(
-            "The situation file is not the one this rehearsal was prepared from. Prepare it \
-             again: {again}"
-        ));
+    if let Some(changed) = sources.changed_since(&prepared.sources) {
+        return Err(format!("{changed} Prepare it again: {again}"));
     }
     Ok(Rehearsal {
         scene: Box::leak(Box::new(read)),
@@ -292,13 +293,16 @@ pub struct Inspected {
 }
 
 /// One block of a dossier or a `gm` document: a heading, a paragraph, a quotation, a list
-/// or a code block, as its source words it.
+/// or a code block, as its source words it; or one sentence or list item of such a block.
 pub struct Passage {
     /// Where it lies, in words that quote none of it.
     pub position: String,
     /// The seat of the PC whose dossier holds it; `None` for the `gm` folder's.
     pub holder: Option<&'static str>,
     pub text: String,
+    /// A block's sentences and list items, when it has more than one, each a passage of
+    /// its own.
+    pub sentences: Vec<Passage>,
 }
 
 /// For the owner's inspection of a seat at the rehearsal whose store, `store`, holds the
@@ -314,10 +318,10 @@ pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
     })?;
     let (situation, archive, sources) =
         read_sources(&prepared.sources.situation, Unpack::ForInspection)?;
-    if sources.situation_sha256 != prepared.sources.situation_sha256
-        || sources.archive_sha256 != prepared.sources.archive_sha256
-    {
-        return Err(CHANGED_SINCE.to_owned());
+    if let Some(changed) = sources.changed_since(&prepared.sources) {
+        return Err(format!(
+            "{changed} What its seats were told cannot be compared with it."
+        ));
     }
     let scene: &'static Scene = Box::leak(Box::new(scene(&situation, &archive, &sources)?));
     if scene.id != held {
@@ -330,32 +334,12 @@ pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
     let mut found = Vec::new();
     for (number, (pc, seat)) in situation.pcs.iter().zip(scene.pcs).enumerate() {
         let text = archive.players.get(&pc.dossier).map_or("", String::as_str);
-        found.extend(
-            passages(text)
-                .into_iter()
-                .enumerate()
-                .map(|(passage, text)| Passage {
-                    position: format!("PC {}'s dossier, passage {}", number + 1, passage + 1),
-                    holder: Some(seat.id),
-                    text,
-                }),
-        );
+        let place = format!("PC {}'s dossier", number + 1);
+        found.extend(passages(text, &place, Some(seat.id)));
     }
     for (number, text) in archive.gm.values().enumerate() {
-        found.extend(
-            passages(text)
-                .into_iter()
-                .enumerate()
-                .map(|(passage, text)| Passage {
-                    position: format!(
-                        "The archive's gm folder, document {} by name, passage {}",
-                        number + 1,
-                        passage + 1
-                    ),
-                    holder: None,
-                    text,
-                }),
-        );
+        let place = format!("The archive's gm folder, document {} by name", number + 1);
+        found.extend(passages(text, &place, None));
     }
     Ok(Inspected {
         scene,
@@ -363,8 +347,142 @@ pub fn inspected(store: &Path, held: &str) -> Result<Inspected, String> {
     })
 }
 
+/// The passages of `markdown`, which lies at `place` and which `holder` may know: each
+/// block, with its sentences and list items when it has more than one.
+fn passages(markdown: &str, place: &str, holder: Option<&'static str>) -> Vec<Passage> {
+    let passage = |position: String, text: String, sentences| Passage {
+        position,
+        holder,
+        text,
+        sentences,
+    };
+    blocks(markdown)
+        .into_iter()
+        .enumerate()
+        .map(|(number, block)| {
+            let position = format!("{place}, passage {}", number + 1);
+            let mut within = sentences(&block);
+            if within.len() < 2 {
+                within.clear();
+            }
+            let within = within
+                .into_iter()
+                .map(|(at, text)| passage(format!("{position}, {at}"), text, Vec::new()))
+                .collect();
+            passage(position, block, within)
+        })
+        .collect()
+}
+
+/// The sentences of `block`, one block of Markdown, each with where it lies in the block:
+/// `sentence 2`, or in a list, `item 3` or `item 3, sentence 2`. A sentence ends at `.`,
+/// `!` or `?`, with any closing quotes or brackets, before a space; a list item, a
+/// paragraph or a heading ends one too.
+fn sentences(block: &str) -> Vec<(String, String)> {
+    // The block's runs of text, each with the number of the list item it lies in.
+    let mut runs: Vec<(Option<usize>, String)> = Vec::new();
+    // The numbers of the list items open around the text now.
+    let mut open: Vec<usize> = Vec::new();
+    let mut items = 0;
+    let mut run = String::new();
+    for event in Parser::new(block) {
+        let (end, starts) = match event {
+            Event::Text(text) | Event::Code(text) => {
+                run.push_str(&text);
+                continue;
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                run.push(' ');
+                continue;
+            }
+            Event::Start(tag) => (TagEnd::from(tag), true),
+            Event::End(end) => (end, false),
+            _ => continue,
+        };
+        if matches!(
+            end,
+            TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Superscript
+                | TagEnd::Subscript
+                | TagEnd::Link
+                | TagEnd::Image
+        ) {
+            continue;
+        }
+        // Where a block starts or ends, the run of text before it ends.
+        let ended = std::mem::take(&mut run);
+        if !ended.trim().is_empty() {
+            runs.push((open.last().copied(), ended));
+        }
+        if end == TagEnd::Item {
+            if starts {
+                items += 1;
+                open.push(items);
+            } else {
+                open.pop();
+            }
+        }
+    }
+    if !run.trim().is_empty() {
+        runs.push((None, run));
+    }
+    let found: Vec<(Option<usize>, &str)> = runs
+        .iter()
+        .flat_map(|(item, run)| split(run).into_iter().map(move |text| (*item, text.trim())))
+        .collect();
+    let mut numbers: BTreeMap<Option<usize>, usize> = BTreeMap::new();
+    found
+        .iter()
+        .map(|(item, text)| {
+            let number = *numbers.entry(*item).and_modify(|n| *n += 1).or_insert(1);
+            let at = match item {
+                None => format!("sentence {number}"),
+                Some(item)
+                    if found
+                        .iter()
+                        .filter(|(other, _)| other == &Some(*item))
+                        .count()
+                        == 1 =>
+                {
+                    format!("item {item}")
+                }
+                Some(item) => format!("item {item}, sentence {number}"),
+            };
+            (at, (*text).to_owned())
+        })
+        .collect()
+}
+
+/// `text` in sentences, each ending at `.`, `!` or `?`, with any closing quotes or
+/// brackets, before a space.
+fn split(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, c)) = chars.next() {
+        if !matches!(c, '.' | '!' | '?') {
+            continue;
+        }
+        while chars
+            .next_if(|(_, c)| matches!(c, '"' | '\'' | '”' | '’' | ')' | ']'))
+            .is_some()
+        {}
+        if let Some(&(at, next)) = chars.peek()
+            && next.is_whitespace()
+        {
+            found.push(&text[start..at]);
+            start = at;
+        }
+    }
+    found.push(&text[start..]);
+    found.retain(|sentence| !sentence.trim().is_empty());
+    found
+}
+
 /// The blocks of `markdown`, in order, each as its source words it.
-fn passages(markdown: &str) -> Vec<String> {
+fn blocks(markdown: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut depth = 0usize;
     for (event, range) in Parser::new(markdown).into_offset_iter() {
@@ -590,10 +708,9 @@ fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<
         .count();
     if unnamed > 0 {
         return Err(format!(
-            "The archive holds {} PC dossier{} the situation does not name, beside the {named} \
-             it names. Every authored PC takes part in the rehearsal.",
-            unnamed,
-            plural(unnamed)
+            "The archive holds {} the situation does not name, beside the {named} it names. \
+             Every authored PC takes part in the rehearsal.",
+            count(unnamed, "PC dossier")
         ));
     }
     let mut common = Vec::new();
@@ -824,8 +941,4 @@ fn level_number(level: HeadingLevel) -> usize {
 /// The rehearsal's scene lives as long as the table that plays it: the whole process.
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
-}
-
-fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }

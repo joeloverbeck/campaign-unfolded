@@ -14,11 +14,11 @@
 //!
 //! **The floor.** While a decision is open, one seat holds the floor, set by the open
 //! work: the GM until it poses the decision, and again from the choice until it narrates
-//! what follows; the step's PC until it chooses. The holder speaks and acts freely. Every other seat says one line,
-//! aloud or to one companion, each time the holder speaks or acts, and then has had its
-//! say: other seats' words do not wake it, and words it sends anyway are answered, unsaid,
-//! that it may speak again once the holder speaks or acts. An act moves the open work and
-//! gives every seat its line again. A line of the deciding PC's gives one to the seats
+//! what follows; the step's PC until it chooses. The holder speaks and acts freely. Every
+//! other seat says one line, aloud or to one companion, and then has had its say until its
+//! line is given back: other seats' words do not wake it, and words it sends anyway are
+//! answered, unsaid, with what gives its line back ([`Again`]). An act moves the open work
+//! and gives every seat its line again. A line of the deciding PC's gives one to the seats
 //! that heard it alone, so a confidence shows no other PC that it was said. Every seat is
 //! paced alike, whoever controls it, and nothing a seat is told names a controller.
 //!
@@ -58,10 +58,75 @@ const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
 pub(crate) const CLOSED: &str = "The table has closed.";
-/// What the table answers a seat that has had its say and speaks anyway. It is the same
-/// for every seat and names none.
-pub(crate) const HAD_ITS_SAY: &str = "Not said: you have had your say for now. You may speak \
-     again once the seat that holds the floor speaks or acts.";
+/// The status of the table's answer to words a seat sent after it had had its say.
+pub(crate) const LATER: &str = "later";
+
+/// What gives a seat that has had its say its line back, by who holds the floor. What it
+/// is told is the same for every seat in that phase and names no controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Again {
+    /// The GM holds the floor: only its pose of a decision, or its narration of what
+    /// follows a choice.
+    GmActs,
+    /// A PC decides: each of that PC's lines, to the seats that hear it, and its choice.
+    PcSpeaksOrChooses,
+}
+
+impl Again {
+    /// When the seat may speak again, in words.
+    fn when(self) -> &'static str {
+        match self {
+            Self::GmActs => {
+                "once the GM poses a decision or tells what follows a choice, not when it \
+                 narrates otherwise"
+            }
+            Self::PcSpeaksOrChooses => {
+                "once the PC whose decision it is speaks in your hearing or chooses"
+            }
+        }
+    }
+
+    /// What the seat's status says.
+    pub fn status(self) -> String {
+        format!(
+            "You have had your say: you may speak again {}.",
+            self.when()
+        )
+    }
+
+    /// What the table answers words the seat sends anyway.
+    pub fn not_said(self) -> String {
+        format!(
+            "Not said: you have had your say for now. You may speak again {}.",
+            self.when()
+        )
+    }
+}
+
+/// Why words a seat sent were not said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSaid {
+    Refused(Refused),
+    /// The seat has had its say. Not a refusal: every seat's words wait for their moment.
+    Later(Again),
+}
+
+impl From<Refused> for NotSaid {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+/// What the caller is told, as any refusal is.
+impl From<NotSaid> for Refused {
+    fn from(not_said: NotSaid) -> Self {
+        match not_said {
+            NotSaid::Refused(refused) => refused,
+            NotSaid::Later(again) => Self(again.not_said()),
+        }
+    }
+}
 
 /// Where the answer to one request goes. The table answers most requests at once, and
 /// holds a wait's until something reaches its seat.
@@ -124,9 +189,9 @@ pub struct View {
     #[serde(default)]
     pub knows: Vec<String>,
     /// Whether the seat has had its say: it said its line while another seat held the
-    /// floor, and may speak again once that seat speaks or acts.
+    /// floor. If it has, what gives its line back.
     #[serde(default)]
-    pub had_its_say: bool,
+    pub had_its_say: Option<Again>,
     /// The GM's preparation for the work in hand. A PC has none.
     pub notes: Vec<String>,
     /// What is written for this seat beyond the scene. The original scene has none.
@@ -298,9 +363,14 @@ impl Play {
     }
 
     /// Whether `seat` has had its say: it said a line while another seat held the floor,
-    /// and that seat has neither acted since nor said a line in its hearing.
-    fn had_its_say(&self, seat: &str) -> bool {
-        self.worker().is_some_and(|holder| holder != seat) && self.said.contains(seat)
+    /// and nothing has given its line back since. If it has, what will.
+    fn had_its_say(&self, seat: &str) -> Option<Again> {
+        let holder = self.worker().filter(|holder| *holder != seat)?;
+        self.said.contains(seat).then_some(if holder == GM {
+            Again::GmActs
+        } else {
+            Again::PcSpeaksOrChooses
+        })
     }
 
     /// `seat` said a line, which `audience` heard.
@@ -967,7 +1037,7 @@ impl Table {
             // A seat that has had its say is not woken by other seats' words; the owner's
             // diagnostics count what reached its wait without waking it.
             let unseen = view.history.len().saturating_sub(shown);
-            if unseen > 0 && view.had_its_say {
+            if unseen > 0 && view.had_its_say.is_some() {
                 self.log.withheld(&identity, unseen);
             } else if unseen > 0 {
                 events.push(Told::News(()));
@@ -1172,7 +1242,7 @@ impl Table {
         };
         let shown = self.shown.get(identity).copied().unwrap_or(0);
         // What reached a seat that has had its say waits until it may answer.
-        let news = view.history.len() > shown && !view.had_its_say;
+        let news = view.history.len() > shown && view.had_its_say.is_none();
         if view.ended && !news {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
@@ -1367,7 +1437,7 @@ impl Table {
         key: &str,
         heard: usize,
         words: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<String, NotSaid> {
         self.say(caller, key, heard, None, words)
     }
 
@@ -1383,7 +1453,7 @@ impl Table {
         heard: usize,
         to: &str,
         words: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<String, NotSaid> {
         self.say(caller, key, heard, Some(to), words)
     }
 
@@ -1395,19 +1465,19 @@ impl Table {
         heard: usize,
         to: Option<&str>,
         words: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<String, NotSaid> {
         self.once(caller, key, |table, seat| {
             // Nothing is said at the table once the scene has ended; the refusal goes to
             // the seat that spoke alone.
             if table.play.ended() {
-                return Err(Refused(SCENE_ENDED.to_owned()));
+                return Err(Refused(SCENE_ENDED.to_owned()).into());
             }
             let words = words.trim();
             if words.is_empty() {
-                return Err(Refused("There were no words to say.".to_owned()));
+                return Err(Refused("There were no words to say.".to_owned()).into());
             }
-            if table.play.had_its_say(seat) {
-                return Err(Refused(HAD_ITS_SAY.to_owned()));
+            if let Some(again) = table.play.had_its_say(seat) {
+                return Err(NotSaid::Later(again));
             }
             let lines = table
                 .play
@@ -1418,8 +1488,9 @@ impl Table {
             if heard > lines {
                 return Err(Refused(format!(
                     "You have heard {}. Look at the table again.",
-                    crate::render::lines(lines)
-                )));
+                    crate::render::count(lines, "line")
+                ))
+                .into());
             }
             let (audience, answer) = match to {
                 Some(to) => {
@@ -1481,12 +1552,12 @@ impl Table {
     /// Carry out `caller`'s request `key` once, through `act`, which records it: the
     /// answer the table recorded. A request the table accepted before gets that answer
     /// again, and `act` does not run. Whatever it reached is told to the seats waiting.
-    fn once(
+    fn once<E: From<Refused>>(
         &mut self,
         caller: Caller,
         key: &str,
-        act: impl FnOnce(&mut Self, &'static str) -> Result<(), Refused>,
-    ) -> Result<String, Refused> {
+        act: impl FnOnce(&mut Self, &'static str) -> Result<(), E>,
+    ) -> Result<String, E> {
         let seat = self.seat_of(caller)?;
         if let Caller::Owner { .. } = caller {
             self.log.cause(Cause::of(seat, "owner", None));
@@ -1496,11 +1567,9 @@ impl Table {
         }
         act(self, seat)?;
         self.tend();
-        self.play
-            .store
-            .recorded(seat, key)
-            .map_err(unavailable)?
-            .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))
+        let recorded = self.play.store.recorded(seat, key).map_err(unavailable)?;
+        Ok(recorded
+            .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))?)
     }
 }
 
@@ -1524,14 +1593,12 @@ fn refused(reason: &str) -> serde_json::Value {
     json!({"status": "refused", "reason": reason})
 }
 
-fn accepted(answer: Result<String, Refused>) -> serde_json::Value {
-    match answer {
+fn accepted(answer: Result<String, impl Into<NotSaid>>) -> serde_json::Value {
+    match answer.map_err(Into::into) {
         Ok(text) => json!({"status": "accepted", "text": text}),
         // Not a refusal: the seat's words wait for their moment, as every seat's do.
-        Err(Refused(reason)) if reason == HAD_ITS_SAY => {
-            json!({"status": "later", "reason": reason})
-        }
-        Err(Refused(reason)) => refused(&reason),
+        Err(NotSaid::Later(again)) => json!({"status": LATER, "reason": again.not_said()}),
+        Err(NotSaid::Refused(Refused(reason))) => refused(&reason),
     }
 }
 

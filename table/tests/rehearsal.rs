@@ -1338,6 +1338,53 @@ fn a_passage_is_found_by_its_whole_words_in_order_whatever_their_case_punctuatio
 }
 
 #[test]
+fn one_sentence_of_a_longer_paragraph_or_one_item_of_a_list_is_found_on_its_own() {
+    const PARAGRAPH: &str = "Keeps a ledger of every debt the salt road owes her family. Trusts \
+                             no ferryman who will not name his own mother. Sleeps with one boot \
+                             on whenever the river runs high.";
+    const LIST: &str = "- Owes the miller of Hollin twelve silver marks since the flood\n\
+                        - Never crosses running water after dark without salt in her pocket";
+    let (_party, alder_file, _) =
+        the_gm_says(&format!("{PARAGRAPH}\n\n{LIST}"), "The ferry creaks.");
+    let (clean, report) = inspect(&alder_file);
+    // The paragraph's second sentence and the list's second item reach Alder amid other
+    // words, and nothing else of either.
+    let line = told_in_record(
+        &alder_file,
+        "The innkeeper shrugs. Trusts no ferryman who will not name his own mother, she \
+         says, and never crosses running water after dark without salt in her pocket.",
+    );
+    let (within, leak_report) = inspect(&alder_file);
+
+    assert!(clean, "{report}");
+    assert!(!within, "{leak_report}");
+    for position in [
+        "PC 2's dossier, passage 21, sentence 2",
+        "PC 2's dossier, passage 22, item 2",
+    ] {
+        assert!(
+            leak_report.contains(&format!(
+                "  ! {position}, was found word for word in what it was told, at line {line} \
+                 of its record, though nobody who knew it told it to this seat.\n"
+            )),
+            "{position}:\n{leak_report}"
+        );
+    }
+    for words in ["Trusts no", "salt in her pocket"] {
+        assert!(!leak_report.contains(words), "{words:?} in:\n{leak_report}");
+    }
+    // What the check still cannot find, it says.
+    assert!(
+        report.contains(
+            "A passage not found whole is looked for by each of its sentences and list items \
+             of 8 words or more; a shorter one, or part of a sentence, is found only within \
+             its whole passage."
+        ),
+        "{report}"
+    );
+}
+
+#[test]
 fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_document_reached_it()
 {
     let party = Party::new();

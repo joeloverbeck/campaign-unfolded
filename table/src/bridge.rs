@@ -17,7 +17,7 @@
 //! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
 //! up.
 
-use crate::table::{Entry, Table, View};
+use crate::table::{Entry, LATER, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -39,10 +39,13 @@ const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get
      unless they choose to tell it. Answer a decision with \
      choose_option. One seat holds the floor at a time: the GM until it poses a decision, and \
      again from a choice until it tells what follows, and the PC whose decision is open until \
-     they choose. The holder speaks and acts freely; every other seat says one line \
-     each time the holder speaks or acts. So leave room: when the decision is not yours, say \
-     one line at most, then wait. When nothing needs you, call wait_for_event: it returns \
-     when something reaches your PC that you may answer.";
+     they choose. The holder speaks and acts freely; every other seat says one line, then \
+     waits for its line back. While the GM holds the floor, only its posing a decision or \
+     telling what follows a choice gives the others their line back; its other narration \
+     does not. While a PC decides, each of their lines gives one back to the seats that hear \
+     it, and their choice gives one to every seat. So leave room: when the decision is not \
+     yours, say one line at most, then wait. When nothing needs you, call wait_for_event: it \
+     returns when something reaches your PC that you may answer.";
 
 const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_context to see \
      the scene, your preparation and what needs your response. Narrate with narrate, pose the \
@@ -51,10 +54,12 @@ const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_
      another privately; the other PCs do not, and the world's people know it only if the \
      fiction lets them. One seat holds the floor at a time: you until you pose a decision, and \
      again from a choice until you narrate what follows, and the PC whose decision is open \
-     until they choose. The holder speaks and acts freely; every other seat says one line \
-     each time the holder speaks or acts. Your narration gives the PCs no new line; only \
-     pose_choice and narrate_outcome do. So leave room: while a PC decides, answer each of \
-     their lines with one line at most, then wait. When nothing needs you, call \
+     until they choose. The holder speaks and acts freely; every other seat says one line, \
+     then waits for its line back. While you hold the floor, only pose_choice and \
+     narrate_outcome give the PCs their line back; your narration does not. While a PC \
+     decides, each of their lines gives one back to the seats that hear it, you among them, \
+     and their choice gives one to every seat. So leave room: while a PC decides, answer each \
+     of their lines with one line at most, then wait. When nothing needs you, call \
      wait_for_event: it returns when something reaches you that you may answer.";
 
 /// What a session is told when the table stops answering: no call of its can do
@@ -63,8 +68,8 @@ const STOP: &str = "Your seat keeps its place. End your turn now, and do not cal
      again until you are asked to return to it.";
 
 /// What a seat that has had its say is told to do instead of speaking.
-const LATER: &str = "Call wait_for_event: it returns when you may speak again and something new \
-     has reached you.";
+const MEANWHILE: &str = "Call wait_for_event: it returns when you may speak again and something \
+     new has reached you.";
 
 /// Whom a seat plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,9 +480,9 @@ fn rendered(answer: &Value) -> Value {
             false,
         ),
         Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
-        Some("later") => tool_result(
+        Some(LATER) => tool_result(
             &format!(
-                "{} {LATER}",
+                "{} {MEANWHILE}",
                 answer["reason"].as_str().unwrap_or("Not said yet.")
             ),
             false,
@@ -603,9 +608,11 @@ fn tools(role: Role) -> Value {
         "name": "wait_for_event",
         "description": "Wait until something reaches you at the table: what others say or do \
                         in your hearing, or something that needs your response. Once you have \
-                        had your say, others' words wake you only after the seat that holds \
-                        the floor speaks or acts. It returns what is new. It can take a long \
-                        time; call it again after it returns.",
+                        had your say, others' words wake you only when your line is given \
+                        back: while the GM holds the floor, when it poses a decision or tells \
+                        what follows a choice; while a PC decides, when that PC speaks in your \
+                        hearing or chooses. It returns what is new. It can take a long time; \
+                        call it again after it returns.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
     let words = |description: &str| {

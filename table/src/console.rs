@@ -5,7 +5,7 @@
 
 use crate::admission::Client;
 use crate::handing::Handing;
-use crate::table::{Caller, Controller, Lapse, Refused, Table};
+use crate::table::{Again, Caller, Controller, Lapse, Refused, Table};
 use std::collections::HashMap;
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
@@ -31,8 +31,9 @@ pub struct Console {
     shown: usize,
     /// The revision of the open work the owner was last shown, if it was theirs.
     revision: Option<u64>,
-    /// Whether the owner's seat had had its say when they were last shown it.
-    had_its_say: bool,
+    /// Whether the owner's seat had had its say when they were last shown it, and what
+    /// would give its line back.
+    had_its_say: Option<Again>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
@@ -62,7 +63,7 @@ impl Console {
             seat: seat.to_owned(),
             shown: 0,
             revision: None,
-            had_its_say: false,
+            had_its_say: None,
             handing: None,
             resumes: HashMap::new(),
         }
@@ -234,7 +235,9 @@ impl Console {
                 let Some((to, words)) = companion(table, &self.seat, named) else {
                     return Some(format!("{}\n", self.help()));
                 };
-                table.confide(caller, &key, self.shown, &to, &words)
+                table
+                    .confide(caller, &key, self.shown, &to, &words)
+                    .map_err(Refused::from)
             }
             ("/pose", question) => match self.revision {
                 Some(revision) => table.pose(caller, &key, revision, question),
@@ -265,7 +268,9 @@ impl Console {
             }
             ("", "") => return Some(String::new()),
             (command, _) if command.starts_with('/') => return Some(format!("{}\n", self.help())),
-            _ => table.speak(caller, &key, self.shown, line),
+            _ => table
+                .speak(caller, &key, self.shown, line)
+                .map_err(Refused::from),
         };
         Some(match answer {
             Ok(text) => format!("{text}\n"),
