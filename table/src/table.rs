@@ -45,9 +45,9 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Instant;
 use unfolded_agent_players::seats::{
-    ClaimRefused, Event as Told, Game, Holder, Joining, Pending, Refusal, Seats, Submitted, Waiting,
+    ClaimRefused, Event as Told, Game, Heard, Holder, Joining, Pending, Refusal, Seats, Submitted,
+    Waiting,
 };
 
 const STOPPED: &str = "The party stops here.";
@@ -998,55 +998,55 @@ impl Table {
         }
     }
 
-    /// Bring the table up to date: end the waits of sessions that have gone, let the
-    /// scene's words do any GM work they stand in for, and answer every wait that
-    /// something has reached.
+    /// Bring the table up to date: let the scene's words do any GM work they stand in for,
+    /// end the waits of sessions that have gone, and answer every wait that something has
+    /// reached.
     pub fn tend(&mut self) {
         let now = self.clock.now();
-        for stopped in self.seats.end_hung_up(|reply| reply.hung_up(), now) {
-            if let Some(seat) = self.seats.seat(&stopped).copied() {
-                self.lapses.push((seat, Lapse::StoppedWaiting));
-            }
-        }
         self.play.stand_in = self.stand_in();
         if self.play.stand_in && self.play.worker() == Some(GM) {
             self.log.cause(Cause::of(GM, "stand-in", None));
         }
         // A store that cannot be written leaves the work open, for the next request.
         let _ = self.play.stand_in_now();
-        self.tell(now);
-    }
-
-    /// Answer each held wait that something has reached.
-    fn tell(&mut self, now: Instant) {
-        let waiting: Vec<String> = self
-            .seats
-            .sessions()
-            .filter(|identity| self.seats.waits(identity))
-            .map(str::to_owned)
-            .collect();
-        for identity in waiting {
-            let Some(seat) = self.seats.seat(&identity).copied() else {
-                continue;
-            };
-            let Ok(view) = self.play.view(seat) else {
-                continue;
-            };
-            let shown = self.shown.get(&identity).copied().unwrap_or(0);
-            let mut events = Vec::new();
-            // A seat that has had its say is not woken by other seats' words; the owner's
-            // diagnostics count what reached its wait without waking it.
-            let unseen = view.history.len().saturating_sub(shown);
-            if unseen > 0 && view.had_its_say.is_some() {
-                self.log.withheld(&identity, unseen);
-            } else if unseen > 0 {
-                events.push(Told::News(()));
-            }
-            if let Some(pending) = &view.pending {
-                events.push(Told::Decision(pending.revision));
-            }
-            if let Some((reply, _)) = self.seats.tell(&identity, events, now) {
-                reply.send(self.woken(&identity, view, shown).to_string());
+        let mut views = HashMap::new();
+        let play = &self.play;
+        let shown = &self.shown;
+        let log = &self.log;
+        let frame = self.seats.frame(
+            |reply| reply.hung_up(),
+            |identity, &seat| {
+                let Ok(view) = play.view(seat) else {
+                    return Vec::new();
+                };
+                let seen = shown.get(identity).copied().unwrap_or(0);
+                let mut events = Vec::new();
+                // A seat that has had its say is not woken by other seats' words; the
+                // owner's diagnostics count what reached its wait without waking it.
+                let unseen = view.history.len().saturating_sub(seen);
+                if unseen > 0 && view.had_its_say.is_some() {
+                    log.withheld(identity, unseen);
+                } else if unseen > 0 {
+                    events.push(Told::News(()));
+                }
+                if let Some(pending) = &view.pending {
+                    events.push(Told::Decision(pending.revision));
+                }
+                if !events.is_empty() {
+                    views.insert(identity.to_owned(), (view, seen));
+                }
+                events
+            },
+            now,
+        );
+        for (_, seat) in frame.hung_up {
+            self.lapses.push((seat, Lapse::StoppedWaiting));
+        }
+        for woken in frame.answers {
+            if let Some((view, seen)) = views.remove(&woken.identity) {
+                woken
+                    .reply
+                    .send(self.woken(&woken.identity, view, seen).to_string());
             }
         }
     }
@@ -1068,15 +1068,21 @@ impl Table {
             reply.send(refused("The table did not understand that request.").to_string());
             return;
         };
-        if let Some(identity) = request.identity() {
-            if self.grant(identity).is_none() {
-                // Sessions are the running table's alone: after a restart it knows none,
-                // and the bridge joins again with its seat's credential.
-                reply.send(json!({"status": "unseated", "reason": UNSEATED}).to_string());
-                return;
+        let seated = match request.identity() {
+            Some(identity) => {
+                if self.grant(identity).is_none() {
+                    // Sessions are the running table's alone: after a restart it knows none,
+                    // and the bridge joins again with its seat's credential.
+                    reply.send(json!({"status": "unseated", "reason": UNSEATED}).to_string());
+                    return;
+                }
+                match self.seats.hear(identity, self.clock.now()) {
+                    Heard::Seated(&seat) => Some(seat),
+                    Heard::Ended(_) | Heard::Unknown => None,
+                }
             }
-            self.seats.heard(identity, self.clock.now());
-        }
+            None => None,
+        };
         let reply = match (request.identity(), request.op()) {
             (Some(identity), Some(op)) => self.noting(identity, op, reply),
             _ => reply,
@@ -1085,12 +1091,14 @@ impl Table {
             Request::Wait { identity } => self.wait(&identity, reply),
             request => {
                 let acting = request.identity().map(str::to_owned);
-                let before = acting.as_deref().and_then(|identity| self.seen(identity));
-                let answer = self.answer(request);
+                let before = acting
+                    .as_deref()
+                    .zip(seated)
+                    .and_then(|(identity, seat)| self.seen(identity, seat));
+                let answer = self.answer(request, seated);
                 // What a session's own request did, its answer told it: no news to it.
-                if let (Some(identity), Some(true)) = (&acting, before)
+                if let (Some(identity), Some(seat), Some(true)) = (&acting, seated, before)
                     && answer["status"] == "accepted"
-                    && let Some(seat) = self.seats.seat(identity).copied()
                     && let Ok(view) = self.play.view(seat)
                 {
                     self.shown.insert(identity.clone(), view.history.len());
@@ -1148,13 +1156,12 @@ impl Table {
     }
 
     /// Whether the session `identity` has been shown everything its seat has seen.
-    fn seen(&self, identity: &str) -> Option<bool> {
-        let seat = *self.seats.seat(identity)?;
+    fn seen(&self, identity: &str, seat: &'static str) -> Option<bool> {
         let view = self.play.view(seat).ok()?;
         Some(self.shown.get(identity).copied().unwrap_or(0) >= view.history.len())
     }
 
-    fn answer(&mut self, request: Request) -> serde_json::Value {
+    fn answer(&mut self, request: Request, seated: Option<&'static str>) -> serde_json::Value {
         match request {
             Request::Join {
                 credential,
@@ -1166,10 +1173,10 @@ impl Table {
                 }) {
                     Ok(view) => {
                         self.shown.insert(identity.clone(), view.history.len());
-                        let _ = self.seats.read(&identity);
-                        if let Some(pending) = &view.pending {
-                            self.seats.told_in_answer(&identity, pending.revision);
-                        }
+                        let _ = self.seats.read(
+                            &identity,
+                            view.pending.as_ref().map(|pending| pending.revision),
+                        );
                         json!({"status": "context", "view": view})
                     }
                     Err(Refused(reason)) => refused(&reason),
@@ -1183,7 +1190,7 @@ impl Table {
             }
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
-                if let Some(seat) = self.seats.seat(&identity).copied() {
+                if let Some(seat) = seated {
                     self.lapses.push((seat, Lapse::Ended));
                 }
                 if let Some(ended) = self.seats.leave(&identity)
@@ -1266,7 +1273,7 @@ impl Table {
             }
             // It would wait for nothing but the response it owes.
             Waiting::Refused(reply) => {
-                let _ = self.seats.read(identity);
+                let _ = self.seats.read(identity, None);
                 self.shown.insert(identity.to_owned(), view.history.len());
                 reply.send(json!({"status": "yours", "view": view}).to_string());
             }
@@ -1411,10 +1418,10 @@ impl Table {
                 Caller::Session { identity } => {
                     match table
                         .seats
-                        .submit(identity, revision, choice, &mut table.play)
+                        .submit(identity, revision, choice, &mut table.play, |_| ())
                     {
-                        Submitted::Applied => Ok(()),
-                        Submitted::Held => {
+                        Submitted::Applied(()) => Ok(()),
+                        Submitted::Held(()) => {
                             Err(Refused("The table could not apply that now.".to_owned()))
                         }
                         Submitted::Refused(Refusal::Stale { .. }) => Err(stale()),
