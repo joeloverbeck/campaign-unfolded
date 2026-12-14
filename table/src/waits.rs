@@ -5,9 +5,10 @@
 //! anything to act on, and how it ended. For a wait the table held, that is when the wait
 //! started and ended and what ended it: what reached the seat and whose move it was, or
 //! that the client stopped waiting. It also counts the lines that reached the seat while
-//! the wait was held without waking it, because the seat had had its say. Calls made while the seat had nothing to act on are
-//! what an idle session costs, as far as the table can see. Words the table accepts from a
-//! seat are play, never idle; a refused call is counted.
+//! the wait was held without waking it, because the seat had had its say. Calls made
+//! while the seat had nothing to act on are what an idle session costs, as far as the
+//! table can see. Words the table accepts from a seat are play, never idle; a refused
+//! call is counted, and so are words not said because the seat had had its say.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
 //! no words of the fiction, no credential and no session identity: sessions are numbered
@@ -75,11 +76,18 @@ impl Call {
     /// Whether the session asked during play with nothing to act on: it had seen its
     /// seat, nothing new had reached it, and nothing needed its response. Words the table
     /// accepted, a PC's in character or the GM's narration, are play, never idle. A refused
-    /// call is idle like any other, such as a choice on a stale decision. A leave is the
-    /// client ending, not a model's call, and is never idle. A call after the scene ended
-    /// is counted apart, by [`Call::after_end`].
+    /// call is idle like any other, such as a choice on a stale decision. Words not said
+    /// because the seat had had its say are always idle: the call did nothing, and what
+    /// the seat had not seen was not its to answer yet. A leave is the client ending, not
+    /// a model's call, and is never idle. A call after the scene ended is counted apart, by
+    /// [`Call::after_end`].
     pub fn idle(&self) -> bool {
-        !self.ended && self.nothing_to_act_on()
+        !self.ended && (self.not_said() || self.nothing_to_act_on())
+    }
+
+    /// Whether the call was words the table did not say, because the seat had had its say.
+    pub fn not_said(&self) -> bool {
+        self.outcome == LATER
     }
 
     /// Whether the session asked after the scene had ended, with nothing new to see. The
@@ -445,9 +453,10 @@ fn line(call: &Call) -> String {
         }
         what
     } else {
-        let outcome = match call.outcome.as_str() {
-            LATER => "not said, as it had had its say",
-            other => other,
+        let outcome = if call.not_said() {
+            "not said, as it had had its say"
+        } else {
+            &call.outcome
         };
         let mut what = format!("{tool}, answered at once: {outcome}");
         if call.owed {
