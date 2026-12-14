@@ -11,3 +11,15 @@ Flag:
 - a guard that skips the case it names, such as a `connect` filter that ignores local sockets;
 - `unwrap_or_default()`, an empty capture, or a `for` loop over observed requests or logs that passes when the input is missing or empty;
 - docs or runbooks claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim.
+
+## A text search must stay quiet on near-misses
+
+A check that looks for leaked or quoted text (an inspection, a filter, a boundary guard) is tried against innocent text that resembles its target: short fragments and stock phrases, a match inside a longer word, and the table's own words such as headings, tool names and phase labels. A search that fires on these buries a real leak among false ones, as spec #11's first inspection did when it matched passages of any length.
+
+Flag a text match with no minimum length or word boundary, and a test that only shows the search finding its target.
+
+## A change to what wakes a seat must settle
+
+A change to what wakes a seat or renews its turn to speak (events, lines, the floor, waits) is tested with stand-in seats that answer every wake, and the test shows the table falls quiet while the holder thinks. Stand-ins that answer once cannot show a feedback loop; spec #11's first mixed exchange flooded the owner's seat with 28 lines in about 70 seconds this way.
+
+Flag a wake or renewal rule whose tests use only stand-ins that answer once.
