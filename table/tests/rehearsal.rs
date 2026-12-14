@@ -270,12 +270,7 @@ impl Party {
             .stderr(Stdio::piped())
             .spawn()
             .expect("The table starts");
-        table
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(typed.as_bytes())
-            .unwrap();
+        support::types(table.stdin.take().unwrap(), typed);
         let out = table.wait_with_output().unwrap();
         (
             out.status.success(),

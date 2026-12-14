@@ -611,12 +611,7 @@ fn on_machine(dir: &Path, program: &str, args: &[&str], typed: &str) -> (bool, S
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(typed.as_bytes())
-        .unwrap();
+    support::types(child.stdin.take().unwrap(), typed);
     let out = child.wait_with_output().unwrap();
     (
         out.status.success(),

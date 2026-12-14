@@ -1,5 +1,7 @@
 //! The text table as the owner launches it from a clean checkout.
 
+mod support;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
@@ -13,12 +15,7 @@ fn play(args: &[&str], data: &std::path::Path, typed: &str) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .expect("The table starts");
-    table
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(typed.as_bytes())
-        .unwrap();
+    support::types(table.stdin.take().unwrap(), typed);
     let ended = table.wait_with_output().unwrap();
     let out = String::from_utf8(ended.stdout).unwrap();
     let err = String::from_utf8(ended.stderr).unwrap();

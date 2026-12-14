@@ -32,6 +32,20 @@ pub fn claude_starts_idle(line: &str) -> String {
     format!("Claude Code starts idle. Type this line into its window: {line}\n{CLAUDE_CLOSES}")
 }
 
+/// Type `typed` into a program's standard input, then close it. A program that ends
+/// before reading it all, such as a table refusing at start, leaves the rest unread; the
+/// test judges what the program said and how it ended, so a broken pipe is no failure.
+pub fn types(mut stdin: std::process::ChildStdin, typed: &str) {
+    use std::io::Write;
+    if let Err(error) = stdin.write_all(typed.as_bytes()) {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "Typing into the program: {error}"
+        );
+    }
+}
+
 /// Put `script` at `path` as an executable stand-in for a program on the owner's PATH.
 ///
 /// The script is copied into place by a separate `install` process, so this test process

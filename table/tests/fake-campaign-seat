@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# A stand-in for `campaign-seat --launch FILE` and `campaign-seat --resume FILE`, for the
+# test of scripts/seat-windows in seat_windows.rs. First, as soon as it can, it shows the
+# line in `<launch file>.<mode>.line`, if there is one, as the launcher shows the line to
+# type into a client's window, and clears the screen, as a client redraws. It reads the rest
+# of its part from the launch file's `fake` entry, which the test writes: when it writes a
+# `tools/list` line to the seat's record and when it shows the client's prompt. From the
+# start it logs, beside the launch file, each line typed into it and whether the seat was
+# ready for it. Ctrl-C twice within a second closes it, as a client with no slash commands;
+# while `busy`, the first Ctrl-C only ends its turn.
+set -euo pipefail
+
+mode=${1#--}
+file=$2
+if [[ -f ${file%.seat}.$mode.line ]]; then
+  IFS= read -r line <"${file%.seat}.$mode.line"
+  printf 'Fake Client starts idle. Type this line into its window: %s\n' "$line" >&2
+fi
+printf '\033[2J\033[H'
+
+fake() { jq -r ".fake.$1" "$file"; }
+log=${file%.seat}.$mode.log
+record=$(fake record)
+listed_after=$(fake listed_after_ms)
+prompt_after=$(fake prompt_after_ms)
+busy=$(fake busy)
+prompt=$(fake prompt)
+
+now() {
+  local micros=${EPOCHREALTIME//[.,]/}
+  echo $((micros / 1000))
+}
+
+printf 'pid %s\n' "$$" >>"$log"
+
+last_interrupt=0
+interrupted() {
+  if [[ $busy == true ]]; then
+    busy=false
+    echo "turn interrupted" >>"$log"
+    return
+  fi
+  local at
+  at=$(now)
+  if ((at - last_interrupt < 1000)); then
+    echo "closed by Ctrl-C" >>"$log"
+    exit 0
+  fi
+  last_interrupt=$at
+}
+trap interrupted INT
+
+start=$(now)
+listed=0
+shown=0
+while :; do
+  elapsed=$(($(now) - start))
+  if ((!listed && elapsed >= listed_after)); then
+    echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' >>"$record"
+    listed=1
+  fi
+  if ((!shown && elapsed >= prompt_after)) && [[ $prompt != null ]]; then
+    printf '%s ' "$prompt"
+    shown=1
+  fi
+  if IFS= read -r -t 0.1 typed; then
+    if ((!listed)); then
+      phase="before tools/list"
+    elif ((!shown)); then
+      phase="before its prompt"
+    else
+      phase="when ready"
+    fi
+    printf 'typed %s: %s\n' "$phase" "$typed" >>"$log"
+  fi
+done
