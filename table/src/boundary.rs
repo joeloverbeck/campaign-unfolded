@@ -149,12 +149,17 @@ pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), St
     crate::private::write(&path, &format!("{record}\n"))
 }
 
-/// The owner's report on one seat's session, and whether every fact found word for word
-/// in what it was told was one its seat may know.
+/// The owner's report on one seat's session, and why it fails, if it does: no record of
+/// the seat's sessions to read, or something found word for word in what it was told that
+/// its seat may not know.
 pub struct Inspection {
     pub report: String,
-    pub within_audiences: bool,
+    pub failure: Option<&'static str>,
 }
+
+const NO_RECORD: &str = "no record of the seat's sessions could be read, so what reached them \
+     cannot be checked";
+const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
 
 /// Inspect the seat whose launch file is `file`.
 pub fn inspect(file: &Path) -> Result<Inspection, String> {
@@ -251,13 +256,17 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ),
     });
 
-    let record = std::fs::read_to_string(record_path(&folder)).unwrap_or_default();
-    // Each message with its line in the record.
+    let record = std::fs::read_to_string(record_path(&folder));
+    // Each message with its line in the record; none when there is no record to read.
     let lines: Vec<(usize, Value)> = record
-        .lines()
-        .enumerate()
+        .iter()
+        .flat_map(|record| record.lines().enumerate())
         .filter_map(|(at, line)| Some((at + 1, serde_json::from_str(line).ok()?)))
         .collect();
+    let sessions = lines
+        .iter()
+        .filter(|(_, line)| line.get("session").is_some())
+        .count();
     let sent: Vec<(usize, &Value)> = lines
         .iter()
         .filter_map(|(at, line)| Some((*at, line.get("sent")?)))
@@ -321,6 +330,19 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     ));
     out.push_str("    - your own Claude Code and Codex settings, ~/.claude and ~/.codex\n");
 
+    // A check with nothing to read proves nothing: it fails.
+    if sessions == 0 {
+        out.push_str(&format!(
+            "\nWhat reached it:\n  ! No record of its sessions could be read at {}, so what \
+             reached them cannot be checked.\n",
+            record_path(&folder).display()
+        ));
+        return Ok(Inspection {
+            report: out,
+            failure: Some(NO_RECORD),
+        });
+    }
+
     // Every string the seat was told, with its line in the record.
     let mut texts: Vec<(usize, String)> = Vec::new();
     for (at, message) in &sent {
@@ -328,10 +350,6 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         strings(message, &mut found);
         texts.extend(found.into_iter().map(|text| (*at, text)));
     }
-    let sessions = lines
-        .iter()
-        .filter(|(_, line)| line.get("session").is_some())
-        .count();
     let calls = sent
         .iter()
         .filter(|(_, message)| message["result"]["content"].is_array())
@@ -462,7 +480,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     }
     Ok(Inspection {
         report: out,
-        within_audiences,
+        failure: (!within_audiences).then_some(OUTSIDE),
     })
 }
 

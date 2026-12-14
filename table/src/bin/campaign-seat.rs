@@ -37,7 +37,7 @@ punctuation or line breaks, and says how many shorter passages, too short to sho
 they came from, it did not look for. It names seats, passages and lines of the seat's
 record instead of quoting the party's words. It matches exact words only: a fact or
 passage retold in other words is not found. It fails when anything outside the seat's
-audience was found.
+audience was found, and when there is no record of the seat's sessions to read.
 
 --seat serves the seat's tools as an MCP server on standard input and output. A client's
 session gets it from the launcher, and it serves no session the launcher did not start.
@@ -63,13 +63,9 @@ fn run() -> Result<(), String> {
         [flag, file] if flag == "--inspect" => {
             let inspection = boundary::inspect(&PathBuf::from(file))?;
             print!("{}", inspection.report);
-            if inspection.within_audiences {
-                Ok(())
-            } else {
-                Err(
-                    "something outside this seat's audience was found in what it was told"
-                        .to_owned(),
-                )
+            match inspection.failure {
+                None => Ok(()),
+                Some(failure) => Err(failure.to_owned()),
             }
         }
         [help] if help == "-h" || help == "--help" => {
