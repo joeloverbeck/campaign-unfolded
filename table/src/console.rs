@@ -31,6 +31,8 @@ pub struct Console {
     shown: usize,
     /// The revision of the open work the owner was last shown, if it was theirs.
     revision: Option<u64>,
+    /// Whether the owner's seat had had its say when they were last shown it.
+    had_its_say: bool,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
@@ -60,6 +62,7 @@ impl Console {
             seat: seat.to_owned(),
             shown: 0,
             revision: None,
+            had_its_say: false,
             handing: None,
             resumes: HashMap::new(),
         }
@@ -166,6 +169,7 @@ impl Console {
         }
         out.push_str(&self.heard(&view));
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
+        self.had_its_say = view.had_its_say;
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         out
@@ -183,11 +187,15 @@ impl Console {
     }
 
     /// What is new at the table since the owner was last shown it, if anything: what
-    /// other seats did that the owner's seat saw or heard, or work that became theirs.
+    /// other seats did that the owner's seat saw or heard, work that became theirs, or
+    /// their line given back.
     pub fn news(&mut self, table: &Table) -> Option<String> {
         let view = table.view(Caller::Owner { seat: &self.seat }).ok()?;
         let revision = view.pending.as_ref().map(|pending| pending.revision);
-        (view.history.len() > self.shown || revision != self.revision).then(|| self.show(table))
+        (view.history.len() > self.shown
+            || revision != self.revision
+            || view.had_its_say != self.had_its_say)
+            .then(|| self.show(table))
     }
 
     /// Act on one line the owner typed: what to print, or `None` when they leave.

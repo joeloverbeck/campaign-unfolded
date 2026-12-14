@@ -33,7 +33,7 @@ Keep the machine awake throughout and leave the client windows alone. Note any s
 
 Each cycle leaves Ilse's decision pending at least 30 minutes while both sessions wait. Time each wait from when `/seats` shows both seats `waiting for the table`, and wait at least 31 minutes before the cycle's move. The report counts only waits woken after 30 minutes or more, so a wait timed to the minute could come out a few seconds short and go uncounted.
 
-1. **Speech.** After 31 minutes, check that `/seats` still shows both waiting and that Ilse's decision has the same number and options. Halfway through, type `/seats`: it should wake nobody. Then say something in character. Both seats wake. Let them answer if they choose, then wait until both are waiting again. The decision stays open.
+1. **Speech.** After 31 minutes, check that `/seats` still shows both waiting and that Ilse's decision has the same number and options. Halfway through, type `/seats`: it should wake nobody. Then say something in character. Both seats wake. Let them answer if they choose, one line each under [the floor rule](../../README.md#play-the-original-scene), then wait until both are waiting again. The decision stays open.
 2. **First choice.** Once both seats are waiting again, wait 31 more minutes, check again, then `/choose` an option. The GM wakes to narrate, Garrow wakes to hear it, and the GM poses the next decision.
 3. **Second choice.** Once both seats are waiting again, wait 31 more minutes, check again, then choose. The GM narrates the end of the scene.
 

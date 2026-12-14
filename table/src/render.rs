@@ -130,6 +130,12 @@ pub fn status(view: &View) -> String {
         None if view.ended => out.push_str(&format!("{}\n", crate::table::SCENE_ENDED)),
         None => out.push_str("Nothing needs your response now.\n"),
     }
+    if view.had_its_say {
+        out.push_str(
+            "You have had your say: you may speak again once the seat that holds the floor \
+             speaks or acts.\n",
+        );
+    }
     if !view.notes.is_empty() {
         out.push_str("Your preparation:\n");
         for note in &view.notes {

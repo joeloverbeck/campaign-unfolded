@@ -55,9 +55,10 @@ with the installed version and this table's launch profile; scripts/check-client
 the checks and records them only when they pass.
 
 --waits shows the owner's diagnostics of the seats' waits and calls at that table, by
-client and seat: when each wait started and ended, what woke it, and the calls a seat
-made with nothing to act on; words the table accepts are play, not idle calls. The
-running table keeps them beside PATH."
+client and seat: when each wait started and ended, what woke it, the lines that reached
+it without waking it because its seat had had its say, and the calls a seat made with
+nothing to act on; words the table accepts are play, not idle calls. The running table
+keeps them beside PATH."
     )
 }
 
