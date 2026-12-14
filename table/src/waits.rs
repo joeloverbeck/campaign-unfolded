@@ -21,7 +21,7 @@
 
 use crate::admission::Client;
 use crate::clock::Clock;
-use crate::table::{Answer, LEFT, SUPERSEDED};
+use crate::table::{Answer, LATER, LEFT, SUPERSEDED};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -446,7 +446,7 @@ fn line(call: &Call) -> String {
         what
     } else {
         let outcome = match call.outcome.as_str() {
-            "later" => "not said, as it had had its say",
+            LATER => "not said, as it had had its say",
             other => other,
         };
         let mut what = format!("{tool}, answered at once: {outcome}");

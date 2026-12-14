@@ -2,8 +2,9 @@
 //! tools reach it: the `campaign-table` process with the owner typing at its console, and
 //! the real `campaign-seat` bridge driven by scripted MCP clients standing in for agent
 //! sessions. One seat holds the floor: the GM while it poses a decision or narrates what
-//! follows, the deciding PC while it decides. Every other seat says one line each time
-//! the holder speaks or acts.
+//! follows, the deciding PC while it decides. Every other seat says one line, then waits
+//! for its line back: from the GM's pose or narration of what follows, or from the
+//! deciding PC's lines in its hearing and its choice.
 
 mod support;
 
@@ -24,13 +25,25 @@ type Said = Arc<Mutex<Vec<&'static str>>>;
 /// What the table tells each seat when the scene ends.
 const ENDED: &str = "The scene has ended.";
 
-/// What a seat that has had its say is told when it speaks anyway.
-const NOT_SAID: &str = "Not said: you have had your say for now. You may speak again once the \
-                        seat that holds the floor speaks or acts.";
+/// What a seat that has had its say is told when it speaks anyway while the GM holds the
+/// floor: only its pose or its narration of what follows a choice gives the line back.
+const NOT_SAID_GM: &str = "Not said: you have had your say for now. You may speak again once the \
+                           GM poses a decision or tells what follows a choice, not when it \
+                           narrates otherwise.";
 
-/// What a seat's status says once it has had its say.
-const HAD_ITS_SAY: &str = "You have had your say: you may speak again once the seat that holds \
-                           the floor speaks or acts.";
+/// What a seat's status says once it has had its say while the GM holds the floor.
+const HAD_ITS_SAY_GM: &str = "You have had your say: you may speak again once the GM poses a \
+                              decision or tells what follows a choice, not when it narrates \
+                              otherwise.";
+
+/// What a seat that has had its say is told when it speaks anyway while a PC decides:
+/// that PC's lines in its hearing and its choice give the line back.
+const NOT_SAID_PC: &str = "Not said: you have had your say for now. You may speak again once the \
+                           PC whose decision it is speaks in your hearing or chooses.";
+
+/// What a seat's status says once it has had its say while a PC decides.
+const HAD_ITS_SAY_PC: &str = "You have had your say: you may speak again once the PC whose \
+                              decision it is speaks in your hearing or chooses.";
 
 /// Words that would tell a seat who or what controls a seat.
 const CONTROL_WORDS: &str = "claude codex owner console human person controller agent session \
@@ -310,8 +323,8 @@ fn a_seat_that_has_had_its_say_is_told_so_alike_at_the_console_and_at_its_tools(
     owner.types("I'll watch the horses.");
     owner.sees("Heard by Ilse Varrow, Maren Esk and the GM.");
     owner.types("Ilse? Ilse!");
-    let owner_again = owner.sees(NOT_SAID);
-    let owner_status = owner.sees(HAD_ITS_SAY);
+    let owner_again = owner.sees(NOT_SAID_PC);
+    let owner_status = owner.sees(HAD_ITS_SAY_PC);
     // The deciding PC is never held back. Its words to Maren alone give her a line, and
     // Garrow, who did not hear them, none; its words aloud give him one.
     let (deciding, _) = ilse.calls("get_context", json!({}));
@@ -323,7 +336,7 @@ fn a_seat_that_has_had_its_say_is_told_so_alike_at_the_console_and_at_its_tools(
     let (back, _) = maren.calls("get_context", json!({}));
     let (maren_again, _) = maren.calls("speak", json!({"words": "Always.", "heard": heard(&back)}));
     owner.types("Ilse, answer me.");
-    owner.sees(NOT_SAID);
+    owner.sees(NOT_SAID_PC);
     let (ilse_second, _) = ilse.calls(
         "speak",
         json!({"words": "Let me think.", "heard": lines + 1}),
@@ -335,21 +348,21 @@ fn a_seat_that_has_had_its_say_is_told_so_alike_at_the_console_and_at_its_tools(
 
     assert!(first.starts_with("Heard by"), "{first}");
     assert!(!again_failed, "Speaking out of turn is no error: {again}");
-    assert!(again.starts_with(NOT_SAID), "{again}");
-    assert!(spent.contains(HAD_ITS_SAY), "{spent}");
+    assert!(again.starts_with(NOT_SAID_PC), "{again}");
+    assert!(spent.contains(HAD_ITS_SAY_PC), "{spent}");
     assert!(
         !spent.contains("Did nobody hear me?"),
         "The words not said are not at the table: {spent}"
     );
-    assert!(owner_again.contains(NOT_SAID), "{owner_again}");
-    assert!(owner_status.ends_with(HAD_ITS_SAY), "{owner_status}");
+    assert!(owner_again.contains(NOT_SAID_PC), "{owner_again}");
+    assert!(owner_status.ends_with(HAD_ITS_SAY_PC), "{owner_status}");
     for (said, answer) in [
         ("Ilse's first", &ilse_first),
         ("Ilse's second", &ilse_second),
     ] {
         assert!(answer.starts_with("Heard"), "{said}: {answer}");
     }
-    assert!(!back.contains(HAD_ITS_SAY), "{back}");
+    assert!(!back.contains(HAD_ITS_SAY_PC), "{back}");
     assert!(maren_again.starts_with("Heard by"), "{maren_again}");
     for text in [&again, &spent, &owner_again, &owner_status, &back] {
         assert_eq!(control_words(text), Vec::<&str>::new(), "{text}");
@@ -365,6 +378,124 @@ fn a_seat_that_has_had_its_say_is_told_so_alike_at_the_console_and_at_its_tools(
         maren_part.contains("Idle calls besides held waits: 2 (speak, get_context)."),
         "{maren_part}"
     );
+}
+
+#[test]
+fn a_seat_that_has_had_its_say_is_told_what_gives_its_line_back_while_the_gm_holds_the_floor_and_while_a_pc_decides()
+ {
+    // The owner plays Garrow; sessions play the GM, Ilse and Maren.
+    let data = tempfile::tempdir().unwrap();
+    let line = "--pc garrow --hand-over gm --hand-over ilse --hand-over maren";
+    let mut owner = Owner::launch(data.path(), &args(line));
+    let gm_seat = owner.seat_file("The GM");
+    let ilse_seat = owner.seat_file("Ilse Varrow");
+    let maren_seat = owner.seat_file("Maren Esk");
+    owner.sees("Nothing needs your response now.");
+    let mut gm = Agent::launch(&gm_seat);
+    let mut ilse = Agent::launch(&ilse_seat);
+    let mut maren = Agent::launch(&maren_seat);
+
+    // The GM holds the floor until it poses Ilse's decision. Maren says her line, and the
+    // GM's narration gives her none back.
+    let (to_pose, _) = gm.calls("get_context", json!({}));
+    let (seen, _) = maren.calls("get_context", json!({}));
+    let (said, _) = maren.calls(
+        "speak",
+        json!({"words": "The rope looks frayed.", "heard": heard(&seen)}),
+    );
+    let (narrated, _) = gm.calls(
+        "narrate",
+        json!({"words": "The ferryman spits into the river.", "heard": heard(&to_pose) + 1}),
+    );
+    let (gm_floor_again, _) = maren.calls(
+        "speak",
+        json!({"words": "Did nobody hear me?", "heard": heard(&seen) + 2}),
+    );
+    let (gm_floor_status, _) = maren.calls("get_context", json!({}));
+    owner.types("I'll watch the horses.");
+    owner.sees("Heard by ");
+    owner.types("Ilse? Ilse!");
+    let owner_gm_floor = owner.sees(NOT_SAID_GM);
+    let owner_gm_floor_status = owner.sees(HAD_ITS_SAY_GM);
+
+    // Ilse decides once the GM poses it: every seat has its line again. Her lines and her
+    // choice give the others their line back, and nothing else does.
+    let decision = needs(&to_pose).expect("The GM poses the first decision");
+    let posed = json!({"decision": decision, "question": "Pay the ferryman, or not?"});
+    let (_, pose_failed) = gm.calls("pose_choice", posed);
+    let (back, _) = maren.calls("get_context", json!({}));
+    let (said_again, _) = maren.calls(
+        "speak",
+        json!({"words": "Pay him, Ilse.", "heard": heard(&back)}),
+    );
+    let (gm_seen, _) = gm.calls("get_context", json!({}));
+    let (gm_said, _) = gm.calls(
+        "narrate",
+        json!({"words": "The ferryman holds out a hand.", "heard": heard(&gm_seen)}),
+    );
+    let (gm_again, _) = gm.calls(
+        "narrate",
+        json!({"words": "He waits.", "heard": heard(&gm_seen) + 1}),
+    );
+    let (gm_status, _) = gm.calls("get_context", json!({}));
+    let (pc_floor_again, _) = maren.calls(
+        "speak",
+        json!({"words": "Ilse?", "heard": heard(&back) + 2}),
+    );
+    let (pc_floor_status, _) = maren.calls("get_context", json!({}));
+    owner.types("Pay him.");
+    owner.sees("Heard by Ilse Varrow, Maren Esk and the GM.");
+    owner.types("Now!");
+    let owner_pc_floor = owner.sees(NOT_SAID_PC);
+    let owner_pc_floor_status = owner.sees(HAD_ITS_SAY_PC);
+    let (deciding, _) = ilse.calls("get_context", json!({}));
+    drop((gm, ilse, maren));
+    owner.leaves();
+
+    for accepted in [&said, &narrated, &said_again, &gm_said] {
+        assert!(accepted.starts_with("Heard by"), "{accepted}");
+    }
+    assert!(!pose_failed, "The GM poses Ilse's decision");
+    assert!(!back.contains("You have had your say"), "{back}");
+    assert!(needs(&deciding).is_some(), "{deciding}");
+    assert!(!deciding.contains("You have had your say"), "{deciding}");
+    for (phase, again, status) in [
+        ("GM's floor, Maren", &gm_floor_again, &gm_floor_status),
+        (
+            "GM's floor, the owner",
+            &owner_gm_floor,
+            &owner_gm_floor_status,
+        ),
+    ] {
+        assert!(again.contains(NOT_SAID_GM), "{phase}: {again}");
+        assert!(status.contains(HAD_ITS_SAY_GM), "{phase}: {status}");
+    }
+    for (phase, again, status) in [
+        ("Ilse's floor, Maren", &pc_floor_again, &pc_floor_status),
+        ("Ilse's floor, the GM", &gm_again, &gm_status),
+        (
+            "Ilse's floor, the owner",
+            &owner_pc_floor,
+            &owner_pc_floor_status,
+        ),
+    ] {
+        assert!(again.contains(NOT_SAID_PC), "{phase}: {again}");
+        assert!(status.contains(HAD_ITS_SAY_PC), "{phase}: {status}");
+    }
+    for text in [
+        &gm_floor_again,
+        &gm_floor_status,
+        &owner_gm_floor,
+        &owner_gm_floor_status,
+        &pc_floor_again,
+        &pc_floor_status,
+        &gm_again,
+        &gm_status,
+        &owner_pc_floor,
+        &owner_pc_floor_status,
+    ] {
+        assert_eq!(control_words(text), Vec::<&str>::new(), "{text}");
+    }
 }
 
 /// The floor never stops a table with nobody at its console: each holder's acts carry
