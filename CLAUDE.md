@@ -20,7 +20,7 @@ In Antigravity, follow its global subagent policy and the owner's standing choic
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). Read `docs/agents/issue-tracker.md` before `gh` reads, multiline bodies, or issue closures.
 
 ### Triage labels
 
@@ -75,3 +75,7 @@ Stop discretionary expansion and read the controlling rules when inputs, oracles
 
 If required text cannot be located or read, substantive work is unauthorized. Preserve potentially applicable safeguards while investigating. `AGENT-5` reserves only the human remainder; ordinary implementation uncertainty permits governed investigation and reversible work.
 <!-- END PRINCIPLES-FOR-REPOS BOOTSTRAP 2026-11-28.1 -->
+
+## Constitution rules
+
+Run `rule <ID>...` from this checkout to read constitution rules by ID (for example `rule PURP-3 WORK-1 EVID-5`).
