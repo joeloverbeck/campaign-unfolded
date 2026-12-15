@@ -1937,8 +1937,15 @@ impl Table {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
         }
+        // In free play, a PC that asked the GM a question before its say waits for the
+        // answer: the wait is for everything but the say it owes, which it knows of.
+        let asks = matches!(
+            &self.play.flow,
+            Flow::Beats(beat) if beat.asks_before_its_say(self.play.scene, seat)
+        );
         let pending = match &view.pending {
             _ if news => Pending::Other,
+            Some(pending) if asks => Pending::Before(pending.revision),
             Some(pending) => Pending::Decision(pending.revision),
             None => Pending::Nothing,
         };
