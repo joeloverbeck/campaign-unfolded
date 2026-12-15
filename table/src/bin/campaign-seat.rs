@@ -84,7 +84,7 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
         .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
     let program =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
-    admission::may_serve(&launch, &file, &program, |name| std::env::var(name).ok())?;
+    admission::may_serve(&launch, &file, &program)?;
     let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
         .playing(launch.role);
     leave_on_signal(bridge.leaving(), launch.socket.clone())?;
