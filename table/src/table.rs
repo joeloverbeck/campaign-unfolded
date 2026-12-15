@@ -2004,6 +2004,12 @@ impl Table {
         self.play.view(seat).map_err(unavailable)
     }
 
+    /// The whole scene as the table recorded it, for the owner's report alone: the GM's
+    /// seat's view, which every word, attempt, question and roll reaches.
+    pub fn whole_scene(&self) -> Result<View, Refused> {
+        self.play.view(GM).map_err(unavailable)
+    }
+
     /// The section `section` of the dossier of `caller`'s own PC, or the titles of its
     /// sections when `section` is `None`. No request names whose dossier: a seat reads its
     /// own PC's alone.
