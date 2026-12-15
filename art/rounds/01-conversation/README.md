@@ -2,11 +2,13 @@
 
 This round is the [visual direction review](../../../docs/foundation/engineering.md#visual-direction-before-a-spec) for the next spec, *free play at a table you can read* ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). It asks one question: how should the window show the conversation of free play, and whose say the table is waiting for?
 
-**Selection: not yet made.** The owner looked three times on 15 December 2026.
+**Selection: G, the script table.** The owner selected it on 15 December 2026, after three looks on that day.
 
 1. **A, B and C.** The owner chose none of them, and asked for stronger merges and a roll with more weight.
 2. **D, E and F,** the merges. The owner set a direction: E's layout, D's roll, and both the light and the dark theme behind a switch.
-3. **G** draws that direction, so that the owner confirms something seen. The owner confirms G, asks for a change, or declines it.
+3. **G** drew that direction, and the owner selected it as drawn.
+
+The owner also decided that the first window has both themes. The switch is in the window, the window starts in the dark theme, and it remembers the choice on this machine.
 
 ## The moment shown
 
@@ -22,7 +24,7 @@ Each board therefore shows GM narration, speech by a non-player character, playe
 
 D, E, F and G add one thing that A, B and C did not have. Before her say in beat 3, Ilse asks the GM a question and the GM answers it. The owner has decided that this spec includes communication with the GM; its rule is not yet settled, and the boards draw one form of it so that it can be judged. F has room for more of the conversation, so it also shows beat 2.
 
-## G. The script table, to confirm
+## G. The script table, selected
 
 | Theme | Still | Roll in motion | Six frames of the roll |
 |---|---|---|---|

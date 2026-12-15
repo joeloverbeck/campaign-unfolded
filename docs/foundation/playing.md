@@ -58,9 +58,11 @@ The owner plays one PC in the window while agent seats play the GM and the other
 
 | Where | What |
 | --- | --- |
-| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, private words, checks and outcomes told apart. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. |
+| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, private words, checks and outcomes told apart. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. A light and a dark theme, switched in the window. |
 | In the terminal | Launching seats, handing a seat over, taking it back, and the readiness checks. |
 | Later specs | Sheets, maps, rules explanations, search, portraits, talk out of character, and watching without a seat. |
+
+The owner selected the window's visual direction on 15 December 2026: [the script table](../../art/rounds/01-conversation/README.md#g-the-script-table-selected). It is one layout in two themes. Who spoke and what kind of thing it was stand in the left margin, and what was said stands to the right. A check opens a dice tray under the last say, and the roll is shown there. The window starts in the dark theme and remembers the choice on this machine.
 
 Until the first rules adapter exists, a stand-in check settles an attempt whose outcome is uncertain. The GM names how hard the attempt is. The table rolls and records the dice before anyone sees them, and the GM narrates from the recorded result. The stand-in uses no character values, and the rules adapter replaces it. Everyone present sees every attempt. A note that only the GM sees waits for a later spec.
 
