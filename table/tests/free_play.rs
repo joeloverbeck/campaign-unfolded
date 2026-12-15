@@ -905,16 +905,27 @@ fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
     let pc_tools = tool_names(&mut garrow);
     let gm_instructions = gm.request("initialize", json!({"protocolVersion": "2025-11-25"}));
     let mut unknown = Vec::new();
-    for (gm_tool, tool) in [
-        (false, "speak"),
-        (false, "choose_option"),
-        (false, "open_beat"),
-        (false, "answer_question"),
-        (true, "say"),
-        (true, "ask_gm"),
-        (true, "narrate"),
-        (true, "pose_choice"),
-    ] {
+    // Each seat calls every tool of the other role in free play, and every tool of the
+    // prepared scene that is not its own in free play too.
+    let prepared = ["speak", "choose_option", "narrate", "pose_choice"];
+    let gm_only = [
+        "open_beat",
+        "answer_question",
+        "ask_about_attempt",
+        "call_check",
+        "narrate_outcome",
+    ];
+    let pc_only = [
+        "read_dossier",
+        "say",
+        "ask_gm",
+        "answer_gm",
+        "roll_dice",
+        "withdraw_attempt",
+    ];
+    let pc_refused = prepared.iter().chain(&gm_only).map(|tool| (false, *tool));
+    let gm_refused = prepared.iter().chain(&pc_only).map(|tool| (true, *tool));
+    for (gm_tool, tool) in pc_refused.chain(gm_refused) {
         let agent = if gm_tool { &mut gm } else { &mut garrow };
         let call = json!({"name": tool, "arguments": {"beat": 1, "pass": true}});
         unknown.push((tool, agent.request("tools/call", call)));
