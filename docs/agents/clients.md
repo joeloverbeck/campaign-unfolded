@@ -9,7 +9,7 @@ Each client's pin, the one version the table admits, is in `PINNED` (`table/src/
 | Claude Code | Claude Code's documentation: its environment-variable, settings and sessions pages. The `claude-code-guide` subagent reads them. Then the installed package and its changelog. |
 | Codex | The `openai/codex` source at the pinned version's tag, `rust-v<version>`, then `codex --help`. |
 
-A setting's documented side effects count as much as its purpose: in Claude Code 2.1.346, `CLAUDE_CODE_SKIP_PROMPT_HISTORY` also turns off session transcripts, and so breaks `--resume`. A release can also change what the client does with a flag's value, which no source says: Claude Code 2.1.347 lists every folder above a file its command line names by a full path, and only the `strace` check against a fake model server showed it.
+A setting's documented side effects count as much as its purpose: in Claude Code 2.1.346, `CLAUDE_CODE_SKIP_PROMPT_HISTORY` also turns off session transcripts, and so breaks `--resume`. A release can also change what the client does with a flag's value, which no source says: given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, Claude Code 2.1.347 lists every folder from `/` down to that file's. Only the `strace` check against a fake model server showed it, on 2026-12-15.
 
 After a profile change, encode a negative control run in `pinned_claude.rs` or `codex_live.rs` that strips or reverts the new setting and fails unless the check goes red, then confirm what only the subscription route shows in a live run.
 

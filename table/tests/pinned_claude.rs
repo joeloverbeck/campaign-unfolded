@@ -429,7 +429,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     // home among them, so the checks of what the session reads there can fail. Claude Code
     // 2.1.347 lists them; 2.1.346 did not. Its trace is kept apart from the seat's.
     let line = command_line(&session);
-    let in_full: Vec<OsString> = line
+    let full_paths_line: Vec<OsString> = line
         .iter()
         .map(|arg| match arg.to_str() {
             Some(file @ ("mcp.json" | "role.md")) => session.folder.join(file).into_os_string(),
@@ -437,12 +437,15 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         })
         .collect();
     assert_eq!(
-        line.iter().zip(&in_full).filter(|(a, b)| a != b).count(),
+        line.iter()
+            .zip(&full_paths_line)
+            .filter(|(a, b)| a != b)
+            .count(),
         2,
         "The profile no longer names mcp.json and role.md from the seat's folder: {line:?}"
     );
     one_turn(
-        &in_full,
+        &full_paths_line,
         &session.env,
         &session.folder,
         typed,
@@ -450,18 +453,22 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         &model,
         &record,
     );
-    let in_full_trace = kept.join("strace-full-paths-control.log");
-    std::fs::rename(&trace, &in_full_trace).unwrap();
+    let full_paths_trace = kept.join("strace-full-paths-control.log");
+    std::fs::rename(&trace, &full_paths_trace).unwrap();
     std::fs::write(&trace, &seat_trace).unwrap();
-    let listed = crate::traced(&in_full_trace, owner, owner_run, data).touched;
+    let listed: Vec<String> = crate::traced(&full_paths_trace, owner, owner_run, data)
+        .touched
+        .into_iter()
+        .filter(|call| call.contains("O_DIRECTORY"))
+        .collect();
     assert!(
         !listed.is_empty(),
-        "With its files named by their full paths the session read nothing of the owner's \
-         home either, so the check cannot tell whether naming them from the seat's folder \
-         keeps it out"
+        "With its files named by their full paths the session opened no folder of the \
+         owner's home either, so the check cannot tell whether naming them from the seat's \
+         folder keeps it out"
     );
     println!(
-        "With its files named by their full paths, the client read in the owner's home:\n{}",
+        "With its files named by their full paths, the client opened in the owner's home:\n{}",
         listed.join("\n")
     );
 }

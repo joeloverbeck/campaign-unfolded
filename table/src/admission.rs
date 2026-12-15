@@ -76,7 +76,7 @@
 //! versioned, describe each as before. The check against a fake model server
 //! (`tests/pinned_claude.rs`) then found 2.1.347 listing each folder above the seat's,
 //! the owner's home among them, and the profile names its files from the seat's folder
-//! since: see `MCP_CONFIG`. The next live run confirms the subscription route.
+//! since: see `MCP_CONFIG_FILE`. The next live run confirms the subscription route.
 //!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
@@ -1608,14 +1608,17 @@ fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'s
     }
 }
 
-/// The files of a Claude Code seat's profile in its seat's folder: its one tool server and
-/// its part. Its command line names them from that folder, where the session runs: Claude
-/// Code 2.1.347 lists every folder above a file its command line names by a full path, from
-/// `/` down, and a seat's folder lies in the owner's home. Measured on 2026-12-15 with
-/// `strace` for `--mcp-config` and `--append-system-prompt-file`, whenever another argument
-/// follows the file; a name from the working folder lists none above it.
-const MCP_CONFIG: &str = "mcp.json";
-const ROLE: &str = "role.md";
+/// The file in a Claude Code seat's folder that holds its one tool server. The session's
+/// command line names it, and [`ROLE_FILE`], from that folder, where the session runs.
+/// Measured with `strace` on 2026-12-15: Claude Code 2.1.347, given `--mcp-config` or
+/// `--append-system-prompt-file` with a full path and another argument after it, lists
+/// every folder from `/` down to that file's, and a seat's folder lies in the owner's home;
+/// given a name from its working folder, it lists none above it. 2.1.346 listed none.
+/// `tests/pinned_claude.rs` checks it, with a control that names both by full paths.
+const MCP_CONFIG_FILE: &str = "mcp.json";
+
+/// The file in a Claude Code seat's folder that holds its part: see [`MCP_CONFIG_FILE`].
+const ROLE_FILE: &str = "role.md";
 
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
 /// start it with nothing else on the pinned model and effort, before its first prompt.
@@ -1625,7 +1628,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
     // README's admission section.
     settings_file(&home.join("settings.json"), &seats_settings())?;
     first_run_answered(home, seat.folder)?;
-    let mcp = seat.folder.join(MCP_CONFIG);
+    let mcp = seat.folder.join(MCP_CONFIG_FILE);
     let server = json!({
         "type": "stdio",
         "command": seat.bridge,
@@ -1637,7 +1640,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         &mcp,
         &serde_json::to_string_pretty(&json!({"mcpServers": {SERVER: server}})).expect("JSON"),
     )?;
-    private::write(&seat.folder.join(ROLE), &role_instructions(seat.role))?;
+    private::write(&seat.folder.join(ROLE_FILE), &role_instructions(seat.role))?;
     let pin = Client::ClaudeCode.pin();
     Ok([
         "--model",
@@ -1646,7 +1649,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         pin.effort,
         "--strict-mcp-config",
         "--mcp-config",
-        MCP_CONFIG,
+        MCP_CONFIG_FILE,
         "--tools",
         "",
         "--allowedTools",
@@ -1657,7 +1660,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         "user",
         "--disable-slash-commands",
         "--append-system-prompt-file",
-        ROLE,
+        ROLE_FILE,
     ]
     .iter()
     .map(OsString::from)
