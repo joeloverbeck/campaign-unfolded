@@ -247,13 +247,11 @@ impl Party {
     }
 }
 
-/// Check that nothing of Ilse's questions for the GM alone, or of the GM's answers to
-/// them, is in what Garrow's or Maren's seat was told, `told`, and that the search finds
-/// them in what the GM's seat was told, `gm`, when it has been told them.
-fn nothing_alone(told: &str, gm: &str, asked: usize) {
+/// Check that nothing of the first `asked` of Ilse's questions for the GM alone and the
+/// GM's answers to them is in `told`, what Garrow's or Maren's seat was told.
+fn nothing_alone(told: &str, asked: usize) {
     for words in &ALONE[..asked] {
         assert!(!holds(told, words), "{words:?} reached a companion:\n{told}");
-        assert!(holds(gm, words), "{words:?} is not in the GM's:\n{gm}");
     }
 }
 
@@ -298,10 +296,14 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
         for ((seat, before), after) in seats.iter().zip(before).zip(after) {
             assert_eq!(after, before, "{seat}'s context at {stage:?} after a restart");
         }
-        // The recap after a restart carries nothing of Ilse's questions for the GM alone.
+        // The recap after a restart carries nothing of Ilse's questions for the GM alone,
+        // which the search finds in the GM's.
         let [gm, garrow, maren, _] = after;
+        for words in &ALONE[..alone_by(*stage)] {
+            assert!(holds(gm, words), "{words:?} is not in the GM's:\n{gm}");
+        }
         for companion in [garrow, maren] {
-            nothing_alone(companion, gm, alone_by(*stage));
+            nothing_alone(companion, alone_by(*stage));
         }
     }
     // The open work each stage left, as the seat whose work it is finds it after the
@@ -484,4 +486,232 @@ fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_t
         "Maren's wait was answered at once: {}",
         seats_saw[1]
     );
+}
+
+impl Party {
+    /// The owner hands the seat `seat`, its PC named `name`, to a new controller, whose
+    /// session now plays it here: the outgoing session.
+    fn hands_over(&mut self, seat: &str, name: &str) -> Agent {
+        self.owner.types(&format!("/hand-over {seat}"));
+        let incoming = Agent::launch(&self.owner.seat_file(name));
+        let playing = match seat {
+            "gm" => &mut self.gm,
+            "garrow" => &mut self.garrow,
+            "maren" => &mut self.maren,
+            _ => panic!("No session plays {seat} here"),
+        };
+        std::mem::replace(playing, incoming)
+    }
+}
+
+/// Check that `outgoing`, a session whose seat has a new controller, can do nothing more:
+/// each of `calls` is refused in words that name nobody.
+fn outgoing_refused(outgoing: &mut Agent, calls: &[(&str, Value)]) {
+    for (tool, arguments) in calls {
+        let refusal = refused(outgoing, tool, arguments.clone());
+        assert_eq!(refusal, SUPERSEDED, "{tool}");
+    }
+}
+
+/// Check that `context` holds each of `told`.
+fn states(context: &str, told: &[&str]) {
+    for told in told {
+        assert!(context.contains(told), "{told:?} in:\n{context}");
+    }
+    assert_eq!(control_words(context), Vec::<&str>::new(), "{context}");
+}
+
+#[test]
+fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the_outgoing_one_is_refused()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let mut party = Party::seated(data.path());
+    let mut stages = Vec::new();
+
+    party.walk(|party, stage| {
+        stages.push(stage);
+        match stage {
+            // Garrow has had his say, after a question: under a new controller he still has,
+            // and his count of questions carries over.
+            Stage::Says => {
+                let mut outgoing = party.hands_over("garrow", "Garrow Teague");
+                let incoming = acts(&mut party.garrow, "get_context", json!({}));
+                let again = refused(&mut party.garrow, "say", json!({"beat": 1, "pass": true}));
+                outgoing_refused(
+                    &mut outgoing,
+                    &[
+                        ("get_context", json!({})),
+                        ("ask_gm", json!({"beat": 1, "words": "Is the moon up?"})),
+                        ("say", json!({"beat": 1, "pass": true})),
+                    ],
+                );
+                states(
+                    &incoming,
+                    &[
+                        "You are playing Garrow Teague.",
+                        "Garrow Teague attempts: Lever the cart's wheel out of the rut",
+                        "Had their say: Garrow Teague.",
+                        "Questions you have asked the GM in beat 1: 1 of 3.",
+                        "Nothing needs your response now.",
+                    ],
+                );
+                nothing_alone(&incoming, 2);
+                assert_eq!(
+                    again,
+                    "You have had your say in beat 1. Each PC has one say in a beat: wait for \
+                     the next."
+                );
+            }
+            // Maren owes her say, and her question waits: the owner takes her seat back and
+            // finds both at the console, then hands it to a new controller, which finds
+            // them too.
+            Stage::Question => {
+                party.owner.types("/take-back maren");
+                party
+                    .owner
+                    .sees("You now play Maren Esk at this console.");
+                let console = party.owner.sees("\n> ");
+                let console = console[at(&console, TITLE)..].to_owned();
+                let mut outgoing = party.hands_over("maren", "Maren Esk");
+                party.owner.types("/sit ilse");
+                party
+                    .owner
+                    .sees("You now play Ilse Varrow at this console.");
+                let incoming = acts(&mut party.maren, "get_context", json!({}));
+                outgoing_refused(
+                    &mut outgoing,
+                    &[
+                        ("get_context", json!({})),
+                        ("say", json!({"beat": 1, "attempt": STEADY})),
+                    ],
+                );
+                for maren in [&console, &incoming] {
+                    states(
+                        maren,
+                        &[
+                            "You are playing Maren Esk.",
+                            "Say owed: Ilse Varrow and Maren Esk.",
+                            "Questions you have asked the GM in beat 1: 1 of 3.",
+                            "Your question waits for the GM's answer: Does the wheel turn freely?",
+                            "Needs your response: Your say in beat 1",
+                        ],
+                    );
+                    nothing_alone(maren, 3);
+                }
+            }
+            // Every PC has had their say: the owner hands Ilse's seat over and takes it back,
+            // and her questions for the GM alone go with her seat.
+            Stage::Resolving => {
+                party.owner.types("/hand-over ilse");
+                let mut outgoing = Agent::launch(&party.owner.seat_file("Ilse Varrow"));
+                let handed = acts(&mut outgoing, "get_context", json!({}));
+                party.owner.types("/take-back ilse");
+                party
+                    .owner
+                    .sees("You now play Ilse Varrow at this console.");
+                let console = party.owner.sees("\n> ");
+                let console = console[at(&console, TITLE)..].to_owned();
+                outgoing_refused(&mut outgoing, &[("get_context", json!({}))]);
+                for ilse in [&handed, &console] {
+                    states(
+                        ilse,
+                        &[
+                            "You are playing Ilse Varrow.",
+                            "Had their say: Garrow Teague, Maren Esk and Ilse Varrow.",
+                            "Ilse Varrow attempts: Climb the wet mill wheel to the loft door.",
+                            "Nothing needs your response now.",
+                        ],
+                    );
+                    for words in ALONE {
+                        assert!(holds(ilse, words), "{words:?} in:\n{ilse}");
+                    }
+                }
+            }
+            // The GM's clarification waits for Garrow.
+            Stage::Clarification => {
+                let mut outgoing = party.hands_over("garrow", "Garrow Teague");
+                outgoing_refused(
+                    &mut outgoing,
+                    &[
+                        ("answer_gm", json!({"beat": 1, "words": "Lifting the wheel."})),
+                        ("withdraw_attempt", json!({"beat": 1})),
+                    ],
+                );
+                let incoming = acts(&mut party.garrow, "get_context", json!({}));
+                states(
+                    &incoming,
+                    &[
+                        &format!("The GM asks about Garrow Teague's attempt: {ASKED}"),
+                        &format!(
+                            "Needs your response: Answer the GM about your attempt in beat 1, \
+                             or withdraw it. The GM asks: {ASKED}"
+                        ),
+                    ],
+                );
+                assert!(!incoming.contains("Garrow Teague clarifies"), "{incoming}");
+                nothing_alone(&incoming, 4);
+            }
+            // The GM's check waits for Garrow's roll.
+            Stage::Check => {
+                let mut outgoing = party.hands_over("garrow", "Garrow Teague");
+                outgoing_refused(
+                    &mut outgoing,
+                    &[
+                        ("roll_dice", json!({"beat": 1})),
+                        ("withdraw_attempt", json!({"beat": 1})),
+                    ],
+                );
+                let incoming = acts(&mut party.garrow, "get_context", json!({}));
+                states(
+                    &incoming,
+                    &[
+                        &format!("At risk: {RISK}"),
+                        "Needs your response: Roll the dice for your attempt in beat 1, or \
+                         withdraw it.",
+                    ],
+                );
+                assert!(!incoming.contains("Garrow Teague rolls"), "{incoming}");
+                nothing_alone(&incoming, 4);
+            }
+            // Garrow has rolled: nothing more is his until the GM tells what follows.
+            Stage::Rolled => {
+                let before = acts(&mut party.garrow, "get_context", json!({}));
+                let mut outgoing = party.hands_over("garrow", "Garrow Teague");
+                outgoing_refused(&mut outgoing, &[("withdraw_attempt", json!({"beat": 1}))]);
+                let incoming = acts(&mut party.garrow, "get_context", json!({}));
+                let withdrawn = refused(&mut party.garrow, "withdraw_attempt", json!({"beat": 1}));
+                assert_eq!(incoming, before, "Garrow's seat changed with its controller");
+                states(
+                    &incoming,
+                    &["Garrow Teague rolls ", "Nothing needs your response now."],
+                );
+                assert_eq!(incoming.matches("Garrow Teague rolls ").count(), 1);
+                assert!(
+                    withdrawn.starts_with(
+                        "You have rolled for your attempt in beat 1: nothing is withdrawn after \
+                         the roll"
+                    ),
+                    "{withdrawn}"
+                );
+            }
+            // Beat 2 waits for the GM: Maren's new controller finds nothing of hers to do.
+            Stage::Opening => {
+                let mut outgoing = party.hands_over("maren", "Maren Esk");
+                outgoing_refused(&mut outgoing, &[("get_context", json!({}))]);
+                let incoming = acts(&mut party.maren, "get_context", json!({}));
+                states(
+                    &incoming,
+                    &[
+                        "What follows Maren Esk's attempt:",
+                        "Beat 2 waits for the GM to open it.",
+                        "Nothing needs your response now.",
+                    ],
+                );
+                nothing_alone(&incoming, 4);
+            }
+        }
+    });
+    party.owner.leaves();
+
+    assert_eq!(stages.len(), 7, "{stages:?}");
 }
