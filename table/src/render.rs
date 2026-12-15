@@ -1,6 +1,6 @@
 //! A seat's view in words, the same for the owner's console and a seat's tools.
 
-use crate::beats::Stage;
+use crate::beats::{QUESTIONS, Reply, Stage};
 use crate::scene::Part;
 use crate::table::{Entry, Kind, View};
 
@@ -14,6 +14,22 @@ pub fn entry(entry: &Entry) -> String {
             "What follows {}'s attempt:",
             entry.resolves.as_deref().unwrap_or("someone")
         ),
+        // A question or answer for the GM alone reaches its PC's seat and the GM's alone.
+        Kind::Question => {
+            let alone = if entry.to.is_some() { " alone" } else { "" };
+            format!("{speaker} asks the GM{alone}: {}", entry.text)
+        }
+        Kind::Answer => {
+            let asker = entry.asker.as_deref().unwrap_or("someone");
+            let alone = if entry.to.is_some() { " alone" } else { "" };
+            let kind = match entry.reply {
+                Some(Reply::CanTell) => format!("What {asker} can tell"),
+                Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
+                Some(Reply::CannotBeDone) => "It cannot be done".to_owned(),
+                None => "The answer".to_owned(),
+            };
+            format!("The GM answers {asker}{alone}. {kind}: {}", entry.text)
+        }
         Kind::Clarification => format!(
             "The GM asks about {}'s attempt: {}",
             entry.resolves.as_deref().unwrap_or("someone"),
@@ -221,6 +237,9 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
             out.push_str(&format!("Say owed: {}.\n", list(&beat.owed)));
         }
     }
+    if let Some(questions) = &view.questions {
+        out.push_str(&questions_status(view, beat, questions));
+    }
     if view.gm && beat.stage == Stage::Resolving {
         out.push_str("Attempts, in the order they were declared:\n");
         for (number, attempted) in beat.attempts.iter().enumerate() {
@@ -280,6 +299,41 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
         for note in &view.notes {
             out.push_str(&format!("  - {note}\n"));
         }
+    }
+    out
+}
+
+/// A PC's count of its questions in the open beat, and the questions that wait for the
+/// GM's answer that the seat may see.
+fn questions_status(
+    view: &View,
+    beat: &crate::beats::BeatView,
+    questions: &crate::beats::Questions,
+) -> String {
+    let mut out = String::new();
+    if !view.gm && beat.stage == Stage::Open {
+        out.push_str(&format!(
+            "Questions you have asked the GM in beat {}: {} of {QUESTIONS}.\n",
+            beat.number, questions.asked
+        ));
+    }
+    for waiting in &questions.waiting {
+        out.push_str(&match (view.gm, waiting.number, waiting.alone) {
+            (true, Some(number), alone) => format!(
+                "Question {number} from {}{} waits for your answer: {}\n",
+                waiting.by,
+                if alone { ", for you alone," } else { "" },
+                waiting.words
+            ),
+            (_, _, true) => format!(
+                "Your question for the GM alone waits for its answer: {}\n",
+                waiting.words
+            ),
+            (_, _, false) => format!(
+                "Your question waits for the GM's answer: {}\n",
+                waiting.words
+            ),
+        });
     }
     out
 }

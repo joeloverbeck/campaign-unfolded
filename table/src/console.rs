@@ -18,12 +18,16 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
 const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
                             say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
                             `/tell NAME` to say the words privately to one companion (the GM \
-                            hears them too). When the GM asks about your attempt, `/answer \
-                            WORDS` answers it and `/withdraw` withdraws the attempt; when it \
-                            calls a check on your attempt, `/roll` rolls the dice and \
-                            `/withdraw` withdraws the attempt. `/dossier` or `/dossier SECTION` reads more of what is written \
-                            about your PC, `/stop` ends the scene for the party, and `/quit` \
-                            leaves the table.";
+                            hears them too). While the beat is open, `/ask QUESTION` asks the \
+                            GM a question out of character before everyone present, and \
+                            `/ask-alone QUESTION` asks the GM alone; a question is not your \
+                            say, and you have three in each beat. When the GM asks about your \
+                            attempt, `/answer WORDS` answers it and `/withdraw` withdraws the \
+                            attempt; when it calls a check on your attempt, `/roll` rolls the \
+                            dice and `/withdraw` withdraws the attempt. `/dossier` or \
+                            `/dossier SECTION` reads more of what is written about your PC, \
+                            `/stop` ends the scene for the party, and `/quit` leaves the \
+                            table.";
 
 /// What the owner alone is told while a scene of free play has no GM.
 const WAITS_FOR_GM: &str = "Only you see this: the scene waits for a GM. Hand the GM's seat \
@@ -261,6 +265,13 @@ impl Console {
             .beat
             .filter(|_| !line.is_empty() && !admin.contains(&command))
         {
+            if let ("/ask" | "/ask-alone", question) = (command, rest) {
+                let alone = command == "/ask-alone";
+                return Some(match table.ask_gm(caller, &key, beat, question, alone) {
+                    Ok(text) => format!("{text}\n"),
+                    Err(refused) => format!("{}\n", refused.0),
+                });
+            }
             let Some(say) = say(table, &self.seat, line) else {
                 return Some(format!("{}\n", self.help()));
             };

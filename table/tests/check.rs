@@ -1095,6 +1095,57 @@ mod named {
     }
 
     #[test]
+    fn the_gm_answers_every_waiting_question_before_calling_a_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut table, sessions) = seated(&dir.path().join("free-play.sqlite"), Dice::named([7]));
+        let [gm, garrow, maren] = sessions.clone();
+        accepts(
+            &mut table,
+            json!({"op": "open_beat", "identity": gm, "key": "open", "beat": 1,
+                "parts": [{"words": MILL}]}),
+        );
+        for (pc, attempt) in [(&garrow, "Shoulder the barred door."), (&maren, LEVER)] {
+            accepts(
+                &mut table,
+                json!({"op": "say", "identity": pc, "key": "say", "beat": 1, "attempt": attempt}),
+            );
+        }
+        accepts(
+            &mut table,
+            json!({"op": "ask", "identity": maren, "key": "ask", "beat": 1,
+                "words": "Does the door look rotten?"}),
+        );
+        let last = Say {
+            attempt: Some("Climb the wet mill wheel.".to_owned()),
+            ..Say::default()
+        };
+        table.have_say(ILSE, "say", 1, &last).unwrap();
+        let call = json!({"op": "call_check", "identity": gm, "key": "check", "beat": 1,
+            "pc": "Garrow", "difficulty": "likely", "risk": RISK});
+        let before = views(&mut table, &sessions);
+        let early = ask(&mut table, call.clone());
+        let after = views(&mut table, &sessions);
+        accepts(
+            &mut table,
+            json!({"op": "answer_question", "identity": gm, "key": "answer", "question": 1,
+                "kind": "can_tell", "words": "Its lower boards are soft."}),
+        );
+        let called = accepts(&mut table, call);
+
+        assert_eq!(
+            early["reason"],
+            "Question 1 from Maren Esk waits for your answer. Answer every question before you \
+             call a check.",
+            "{early}"
+        );
+        assert_eq!(after, before, "A refused check changed what a seat sees");
+        assert!(
+            called.starts_with("You called a check on Garrow Teague's attempt"),
+            "{called}"
+        );
+    }
+
+    #[test]
     fn the_table_lets_only_the_gm_call_a_check_and_only_the_attempts_player_roll_it() {
         let dir = tempfile::tempdir().unwrap();
         let (mut table, sessions) = seated(&dir.path().join("free-play.sqlite"), Dice::named([7]));

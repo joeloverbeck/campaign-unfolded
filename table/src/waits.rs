@@ -139,6 +139,10 @@ pub enum Op {
     OpenBeat,
     /// The GM's `narrate_outcome` in free play.
     Resolve,
+    /// A PC's `ask_gm`.
+    Ask,
+    /// The GM's `answer_question`.
+    AnswerQuestion,
     /// The GM's `ask_about_attempt`.
     AskAboutAttempt,
     /// A PC's `answer_gm`.
@@ -167,6 +171,8 @@ impl Op {
             Self::Say => "say",
             Self::OpenBeat => "open_beat",
             Self::Resolve => "resolve",
+            Self::Ask => "ask_gm",
+            Self::AnswerQuestion => "answer_question",
             Self::AskAboutAttempt => "ask_about_attempt",
             Self::AnswerGm => "answer_gm",
             Self::WithdrawAttempt => "withdraw_attempt",
@@ -584,6 +590,8 @@ fn tool(call: &Call) -> String {
         Op::Outcome | Op::Resolve => "narrate_outcome",
         Op::Say => "say",
         Op::OpenBeat => "open_beat",
+        Op::Ask => "ask_gm",
+        Op::AnswerQuestion => "answer_question",
         Op::AskAboutAttempt => "ask_about_attempt",
         Op::AnswerGm => "answer_gm",
         Op::WithdrawAttempt => "withdraw_attempt",
