@@ -945,3 +945,28 @@ fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
         );
     }
 }
+
+#[test]
+fn each_clients_launch_profile_covers_the_seats_of_free_play() {
+    use campaign_table::admission::{self, Client, role_instructions};
+    use campaign_table::bridge::Role;
+
+    let codex = admission::launch_profile(Client::Codex).unwrap().text;
+    let claude = admission::launch_profile(Client::ClaudeCode).unwrap().text;
+
+    // Codex enables each seat's tools by name; a client check of the profile checks them.
+    for tools in [
+        r#"enabled_tools = ["get_context", "read_dossier", "say", "wait_for_event"]"#,
+        r#"enabled_tools = ["get_context", "open_beat", "narrate_outcome", "wait_for_event"]"#,
+    ] {
+        assert!(codex.contains(tools), "{tools} is not in:\n{codex}");
+    }
+    // Claude Code is given each seat's part as a file.
+    for role in [Role::FreePc, Role::FreeGm] {
+        let part = role_instructions(role);
+        assert!(
+            claude.contains(part.trim()),
+            "{role:?}'s part is not in:\n{claude}"
+        );
+    }
+}
