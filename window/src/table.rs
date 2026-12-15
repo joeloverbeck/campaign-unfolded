@@ -25,6 +25,8 @@ pub struct Launch {
     pub credential: String,
     /// The PC the window plays.
     pub seat: String,
+    /// The table's private data folder, where the window keeps what it remembers.
+    pub folder: PathBuf,
 }
 
 impl Launch {
