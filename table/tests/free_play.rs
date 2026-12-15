@@ -970,3 +970,39 @@ fn each_clients_launch_profile_covers_the_seats_of_free_play() {
         );
     }
 }
+
+#[test]
+fn the_console_plays_no_gm_in_free_play_and_tells_the_owner_alone_that_the_scene_waits_for_one() {
+    let data = tempfile::tempdir().unwrap();
+    let line = "--free-play --seat ilse --hand-over garrow";
+    let mut owner = Owner::launch(data.path(), &args(line));
+    let garrow = owner.seat_file("Garrow Teague");
+    let waiting = owner.sees("the scene waits for a GM.");
+    owner.types("/sit gm");
+    let sat = owner.sees("not the GM.");
+    let seats = owner.seats();
+    let garrow_context = acts(&mut Agent::launch(&garrow), "get_context", json!({}));
+    owner.types("/hand-over gm");
+    let mut gm = Agent::launch(&owner.seat_file("The GM"));
+    opens(&mut gm, 1, MILL);
+    let opened = owner.sees("Needs your response: Your say in beat 1");
+    owner.leaves();
+
+    assert!(
+        waiting.contains("Only you see this: the scene waits for a GM."),
+        "{waiting}"
+    );
+    assert!(
+        sat.contains("In free play the console plays PCs, not the GM."),
+        "{sat}"
+    );
+    assert!(
+        seats.contains("The GM: yours, and nobody plays it here: the scene waits for a GM"),
+        "{seats}"
+    );
+    assert!(
+        !garrow_context.contains("waits for a GM"),
+        "{garrow_context}"
+    );
+    assert!(!opened.contains("waits for a GM"), "{opened}");
+}
