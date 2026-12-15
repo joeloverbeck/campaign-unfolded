@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Compare two installed Claude Code releases for the names a seat's launch profile relies on:
+# step 1 of "Moving a pin" in docs/agents/clients.md. It prints what differs and is quiet
+# about what does not. A name found in a release shows only that the name exists, not what
+# it does: read the client's sources for each difference, then run scripts/check-clients.
+#
+# usage: scripts/compare-claude-versions [old] [new]
+#
+# old defaults to the table's pin, new to the installed release. Both must be kept by
+# Claude Code's installer, in ~/.local/share/claude/versions.
+set -euo pipefail
+export LC_ALL=C
+
+cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=SCRIPTDIR/lib/pins.sh
+source scripts/lib/pins.sh
+
+versions=${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}
+old=${1:-$(pin_of claude)}
+new=${2:-$(claude --version 2>/dev/null | awk 'NF { print $1; exit }')}
+for version in "$old" "$new"; do
+  if [[ ! -x $versions/$version ]]; then
+    echo "compare-claude-versions: no Claude Code $version in $versions." >&2
+    exit 1
+  fi
+done
+if [[ $old == "$new" ]]; then
+  echo "compare-claude-versions: $old is both releases; nothing to compare."
+  exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+for version in "$old" "$new"; do
+  # --help starts no session; a home of its own keeps it from writing in the owner's.
+  mkdir -p "$work/home-$version"
+  env -i PATH=/usr/bin:/bin HOME="$work/home-$version" DISABLE_AUTOUPDATER=1 \
+    "$versions/$version" --help > "$work/help-$version" 2>&1 || true
+  strings -n 6 "$versions/$version" > "$work/strings-$version"
+done
+
+echo "Claude Code $old -> $new"
+if diff -q "$work/help-$old" "$work/help-$new" > /dev/null; then
+  echo "--help: the same text."
+else
+  echo "--help differs:"
+  diff "$work/help-$old" "$work/help-$new" | grep -E '^[<>]' || true
+fi
+
+# The names the table relies on: the profile's flags, environment variables and settings
+# keys, the route variables and settings it refuses, all string literals in admission.rs;
+# and the feature flags the README names. An upper-case name needs an underscore and eight
+# letters, so that words such as HOME or JSON, found everywhere, are left out. A name in
+# neither release is someone else's.
+{
+  grep -o -E '"(--[a-z][a-z-]+|[A-Z][A-Z0-9]*_[A-Z0-9_]+|[a-z]+[A-Z][A-Za-z]+)"' \
+    table/src/admission.rs | tr -d '"' | awk '!/^[A-Z]/ || length($0) >= 8'
+  grep -o -E 'tengu_[a-z0-9_]+' README.md
+} | sort -u > "$work/names"
+
+# How many lines of the program's strings hold the name: a count, not a meaning.
+count() { grep -c -F -- "$1" "$2" || true; }
+gone=()
+changed=()
+total=0
+while read -r name; do
+  before=$(count "$name" "$work/strings-$old")
+  after=$(count "$name" "$work/strings-$new")
+  [[ $before -eq 0 && $after -eq 0 ]] && continue
+  total=$((total + 1))
+  if [[ $after -eq 0 ]]; then
+    gone+=("$name")
+  elif [[ $before -ne $after ]]; then
+    changed+=("$name $before -> $after")
+  fi
+done < "$work/names"
+echo "$total names the table relies on are in these releases."
+echo "Gone from $new: ${gone[*]:-none}"
+if [[ ${#changed[@]} -gt 0 ]]; then
+  echo "Found a different number of times; usually only neighbouring text changed:"
+  printf '  %s\n' "${changed[@]}"
+fi
+
+# Environment variable names that one release has and the other not. The program stores
+# names back to back, so each is cut at the next known prefix; longer runs are not names.
+variables() {
+  grep -o -E '[A-Z][A-Z0-9_]{6,}' "$1" \
+    | perl -pe 's/(?<!_)(CLAUDE_|ANTHROPIC_|DISABLE_|ENABLE_|AWS_|OTEL_|MCP_|USE_|BASH_|MAX_|SETUP_|GIT_|VERTEX_|CLOUD_|IS_|FORCE_|SKIP_)/\n$1/g' \
+    | grep -E '^(CLAUDE|ANTHROPIC|DISABLE|ENABLE|MCP)_[A-Z0-9_]+$' \
+    | awk 'length($0) <= 50' | sort -u
+}
+variables "$work/strings-$old" > "$work/variables-$old"
+variables "$work/strings-$new" > "$work/variables-$new"
+added=$(comm -13 "$work/variables-$old" "$work/variables-$new")
+removed=$(comm -23 "$work/variables-$old" "$work/variables-$new")
+echo "Environment variables only in $new: ${added:-none}" | tr '\n' ' '
+echo
+echo "Environment variables only in $old: ${removed:-none}" | tr '\n' ' '
+echo
