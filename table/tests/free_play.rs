@@ -929,6 +929,7 @@ fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
             "open_beat",
             "answer_question",
             "ask_about_attempt",
+            "call_check",
             "narrate_outcome",
             "wait_for_event"
         ]
@@ -941,6 +942,7 @@ fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
             "say",
             "ask_gm",
             "answer_gm",
+            "roll_dice",
             "withdraw_attempt",
             "wait_for_event"
         ]
@@ -968,8 +970,8 @@ fn each_clients_launch_profile_covers_the_seats_of_free_play() {
 
     // Codex enables each seat's tools by name; a client check of the profile checks them.
     for tools in [
-        r#"enabled_tools = ["get_context", "read_dossier", "say", "ask_gm", "answer_gm", "withdraw_attempt", "wait_for_event"]"#,
-        r#"enabled_tools = ["get_context", "open_beat", "answer_question", "ask_about_attempt", "narrate_outcome", "wait_for_event"]"#,
+        r#"enabled_tools = ["get_context", "read_dossier", "say", "ask_gm", "answer_gm", "roll_dice", "withdraw_attempt", "wait_for_event"]"#,
+        r#"enabled_tools = ["get_context", "open_beat", "answer_question", "ask_about_attempt", "call_check", "narrate_outcome", "wait_for_event"]"#,
     ] {
         assert!(codex.contains(tools), "{tools} is not in:\n{codex}");
     }

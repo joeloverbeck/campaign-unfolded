@@ -5,6 +5,7 @@ pub mod admission;
 pub mod beats;
 pub mod boundary;
 pub mod bridge;
+pub mod check;
 mod clock;
 mod console;
 pub mod handing;

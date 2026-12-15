@@ -39,6 +39,7 @@ use crate::admission::Client;
 use crate::beats::{
     Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Standing, Unanswered,
 };
+use crate::check::{Check, Dice};
 use crate::clock::Clock;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
@@ -231,7 +232,8 @@ pub struct Entry {
     /// In free play, the beat it belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat: Option<u64>,
-    /// For an outcome or a clarification, the PC whose attempt it concerns.
+    /// For an outcome, a clarification, a check or a roll, the PC whose attempt it
+    /// concerns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolves: Option<String>,
     /// For an answer, the PC whose question it answers.
@@ -240,6 +242,9 @@ pub struct Entry {
     /// For an answer, which of its three kinds it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<Reply>,
+    /// For a check, the check as the GM called it; for a roll, with its dice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
 }
 
 /// What kind of thing an entry is. A prepared scene's are all [`Kind::Said`].
@@ -273,10 +278,14 @@ pub enum Kind {
     Clarified,
     /// A PC withdraws its attempt: it is not made.
     Withdrawal,
+    /// The GM calls a check on the attempt in hand: how hard it is, and what is at risk.
+    Check,
+    /// The table rolls the dice for a check, as the attempt's player chose.
+    Roll,
 }
 
 impl Kind {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
@@ -290,6 +299,8 @@ impl Kind {
         Self::Clarification,
         Self::Clarified,
         Self::Withdrawal,
+        Self::Check,
+        Self::Roll,
     ];
 
     fn said(&self) -> bool {
@@ -312,6 +323,8 @@ impl Kind {
             Self::Clarification => "clarification",
             Self::Clarified => "clarified",
             Self::Withdrawal => "withdrawal",
+            Self::Check => "check",
+            Self::Roll => "roll",
         }
     }
 
@@ -388,6 +401,8 @@ struct Play {
     scene: &'static Scene,
     store: Store,
     flow: Flow,
+    /// Where the stand-in check's dice get their seeds.
+    dice: Dice,
 }
 
 /// How the scene moves now.
@@ -783,6 +798,10 @@ impl Play {
     /// What `seat` may see now.
     fn view(&self, seat: &'static str) -> Result<View, StoreError> {
         let everyone = self.everyone();
+        let checks = match self.flow {
+            Flow::Beats(_) => self.store.checks()?,
+            Flow::Prepared(_) => HashMap::new(),
+        };
         // Who asked each question the seat saw asked, for the answers it sees: a question
         // and its answer reach the same seats.
         let mut askers: HashMap<u64, String> = HashMap::new();
@@ -833,6 +852,20 @@ impl Play {
                     (Kind::Answer, Some(number), _) => askers.get(&number).cloned(),
                     _ => None,
                 };
+                // A check's entry tells it as the GM called it, and a roll's with its dice.
+                let called = event.beat.zip(event.resolves.clone());
+                let check = match event.kind {
+                    Kind::Check => {
+                        called
+                            .and_then(|called| checks.get(&called))
+                            .map(|check| Check {
+                                roll: None,
+                                ..check.clone()
+                            })
+                    }
+                    Kind::Roll => called.and_then(|called| checks.get(&called)).cloned(),
+                    _ => None,
+                };
                 Entry {
                     speaker,
                     to,
@@ -845,6 +878,7 @@ impl Play {
                         .map(|seat| self.name(seat).to_owned()),
                     asker,
                     reply: event.reply,
+                    check,
                 }
             })
             .collect();
@@ -948,6 +982,7 @@ impl Play {
                         resolved: said.standing == Standing::Resolved,
                         withdrawn: said.standing == Standing::Withdrawn,
                         clarification: said.clarification.clone(),
+                        check: said.check.clone(),
                     })
                 })
                 .collect(),
@@ -977,11 +1012,26 @@ impl Play {
             ),
             Stage::Opening => format!("Open beat {}.", beat.number),
             Stage::Resolving => match beat.in_hand() {
-                Some(said) => match (said.awaits(), &said.clarification) {
-                    (Some(Awaited::Clarification), Some(clarification)) => format!(
+                Some(said) => match (said.awaits(), &said.clarification, &said.check) {
+                    (Some(Awaited::Clarification), Some(clarification), _) => format!(
                         "Answer the GM about your attempt in beat {}, or withdraw it. The GM \
                          asks: {}",
                         beat.number, clarification.asked
+                    ),
+                    (Some(Awaited::Check), _, Some(check)) => format!(
+                        "Roll the dice for your attempt in beat {}, or withdraw it. The GM calls \
+                         a check: {}. At risk: {}",
+                        beat.number,
+                        check.stakes(),
+                        check.risk
+                    ),
+                    (None, _, Some(check)) if check.roll.is_some() => format!(
+                        "Resolve {}'s attempt in beat {} from its roll. It rolled {}. The \
+                         attempt: {}",
+                        self.name(said.seat),
+                        beat.number,
+                        check.outcome(),
+                        said.attempt.as_deref().unwrap_or_default()
                     ),
                     _ => format!(
                         "Resolve {}'s attempt in beat {}: {}",
@@ -1205,6 +1255,21 @@ enum Request {
         key: String,
         beat: u64,
     },
+    CallCheck {
+        identity: String,
+        key: String,
+        beat: u64,
+        pc: String,
+        #[serde(default)]
+        difficulty: Option<String>,
+        #[serde(default)]
+        risk: Option<String>,
+    },
+    RollDice {
+        identity: String,
+        key: String,
+        beat: u64,
+    },
 }
 
 impl Request {
@@ -1228,7 +1293,9 @@ impl Request {
             | Self::AnswerQuestion { identity, .. } => Some(identity),
             Self::AskAboutAttempt { identity, .. }
             | Self::AnswerGm { identity, .. }
-            | Self::WithdrawAttempt { identity, .. } => Some(identity),
+            | Self::WithdrawAttempt { identity, .. }
+            | Self::CallCheck { identity, .. }
+            | Self::RollDice { identity, .. } => Some(identity),
         }
     }
 
@@ -1253,6 +1320,8 @@ impl Request {
             Self::AskAboutAttempt { .. } => Op::AskAboutAttempt,
             Self::AnswerGm { .. } => Op::AnswerGm,
             Self::WithdrawAttempt { .. } => Op::WithdrawAttempt,
+            Self::CallCheck { .. } => Op::CallCheck,
+            Self::RollDice { .. } => Op::RollDice,
         })
     }
 }
@@ -1319,7 +1388,12 @@ impl Table {
         };
         let mut seats = Holders::new(std::iter::once(GM).chain(scene.pcs.iter().map(|pc| pc.id)));
         let mut clients = HashMap::new();
-        let mut play = Play { scene, store, flow };
+        let mut play = Play {
+            scene,
+            store,
+            flow,
+            dice: Dice::system(),
+        };
         for handed in play.store.handed_over()? {
             seats.hand_over(&handed.seat);
             clients.insert(handed.seat, handed.client);
@@ -1336,6 +1410,13 @@ impl Table {
             log: Log::default(),
             lapses: Vec::new(),
         })
+    }
+
+    /// The same table, rolling the stand-in check's dice from `dice`: named seeds, which
+    /// only the repository's tests give, as they give a manual clock.
+    pub fn with_dice(mut self, dice: Dice) -> Self {
+        self.play.dice = dice;
+        self
     }
 
     /// The owner sits at the console as `seat`, one that is still theirs. While the owner
@@ -1774,6 +1855,26 @@ impl Table {
                 key,
                 beat,
             } => accepted(self.withdraw_attempt(session(&identity), &key, beat)),
+            Request::CallCheck {
+                identity,
+                key,
+                beat,
+                pc,
+                difficulty,
+                risk,
+            } => accepted(self.call_check(
+                session(&identity),
+                &key,
+                beat,
+                &pc,
+                difficulty.as_deref(),
+                risk.as_deref(),
+            )),
+            Request::RollDice {
+                identity,
+                key,
+                beat,
+            } => accepted(self.roll_dice(session(&identity), &key, beat)),
         }
     }
 
@@ -2236,6 +2337,35 @@ impl Table {
     ) -> Result<String, Refused> {
         self.in_beats(caller, key, |play, seat, open| {
             open.withdraw(play.scene, seat, beat)
+        })
+    }
+
+    /// The GM calls a check on the attempt in hand in beat `beat`, the PC named `pc`'s: how
+    /// hard it is, `difficulty`, and what the character can tell is at risk, `risk`. The
+    /// same `key` again calls nothing more.
+    pub fn call_check(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        pc: &str,
+        difficulty: Option<&str>,
+        risk: Option<&str>,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM calls a check.".to_owned());
+            }
+            open.call_check(play.scene, beat, pc, difficulty, risk)
+        })
+    }
+
+    /// `caller`'s PC chooses to roll for the check called on its attempt in beat `beat`.
+    /// The table rolls two dice and records them before any seat is told. The same request
+    /// again, by its `key` or not, tells the same dice.
+    pub fn roll_dice(&mut self, caller: Caller, key: &str, beat: u64) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            open.roll(play.scene, seat, beat, || play.dice.roll())
         })
     }
 

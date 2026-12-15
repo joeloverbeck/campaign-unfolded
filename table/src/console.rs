@@ -23,9 +23,11 @@ const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one li
                             `/ask-alone QUESTION` asks the GM alone; a question is not your \
                             say, and you have three in each beat. When the GM asks about your \
                             attempt, `/answer WORDS` answers it and `/withdraw` withdraws the \
-                            attempt. `/dossier` or `/dossier SECTION` reads more of what is \
-                            written about your PC, `/stop` ends the scene for the party, and \
-                            `/quit` leaves the table.";
+                            attempt; when it calls a check on your attempt, `/roll` rolls the \
+                            dice and `/withdraw` withdraws the attempt. `/dossier` or \
+                            `/dossier SECTION` reads more of what is written about your PC, \
+                            `/stop` ends the scene for the party, and `/quit` leaves the \
+                            table.";
 
 /// What the owner alone is told while a scene of free play has no GM.
 const WAITS_FOR_GM: &str = "Only you see this: the scene waits for a GM. Hand the GM's seat \
@@ -242,11 +244,13 @@ impl Console {
             "/sit",
             "/take-back",
         ];
-        // What the GM asked of the owner's attempt is answered, or the attempt withdrawn.
+        // What the GM asked of the owner's attempt is answered or rolled for, or the attempt
+        // withdrawn.
         if let Some(beat) = self.beat {
             let answered = match (command, rest) {
                 ("/answer", "") => return Some(format!("{}\n", self.help())),
                 ("/answer", words) => Some(table.answer_gm(caller, &key, beat, words)),
+                ("/roll", "") => Some(table.roll_dice(caller, &key, beat)),
                 ("/withdraw", "") => Some(table.withdraw_attempt(caller, &key, beat)),
                 _ => None,
             };

@@ -35,9 +35,17 @@
 //! clarification wakes its player, and the answer or withdrawal wakes the GM (PACE-16,
 //! PACE-17).
 //!
+//! **The check.** Instead of narrating what follows the attempt in hand, the GM may call
+//! a check on it, with how hard it is and what the character can tell is at risk ([the
+//! stand-in check](crate::check)). Its player then rolls or withdraws: no dice exist before
+//! that choice, and nothing is withdrawn after the roll. The check wakes its player, and the
+//! roll or withdrawal wakes the GM, who tells what follows from the recorded roll. One
+//! attempt has at most one check, and a clarification comes before it (PACE-17).
+//!
 //! Everything here is recorded in the table's store, so a table that starts again finds
-//! the beat where it was. Checks have their own place in later work.
+//! the beat where it was.
 
+use crate::check::{Check, Difficulty};
 use crate::render::list;
 use crate::scene::{GM, GM_NAME, Scene};
 use crate::store::Event;
@@ -87,6 +95,8 @@ pub(crate) struct Said {
     pub standing: Standing,
     /// The GM's one clarification of its attempt, with the player's answer once given.
     pub clarification: Option<Clarification>,
+    /// The check the GM called on its attempt, with the roll once made.
+    pub check: Option<Check>,
 }
 
 /// Where a say's attempt stands.
@@ -106,6 +116,8 @@ pub(crate) enum Standing {
 pub(crate) enum Awaited {
     /// The GM's clarification, which the player answers.
     Clarification,
+    /// A check the GM called, which the player rolls.
+    Check,
 }
 
 impl Awaited {
@@ -117,6 +129,9 @@ impl Awaited {
                     "The table waits for {pc} to answer your clarification or withdraw the attempt."
                 )
             }
+            Self::Check => {
+                format!("The table waits for {pc} to roll for your check or withdraw the attempt.")
+            }
         }
     }
 }
@@ -127,9 +142,24 @@ impl Said {
         if self.attempt.is_none() || self.standing != Standing::Declared {
             return None;
         }
-        match &self.clarification {
-            Some(Clarification { answer: None, .. }) => Some(Awaited::Clarification),
+        match (&self.clarification, &self.check) {
+            (_, Some(Check { roll: None, .. })) => Some(Awaited::Check),
+            (Some(Clarification { answer: None, .. }), _) => Some(Awaited::Clarification),
             _ => None,
+        }
+    }
+
+    /// The check called on this attempt, once its dice are rolled.
+    pub fn rolled(&self) -> Option<&Check> {
+        self.check.as_ref().filter(|check| check.roll.is_some())
+    }
+
+    /// What comes next for this attempt, the PC `named`'s, as the GM is told it.
+    fn next_step(&self, named: &str) -> String {
+        match (self.awaits(), self.rolled()) {
+            (Some(awaited), _) => awaited.waits(named),
+            (None, Some(_)) => format!("Resolve {named}'s attempt from its roll."),
+            (None, None) => format!("Resolve {named}'s attempt now."),
         }
     }
 }
@@ -501,6 +531,7 @@ impl Beat {
             attempt: attempt.map(str::to_owned),
             standing: Standing::Declared,
             clarification: None,
+            check: None,
         };
         let mut beat = self.moved();
         beat.says.push(said.clone());
@@ -825,14 +856,18 @@ impl Beat {
         words: &str,
     ) -> Result<Next, String> {
         let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        if in_hand.check.is_some() {
+            return Err(format!(
+                "You have called a check on {named}'s attempt: a clarification comes before the \
+                 check. {}",
+                in_hand.next_step(named)
+            ));
+        }
         if in_hand.clarification.is_some() {
-            let now = match in_hand.awaits() {
-                Some(awaited) => awaited.waits(named),
-                None => format!("Resolve {named}'s attempt now."),
-            };
             return Err(format!(
                 "You have asked about {named}'s attempt. Each attempt has one clarification. \
-                 {now}"
+                 {}",
+                in_hand.next_step(named)
             ));
         }
         let words = filled(Some(words))
@@ -859,6 +894,144 @@ impl Beat {
                 "You asked {named} about the attempt. The table waits for {named} to answer, or \
                  to withdraw it."
             ),
+        })
+    }
+
+    /// The GM calls a check on the attempt in hand in beat `number`, the PC named `pc`'s:
+    /// how hard it is, `difficulty`, and what the character can tell is at risk, `risk`.
+    /// Nothing is rolled until its player chooses to roll.
+    pub fn call_check(
+        &self,
+        scene: &Scene,
+        number: u64,
+        pc: &str,
+        difficulty: Option<&str>,
+        risk: Option<&str>,
+    ) -> Result<Next, String> {
+        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
+            self.unanswered(scene, "call a check")?;
+        }
+        let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        if in_hand.check.is_some() {
+            return Err(format!(
+                "You have called a check on {named}'s attempt. One attempt has at most one \
+                 check. {}",
+                in_hand.next_step(named)
+            ));
+        }
+        if let Some(awaited) = in_hand.awaits() {
+            return Err(format!("{} Call a check after that.", awaited.waits(named)));
+        }
+        let difficulty = filled(difficulty)
+            .and_then(Difficulty::named)
+            .ok_or_else(|| {
+                format!(
+                    "Name how hard {named}'s attempt is: {}.",
+                    Difficulty::CHOICES
+                )
+            })?;
+        let risk = filled(risk).ok_or_else(|| {
+            format!(
+                "Name what {named} can tell is at risk: a check names it before any die is \
+                 rolled."
+            )
+        })?;
+        let check = Check::called(difficulty, risk.to_owned());
+        let seat = in_hand.seat;
+        let events = vec![Event {
+            resolves: Some(seat.to_owned()),
+            ..event(scene, Kind::Check, self.number, None, risk)
+        }];
+        let answer = format!(
+            "You called a check on {named}'s attempt: {}. The table waits for {named} to roll \
+             or to withdraw the attempt.",
+            check.stakes()
+        );
+        let called = Said {
+            check: Some(check),
+            ..in_hand.clone()
+        };
+        Ok(Next {
+            beat: self.moved().with(&called),
+            events,
+            says: vec![(self.number, called)],
+            questions: Vec::new(),
+            answer,
+        })
+    }
+
+    /// The PC `seat` chooses to roll for the check called on its attempt in beat `number`.
+    /// `dice` rolls two six-sided dice, or fails when there is no seed to roll them from:
+    /// then nothing is rolled, and the check still waits. A roll made already is the roll:
+    /// asked for again, it is told again, and nothing changes.
+    pub fn roll(
+        &self,
+        scene: &Scene,
+        seat: &'static str,
+        number: u64,
+        dice: impl FnOnce() -> std::io::Result<[u8; 2]>,
+    ) -> Result<Next, String> {
+        if scene.pc(seat).is_none() {
+            return Err(
+                "The GM does not roll: when a check is called, its attempt's player chooses \
+                 to roll, and the table rolls the dice."
+                    .to_owned(),
+            );
+        }
+        let made = self
+            .in_hand()
+            .filter(|said| said.seat == seat && number == self.number)
+            .and_then(Said::rolled);
+        if let Some(check) = made {
+            return Ok(Next {
+                beat: self.clone(),
+                events: Vec::new(),
+                says: Vec::new(),
+                questions: Vec::new(),
+                answer: rolled(check),
+            });
+        }
+        let waiting = self.awaited(seat, number);
+        let called = waiting.and_then(|said| {
+            let check = said.check.clone();
+            check
+                .filter(|_| said.awaits() == Some(Awaited::Check))
+                .map(|check| (said, check))
+        });
+        let Some((said, check)) = called else {
+            let why = match waiting {
+                Some(_) => "The GM's clarification of your attempt waits for you: answer it or \
+                            withdraw the attempt."
+                    .to_owned(),
+                None => self.nothing_awaits(seat, number),
+            };
+            return Err(format!(
+                "{why} You roll only when the GM calls a check on your attempt."
+            ));
+        };
+        let dice = dice().map_err(|_| {
+            "The table could not roll: the operating system gave it no seed for the dice. \
+             Nothing is rolled, and the check still waits for you: roll again, or withdraw the \
+             attempt."
+                .to_owned()
+        })?;
+        let check = check.rolled(dice);
+        let answer = rolled(&check);
+        let events = vec![Event {
+            speaker: Some(seat.to_owned()),
+            resolves: Some(seat.to_owned()),
+            ..event(scene, Kind::Roll, self.number, None, "")
+        }];
+        let made = Said {
+            check: Some(check),
+            ..said.clone()
+        };
+        Ok(Next {
+            beat: self.moved().with(&made),
+            events,
+            says: vec![(self.number, made)],
+            questions: Vec::new(),
+            answer,
         })
     }
 
@@ -986,6 +1159,17 @@ impl Beat {
                 ..
             }) => format!("You have withdrawn your attempt in beat {number}."),
             Some(Said {
+                check: Some(Check { roll: Some(_), .. }),
+                ..
+            }) => format!(
+                "You have rolled for your attempt in beat {number}: nothing is withdrawn after \
+                 the roll, and the GM tells what follows."
+            ),
+            Some(Said { check: Some(_), .. }) => format!(
+                "The GM calls a check on your attempt in beat {number}: roll the dice or \
+                 withdraw the attempt."
+            ),
+            Some(Said {
                 clarification:
                     Some(Clarification {
                         answer: Some(_), ..
@@ -1080,6 +1264,14 @@ pub(crate) struct Next {
     pub says: Vec<(u64, Said)>,
     pub questions: Vec<Question>,
     pub answer: String,
+}
+
+/// What the player who rolled for `check` is told, the first time and every time after.
+fn rolled(check: &Check) -> String {
+    format!(
+        "You rolled {}. Everyone present sees the roll, and the GM tells what follows.",
+        check.outcome()
+    )
 }
 
 /// The name the scene gives the seat `seat`.
@@ -1209,6 +1401,9 @@ pub struct Attempted {
     /// The GM's clarification of it, with its player's answer once given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clarification: Option<Clarification>,
+    /// The check the GM called on it, with the roll once made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
 }
 
 /// The GM's one clarification of an attempt, and its player's answer once given.

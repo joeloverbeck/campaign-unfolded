@@ -2,9 +2,11 @@
 
 use crate::admission::Client;
 use crate::beats::{Beat, Clarification, Question, Reply, Said, Stage, Standing};
+use crate::check::{Check, Difficulty};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::HashMap;
 use std::path::Path;
 
 const SCHEMA: &str = "5";
@@ -44,7 +46,8 @@ pub struct Event {
     pub beat: Option<u64>,
     /// The non-player character whose speech it is, as the GM named them.
     pub npc: Option<String>,
-    /// For an outcome, the seat whose attempt it resolves.
+    /// For an outcome, a clarification, a check or a roll, the seat whose attempt it
+    /// concerns.
     pub resolves: Option<String>,
     /// For a question or its answer, the question's number in the scene.
     pub question: Option<u64>,
@@ -362,25 +365,29 @@ impl Store {
     }
 
     /// The says given in beat `beat`, in the order they were declared, each with the GM's
-    /// clarification of its attempt.
+    /// clarification of its attempt and the check called on it.
     fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT seat, declared, attempt, state, asked, answer FROM says WHERE beat = ?1
-             ORDER BY declared",
+            "SELECT seat, declared, attempt, state, asked, answer,
+                    difficulty, risk, first_die, second_die
+             FROM says WHERE beat = ?1 ORDER BY declared",
         )?;
         let rows = statement.query_map([i64::try_from(beat).unwrap_or(i64::MAX)], |row| {
             Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ),
+                checked(row, 6)?,
             ))
         })?;
         let mut says = Vec::new();
         for row in rows {
-            let (seat, declared, attempt, state, asked, answer) = row?;
+            let ((seat, declared, attempt, state, asked, answer), check) = row?;
             let standing = match state.as_str() {
                 PASSED | DECLARED => Standing::Declared,
                 RESOLVED => Standing::Resolved,
@@ -397,9 +404,34 @@ impl Store {
                 attempt,
                 standing,
                 clarification: asked.map(|asked| Clarification { asked, answer }),
+                check: check.into_check()?,
             });
         }
         Ok(says)
+    }
+
+    /// Every check called in the scene, by the beat and the seat of the attempt it was
+    /// called on, with its roll once made.
+    pub fn checks(&self) -> Result<HashMap<(u64, String), Check>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT beat, seat, difficulty, risk, first_die, second_die
+             FROM says WHERE difficulty IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                checked(row, 2)?,
+            ))
+        })?;
+        let mut checks = HashMap::new();
+        for row in rows {
+            let (beat, seat, check) = row?;
+            if let Some(check) = check.into_check()? {
+                checks.insert((beat.unsigned_abs(), seat), check);
+            }
+        }
+        Ok(checks)
     }
 
     /// The seats the owner has handed over, each with the credential of its current
@@ -564,10 +596,13 @@ impl Store {
                     (Some(_), Standing::Withdrawn) => WITHDRAWN,
                 };
                 let clarification = said.clarification.as_ref();
+                let check = said.check.as_ref();
+                let dice = check.and_then(|check| check.roll.as_ref().map(|roll| roll.dice));
                 transaction.execute(
                     "INSERT OR REPLACE INTO says
-                         (beat, seat, declared, attempt, state, asked, answer)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                         (beat, seat, declared, attempt, state, asked, answer,
+                          difficulty, risk, first_die, second_die)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         number(*at),
                         said.seat,
@@ -575,7 +610,11 @@ impl Store {
                         said.attempt,
                         state,
                         clarification.map(|clarification| &clarification.asked),
-                        clarification.and_then(|clarification| clarification.answer.as_ref())
+                        clarification.and_then(|clarification| clarification.answer.as_ref()),
+                        check.map(|check| check.difficulty.name()),
+                        check.map(|check| &check.risk),
+                        dice.map(|dice| dice[0]),
+                        dice.map(|dice| dice[1])
                     ],
                 )?;
             }
@@ -777,10 +816,47 @@ const DECLARED: &str = "declared";
 const RESOLVED: &str = "resolved";
 const WITHDRAWN: &str = "withdrawn";
 
+/// A check as a row of `says` holds it, from its column `at` on: how hard, what is at
+/// risk, and the two dice once rolled.
+struct Checked {
+    difficulty: Option<String>,
+    risk: Option<String>,
+    dice: (Option<u8>, Option<u8>),
+}
+
+/// The check in the columns of `row` from `at` on.
+fn checked(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Checked> {
+    Ok(Checked {
+        difficulty: row.get(at)?,
+        risk: row.get(at + 1)?,
+        dice: (row.get(at + 2)?, row.get(at + 3)?),
+    })
+}
+
+impl Checked {
+    /// The check, if one was called, or why the store's record of it cannot be read.
+    fn into_check(self) -> Result<Option<Check>, StoreError> {
+        let Some(difficulty) = self.difficulty else {
+            return Ok(None);
+        };
+        let called = Difficulty::named(&difficulty)
+            .map(|difficulty| Check::called(difficulty, self.risk.unwrap_or_default()))
+            .ok_or_else(|| {
+                StoreError(format!(
+                    "the store's check difficulty {difficulty} is not one this table knows"
+                ))
+            })?;
+        Ok(Some(match self.dice {
+            (Some(first), Some(second)) => called.rolled([first, second]),
+            _ => called,
+        }))
+    }
+}
+
 /// The tables a scene of free play keeps its beat, says and questions in: one row for the
 /// beat the table holds; one for each say in each beat, with the GM's clarification of its
-/// attempt and the player's answer; and one for each question asked, with the kind of its
-/// answer once the GM answers.
+/// attempt and the player's answer, and the check called on it with its dice; and one for
+/// each question asked, with the kind of its answer once the GM answers.
 fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS beat (
@@ -798,6 +874,10 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
              state TEXT NOT NULL,
              asked TEXT,
              answer TEXT,
+             difficulty TEXT,
+             risk TEXT,
+             first_die INTEGER,
+             second_die INTEGER,
              PRIMARY KEY (beat, seat)
          );
          CREATE TABLE IF NOT EXISTS questions (
