@@ -2,11 +2,11 @@
 
 This round is the [visual direction review](../../../docs/foundation/engineering.md#visual-direction-before-a-spec) for the next spec, *free play at a table you can read* ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). It asks one question: how should the window show the conversation of free play, and whose say the table is waiting for?
 
-**Selection: not yet made.** The owner chooses one alternative, asks for a revision, or declines all three.
+**Selection: not yet made.** The owner looked at alternatives A, B and C on 15 December 2026, chose none of them, and asked for stronger merges and a roll with more weight. Alternatives D, E and F are that revision. The owner chooses one layout and one way of showing the roll, asks for another revision, or declines them all.
 
 ## The moment shown
 
-All three alternatives show the same moment, at the same size, from the public scene *The Ford at Hollin's Reach*. You are playing Ilse Varrow. Every line is original to this study.
+Every board shows the same moment, at the same size, from the public scene *The Ford at Hollin's Reach*. You are playing Ilse Varrow. Every line is original to this study.
 
 - **Beat 3 has finished.** The GM narrated; the ferryman spoke in the GM's voice; Maren spoke and passed; Garrow spoke privately to you and declared an attempt everyone could see; you spoke aloud and declared an attempt.
 - **The GM called a check on your attempt.** The stand-in check needed 8 or more on two dice. The table rolled 5 and 4 and recorded them before anyone saw them. The GM narrated the outcome.
@@ -16,9 +16,109 @@ All three alternatives show the same moment, at the same size, from the public s
 
 Each board therefore shows GM narration, speech by a non-player character, player-character speech, private words, attempts, a pass, a check, an outcome, the unread marker, whose say the table is waiting for, who you are, who will hear you, the kept draft, and a text-size control.
 
-## How to look at them
+D, E and F add one thing that A, B and C did not have. Before her say in beat 3, Ilse asks the GM a question and the GM answers it. Whether a question is its own kind, apart from a say, is a decision the owner has not yet made; the boards draw it so that it can be judged. F has room for more of the conversation, so it also shows beat 2.
 
-The stills are 3072×1728, which is the owner's display at its 2× scale. View them at full screen. The clips are 1920×1080 and show a part of each board at the same pixel size, from the moment the GM calls the check until the outcome is narrated. Each clip runs 5.5 seconds; the frame sheets show six moments of it for a reader who cannot play video.
+## What the first look taught
+
+The owner's response to A, B and C:
+
+- **A** looked "too plain and undifferentiated", and its roll was "a bit boring".
+- **B** was "more lively" and "differentiates the sections better". The owner liked the shapes that tell the players from the GM, and the bar across the top that says who has acted and who has not. Its roll was "more interesting".
+- **C** did not tell its kinds apart well enough, and its panel on the right "wastes plenty of space".
+- **The roll** matters more than any of the three allowed: "The dice rolls in traditional RPGs are heart-pounding moments, so I want to emphasize them."
+
+The merges keep and drop these parts:
+
+| | Kept | Dropped |
+|---|---|---|
+| A | Narration in a serif face that reads for hours. A say as one piece: the words, then the attempt. | Speakers told apart by a name alone. The state of the beat as one sentence. The roll set into a line of type. |
+| B | A shape for every seat. The rail that says who has had their say. The attempt as a labelled strip. The dice tray. "Attempt" and "Pass" as a switch. | Tall cards. Narration boxed like everything else. The outcome apart from its check. |
+| C | More than one beat in view. The width of the display put to use. | A say split over several rows. Kinds told apart by a column of labels. A fixed panel that is mostly empty. |
+
+## The merged alternatives
+
+The stills are 3072×1728, which is the owner's display at its 2× scale. View them at full screen. Each clip is the whole window at that size and runs seven seconds, from the moment the GM calls the check until the outcome can be read. The frame sheets show six moments of each clip for a reader who cannot play video.
+
+| Alternative | Still | Roll in motion | Six frames of the roll |
+|---|---|---|---|
+| D. The table, tightened | [d-table-tightened.png](d-table-tightened.png) | [d-table-tightened-roll.mp4](d-table-tightened-roll.mp4) | [d-table-tightened-roll-frames.png](d-table-tightened-roll-frames.png) |
+| E. The paper table | [e-paper-table.png](e-paper-table.png) | [e-paper-table-roll.mp4](e-paper-table-roll.mp4) | [e-paper-table-roll-frames.png](e-paper-table-roll-frames.png) |
+| F. Beats across the table | [f-beats-across.png](f-beats-across.png) | [f-beats-across-roll.mp4](f-beats-across-roll.mp4) | [f-beats-across-roll-frames.png](f-beats-across-roll-frames.png) |
+
+All three share these parts:
+
+- **A shape and a colour for every seat.** The GM is a hexagon, each player character has a shape of their own, and a character the GM plays is a diamond. Shape, name and place carry the meaning, so colour is never the only sign.
+- **The order of the says.** Each say reads "said first", "said second" or "said third", because attempts are resolved in the order they were declared.
+- **A check and its outcome as one block.** The dark felt of the tray is the same in all three, and the GM's account of what happens is joined to it.
+- **The question** in slate blue, with the GM's answer under it and the words "a question, not her say".
+- **A composer** with your words, a switch between "Attempt" and "Pass", who will hear you, a button that asks the GM a question, and the reminder that nothing times out.
+
+### D. The table, tightened
+
+![Alternative D, the table, tightened](d-table-tightened.png)
+
+B's dark table with A's reading. The rail of seats is B's. A say is still a card, but a shorter one. The GM's narration has no box and is set in A's serif face, so the GM's voice looks different from everyone else's at a glance. A character the GM plays speaks in an outlined card, which the still has scrolled past and the clip shows.
+
+- **Easier:** it is the nearest to what the owner already liked, and the least new to build: one column that scrolls.
+- **Easier:** telling the GM from the players, which B left to the token alone.
+- **Harder:** seeing much of the conversation. It shows the second half of beat 3 and beat 4 so far, the least of the three.
+- **Harder:** the width. Its one column is 1400 wide, and both sides of the display stay empty, as they did in B.
+- **The roll, the tray swells where it stands:** the conversation moves up, and the tray opens under the last say, wider than the column and as tall as the space above the composer. Nothing covers what was said.
+
+### E. The paper table
+
+![Alternative E, the paper table](e-paper-table.png)
+
+A's paper and A's script, with B's identity. Names hang in the left margin, each beside its seat's shape and in its seat's colour. Nothing is boxed except what differs from plain speech: an attempt is a tinted strip, private words have a dashed edge and a lock, and a question is slate blue. The dark tray is the one dark thing on the page. The rail of seats is B's.
+
+- **Easier:** reading for a long time. All speech is in a serif face on paper, at about 85 characters to a line.
+- **Easier:** seeing a little more of the conversation than D in the same height, because rows have no cards around them.
+- **Harder:** it is the quietest of the three, and the owner found A plain.
+- **Harder:** a light page on a large display through a three-hour session. No dark version is drawn.
+- **Harder:** the width. Both sides stay empty.
+- **The roll, centre stage:** the page dims, and a tray a little over half the window's width comes to the front with the largest dice of the three. When the result is stamped, the tray goes back to its row. It is the most emphatic of the three, and the only one that covers the conversation while it runs.
+
+### F. Beats across the table
+
+![Alternative F, beats across the table](f-beats-across.png)
+
+A new arrangement that uses the width. Every seat has a lane: the GM on the left, then each player character. A beat is a row across the lanes. The GM's cell holds the narration and whatever the GM's characters say; each player character's cell holds that character's say. A cell with three dots belongs to someone the table is waiting for, and your say is written in your own lane, where it will stay. A check is a band across the whole table, with what happens beside it.
+
+- **Easier:** seeing the pacing rule, because the layout is the rule. A row is finished when every lane has something in it.
+- **Easier:** seeing the conversation. Beats 2, 3 and 4 are all in view, where D shows the second half of beat 3 and beat 4.
+- **Easier:** the width. Nothing is empty at the sides, and there is no separate composer.
+- **Harder:** the order within a beat. Place says who spoke and not when, so only "said first", "said second" and "said third" carry the order.
+- **Harder:** a larger party. With three player characters a lane is 693 wide, about 55 characters to a line. With four it is 547, about 42 characters. Five would need another answer.
+- **Harder:** a narrow window, which would need a second, one-column layout. D and E would not.
+- **Harder to build:** rows as tall as their tallest cell, and a composer inside a cell.
+- **The roll, across the table:** a band of felt opens under the says, as wide as the table. The dice are thrown along it from the left, the total lands at the right, and the band closes to the record with the outcome beside it. Nothing covers what was said.
+
+## The roll
+
+All three clips stage the roll in the same order, and differ only in where it happens.
+
+1. **The stakes come first.** The tray names who rolls, what for, and what is needed, before a die moves. "Needs 8 or more" stays above the place where the total will land.
+2. **Two bone dice are thrown onto felt.** They turn through other faces as they travel. The second settles about half a second after the first.
+3. **The total lands, then the result is stamped.** The stamp arrives with a flash, and the tray jolts.
+4. **The tray settles into the record,** and what happens can be read beside or under it.
+
+The dice are drawn from poses of a cube turning in space, 28 for one die and 36 for the other, so the faces that pass are the faces that would pass. From the call to the stamp is a little over three seconds.
+
+The table has rolled and recorded the dice before the motion begins, so the motion shows a result and cannot change it. Space shows the result at once. Nothing can be done while the dice move that could not be done after they stop.
+
+The place of the roll is a separate choice from the layout. Centre stage works over any of the three. The tray that swells where it stands works in D and E. The band across the table belongs to F, and would also work as a band over D or E.
+
+Only a success is drawn. A failure would be stamped in another colour and without the flash.
+
+## Recommendation
+
+**F, with its own roll across the table.** It answers each thing the owner asked for: the sections differ, every seat has a shape and a place, nothing at the sides is empty, and who has had their say is the layout itself. It is also the only alternative that shows the rule this spec exists to prove.
+
+It carries two risks, and both would show in the first proof. The order of the says is written and not placed, and the owner's own party has four player characters, which makes the lanes 547 wide.
+
+**D with the centre-stage roll** is the second choice, for a table read as one conversation from top to bottom. It is the safest to build.
+
+## The first look: A, B and C
 
 | Alternative | Still | Roll in motion | Six frames of the roll |
 |---|---|---|---|
@@ -26,76 +126,38 @@ The stills are 3072×1728, which is the owner's display at its 2× scale. View t
 | B. Around the table | [b-around-the-table.png](b-around-the-table.png) | [b-around-the-table-roll.mp4](b-around-the-table-roll.mp4) | [b-around-the-table-roll-frames.png](b-around-the-table-roll-frames.png) |
 | C. Chronicle and Now | [c-chronicle-and-now.png](c-chronicle-and-now.png) | [c-chronicle-and-now-roll.mp4](c-chronicle-and-now-roll.mp4) | [c-chronicle-and-now-roll-frames.png](c-chronicle-and-now-roll-frames.png) |
 
-## A. Playscript
+These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The first look recommended A; the owner's response set that aside.
 
-![Alternative A, the playscript](a-playscript.png)
-
-One reading column on paper, set like the script of a play. Names hang in the left margin. Narration has no name. Speech is roman in quotation marks, and an attempt is an italic line under an arrow. Private words carry a rule down their left side, "privately, to you" under the name, and a note in the right margin. The check is one ruled line of type with the dice drawn in it. The composer is the next two lines of the script: your words, then your attempt.
-
-- **Easier:** reading for a long time. Its lines are the shortest of the three, at about 80 characters, and a say reads as one piece: the words, then what the character attempts. It uses conventions a reader already knows from books and scripts, so nothing needs a legend.
-- **Easier:** growing later. Both sides of a wide display stay empty, so a sheet or a map can take a side without the conversation moving.
-- **Harder:** seeing the state of the beat at a glance. It is one line of text above the composer.
-- **Harder:** noticing private words. The mark is the quietest of the three and may need strengthening.
-- **Harder to build well:** it depends on good type: a true italic, names aligned to the first line of each speech, and even spacing.
-- **The roll:** the dice are set into the line one after the other, the total follows, and a seal is stamped beside it. The outcome then appears as the next paragraph. It is the quietest roll of the three.
-
-## B. Around the table
-
-![Alternative B, around the table](b-around-the-table.png)
-
-A dark, lamp-lit table. A rail across the top seats everyone in the scene. Each seat has its own shape and says whether that seat has spoken; an outline marks the seats the table is waiting for. Every say is a card with the speaker's token. An attempt is a labelled strip inside the card. Private words are a card with a dashed edge and a lock. The check is a dice tray. The composer is a dock at your seat, with "Attempt" and "Pass" as a switch and the audience as three buttons.
-
-- **Easier:** seeing who has had their say and who has not, without reading a sentence. This is the pacing rule made visible.
-- **Easier:** telling the kinds apart. Each kind has a shape, a label and a place, so colour is never the only sign.
-- **Easier:** choosing an audience and choosing to pass. Both are single presses that stay in view.
-- **Harder:** keeping the story in view. Cards are tall, so this board shows about a third less of the conversation than A, and a long narration pushes the says off the top sooner.
-- **Harder:** growing later. The rail and the dock already use the top and bottom edges, so a sheet or a map needs its own place designed.
-- **The roll:** two dice are thrown into the tray from the right, tumble through other faces and settle. The total lands, the result slides in, and the outcome follows below. It is the roll most like a table's.
-
-## C. Chronicle and Now
-
-![Alternative C, chronicle and now](c-chronicle-and-now.png)
-
-Two panes. On the left, the chronicle is a ledger of everything said and done, one row for each thing, with its kind, who it belongs to, and a line down the left edge that marks where each beat begins. On the right, a fixed "Now" panel answers what the table is waiting for, shows the latest check, and holds your say.
-
-- **Easier:** knowing what is needed from you. The answer is always in the same place and never scrolls.
-- **Easier:** finding something earlier. The ledger is the densest of the three: it shows two and a half beats where A shows one and a half, and a kind can be found by running an eye down one column.
-- **Easier:** growing later. The Now panel has room, and a sheet could share it.
-- **Harder:** reading it as a story. A say's words and its attempt are separate rows, lines are the longest of the three, and the names repeat on every row.
-- **Harder:** it looks like a tool. It is the least like sitting at a table.
-- **The roll:** the numerals turn over in two boxes in the check's own row and stop one after the other. The total, the result and "recorded before shown" are written beside them, and the outcome is written as the next row. The clip shows the chronicle only; the Now panel's "Latest check" would change at the same moment.
-
-## Recommendation
-
-**A, the playscript.** What this product makes is prose spoken at a table, and the next spec exists because the last table could not be read. A is the alternative in which a three-hour session is easiest to read, and the only one that leaves the display's sides free for the sheet and the map that later specs add.
-
-Its weakness is the state of the beat, which B shows best. The beat rule is simple enough that one plain sentence carries it: the table says who it is waiting for, and that nothing times out. If a selection asks for one change to A, the strongest candidate is a clearer mark for private words.
-
-B is the second choice. It suits a player who wants to see the table before the text.
+- **A. Playscript.** One reading column on paper, set like the script of a play. Names hang in the left margin, narration has no name, and an attempt is an italic line under an arrow. The check is one ruled line of type with the dice drawn in it.
+- **B. Around the table.** A dark, lamp-lit table. A rail across the top seats everyone in the scene, each seat with its own shape. Every say is a card, an attempt is a labelled strip inside it, and the check is a dice tray.
+- **C. Chronicle and Now.** Two panes. On the left, a ledger with one row for each thing said or done. On the right, a fixed panel that says what the table is waiting for, shows the latest check, and holds your say.
 
 ## What these studies do not show
 
 - **They are drawings, not the application.** Bevy will draw type and edges differently from FigCraft, and the window will be judged again when it runs.
-- **One moment only.** The boards show the conversation at its newest line. Reading further back, the marker for unread lines below the view, and a narrow window are described in the spec and are not drawn here.
+- **One moment only.** The boards show the conversation at its newest line. Reading further back, the marker for unread lines below the view, and a narrow window are left to the spec and are not drawn here.
 - **The check is the stand-in.** Two six-sided dice against a number the GM names are this spec's stand-in, which the rules adapter replaces. No Forbidden Lands die or rule appears.
 - **The player's window only.** The GM's seat is not played in the window in this spec, and no GM view is drawn.
-- **The clips are built from the stills.** Each clip moves pieces of its own board over a copy of that board with the result hidden. The earlier rows do not move, as they would if the window scrolled.
+- **The clips are built from the stills.** Each clip moves pieces of its own board over that board as it stood before the roll. In D and E the earlier says move up to make room; in F nothing else moves.
 
 ## Sources and exports
 
 | File | What it is | Made with |
 |---|---|---|
-| `elements/a-playscript-elements.vectorcraft`, `elements/b-around-the-table-elements.vectorcraft`, `elements/c-chronicle-and-now-elements.vectorcraft` | The drawn elements of each alternative: dice, seat tokens, and the marks for an attempt, a pass, private words, a check and an outcome. One element to an artboard of 120×120. | VectorCraft CLI 0.25.3 |
-| `elements/*.png` | Each artboard exported at four times its size. FigCraft places these files. | VectorCraft CLI 0.25.3 |
-| `conversation.figcraft` | The three boards, each a 3072×1728 frame, with live text. | FigCraft CLI 0.20.0 |
-| `a-playscript.png`, `b-around-the-table.png`, `c-chronicle-and-now.png` | The boards exported at their own size. | FigCraft CLI 0.20.0 |
-| `roll-motion.ecproj` | Three compositions of 1920×1080 at 30 frames a second, one for each alternative. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
-| `motion/` | The footage of the compositions. A `-plate` file is a 1920×1080 piece of a board exported from FigCraft with the result of the check and everything after it hidden. The other files are pieces cut from the finished board, and copies of the dice from `elements/`. | FigCraft CLI 0.20.0, then cut with a script |
+| `elements/a-playscript-elements.vectorcraft`, `elements/b-around-the-table-elements.vectorcraft`, `elements/c-chronicle-and-now-elements.vectorcraft` | The drawn elements of A, B and C: dice, seat tokens, and the marks for an attempt, a pass, private words, a check and an outcome. One element to an artboard of 120×120. D and F reuse B's tokens and marks; E reuses A's marks. | VectorCraft CLI 0.25.3 |
+| `elements/merge-elements.vectorcraft` | The elements the merges add: the seat tokens for paper, the marks for a question and its answer, the marks for "said" and "waiting" on paper, and the flash behind the stamp. Exported as `elements/m-*.png`. | VectorCraft CLI 0.25.3 |
+| `elements/dice-tumble.vectorcraft` | 67 artboards: a die turning to rest on 5 in 28 poses, a die turning to rest on 4 in 36 poses, both dice at rest with a shadow, and the shadow alone. A script worked out each pose of the cube and VectorCraft drew it. Exported as `elements/dice/`. | VectorCraft CLI 0.25.3 |
+| `elements/*.png`, `elements/dice/*.png` | Each artboard exported at four times its size. FigCraft and EffectCraft place these files. | VectorCraft CLI 0.25.3 |
+| `conversation.figcraft` | Every board, each a 3072×1728 frame with live text: A, B and C in the first row, D, E and F in the second, D, E and F as they stand before the roll in the third, and under them the three trays, the total and the stamp of the roll. | FigCraft CLI 0.20.0 |
+| `a-playscript.png`, `b-around-the-table.png`, `c-chronicle-and-now.png`, `d-table-tightened.png`, `e-paper-table.png`, `f-beats-across.png` | The boards exported at their own size. | FigCraft CLI 0.20.0 |
+| `roll-motion.ecproj` | Three compositions of 1920×1080 at 30 frames a second, for A, B and C. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
+| `roll-motion-merged.ecproj` | Three compositions of 3072×1728 at 30 frames a second, for D, E and F. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
+| `motion/` | The footage of the compositions. For A, B and C, a `-plate` file is a piece of a board exported with the result of the check hidden, and the other files are pieces cut from the finished board. For D, E and F, the files are layers and boards exported from `conversation.figcraft`; `d-top.png` and `e-top.png` are the top 128 rows of `d-bg.png` and `e-bg.png`, cut with a script. | FigCraft CLI 0.20.0 |
 | `*-roll.mp4` | The compositions rendered as H.264. | EffectCraft CLI 0.26.0 |
 | `*-roll-frames.png` | Six frames of each composition on one sheet. | EffectCraft CLI 0.26.0 |
 
 The versions are what each editor reported on 2026-12-15. The source revision of each installed editor was not recorded.
 
-Alternative A is set in Alegreya and Alegreya Sans, and alternative B in Kreon and Atkinson Hyperlegible Next. Their files and licences are in [`art/fonts`](../../fonts/README.md), and FigCraft must load them before it can redraw those boards. Alternative C is set in Lato and Noto Serif as installed on the owner's machine.
+Alternative A is set in Alegreya and Alegreya Sans. Alternative E is set in Alegreya, with Kreon and Atkinson Hyperlegible Next in its rail, names, labels and composer. Alternatives B, D and F are set in Kreon and Atkinson Hyperlegible Next, with Alegreya for the GM's narration in D and F. Their files and licences are in [`art/fonts`](../../fonts/README.md), and FigCraft must load them before it can redraw those boards. Alternative C is set in Lato and Noto Serif as installed on the owner's machine.
 
 Every exported still, frame sheet and clip was opened and looked at after it was written.
