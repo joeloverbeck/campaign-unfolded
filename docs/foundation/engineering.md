@@ -16,6 +16,26 @@ Development may inspect sibling checkouts. An installed game or a clean build mu
 
 The owner accepted a scoped waiver of `EVID-6` under `ADOPT-2`: three materially different real cases and an independent holdout before cross-product adoption. It does not edit the constitution. It covers seat mechanisms only, used by Campaign Unfolded and at least one existing Unfolded game: `unfolded-agent-players`' `seats` and `client`, the agent transport once split out of Bevy, and `unfolded-seat-client`'s `Connection::ask`. Spec #11 requires reusing the shared seat registry and transport, and duplicating them would defeat that reuse. Campaign's headless, durable, epoch-bound seats may expose assumptions the existing games share, so a later case may force an interface change or a reversal. Reassess after two active hours per extraction attempt. For a given mechanism the waiver ends at an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. Each extraction still follows step 4 above: its shared and consumer pull requests merge and their main branches pull before Campaign adopts the merged revision. [Owner's decision on spec #11](https://github.com/joeloverbeck/campaign-unfolded/issues/11#issuecomment-7634054091)
 
+## EVID-6 waiver widened 2026-12-15
+
+The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40). The waiver of 2026-12-11 stays as it is, and this one does not edit the constitution either.
+
+- **Scope.** These mechanisms, as Campaign Unfolded uses them with at least one existing Unfolded game:
+  - `unfolded-random`'s fresh seed, generator and index;
+  - the agent seat as one mechanism, with `unfolded-seat-protocol` and the rest of `unfolded-seat-client`;
+  - `capture`;
+  - `agent_transport::window_waker`;
+  - `unfolded-dev-tools`' `window_capture`, `compare-captures` and `shared_pins`;
+  - the `wgpu-hal` patch;
+  - the upstream change that gives typed text to the agent seat's keys, whose other consumer is Cuba Libre.
+- **Not covered.** `unfolded-lettering`, `drawable_text`, and any extraction of the conversation panel, the pacing rule or the themes.
+- **Reason.** Spec #40 needs dice for its stand-in check and a window that tests can drive, observe and picture. The shared repository holds each of these, and the owner ruled that Campaign duplicates no behavior it holds.
+- **Accepted risk.** Campaign is the first game whose window is a client of a separate headless table, and the first to type whole paragraphs and scroll a conversation through the agent seat. That may expose assumptions the existing games share, so a later case may force an interface change or a reversal. The typing change may also reach a game whose own text field reads typed text, so its pull request checks every consumer.
+- **Appetite.** Reassess after two active hours per extraction attempt. One extraction is planned, the typing change, and it still follows step 4 above.
+- **Ends.** For a given mechanism: an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. It also ends when spec #40 closes, for any mechanism Campaign does not consume by then.
+
+[Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7729934988)
+
 ## Visual direction before a spec
 
 First check whether an accepted direction already covers the proposed experience. If it does, cite the design in the spec. When a new visual direction is warranted, the owner chooses it **before anyone drafts the spec**.
