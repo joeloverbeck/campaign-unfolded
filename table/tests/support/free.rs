@@ -1,0 +1,218 @@
+//! Free play at the running table, as the tests of its rules reach it: the public scene of
+//! free play with the owner typing at the console as Ilse, the GM, Garrow and Maren handed
+//! to scripted clients on the real `campaign-seat` bridge, and stand-in seats that answer
+//! every wake.
+
+use super::play::{Agent, Owner, PATIENCE};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// The public scene of free play with the owner as Ilse and every other seat handed over.
+pub const SEATED: &str =
+    "--free-play --seat ilse --hand-over gm --hand-over garrow --hand-over maren";
+
+pub const MILL: &str = "Rain drums on the yard of Sallow Mill.";
+
+/// What the table tells each seat when the scene ends.
+pub const ENDED: &str = "The scene has ended.";
+
+/// What starts the work a seat's context or wake says needs its response.
+pub const NEEDS: &str = "Needs your response: ";
+
+/// What the table tells a waiting session when it closes.
+pub const CLOSED: &str = "The table has closed.";
+
+/// The table's command line `line`, split into its arguments.
+pub fn args(line: &str) -> Vec<&str> {
+    line.split(' ').collect()
+}
+
+/// Call `tool`, which must not fail: what it answered.
+pub fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
+    let (answer, failed) = agent.calls(tool, arguments);
+    assert!(!failed, "{tool}: {answer}");
+    answer
+}
+
+/// Call `tool`, which the table must refuse: what it answered.
+pub fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
+    let (answer, failed) = agent.calls(tool, arguments);
+    assert!(failed, "{tool} was not refused: {answer}");
+    answer
+}
+
+/// `agent` waits for the table on a thread of its own: the agent back, and what its wait
+/// answered.
+pub fn waits(mut agent: Agent) -> JoinHandle<(Agent, String)> {
+    std::thread::spawn(move || {
+        let answer = acts(&mut agent, "wait_for_event", json!({}));
+        (agent, answer)
+    })
+}
+
+/// The public scene of free play with the owner as Ilse, and the GM, Garrow and Maren
+/// handed to stand-ins driven by scripted clients: the owner, the GM, Garrow and Maren.
+pub fn seated(data: &Path) -> (Owner, Agent, Agent, Agent) {
+    let mut owner = Owner::launch(data, &args(SEATED));
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    owner.sees("Nothing needs your response now.");
+    (
+        owner,
+        Agent::launch(&gm),
+        Agent::launch(&garrow),
+        Agent::launch(&maren),
+    )
+}
+
+/// The GM opens beat `beat` with `narration`.
+pub fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
+    acts(
+        gm,
+        "open_beat",
+        json!({"beat": beat, "parts": [{"words": narration}]}),
+    )
+}
+
+/// Where `text` first stands in `within`, which must hold it.
+pub fn at(within: &str, text: &str) -> usize {
+    within
+        .find(text)
+        .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
+}
+
+/// The rest of the line in `text` after `label`, which `text` must hold.
+pub fn after<'a>(text: &'a str, label: &str) -> &'a str {
+    let rest = &text[at(text, label) + label.len()..];
+    rest.lines().next().unwrap_or("")
+}
+
+/// The number that starts `text`.
+pub fn number_in(text: &str) -> u64 {
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    digits
+        .parse()
+        .unwrap_or_else(|_| panic!("No number in {text:?}"))
+}
+
+/// What needs the response of the seat whose context is `seen`, if anything does.
+pub fn work(seen: &str) -> Option<&str> {
+    seen.contains(NEEDS).then(|| after(seen, NEEDS))
+}
+
+/// Every wait a stand-in seat made and what answered it: the seat's first name, and the
+/// answer.
+pub type Wakes = Arc<Mutex<Vec<(&'static str, String)>>>;
+
+/// A stand-in seat on its own thread that answers every wake: it reads its seat and hands
+/// what it read to `plays`, which does the work that needs its response and says whether
+/// it did any. When it did none, the seat waits, until the scene ends. Every wait and its
+/// answer goes in `wakes` under `name`, the seat's first name.
+pub fn stands_in(
+    seat: &Path,
+    name: &'static str,
+    wakes: &Wakes,
+    plays: impl FnMut(&mut Agent, &str) -> bool + Send + 'static,
+) -> JoinHandle<()> {
+    let (seat, wakes) = (seat.to_owned(), wakes.clone());
+    std::thread::spawn(move || stand_in(&mut Agent::launch(&seat), name, &wakes, None, plays))
+}
+
+/// [`stands_in`], for a table that closes and runs again: a wait the closing table answers
+/// goes in `wakes` too, and the seat then waits for `returns`, which the test sends once the
+/// table runs again, and retries its wait at once, as a client asked to return to the table
+/// may.
+pub fn stands_in_through_a_restart(
+    seat: &Path,
+    name: &'static str,
+    wakes: &Wakes,
+    returns: Receiver<()>,
+    plays: impl FnMut(&mut Agent, &str) -> bool + Send + 'static,
+) -> JoinHandle<()> {
+    let (seat, wakes) = (seat.to_owned(), wakes.clone());
+    std::thread::spawn(move || {
+        stand_in(
+            &mut Agent::launch(&seat),
+            name,
+            &wakes,
+            Some(returns),
+            plays,
+        );
+    })
+}
+
+fn stand_in(
+    agent: &mut Agent,
+    name: &'static str,
+    wakes: &Wakes,
+    returns: Option<Receiver<()>>,
+    mut plays: impl FnMut(&mut Agent, &str) -> bool,
+) {
+    for _ in 0..80 {
+        let seen = acts(agent, "get_context", json!({}));
+        if seen.contains(ENDED) {
+            return;
+        }
+        if plays(agent, &seen) {
+            continue;
+        }
+        let mut woke = acts(agent, "wait_for_event", json!({}));
+        if let (true, Some(returns)) = (woke.contains(CLOSED), &returns) {
+            wakes.lock().unwrap().push((name, woke));
+            returns
+                .recv()
+                .expect("The test says when the table runs again");
+            woke = acts(agent, "wait_for_event", json!({}));
+        }
+        let ended = woke.contains(ENDED);
+        wakes.lock().unwrap().push((name, woke));
+        if ended {
+            return;
+        }
+    }
+    panic!("{name} never saw the scene end");
+}
+
+/// Wait until `count` sessions wait for the table, as the owner's diagnostics show it.
+pub fn until_sessions_wait(owner: &mut Owner, count: usize) {
+    let started = Instant::now();
+    loop {
+        let seats = owner.seats();
+        if seats.matches("waiting for the table").count() == count {
+            return;
+        }
+        assert!(
+            started.elapsed() < PATIENCE,
+            "Never {count} sessions waiting:\n{seats}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What woke `name`, in order: the work each wake gave it, to its first stop or colon; the
+/// end of the scene; the table closing; the GM's answer to the seat's own question; or
+/// nothing of its own.
+pub fn woke_for(wakes: &Wakes, name: &str) -> Vec<String> {
+    let wakes = wakes.lock().unwrap();
+    let theirs = wakes.iter().filter(|(whose, _)| *whose == name);
+    theirs
+        .map(|(_, answer)| {
+            if answer.contains(ENDED) {
+                ENDED.to_owned()
+            } else if let Some(work) = work(answer) {
+                work[..work.find([':', '.']).unwrap_or(work.len())].to_owned()
+            } else if answer.contains(CLOSED) {
+                CLOSED.to_owned()
+            } else if answer.contains(&format!("The GM answers {name} ")) {
+                "its answer".to_owned()
+            } else {
+                format!("nothing of its own: {answer}")
+            }
+        })
+        .collect()
+}

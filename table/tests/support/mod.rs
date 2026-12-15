@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod free;
 pub mod pause;
 pub mod play;
 
@@ -10,6 +11,54 @@ use campaign_table::admission::Client;
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
+
+/// What one turn of a seat showed when judged as a role of free play: what kept it from
+/// being judged, and how its tools and its part differ from that role's.
+#[derive(Debug, Default)]
+pub struct Judged {
+    /// What kept the turn from being judged: a launch refused, no turn that reached the
+    /// model, a warning on the client's screen.
+    pub unjudged: Vec<String>,
+    /// How the tools the model was offered differ from the role's own.
+    pub tools: Vec<String>,
+    /// How the instructions the model was given lack the role's part.
+    pub part: Vec<String>,
+}
+
+impl Judged {
+    /// Every problem the turn showed: a seat judged as the role it was launched with has
+    /// none.
+    pub fn problems(&self) -> Vec<String> {
+        [&self.unjudged, &self.tools, &self.part]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// Why this turn, of a seat launched with another role's profile, does not show that
+    /// the check can fail: it was not judged, or the check found its tools or its part
+    /// right. `None` when the check found both wrong.
+    pub fn not_a_control(&self) -> Option<String> {
+        if !self.unjudged.is_empty() {
+            return Some(format!(
+                "could not be judged, so it shows nothing of the check: {}",
+                self.unjudged.join(" ")
+            ));
+        }
+        let right: Vec<&str> = [("its tools", &self.tools), ("its part", &self.part)]
+            .into_iter()
+            .filter(|(_, wrong)| wrong.is_empty())
+            .map(|(what, _)| what)
+            .collect();
+        (!right.is_empty()).then(|| {
+            format!(
+                "passed the check of {}, so the check cannot tell them from the role's own",
+                right.join(" and ")
+            )
+        })
+    }
+}
 
 /// What a stand-in for `client` prints for `--version`, formatted from its manifest pin so
 /// non-admission tests do not scatter version literals.

@@ -73,6 +73,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use support::Judged;
 use support::pause::{
     Guard, Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped,
     Terminal, Tls, assert_table_succeeds, now, pause, result_text, routes_in_env, strayed,
@@ -724,7 +725,8 @@ fn free_play_check() -> Vec<String> {
     every.sort_unstable();
     every.dedup();
     // One turn of `table`'s seat `name`, launched with `launched` and judged as `checked`.
-    let seat = |table: &str, name: &str, launched: Role, checked: Role| -> Vec<String> {
+    let seat = |table: &str, name: &str, launched: Role, checked: Role| -> Judged {
+        let mut judged = Judged::default();
         let launch = data.join(format!("{table}.{name}.1.seat"));
         let folder = data.join(format!("{table}.seats/{name}-1"));
         let settings = json!({"block_seconds": 1, "log": dir.join("seat.log"), "tools": every});
@@ -741,7 +743,11 @@ fn free_play_check() -> Vec<String> {
             &host,
         ) {
             Ok(session) => session,
-            Err(refused) => return vec![format!("The launcher refused: {}", refused.report())],
+            Err(refused) => {
+                let refused = format!("The launcher refused: {}", refused.report());
+                judged.unjudged.push(refused);
+                return judged;
+            }
         };
         let keep = dir.join(format!("{table}-requests"));
         std::fs::create_dir_all(&keep).expect("A folder");
@@ -756,31 +762,36 @@ fn free_play_check() -> Vec<String> {
         let received = model.received();
         let posts: Vec<&Request> = received.iter().filter(|got| got.method == "POST").collect();
         let label = format!("{table} {name}");
-        let mut problems = Vec::new();
         match posts.iter().find(|got| !is_title(&got.body)) {
-            Some(first) => check_role_instructions(&label, first, checked, &mut problems),
-            None => problems.push(format!("{label}: no turn reached the model.")),
+            Some(first) => check_role_instructions(&label, first, checked, &mut judged.part),
+            None => judged
+                .unjudged
+                .push(format!("{label}: no turn reached the model.")),
         }
-        check_allowed_tools(&label, &posts, checked, true, &mut problems);
-        check_warnings(&dir.join(format!("{table}-screen.txt")), &mut problems);
-        problems
+        check_allowed_tools(&label, &posts, checked, true, &mut judged.tools);
+        check_warnings(
+            &dir.join(format!("{table}-screen.txt")),
+            &mut judged.unjudged,
+        );
+        judged
     };
 
-    let mut problems = seat("free", "ilse", Role::FreePc, Role::FreePc);
-    problems.extend(seat("free", "gm", Role::FreeGm, Role::FreeGm));
+    let mut problems = seat("free", "ilse", Role::FreePc, Role::FreePc).problems();
+    problems.extend(seat("free", "gm", Role::FreeGm, Role::FreeGm).problems());
     let control = seat("control", "gm", Role::Gm, Role::FreeGm);
-    if control.is_empty() {
-        problems.push(
-            "A GM launched with the prepared profile passed the free GM's check, so the check \
-             cannot tell one from the other."
-                .to_owned(),
-        );
-    } else {
-        println!(
-            "codex_live: without free play's profile, the check of a free GM's seat goes red:"
-        );
-        for problem in &control {
-            println!("  - {problem}");
+    match control.not_a_control() {
+        Some(why) => problems.push(format!(
+            "The control, a GM launched with the prepared profile and checked as a free GM, \
+             {}.",
+            why.trim_end_matches('.')
+        )),
+        None => {
+            println!(
+                "codex_live: without free play's profile, the check of a free GM's seat goes red:"
+            );
+            for problem in control.problems() {
+                println!("  - {problem}");
+            }
         }
     }
     problems

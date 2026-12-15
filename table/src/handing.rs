@@ -3,7 +3,7 @@
 //! starts and whenever the owner hands a seat over at the console.
 
 use crate::admission::{self, Client, Host};
-use crate::bridge::{Launch, Role};
+use crate::bridge::Launch;
 use crate::console::Resume;
 use crate::store::HandedOver;
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ impl Handing {
         Launch {
             socket: self.socket.clone(),
             credential: control.credential.clone(),
-            role: Role::of(control.gm, control.free),
+            role: control.role,
             seat: control.pc.to_owned(),
             client,
             folder: Some(

@@ -309,12 +309,11 @@ impl Beat {
             Stage::Open if seat == GM => self.waiting().next().map(|question| question.told),
             Stage::Opening if seat == GM => Some(self.told()),
             Stage::Resolving => {
+                // While its player has the attempt in hand, the GM has no work: every
+                // question was answered before the GM asked anything of an attempt.
                 let player = self.in_hand().filter(|said| said.awaits().is_some());
                 match player.map(|said| said.seat) {
                     Some(player) if seat == player => Some(self.revision),
-                    // While its player has the attempt in hand, the GM's only work is a
-                    // question still waiting.
-                    Some(_) if seat == GM => self.waiting().next().map(|_| self.told()),
                     None if seat == GM => Some(self.told()),
                     _ => None,
                 }
@@ -798,13 +797,18 @@ impl Beat {
 
     /// The attempt in hand in beat `number`, which the GM names as the PC `pc`'s, and that
     /// PC's name: what the GM acts on next, in the order the beat's attempts were declared,
-    /// or why it cannot.
+    /// or why it cannot `act` on it. Resolving an attempt starts with it: any question still
+    /// waiting is answered first.
     fn at_hand(
         &self,
         scene: &Scene,
         number: u64,
         pc: &str,
+        act: &str,
     ) -> Result<(&Said, &'static str), String> {
+        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
+            self.unanswered(scene, act)?;
+        }
         match self.stage {
             Stage::Ended => return Err(SCENE_ENDED.to_owned()),
             Stage::Open => {
@@ -894,7 +898,7 @@ impl Beat {
         pc: &str,
         words: &str,
     ) -> Result<Next, String> {
-        let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        let (in_hand, named) = self.at_hand(scene, number, pc, "ask about an attempt")?;
         if in_hand.check.is_some() {
             return Err(format!(
                 "You have called a check on {named}'s attempt: a clarification comes before the \
@@ -947,10 +951,7 @@ impl Beat {
         difficulty: Option<&str>,
         risk: Option<&str>,
     ) -> Result<Next, String> {
-        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
-            self.unanswered(scene, "call a check")?;
-        }
-        let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        let (in_hand, named) = self.at_hand(scene, number, pc, "call a check")?;
         if in_hand.check.is_some() {
             return Err(format!(
                 "You have called a check on {named}'s attempt. One attempt has at most one \
@@ -1231,10 +1232,7 @@ impl Beat {
         pc: &str,
         parts: &[Part],
     ) -> Result<Next, String> {
-        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
-            self.unanswered(scene, "resolve an attempt")?;
-        }
-        let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        let (in_hand, named) = self.at_hand(scene, number, pc, "resolve an attempt")?;
         if let Some(awaited) = in_hand.awaits() {
             return Err(format!("{} Resolve it after that.", awaited.waits(named)));
         }

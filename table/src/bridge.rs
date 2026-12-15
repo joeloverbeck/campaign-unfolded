@@ -23,6 +23,7 @@
 //! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
 //! up.
 
+use crate::scene::{GM, Scene};
 use crate::table::{Entry, LATER, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -150,10 +151,9 @@ pub enum Role {
 }
 
 impl Role {
-    /// The role of the GM's seat when `gm`, or a PC's, in a scene of free play when
-    /// `free`.
-    pub fn of(gm: bool, free: bool) -> Self {
-        match (gm, free) {
+    /// The role of the seat `seat` in `scene`.
+    pub fn of(seat: &str, scene: &Scene) -> Self {
+        match (seat == GM, scene.free()) {
             (false, false) => Self::Pc,
             (true, false) => Self::Gm,
             (false, true) => Self::FreePc,
@@ -285,6 +285,10 @@ struct Seat {
     role: Role,
     /// What the shared seat registry knows this session by, once it has joined.
     identity: Arc<Mutex<Option<String>>>,
+    /// How much of its seat's history the table has shown this session, as its last answer
+    /// that said so told it: what the session tells a table that started again when it joins
+    /// it again.
+    shown: Arc<Mutex<Option<u64>>>,
 }
 
 impl Bridge {
@@ -295,6 +299,7 @@ impl Bridge {
                 session,
                 role: Role::Pc,
                 identity: Arc::new(Mutex::new(None)),
+                shown: Arc::new(Mutex::new(None)),
             },
         }
     }
@@ -390,13 +395,16 @@ impl Seat {
     /// seat's credential and asked once more, with the same key.
     fn ask(&self, gateway: &mut impl Gateway, mut request: Value) -> Result<Value, String> {
         request["identity"] = json!(self.join(gateway)?);
-        let answer = ask(gateway, &request)?;
-        if answer["status"] != "unseated" {
-            return Ok(answer);
+        let mut answer = ask(gateway, &request)?;
+        if answer["status"] == "unseated" {
+            *self.identity.lock().expect("Not poisoned") = None;
+            request["identity"] = json!(self.join(gateway)?);
+            answer = ask(gateway, &request)?;
         }
-        *self.identity.lock().expect("Not poisoned") = None;
-        request["identity"] = json!(self.join(gateway)?);
-        ask(gateway, &request)
+        if let Some(shown) = answer["shown"].as_u64() {
+            *self.shown.lock().expect("Not poisoned") = Some(shown);
+        }
+        Ok(answer)
     }
 
     /// The session leaves its seat, if it holds one.
@@ -411,9 +419,11 @@ impl Seat {
         if let Some(identity) = self.identity.lock().expect("Not poisoned").clone() {
             return Ok(identity);
         }
+        let shown = *self.shown.lock().expect("Not poisoned");
         let answer = ask(
             gateway,
-            &json!({"op": "join", "credential": self.credential, "session": self.session}),
+            &json!({"op": "join", "credential": self.credential, "session": self.session,
+                    "shown": shown}),
         )?;
         let identity = answer["identity"]
             .as_str()
@@ -1022,7 +1032,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                 its number: what the character can tell, that they would have \
                                 to try it, or that it cannot be done, and your words. Whoever \
                                 saw the question sees the answer. Answer every question before \
-                                you call a check, resolve an attempt or open a beat.",
+                                you ask about an attempt, call a check, resolve an attempt or \
+                                open a beat.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

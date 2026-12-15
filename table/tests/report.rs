@@ -9,38 +9,11 @@
 
 mod support;
 
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use support::free::{MILL, acts, args, refused, waits};
 use support::play::{Agent, Owner, PATIENCE};
-
-/// The table's command line `line`, split into its arguments.
-fn args(line: &str) -> Vec<&str> {
-    line.split(' ').collect()
-}
-
-/// Call `tool`, which must not fail: what it answered.
-fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(!failed, "{tool}: {answer}");
-    answer
-}
-
-/// Call `tool`, which the table must refuse: what it answered.
-fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(failed, "{tool} was not refused: {answer}");
-    answer
-}
-
-/// `agent` waits for the table on a thread of its own: the agent back, and what its wait
-/// answered.
-fn waits(mut agent: Agent) -> std::thread::JoinHandle<(Agent, String)> {
-    std::thread::spawn(move || {
-        let answer = acts(&mut agent, "wait_for_event", json!({}));
-        (agent, answer)
-    })
-}
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
 /// for the table.
@@ -117,7 +90,6 @@ fn dice(rolled: &str) -> [u32; 2] {
     [first, second]
 }
 
-const MILL: &str = "Rain drums on the yard of Sallow Mill.";
 const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
 const CONFIDED: &str = "I saw a lamp move in the loft.";
 const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";
@@ -476,4 +448,77 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
             "{counted:?} is not in:\n{sitting}"
         );
     }
+}
+
+/// What the report says in place of what only the seats' diagnostics can count.
+const ABSENT: &str = "Wakes, waits and refusals: not known, as the seats' diagnostics are absent.";
+
+#[test]
+fn a_report_without_the_seats_diagnostics_says_they_are_absent_and_counts_nothing_from_them() {
+    let data = tempfile::tempdir().unwrap();
+    let (owner, mut gm, garrow, maren) = support::free::seated(data.path());
+    support::free::opens(&mut gm, 1, MILL);
+    drop((gm, garrow, maren));
+    owner.leaves();
+    let kept = data.path().join("campaign-unfolded/free-play.waits.jsonl");
+    assert!(kept.exists(), "The table kept no diagnostics to take away");
+    std::fs::remove_file(&kept).unwrap();
+    let report = report(data.path());
+
+    let first = part(&report, "Beat 1, opened with narration:");
+    assert_eq!(line(&first, "Wakes, waits and refusals:"), ABSENT);
+    let sitting = part(&report, "The sitting:");
+    assert_eq!(line(&sitting, "Wakes, waits and refusals:"), ABSENT);
+    for counted in [
+        "Wakes:",
+        "Wakes while one PC alone owed its say:",
+        "Waits while the seat owed a response:",
+        "Refusals:",
+        "The seats' calls ran from",
+        "No seat's session called the table.",
+    ] {
+        assert!(
+            !report
+                .lines()
+                .any(|line| line.trim_start().starts_with(counted)),
+            "{counted:?} in:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read() {
+    let data = tempfile::tempdir().unwrap();
+    let (owner, mut gm, garrow, maren) = support::free::seated(data.path());
+    support::free::opens(&mut gm, 1, MILL);
+    acts(&mut gm, "get_context", json!({}));
+    drop((gm, garrow, maren));
+    owner.leaves();
+    // The diagnostics as a table that showed a beat they could not read would keep them:
+    // its last call marked so, with no beat and no say owed.
+    let kept = data.path().join("campaign-unfolded/free-play.waits.jsonl");
+    let mut calls: Vec<serde_json::Value> = std::fs::read_to_string(&kept)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let last = calls.last_mut().expect("The GM's calls were kept");
+    assert!(last.get("says_owed").is_some(), "{last}");
+    let unread = last.as_object_mut().unwrap();
+    unread.remove("beat");
+    unread.remove("says_owed");
+    unread.insert("unread".to_owned(), json!(true));
+    let lines: Vec<String> = calls.iter().map(ToString::to_string).collect();
+    std::fs::write(&kept, lines.join("\n") + "\n").unwrap();
+    let report = report(data.path());
+
+    let sitting = part(&report, "The sitting:");
+    assert_eq!(
+        line(
+            &sitting,
+            "Answers whose beat the diagnostics could not read:"
+        ),
+        "Answers whose beat the diagnostics could not read: 1, so whose say was owed when they \
+         were answered is not known."
+    );
 }

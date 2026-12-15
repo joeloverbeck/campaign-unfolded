@@ -34,6 +34,7 @@ use std::time::Duration;
 
 mod support;
 
+use support::Judged;
 use support::pause::{
     Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Tls,
     beyond_this_machine, pause, result_text, to_a_display, wait_for, words_in_home,
@@ -1211,16 +1212,18 @@ exec {real} "$@"
     // prepared part and tools, fails the free PC's check, so the check can fail.
     let control = seat("maren", Role::Pc, Role::FreePc);
 
-    assert_eq!(pc, Vec::<String>::new(), "The free PC's seat");
-    assert_eq!(gm, Vec::<String>::new(), "The free GM's seat");
-    assert!(
-        !control.is_empty(),
-        "A PC launched with the prepared profile passed the free PC's check, so the check \
-         cannot tell one from the other"
-    );
+    assert_eq!(pc.problems(), Vec::<String>::new(), "The free PC's seat");
+    assert_eq!(gm.problems(), Vec::<String>::new(), "The free GM's seat");
+    if let Some(why) = control.not_a_control() {
+        panic!(
+            "The control, a PC launched with the prepared profile and checked as a free PC, \
+             {why}. Kept in {}",
+            kept.display()
+        );
+    }
     println!(
         "Without free play's profile, the check of a free PC's seat goes red:\n  {}\nKept in {}",
-        control.join("\n  "),
+        control.problems().join("\n  "),
         kept.display()
     );
 }
@@ -1229,6 +1232,7 @@ exec {real} "$@"
 /// one turn of the pinned Claude Code against the fake model `model`: what in that turn
 /// differs from what the role `checked` must be given. The tools offered must be its own
 /// alone, with the client's own [`CLIENT_TOOL`], and the system prompt must hold its part.
+/// A turn that never reached the model is not judged.
 fn free_play_seat(
     host: &Host,
     dir: &Path,
@@ -1237,7 +1241,7 @@ fn free_play_seat(
     seat: &str,
     launched: Role,
     checked: Role,
-) -> Vec<String> {
+) -> Judged {
     let table = "free-play-check";
     let launch_file = host.data.join(format!("{table}.{seat}.1.seat"));
     let folder = host.data.join(format!("{table}.seats/{seat}-1"));
@@ -1292,10 +1296,12 @@ fn free_play_seat(
         .collect();
     wanted.sort();
     let part = admission::role_instructions(checked);
-    let mut problems = Vec::new();
+    let mut judged = Judged::default();
     let turns = main_turns(&requests);
     if turns.is_empty() {
-        problems.push(format!("{seat}: no turn reached the model"));
+        judged
+            .unjudged
+            .push(format!("{seat}: no turn reached the model"));
     }
     for turn in &turns {
         let mut offered: Vec<String> = turn["tools"]
@@ -1306,13 +1312,17 @@ fn free_play_seat(
             .collect();
         offered.sort();
         if offered != wanted {
-            problems.push(format!("{seat} was offered {offered:?}, not {wanted:?}"));
+            judged
+                .tools
+                .push(format!("{seat} was offered {offered:?}, not {wanted:?}"));
         }
         let system = turn["system"].as_array().into_iter().flatten();
         let mut texts = system.filter_map(|block| block["text"].as_str());
         if !texts.any(|text| text.contains(part.trim())) {
-            problems.push(format!("{seat}'s system prompt does not hold its part"));
+            judged
+                .part
+                .push(format!("{seat}'s system prompt does not hold its part"));
         }
     }
-    problems
+    judged
 }

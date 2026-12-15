@@ -2,6 +2,7 @@
 
 use crate::admission::Client;
 use crate::beats::{Beat, Clarification, Question, Reply, Said, Stage, Standing};
+use crate::bridge::Role;
 use crate::check::{Check, Difficulty};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
@@ -131,9 +132,8 @@ pub struct HandedOver {
     pub seat: &'static str,
     /// The PC's name, or the GM.
     pub pc: &'static str,
-    pub gm: bool,
-    /// Whether the scene moves in beats of free play.
-    pub free: bool,
+    /// What it plays: the GM or a PC, in a prepared scene or in free play.
+    pub role: Role,
     /// What its controller presents to claim it.
     pub credential: String,
     /// The client chosen to play it, if one was.
@@ -145,6 +145,12 @@ pub struct HandedOver {
 pub struct Store {
     connection: Connection,
     scene: &'static Scene,
+}
+
+/// `number` as the store keeps it, an SQLite integer, which no count the table keeps
+/// reaches the end of.
+fn stored(number: impl TryInto<i64>) -> i64 {
+    number.try_into().unwrap_or(i64::MAX)
 }
 
 /// The id of the scene the store at `path` holds, when it can be read and holds one. The
@@ -320,7 +326,7 @@ impl Store {
             "SELECT number, beat, seat, alone, words, told, reply FROM questions
              WHERE beat = ?1 OR reply IS NULL ORDER BY number",
         )?;
-        let rows = statement.query_map([i64::try_from(beat).unwrap_or(i64::MAX)], |row| {
+        let rows = statement.query_map([stored(beat)], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
@@ -359,7 +365,7 @@ impl Store {
     pub fn stood(&self, beat: u64) -> Result<bool, StoreError> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM says WHERE beat = ?1 AND state = ?2)",
-            params![i64::try_from(beat).unwrap_or(i64::MAX), RESOLVED],
+            params![stored(beat), RESOLVED],
             |row| row.get(0),
         )?)
     }
@@ -372,7 +378,7 @@ impl Store {
                     difficulty, risk, first_die, second_die
              FROM says WHERE beat = ?1 ORDER BY declared",
         )?;
-        let rows = statement.query_map([i64::try_from(beat).unwrap_or(i64::MAX)], |row| {
+        let rows = statement.query_map([stored(beat)], |row| {
             Ok((
                 (
                     row.get::<_, String>(0)?,
@@ -456,8 +462,7 @@ impl Store {
             handed.push(HandedOver {
                 seat: seat.id,
                 pc: seat.name,
-                gm: seat.id == GM,
-                free: self.scene.free(),
+                role: Role::of(seat.id, self.scene),
                 credential,
                 // A client this table no longer knows plays nothing.
                 client: client.as_deref().and_then(Client::named),
@@ -558,7 +563,6 @@ impl Store {
         let transaction = self.connection.transaction()?;
         for event in &change.events {
             let kind = (event.kind != Kind::Said).then(|| event.kind.name());
-            let number = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
             transaction.execute(
                 "INSERT INTO events
                  (speaker, audience, text, kind, beat, npc, resolves, question, reply)
@@ -568,24 +572,23 @@ impl Store {
                     event.audience.join(","),
                     event.text,
                     kind,
-                    event.beat.map(number),
+                    event.beat.map(stored),
                     event.npc,
                     event.resolves,
-                    event.question.map(number),
+                    event.question.map(stored),
                     event.reply.map(Reply::name)
                 ],
             )?;
         }
         if let Some(moved) = &change.beat {
-            let number = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
             let beat = moved.beat;
             transaction.execute(
                 "UPDATE beat SET revision = ?1, number = ?2, stage = ?3, opened = ?4",
                 params![
-                    number(beat.revision),
-                    number(beat.number),
+                    stored(beat.revision),
+                    stored(beat.number),
                     beat.stage.name(),
-                    number(beat.opened)
+                    stored(beat.opened)
                 ],
             )?;
             for (at, said) in &moved.says {
@@ -604,9 +607,9 @@ impl Store {
                           difficulty, risk, first_die, second_die)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
-                        number(*at),
+                        stored(*at),
                         said.seat,
-                        number(said.declared),
+                        stored(said.declared),
                         said.attempt,
                         state,
                         clarification.map(|clarification| &clarification.asked),
@@ -624,12 +627,12 @@ impl Store {
                      (number, beat, seat, alone, words, told, reply)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
-                        number(question.number),
-                        number(question.beat),
+                        stored(question.number),
+                        stored(question.beat),
                         question.seat,
                         question.alone,
                         question.words,
-                        number(question.told),
+                        stored(question.told),
                         question.reply.map(Reply::name)
                     ],
                 )?;
@@ -639,22 +642,12 @@ impl Store {
             let (phase, question, chosen) = match &open.phase {
                 Phase::Pose => ("pose", None, None),
                 Phase::Decide { question } => ("decide", question.as_deref(), None),
-                Phase::Narrate { option } => (
-                    "narrate",
-                    None,
-                    Some(i64::try_from(*option).unwrap_or(i64::MAX)),
-                ),
+                Phase::Narrate { option } => ("narrate", None, Some(stored(*option))),
             };
             transaction.execute(
                 "UPDATE decision SET revision = ?1, step = ?2, phase = ?3, question = ?4,
                  chosen = ?5",
-                params![
-                    i64::try_from(open.revision).unwrap_or(i64::MAX),
-                    open.step,
-                    phase,
-                    question,
-                    chosen
-                ],
+                params![stored(open.revision), open.step, phase, question, chosen],
             )?;
         }
         transaction.execute(
@@ -749,10 +742,10 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
             transaction.execute(
                 "INSERT INTO beat (id, revision, number, stage, opened) VALUES (1, ?1, ?2, ?3, ?4)",
                 params![
-                    i64::try_from(first.revision).unwrap_or(i64::MAX),
-                    i64::try_from(first.number).unwrap_or(i64::MAX),
+                    stored(first.revision),
+                    stored(first.number),
                     first.stage.name(),
-                    i64::try_from(first.opened).unwrap_or(i64::MAX)
+                    stored(first.opened)
                 ],
             )?
         }

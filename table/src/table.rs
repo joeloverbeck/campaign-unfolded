@@ -453,6 +453,11 @@ impl Play {
         }
     }
 
+    /// Whether the scene moves in beats of free play, which no prepared words play.
+    fn in_beats(&self) -> bool {
+        matches!(self.flow, Flow::Beats(_))
+    }
+
     /// Whether the scene has ended: its history is closed, and later play is a new scene.
     fn ended(&self) -> bool {
         match &self.flow {
@@ -1154,6 +1159,10 @@ enum Request {
     Join {
         credential: String,
         session: Option<String>,
+        /// How much of its seat's history the session was shown before the table started
+        /// again, when it joins again.
+        #[serde(default)]
+        shown: Option<usize>,
     },
     Context {
         identity: String,
@@ -1350,6 +1359,18 @@ pub struct Table {
     log: Log,
     /// Sessions that stopped listening since the owner was last told.
     lapses: Vec<(&'static str, Lapse)>,
+    /// In free play, the response each seat was last told to the owner to owe while its
+    /// session waited: the owner hears once of each, however often the session waits.
+    told_owing: HashMap<&'static str, Owed>,
+}
+
+/// A response a seat owes in free play, as the owner is told of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owed {
+    /// Its say in the beat of this number.
+    Say(u64),
+    /// Other work of its own, at this revision of the beat.
+    Work(u64),
 }
 
 impl Table {
@@ -1413,6 +1434,7 @@ impl Table {
             clock,
             log: Log::default(),
             lapses: Vec::new(),
+            told_owing: HashMap::new(),
         })
     }
 
@@ -1529,15 +1551,13 @@ impl Table {
     /// Whether the scene's authored words are to play the GM: nobody holds its seat, and
     /// the scene has words for it.
     fn stand_in(&self) -> bool {
-        self.seats.holder(&GM) == Holder::Human
-            && self.console != Some(GM)
-            && !self.play.scene.free()
+        self.seats.holder(&GM) == Holder::Human && self.console != Some(GM) && !self.play.in_beats()
     }
 
     /// The seat `seat`, while it is still the owner's.
     fn owners(&self, seat: &str) -> Result<&'static str, Refused> {
         let found = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
-        if found == GM && self.play.scene.free() {
+        if found == GM && self.play.in_beats() {
             return Err(Refused(NO_GM_HERE.to_owned()));
         }
         match self.seats.holder(&found) {
@@ -1606,8 +1626,17 @@ impl Table {
     /// seat as it stands.
     fn woken(&mut self, identity: &str, view: View, shown: usize) -> serde_json::Value {
         let new = view.history[shown.min(view.history.len())..].to_vec();
-        self.shown.insert(identity.to_owned(), view.history.len());
-        json!({"status": "woken", "new": new, "view": view})
+        let shown = self.shows(identity, view.history.len());
+        json!({"status": "woken", "new": new, "view": view, "shown": shown})
+    }
+
+    /// The session `identity` has been shown the first `shown` entries of its seat's
+    /// history: the count, which its answer carries. A bridge that must join the table again
+    /// after it starts again says how much its session had been shown, so that what the
+    /// session saw before wakes no wait of its after.
+    fn shows(&mut self, identity: &str, shown: usize) -> usize {
+        self.shown.insert(identity.to_owned(), shown);
+        shown
     }
 
     /// Answer one request line from a seat's tools. A wait's answer is held until
@@ -1661,10 +1690,13 @@ impl Table {
                         let shown = self.shown.get(identity).copied().unwrap_or(0);
                         let new = &view.history[shown.min(heard)..heard.min(view.history.len())];
                         answer["new"] = json!(new);
+                        answer["shown"] = json!(self.shows(identity, view.history.len()));
                     }
                     // What a session's own request did, its answer told it: no news to it.
-                    if says || before == Some(true) {
-                        self.shown.insert(identity.clone(), view.history.len());
+                    // Nothing in it answers the session's question, so a bridge that has not
+                    // heard of it wakes for none of it after the table starts again.
+                    if before == Some(true) {
+                        self.shows(identity, view.history.len());
                     }
                 }
                 reply.send(answer.to_string());
@@ -1730,18 +1762,19 @@ impl Table {
             Request::Join {
                 credential,
                 session,
-            } => self.join(&credential, session.as_deref()),
+                shown,
+            } => self.join(&credential, session.as_deref(), shown),
             Request::Context { identity } => {
                 match self.view(Caller::Session {
                     identity: &identity,
                 }) {
                     Ok(view) => {
-                        self.shown.insert(identity.clone(), view.history.len());
+                        let shown = self.shows(&identity, view.history.len());
                         let _ = self.seats.read(
                             &identity,
                             view.pending.as_ref().map(|pending| pending.revision),
                         );
-                        json!({"status": "context", "view": view})
+                        json!({"status": "context", "view": view, "shown": shown})
                     }
                     Err(Refused(reason)) => refused(&reason),
                 }
@@ -1922,22 +1955,33 @@ impl Table {
                 }
             }
             // It would wait for nothing but the response it owes. In free play the owner is
-            // told, for a seat that waits while it owes its work may be stuck.
+            // told, once for each response, for a seat that waits while it owes its work may
+            // be stuck; the diagnostics count every such wait.
             Waiting::Refused(reply) => {
                 if let Flow::Beats(beat) = &self.play.flow {
                     let say = beat.owes(self.play.scene, seat).then_some(beat.number);
-                    self.lapses.push((seat, Lapse::WaitedOwing { say }));
+                    let owed = say.map_or(Owed::Work(beat.revision), Owed::Say);
+                    if self.told_owing.insert(seat, owed) != Some(owed) {
+                        self.lapses.push((seat, Lapse::WaitedOwing { say }));
+                    }
                 }
                 let _ = self.seats.read(identity, None);
-                self.shown.insert(identity.to_owned(), view.history.len());
-                reply.send(json!({"status": "yours", "view": view}).to_string());
+                let shown = self.shows(identity, view.history.len());
+                reply.send(json!({"status": "yours", "view": view, "shown": shown}).to_string());
             }
         }
     }
 
     /// A session presents `credential` and is granted the control it carries, while that
-    /// is its seat's current control.
-    fn join(&mut self, credential: &str, session: Option<&str>) -> serde_json::Value {
+    /// is its seat's current control. A session joining again after the table started again
+    /// says how much of its seat's history it had been `shown`, so that what it saw before
+    /// wakes no wait of its: the table knows no session from before it started.
+    fn join(
+        &mut self,
+        credential: &str,
+        session: Option<&str>,
+        shown: Option<usize>,
+    ) -> serde_json::Value {
         let control = match self.play.store.control(credential) {
             Ok(Some(control)) => control,
             Ok(None) => return refused("That credential holds no seat at this table."),
@@ -1963,6 +2007,10 @@ impl Table {
             }
             Err(_) => return refused("That seat is not handed over."),
         };
+        if let (Some(shown), Ok(view)) = (shown, self.play.view(control.seat)) {
+            self.shown
+                .insert(identity.clone(), shown.min(view.history.len()));
+        }
         self.granted.retain(|(granted, _)| *granted != identity);
         self.granted.push((identity.clone(), control));
         json!({"status": "joined", "identity": identity})
@@ -2061,7 +2109,7 @@ impl Table {
         act: Act,
     ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
-            if table.play.scene.free() {
+            if table.play.in_beats() {
                 return Err(Refused(IN_BEATS.to_owned()));
             }
             let choice = Choice {
@@ -2143,7 +2191,7 @@ impl Table {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()).into());
             }
-            if table.play.scene.free() {
+            if table.play.in_beats() {
                 return Err(Refused(format!(
                     "{IN_BEATS} Words are said in a say, with an attempt or a pass."
                 ))
@@ -2215,7 +2263,7 @@ impl Table {
     /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM
     /// in, and the GM's seat is not handed over. For the owner's eyes only.
     pub fn waits_for_gm(&self) -> bool {
-        self.play.scene.free() && self.seats.holder(&GM) == Holder::Human
+        self.play.in_beats() && self.seats.holder(&GM) == Holder::Human
     }
 
     /// In free play, where the beat stands and which seats hold it, in words for the

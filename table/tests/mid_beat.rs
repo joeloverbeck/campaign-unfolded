@@ -11,31 +11,11 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use support::free::{MILL, SEATED, acts, args, at, refused};
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
 
-/// The table's command line `line`, split into its arguments.
-fn args(line: &str) -> Vec<&str> {
-    line.split(' ').collect()
-}
-
-/// Call `tool`, which must not fail: what it answered.
-fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(!failed, "{tool}: {answer}");
-    answer
-}
-
-/// Call `tool`, which the table must refuse: what it answered.
-fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(failed, "{tool} was not refused: {answer}");
-    answer
-}
-
-const SEATED: &str = "--free-play --seat ilse --hand-over gm --hand-over garrow --hand-over maren";
 const TITLE: &str = "The Night at Sallow Mill";
-const MILL: &str = "Rain drums on the yard of Sallow Mill.";
 const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
 const GARROW_ASKS: &str = "How deep is the millrace by the cart?";
 const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";
@@ -52,6 +32,77 @@ const ALONE: [&str; 4] = [
     "Can I hear voices in the loft?",
     "Two men, arguing about money.",
 ];
+
+#[test]
+fn the_owner_is_told_once_of_each_response_a_seat_keeps_waiting_while_it_owes() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = support::free::seated(data.path());
+    let mut shown = String::new();
+    support::free::opens(&mut gm, 1, MILL);
+    acts(&mut maren, "get_context", json!({}));
+    acts(&mut garrow, "get_context", json!({}));
+    let say = |beat: u64| {
+        format!(
+            "Only you see this: Maren Esk's session waited for the table while its say in beat \
+             {beat} is owed. The table answered it at once with that say."
+        )
+    };
+    let response = "Only you see this: Garrow Teague's session waited for the table while a \
+                    response of its own is owed. The table answered it at once with that \
+                    response.";
+
+    // Maren waits again and again while her say in beat 1 is owed, and still owes it after
+    // Garrow has had his.
+    for _ in 0..3 {
+        acts(&mut maren, "wait_for_event", json!({}));
+    }
+    shown.push_str(&owner.sees(&say(1)));
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "words": "Hold the mule.", "attempt": LEVER}),
+    );
+    acts(&mut maren, "wait_for_event", json!({}));
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    owner.types("/pass");
+    shown.push_str(&owner.sees("Said in beat 1."));
+    // Garrow waits twice while the GM's clarification of his attempt waits for him.
+    acts(
+        &mut gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Garrow", "words": ASKED}),
+    );
+    acts(&mut garrow, "get_context", json!({}));
+    for _ in 0..2 {
+        acts(&mut garrow, "wait_for_event", json!({}));
+    }
+    shown.push_str(&owner.sees(response));
+    acts(
+        &mut garrow,
+        "answer_gm",
+        json!({"beat": 1, "words": "Freeing the cart for Odile."}),
+    );
+    acts(
+        &mut gm,
+        "narrate_outcome",
+        json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "The cart rolls free."}]}),
+    );
+    // A new say owed is told again, however often she waits while she owes it.
+    support::free::opens(&mut gm, 2, "A shutter bangs open above the wheel.");
+    acts(&mut maren, "get_context", json!({}));
+    for _ in 0..2 {
+        acts(&mut maren, "wait_for_event", json!({}));
+    }
+    shown.push_str(&owner.sees(&say(2)));
+    owner.types("/seats");
+    shown.push_str(&owner.sees("Seats (only you see this):"));
+    owner.leaves();
+
+    for told in [say(1), response.to_owned(), say(2)] {
+        assert_eq!(shown.matches(&told).count(), 1, "{told:?} in:\n{shown}");
+    }
+    assert_eq!(shown.matches("Only you see this: ").count(), 3, "{shown}");
+}
 
 /// What the table tells a session whose seat has a new controller.
 const SUPERSEDED: &str = "This session no longer controls its seat.";
@@ -207,13 +258,6 @@ impl Party {
         );
         self.owner.sees("Needs your response: Your say in beat 2");
     }
-}
-
-/// Where `text` first stands in `within`, which must hold it.
-fn at(within: &str, text: &str) -> usize {
-    within
-        .find(text)
-        .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
 }
 
 impl Party {
