@@ -11,7 +11,8 @@
 //! call is counted, and so are words not said because the seat had had its say.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts, and in free
-//! play the beat the answer showed and the PCs whose say it still waited for. It holds no
+//! play the beat the answer showed, the PCs whose say it still waited for, and whether a
+//! PC's wait was for the answer to its own question while its say was owed. It holds no
 //! words of the fiction, no credential and no session identity: sessions are numbered in
 //! the order they first called. A request's name, and the wait it woke, can show that
 //! one PC told another something privately, never what.
@@ -86,6 +87,11 @@ pub struct Call {
     /// beat nor whose say it waited for is known, and the owner's report says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// In free play, whether this was a wait of a PC that owed its say and had asked the GM
+    /// a question still unanswered: the table holds such a wait for that answer, where it
+    /// answers a wait for nothing but the say at once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_its_answer: bool,
 }
 
 /// The outcomes a call is kept with that the table's own statuses do not name.
@@ -294,6 +300,9 @@ pub(crate) struct Asked {
     pub op: Op,
     pub looked: bool,
     pub owed: bool,
+    /// For a wait: whether its PC owed its say and waited for the answer to a question of
+    /// its own, in free play.
+    pub for_its_answer: bool,
     pub unseen: usize,
     pub ended: bool,
 }
@@ -391,6 +400,7 @@ impl Log {
                 beat: None,
                 says_owed: Vec::new(),
                 unread: false,
+                for_its_answer: asked.for_its_answer,
             },
             arrived,
             book: book.clone(),
@@ -763,6 +773,7 @@ mod tests {
             op: Op::Wait,
             looked: true,
             owed: false,
+            for_its_answer: false,
             unseen: 0,
             ended: false,
         };

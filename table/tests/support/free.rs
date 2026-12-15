@@ -75,6 +75,26 @@ pub fn reports(data: &Path, flag: &str) -> String {
     String::from_utf8(report.stdout).unwrap()
 }
 
+/// The part of the owner's `report` from the line that starts with `heading` to the next line that
+/// starts with no space.
+pub fn part(report: &str, heading: &str) -> String {
+    let mut lines = report.lines().skip_while(|line| !line.starts_with(heading));
+    let first = lines
+        .next()
+        .unwrap_or_else(|| panic!("No {heading:?} in:\n{report}"));
+    let mut part = vec![first];
+    part.extend(lines.take_while(|line| line.starts_with(' ')));
+    part.join("\n")
+}
+
+/// The line of `text` that starts with `label`, after any spaces.
+pub fn line<'a>(text: &'a str, label: &str) -> &'a str {
+    text.lines()
+        .find(|line| line.trim_start().starts_with(label))
+        .unwrap_or_else(|| panic!("No {label:?} line in:\n{text}"))
+        .trim()
+}
+
 /// `agent` waits for the table on a thread of its own: the agent back, and what its wait
 /// answered.
 pub fn waits(mut agent: Agent) -> JoinHandle<(Agent, String)> {

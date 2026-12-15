@@ -399,6 +399,9 @@ pub enum Controller {
     Session {
         client: Option<Client>,
         waiting: bool,
+        /// In free play, its PC owes its say and has asked the GM a question it waits to
+        /// hear answered, so a wait it holds is for that answer.
+        for_its_answer: bool,
         silent_seconds: Option<u64>,
     },
 }
@@ -480,6 +483,12 @@ impl Play {
         if let Some(floor) = self.floor_mut() {
             floor.stand_in = stand_in;
         }
+    }
+
+    /// Whether, in free play, the PC `seat` owes its say and waits for the GM's answer to a
+    /// question of its own: a wait of its is for that answer, not for the say it knows of.
+    fn asks_before_its_say(&self, seat: &str) -> bool {
+        matches!(&self.flow, Flow::Beats(beat) if beat.asks_before_its_say(self.scene, seat))
     }
 
     /// The number the open work of `seat` is told by, if it has open work of its own.
@@ -1532,6 +1541,7 @@ impl Table {
                     Holder::Session(identity) => Controller::Session {
                         client,
                         waiting: self.seats.waits(&identity),
+                        for_its_answer: self.play.asks_before_its_say(seat),
                         silent_seconds: self
                             .seats
                             .silence(&seat, self.pending_revision(seat), now)
@@ -1748,6 +1758,7 @@ impl Table {
             op,
             looked: shown.is_some(),
             owed: self.play.pending(seat).is_some(),
+            for_its_answer: op == Op::Wait && self.play.asks_before_its_say(seat),
             unseen: heard.saturating_sub(shown.unwrap_or(0)),
             ended: self.play.ended(),
         };
@@ -1951,13 +1962,11 @@ impl Table {
         }
         // In free play, a PC that asked the GM a question before its say waits for the
         // answer: the wait is for everything but the say it owes, which it knows of.
-        let asks = matches!(
-            &self.play.flow,
-            Flow::Beats(beat) if beat.asks_before_its_say(self.play.scene, seat)
-        );
         let pending = match &view.pending {
             _ if news => Pending::Other,
-            Some(pending) if asks => Pending::Before(pending.revision),
+            Some(pending) if self.play.asks_before_its_say(seat) => {
+                Pending::Before(pending.revision)
+            }
             Some(pending) => Pending::Decision(pending.revision),
             None => Pending::Nothing,
         };

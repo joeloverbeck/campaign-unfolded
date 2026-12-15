@@ -11,11 +11,12 @@
 //! for the GM alone, clarifications, withdrawals, checks and their dice, beats opened
 //! without narration, and which beats were resolved. From the seats' calls: each seat's
 //! wakes in each beat and what woke it, the wakes while one PC alone owed its say, a seat's
-//! wait while it owed a response, and each refusal with whether the seat's next call was
-//! refused too. A client's ending is no refusal: the sitting counts the clients that ended
-//! while the scene went on and those that ended after it, apart. A call whose answer showed
-//! no beat, as an accepted say or a refusal does, is counted in the beat the table showed
-//! last before it.
+//! wait while it owed a response, which the table answered at once, apart from a PC's wait
+//! for the answer to its own question while its say was owed, which the table held, and
+//! each refusal with whether the seat's next call was refused too. A client's ending is no
+//! refusal: the sitting counts the clients that ended while the scene went on and those
+//! that ended after it, apart. A call whose answer showed no beat, as an accepted say or a
+//! refusal does, is counted in the beat the table showed last before it.
 //!
 //! **What it leaves to the reader.** The table cannot read prose: whom an attempt touched,
 //! whether the GM stopped there and asked that PC first, and whether an outcome's words
@@ -445,8 +446,9 @@ impl<'a> Diagnostics<'a> {
         out
     }
 
-    /// The waits among `calls` a seat made while it owed a response, which the table
-    /// answered at once.
+    /// The waits among `calls` a seat made while it owed a response: those the table
+    /// answered at once, and apart from them those it held for the answer to a PC's own
+    /// question.
     fn owing(&self, calls: &[(usize, &Call)]) -> String {
         let each: Vec<String> = calls
             .iter()
@@ -462,9 +464,16 @@ impl<'a> Diagnostics<'a> {
                 format!("{pc} at {}, owing {what}", waits::date(call.asked))
             })
             .collect();
+        let held: Vec<String> = calls
+            .iter()
+            .map(|(_, call)| *call)
+            .filter(|call| call.for_its_answer)
+            .map(|call| format!("{} at {}", self.name(&call.seat), waits::date(call.asked)))
+            .collect();
         format!(
-            "  Waits while the seat owed a response: {}.\n",
-            or_none(&each.join("; "))
+            "  Waits while the seat owed a response: {}.\n  {HELD_FOR_ITS_ANSWER}: {}.\n",
+            or_none(&each.join("; ")),
+            or_none(&list(&held))
         )
     }
 
@@ -527,6 +536,8 @@ impl<'a> Diagnostics<'a> {
         out.push_str(&format!(
             "  Waits while the seat owed a response: {owing}.\n"
         ));
+        let held = calls.iter().filter(|call| call.for_its_answer).count();
+        out.push_str(&format!("  {HELD_FOR_ITS_ANSWER}: {held}.\n"));
         let unread = calls.iter().filter(|call| call.unread).count();
         if unread > 0 {
             out.push_str(&format!(
@@ -580,6 +591,10 @@ impl<'a> Diagnostics<'a> {
         out
     }
 }
+
+/// The label of a PC's waits for the answer to its own question while its say was owed,
+/// which the table held rather than answering them at once.
+const HELD_FOR_ITS_ANSWER: &str = "Waits for the answer to its own question while its say was owed";
 
 /// The one PC whose say was owed when `call` was answered, if one alone's was.
 fn alone_owed(call: &Call) -> Option<&String> {

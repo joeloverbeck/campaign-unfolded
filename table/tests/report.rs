@@ -11,7 +11,7 @@ mod support;
 
 use serde_json::json;
 use std::time::{Duration, Instant};
-use support::free::{MILL, acts, args, ends, refused, reports, waits};
+use support::free::{MILL, acts, args, ends, line, part, refused, reports, waits};
 use support::play::{Agent, Owner, PATIENCE};
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
@@ -34,26 +34,6 @@ fn until_waiting(owner: &mut Owner, names: &[&str]) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// The part of `report` from the line that starts with `heading` to the next line that
-/// starts with no space.
-fn part(report: &str, heading: &str) -> String {
-    let mut lines = report.lines().skip_while(|line| !line.starts_with(heading));
-    let first = lines
-        .next()
-        .unwrap_or_else(|| panic!("No {heading:?} in:\n{report}"));
-    let mut part = vec![first];
-    part.extend(lines.take_while(|line| line.starts_with(' ')));
-    part.join("\n")
-}
-
-/// The line of `text` that starts with `label`, after any spaces.
-fn line<'a>(text: &'a str, label: &str) -> &'a str {
-    text.lines()
-        .find(|line| line.trim_start().starts_with(label))
-        .unwrap_or_else(|| panic!("No {label:?} line in:\n{text}"))
-        .trim()
 }
 
 /// The dice Maren was told she rolled: the two numbers before their total, which comes
@@ -371,6 +351,15 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         line(first, "Waits while the seat owed a response:").ends_with(", owing its say."),
         "{first}"
     );
+    // Maren waited for her answer only after her say, so no wait was held for an answer
+    // while a say was owed.
+    assert_eq!(
+        line(
+            first,
+            "Waits for the answer to its own question while its say was owed:"
+        ),
+        "Waits for the answer to its own question while its say was owed: none."
+    );
     assert_eq!(line(first, "Refusals:"), "Refusals: 2.");
     for refusal in [
         "Garrow Teague's ask_gm, refused; recovered: its next call, say, was accepted.",
@@ -425,6 +414,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         "Wakes: the GM 8, Garrow Teague 3, Maren Esk 6.",
         "Wakes while one PC alone owed its say: 2.",
         "Waits while the seat owed a response: 1.",
+        "Waits for the answer to its own question while its say was owed: 0.",
         "Refusals: 2; recovered: 2.",
     ] {
         assert!(
@@ -457,6 +447,7 @@ fn a_report_without_the_seats_diagnostics_says_they_are_absent_and_counts_nothin
         "Wakes:",
         "Wakes while one PC alone owed its say:",
         "Waits while the seat owed a response:",
+        "Waits for the answer to its own question while its say was owed:",
         "Refusals:",
         "The seats' calls ran from",
         "No seat's session called the table.",

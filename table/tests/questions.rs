@@ -13,9 +13,9 @@ use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use support::free::{
-    CLOSED, ENDED, ITS_ANSWER, MILL, SEATED, Wakes, acts, after, args, number_in, opens, refused,
-    reports, seated, stands_in, stands_in_through_a_restart, until_sessions_wait, waits, woke_for,
-    work,
+    CLOSED, ENDED, ITS_ANSWER, MILL, SEATED, Wakes, acts, after, args, line, number_in, opens,
+    part, refused, reports, seated, stands_in, stands_in_through_a_restart, until_sessions_wait,
+    waits, woke_for, work,
 };
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
@@ -688,6 +688,10 @@ fn woken((waiting, answered): Held) -> (Agent, String) {
 /// How the owner's diagnostics show a session that waits for the table.
 const WAITING: &str = "waiting for the table";
 
+/// How they show a PC's session that waits for the GM's answer to its own question while
+/// its say is owed.
+const FOR_ITS_ANSWER: &str = "waiting for the answer to its question; its say is owed";
+
 /// Wait until the owner's diagnostics show `pc`'s session holding its wait, as `state`
 /// says. That wait, whose answer `answered` receives, must not be answered first.
 fn until_held(owner: &mut Owner, pc: &str, state: &str, answered: &Receiver<String>) {
@@ -1096,7 +1100,7 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
     let teodric = "Is Teodric among the men in grey?";
 
     // Beat 1: Maren asks before everyone present and Garrow asks the GM alone. Garrow, who
-    // still owes his say, waits for his answer.
+    // still owes his say, waits for his answer, and the owner sees what he waits for.
     opens(&mut gm, 1, MILL);
     acts(&mut maren, "ask_gm", json!({"beat": 1, "words": mule}));
     acts(&mut garrow, "get_context", json!({}));
@@ -1106,7 +1110,7 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
         json!({"beat": 1, "words": teodric, "alone": true}),
     );
     let (garrow_waits, garrow_woke) = holds_a_wait(garrow);
-    until_held(&mut owner, "Garrow Teague", WAITING, &garrow_woke);
+    until_held(&mut owner, "Garrow Teague", FOR_ITS_ANSWER, &garrow_woke);
     // Maren's say, Ilse's, and the answer to Maren's question, which Garrow sees, leave him
     // waiting.
     acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
@@ -1142,8 +1146,8 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
     );
     let maren_waits = holds_a_wait(maren);
     let garrow_waits = holds_a_wait(garrow);
-    until_held(&mut owner, "Maren Esk", WAITING, &maren_waits.1);
-    until_held(&mut owner, "Garrow Teague", WAITING, &garrow_waits.1);
+    until_held(&mut owner, "Maren Esk", FOR_ITS_ANSWER, &maren_waits.1);
+    until_held(&mut owner, "Garrow Teague", FOR_ITS_ANSWER, &garrow_waits.1);
     owner.types("/take-back maren");
     let (maren, taken) = woken(maren_waits);
     owner.types("/stop");
@@ -1152,9 +1156,12 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
     drop((maren, garrow, gm));
     owner.leaves();
     let report = reports(data.path(), "--waits");
+    let beats = reports(data.path(), "--beats");
 
     assert!(
-        seats_then.contains("Garrow Teague: handed over, held by a session: waiting for the table"),
+        seats_then.contains(&format!(
+            "Garrow Teague: handed over, held by a session: {FOR_ITS_ANSWER}"
+        )),
         "Others' says or Maren's answer woke Garrow:\n{seats_then}"
     );
     assert!(
@@ -1193,6 +1200,36 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
             .count(),
         1,
         "{garrow_calls}"
+    );
+    // The owner's report names each such wait, apart from the waits answered at once:
+    // Garrow's in beat 1, and Maren's and Garrow's in beat 2.
+    let held = "Waits for the answer to its own question while its say was owed:";
+    let first = part(&beats, "Beat 1, opened with narration:");
+    let second = part(&beats, "Beat 2, opened with narration:");
+    let sitting = part(&beats, "The sitting:");
+    let first_held = line(&first, held);
+    assert!(
+        first_held.starts_with(&format!("{held} Garrow Teague at ")),
+        "{first}"
+    );
+    assert_eq!(first_held.matches(" at ").count(), 1, "{first}");
+    let second_held = line(&second, held);
+    for pc in ["Maren Esk", "Garrow Teague"] {
+        assert!(second_held.contains(&format!("{pc} at ")), "{second}");
+    }
+    assert_eq!(second_held.matches(" at ").count(), 2, "{second}");
+    for beat in [&first, &second] {
+        assert_eq!(
+            line(beat, "Waits while the seat owed a response:"),
+            "Waits while the seat owed a response: none.",
+            "{beat}"
+        );
+    }
+    assert_eq!(line(&sitting, held), format!("{held} 3."), "{sitting}");
+    assert_eq!(
+        line(&sitting, "Waits while the seat owed a response:"),
+        "Waits while the seat owed a response: 0.",
+        "{sitting}"
     );
 }
 

@@ -510,9 +510,13 @@ fn seats(table: &Table) -> String {
             Controller::Session {
                 client,
                 waiting,
+                for_its_answer,
                 silent_seconds,
             } => {
                 let state = match (waiting, silent_seconds) {
+                    (true, _) if for_its_answer => {
+                        "waiting for the answer to its question; its say is owed".to_owned()
+                    }
                     (true, _) => "waiting for the table".to_owned(),
                     (false, Some(0) | None) => "connected".to_owned(),
                     (false, Some(seconds)) => format!("connected, silent for {seconds}s"),
