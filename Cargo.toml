@@ -21,4 +21,4 @@ opt-level = 3
 # The window renders through wgpu, and render consumers carry unfolded-tabletop's patch of
 # `wgpu-hal`. Patches do not propagate from a dependency, so the workspace root names it.
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "c3bcaa4bb189906fa22e4d13ae13a82a0de13904" }

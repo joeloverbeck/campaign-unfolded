@@ -12,9 +12,9 @@ campaign-table = { path = "../table" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The window reaches the table as a seat's bridge does, one request a connection.
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "c3bcaa4bb189906fa22e4d13ae13a82a0de13904" }
 # The agent seat that drives the window without a display, and its windowless capture.
-unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9", features = ["seat"] }
+unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "c3bcaa4bb189906fa22e4d13ae13a82a0de13904", features = ["seat"] }
 bevy = { version = "=0.20.0", default-features = false, features = [
   "std", "bevy_asset", "bevy_log", "3d_bevy_render", "ui_bevy_render", "bevy_ui_widgets",
   "bevy_picking", "ui_picking", "bevy_winit", "x11", "png",
@@ -29,8 +29,8 @@ image = { version = "=0.25.10", default-features = false, features = ["png"] }
 sha2 = "0.10"
 tempfile = "3"
 # The window's tests drive its held seat as an agent does.
-unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "c3bcaa4bb189906fa22e4d13ae13a82a0de13904" }
 # The real-window route reads the window's pixels on an X11 display through the shared
 # window reader, over the X11 connection it takes.
-unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "c3bcaa4bb189906fa22e4d13ae13a82a0de13904" }
 x11rb = "0.13.2"
