@@ -49,3 +49,19 @@
 **UI-07:** Show committed mechanical results promptly. Generating prose must not erase or reroll a result during a delay. Distinguish “outcome recorded; narration pending” from “action unresolved” in owner diagnostics.
 
 **UI-08:** The first release is playable through text and the required map alone. Supplied portraits may decorate identities; generated art, voices and animation are not prerequisites.
+
+### The first window
+
+The owner settled this boundary on 15 December 2026 for the spec that follows G1 ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). That spec builds the first part of UI-01 to UI-07, the conversation for one seat. The rest of this section stays with G4.
+
+The owner plays one PC in the window while agent seats play the GM and the other PCs. The scene has no prepared decisions and moves by [the beats of free play](time-and-recovery.md#free-play).
+
+| Where | What |
+| --- | --- |
+| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, private words, checks and outcomes told apart. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. |
+| In the terminal | Launching seats, handing a seat over, taking it back, and the readiness checks. |
+| Later specs | Sheets, maps, rules explanations, search, portraits, talk out of character, and watching without a seat. |
+
+Until the first rules adapter exists, a stand-in check settles an attempt whose outcome is uncertain. The GM names how hard the attempt is. The table rolls and records the dice before anyone sees them, and the GM narrates from the recorded result. The stand-in uses no character values, and the rules adapter replaces it. Everyone present sees every attempt. A note that only the GM sees waits for a later spec.
+
+Prove this in two steps, as G1 did. First play a new, original scene of free play with stand-in characters and both clients, and prove the pacing there without the window before building the window. Then rehearse privately with the owner's four PCs in a new situation, with the owner at the window. Leave the expedition's authored opening unused and keep rehearsal events out of campaign history. The owner's ceiling for that rehearsal is one live session of about three hours. A rerun after a repair is a new activation.

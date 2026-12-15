@@ -20,6 +20,18 @@
 
 **PACE-09:** All-agent mode advances without human responses, subject to the same decision protocol. It stops at adventure completion, explicit pause, invalid/missing capability, unresolved semantic dispute, or agent availability failure. A loop watchdog can request intervention without changing fictional outcomes.
 
+## Free play
+
+The owner settled this rule on 15 December 2026 for play outside a structured sequence such as combat ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). It specializes PACE-02 to PACE-05 and uses the [glossary's terms for free play](../../GLOSSARY.md#free-play). It follows how a GM runs a table in person or by post: describe, hear what every character does, then resolve ([S24–S28](sources.md)).
+
+**PACE-10:** Free play moves in beats. The GM opens a beat, and each player character present then has one say. The GM opens the next beat only when every one of those characters has had their say. Nothing times out, and silence is neither a say nor a pass. When nobody attempted anything and nothing in the world changes, the GM may open the next beat without narrating, so that the characters can go on talking.
+
+**PACE-11:** A say is one message. It carries the character's words, if any, spoken aloud or privately, and then either an attempt or a pass. Characters have their say in any order. No character has a second say in the same beat.
+
+**PACE-12:** An attempt has not happened until the GM resolves it. The GM resolves a beat's attempts in the order they were declared. A later say may oppose an earlier attempt, but it cannot cancel that attempt or act before it. A character who had their say before an attempt was declared answers it in the next beat. When an attempt acts on another player character, the GM asks that character before recording a consequence for them.
+
+**PACE-13:** The rule binds every seat in the same way. Nothing in it tells a seat which of the others a person plays.
+
 ## Persistence, mistakes, and recovery
 
 **SAVE-01:** Commit accepted actions, speech, relevant revelations, random outcomes, and state changes durably. “Save” is continuous; an explicit checkpoint is an additional convenience.

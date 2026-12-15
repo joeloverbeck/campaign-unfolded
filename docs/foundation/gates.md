@@ -1,6 +1,8 @@
 # Release gates, risks and implementation order
 
-The owner accepted [the G0 source review](https://github.com/joeloverbeck/campaign-unfolded/issues/4) for private development. The proposed Forbidden Lands desktop adapter's public distribution basis remains unresolved. The owner selected the [G1 seat trial and private portrayal rehearsal](seats.md#the-first-seat-trial) for the next spec. Implementation begins with a separate activation.
+The owner accepted [the G0 source review](https://github.com/joeloverbeck/campaign-unfolded/issues/4) for private development. The proposed Forbidden Lands desktop adapter's public distribution basis remains unresolved. The owner accepted the [G1 seat trial and private portrayal rehearsal](seats.md#the-first-seat-trial) on 14 December 2026 ([rehearsal result](https://github.com/joeloverbeck/campaign-unfolded/issues/17#issuecomment-7688371386)).
+
+On 15 December 2026 the owner selected **free play at a table you can read** for the next spec ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). The owner plays one PC in a first desktop window, in a scene with no prepared decisions, while agent seats play the GM and the other PCs. One spec covers both concerns of #34: [pacing free play by beats](time-and-recovery.md#free-play) and [a first window that shows the conversation](playing.md#the-first-window). It takes from G2 and G4 only what that play needs, so the scene drives the kernel (`WORK-6`). The first rules adapter, sheets, maps, Weatherstone and launching seats from the window stay with their gates. Implementation begins with a separate activation.
 
 ## Implementation milestones and release gates
 

@@ -4,7 +4,7 @@ A traditional tabletop RPG for Ubuntu, designed for a human player who wants to 
 
 The first target is a bounded expedition to **Weatherstone** using **Forbidden Lands, first edition**. A retreat can end the expedition. Its consequences carry into the next adventure. The application is public and the owner supplies the books and campaign privately.
 
-**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console, and Claude Code or Codex sessions play seats the owner hands over through seat-bound MCP servers. Original-scene live trials are complete through `#15` and the Codex handover leg of `#16`; the Claude Code handover leg and `#17`'s private rehearsal remain.
+**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console, and Claude Code or Codex sessions play seats the owner hands over through seat-bound MCP servers. The owner accepted the trial and its private rehearsal on 2026-12-14. The next spec, selected on 2026-12-15, is [free play at a table you can read](docs/foundation/gates.md): a first desktop window and a scene with no prepared decisions.
 
 - For the intended experience and scope, read [Product and scope](docs/foundation/product.md).
 - To design a change, open the [foundation index](docs/foundation/README.md) and [Unfolded reuse policy](docs/foundation/engineering.md).
