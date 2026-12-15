@@ -715,3 +715,119 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
 
     assert_eq!(stages.len(), 7, "{stages:?}");
 }
+
+#[test]
+fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_and_its_stage() {
+    let data = tempfile::tempdir().unwrap();
+    let mut party = Party::seated(data.path());
+    let in_hand = format!("  1. Garrow Teague: {LEVER} (in hand)\n");
+    let resolving = "Beat 1 is being resolved: the GM resolves its attempts in the order they \
+                     were declared.";
+    let mut stages = Vec::new();
+
+    party.walk(|party, stage| {
+        stages.push(stage);
+        let mut outgoing = party.hands_over("gm", "The GM");
+        let incoming = acts(&mut party.gm, "get_context", json!({}));
+        let (late, told): (Vec<(&str, Value)>, Vec<String>) = match stage {
+            Stage::Says => (
+                vec![(
+                    "answer_question",
+                    json!({"question": 2, "kind": "can_tell", "words": "Yes."}),
+                )],
+                vec![
+                    "Had their say: Garrow Teague.".to_owned(),
+                    "Say owed: Ilse Varrow and Maren Esk.".to_owned(),
+                    format!("Ilse Varrow asks the GM alone: {}", ALONE[0]),
+                    "Nothing needs your response now.".to_owned(),
+                ],
+            ),
+            Stage::Question => (
+                vec![(
+                    "answer_question",
+                    json!({"question": 3, "kind": "can_tell", "words": "It does."}),
+                )],
+                vec![
+                    format!("Needs your response: Answer question 3 from Maren Esk: {MAREN_ASKS}"),
+                    format!(
+                        "Question 4 from Ilse Varrow, for you alone, waits for your answer: {}",
+                        ALONE[2]
+                    ),
+                ],
+            ),
+            Stage::Resolving => (
+                vec![(
+                    "ask_about_attempt",
+                    json!({"beat": 1, "pc": "Garrow", "words": "How?"}),
+                )],
+                vec![
+                    resolving.to_owned(),
+                    in_hand.clone(),
+                    format!("Needs your response: Resolve Garrow Teague's attempt in beat 1: {LEVER}"),
+                ],
+            ),
+            Stage::Clarification => (
+                vec![(
+                    "call_check",
+                    json!({"beat": 1, "pc": "Garrow", "difficulty": "likely", "risk": RISK}),
+                )],
+                vec![
+                    resolving.to_owned(),
+                    format!("{in_hand}     The GM asked: {ASKED}\n"),
+                    "The table waits for Garrow Teague to answer or withdraw it.".to_owned(),
+                    "Nothing needs your response now.".to_owned(),
+                ],
+            ),
+            Stage::Check => (
+                vec![(
+                    "narrate_outcome",
+                    json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "Done."}]}),
+                )],
+                vec![
+                    resolving.to_owned(),
+                    in_hand.clone(),
+                    format!("The GM called a check: uncertain, 8 or more on two dice. At risk: {RISK}"),
+                    "The table waits for Garrow Teague to roll or withdraw it.".to_owned(),
+                    "Nothing needs your response now.".to_owned(),
+                ],
+            ),
+            Stage::Rolled => (
+                vec![(
+                    "narrate_outcome",
+                    json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "Done."}]}),
+                )],
+                vec![
+                    resolving.to_owned(),
+                    in_hand.clone(),
+                    "     Garrow Teague rolled ".to_owned(),
+                    "Needs your response: Resolve Garrow Teague's attempt in beat 1 from its roll."
+                        .to_owned(),
+                ],
+            ),
+            Stage::Opening => (
+                vec![(
+                    "open_beat",
+                    json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
+                )],
+                vec![
+                    "What follows Ilse Varrow's attempt:".to_owned(),
+                    "Beat 2 waits for the GM to open it.".to_owned(),
+                    "Needs your response: Open beat 2.".to_owned(),
+                ],
+            ),
+        };
+        outgoing_refused(&mut outgoing, &late);
+        let told: Vec<&str> = told.iter().map(String::as_str).collect();
+        states(&incoming, &told);
+        // The GM's own: Ilse's questions for the GM alone, as far as she has asked them.
+        for words in &ALONE[..alone_by(stage)] {
+            assert!(holds(&incoming, words), "{stage:?}: {words:?} in:\n{incoming}");
+        }
+        // The outgoing session's refused requests left the GM's work where it was.
+        let after = acts(&mut party.gm, "get_context", json!({}));
+        assert_eq!(after, incoming, "{stage:?}: a refused request changed the GM's seat");
+    });
+    party.owner.leaves();
+
+    assert_eq!(stages.len(), 7, "{stages:?}");
+}

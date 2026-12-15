@@ -171,7 +171,7 @@ fn the_gm_asks_one_clarification_of_the_attempt_in_hand_and_its_answer_stays_wit
     // and the GM resolves Maren's, then goes on to Garrow's.
     assert!(
         gm_after.contains(&format!(
-            "  1. Maren Esk: {LEVER}\n     The GM asked: {ASKED}\n     Maren Esk clarified: \
+            "  1. Maren Esk: {LEVER} (in hand)\n     The GM asked: {ASKED}\n     Maren Esk clarified: \
              {ANSWER}\n  2. Garrow Teague: {DOOR}\n"
         )),
         "{gm_after}"

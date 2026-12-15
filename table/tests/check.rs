@@ -445,7 +445,7 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
     assert!(
         gm_sees.contains(&format!(
             "  1. Maren Esk: {LEVER} (withdrawn)\n     The GM called a check: uncertain, 8 or \
-             more on two dice. At risk: {RISK}\n  2. Garrow Teague: {DOOR}\n"
+             more on two dice. At risk: {RISK}\n  2. Garrow Teague: {DOOR} (in hand)\n"
         )),
         "{gm_sees}"
     );
