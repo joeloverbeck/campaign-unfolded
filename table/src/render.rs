@@ -67,9 +67,12 @@ pub fn entry(entry: &Entry) -> String {
 }
 
 /// A speaker's `words` as they are printed: in the table's quotation marks, unless they
-/// carry quotation marks of their own, straight or curly, and mark their speech themselves.
+/// open or close with quotation marks of their own, straight or curly, and so mark their
+/// speech themselves. Words that quote a phrase only inside them are speech the table marks.
 fn quoted(words: &str) -> String {
-    if words.contains(['"', '\u{201c}', '\u{201d}']) {
+    const MARKS: [char; 3] = ['"', '\u{201c}', '\u{201d}'];
+    let trimmed = words.trim();
+    if trimmed.starts_with(MARKS) || trimmed.ends_with(MARKS) {
         words.to_owned()
     } else {
         format!("\"{words}\"")

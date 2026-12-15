@@ -908,22 +908,28 @@ fn the_console_plays_no_gm_in_free_play_and_tells_the_owner_alone_that_the_scene
 }
 
 #[test]
-fn words_that_carry_their_own_quotation_marks_print_without_the_tables_pair_and_plain_words_keep_it()
+fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tables_pair_and_others_keep_it()
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
-    // Garrow quotes his words with straight marks, Maren hers with curly ones, privately to
-    // Garrow, and Ilse quotes a part of hers. Odile's plea carries none.
+    // Garrow's words open with straight marks, Maren's with curly ones, privately to Garrow,
+    // and Ilse's close with straight marks: each marks its speech itself. Odile's plea
+    // carries no marks, and her other lines quote a phrase inside them: speech the table
+    // marks.
     let garrow_words = "\"I've got a back.\" (to Odile, crouching by the wheel) \"Sunk deep. You load her heavy?\"";
     let maren_words = "\u{201c}Lamp in the loft,\u{201d} she breathes.";
     let ilse_words = "Ilse points at the wheel: \"Up there.\"";
     let plea = "Help me with this cart.";
+    let quoting = [
+        "Tell them \"Bram sent me\" and wait",
+        "I'd call it \"luck\".",
+    ];
 
-    acts(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": plea}]}),
-    );
+    let mut parts = vec![json!({"words": MILL})];
+    for words in std::iter::once(plea).chain(quoting) {
+        parts.push(json!({"speaker": "Odile Fenn", "words": words}));
+    }
+    acts(&mut gm, "open_beat", json!({"beat": 1, "parts": parts}));
     acts(
         &mut garrow,
         "say",
@@ -949,21 +955,26 @@ fn words_that_carry_their_own_quotation_marks_print_without_the_tables_pair_and_
 
     let garrow_line = format!("Garrow Teague: {garrow_words}");
     let ilse_line = format!("Ilse Varrow: {ilse_words}");
-    let plea_line = format!("Odile Fenn: \"{plea}\"");
+    let odile_lines: Vec<String> = std::iter::once(plea)
+        .chain(quoting)
+        .map(|words| format!("Odile Fenn: \"{words}\"\n"))
+        .collect();
     for (whose, text) in [("The GM's context", &gm_saw), ("The report", &report)] {
         for line in [
             &garrow_line,
             &ilse_line,
-            &plea_line,
             &format!("Maren Esk, privately to Garrow Teague: {maren_words}"),
-        ] {
+        ]
+        .into_iter()
+        .chain(&odile_lines)
+        {
             assert!(text.contains(line), "{whose} lacks {line:?}:\n{text}");
         }
     }
-    for line in [&garrow_line, &ilse_line, &plea_line] {
+    for line in [&garrow_line, &ilse_line].into_iter().chain(&odile_lines) {
         assert!(ilse_saw.contains(line), "Ilse lacks {line:?}:\n{ilse_saw}");
     }
-    for line in [&ilse_line, &plea_line] {
+    for line in std::iter::once(&ilse_line).chain(&odile_lines) {
         assert!(
             garrow_saw.contains(line),
             "Garrow lacks {line:?}:\n{garrow_saw}"
