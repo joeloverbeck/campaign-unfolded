@@ -59,6 +59,8 @@ The server is authoritative for state and outcomes; the GM is authoritative for 
 8. The server commits the resulting state changes and audience-specific outcome records atomically. Narration describes that committed result.
 9. The next decision is opened only after the outcome is recorded and relevant audiences can retrieve it.
 
+In free play, steps 2 and 5 happen as [PACE-16 and PACE-17](time-and-recovery.md#free-play) describe.
+
 A recorded roll can be awaiting completion of its mechanical consequences after a crash. That is a recoverable workflow state, not permission to draw again. A transport retry is not a new game action. Model-generated prose itself is not guaranteed reproducible; accepted prose is retained rather than regenerated during replay.
 
 ### Open-ended play

@@ -20,6 +20,28 @@
 
 **PACE-09:** All-agent mode advances without human responses, subject to the same decision protocol. It stops at adventure completion, explicit pause, invalid/missing capability, unresolved semantic dispute, or agent availability failure. A loop watchdog can request intervention without changing fictional outcomes.
 
+## Free play
+
+The owner settled this rule on 15 December 2026 for play outside a structured sequence such as combat ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). It specializes PACE-02 to PACE-05 and uses the [glossary's terms for free play](../../GLOSSARY.md#free-play). It follows how a GM runs a table in person or by post: describe, hear what every character does, then resolve ([S24–S28](sources.md)).
+
+**PACE-10:** Free play moves in beats. The GM opens a beat, and each player character present then has one say. The GM opens the next beat only when every one of those characters has had their say. Nothing times out, and silence is neither a say nor a pass. When nobody attempted anything and nothing in the world changes, the GM may open the next beat without narrating, so that the characters can go on talking.
+
+**PACE-11:** A say is given whole, in one piece. It carries the character's words, if any, spoken aloud or privately, and then either an attempt or a pass. Characters have their say in any order. No character has a second say in the same beat.
+
+**PACE-12:** An attempt has not happened until the GM resolves it. The GM resolves a beat's attempts in the order they were declared. A later say may oppose an earlier attempt, but it cannot cancel that attempt or act before it. A character who had their say before an attempt was declared answers it in the next beat. When an attempt would bring a consequence on another player character, the GM asks that character before recording it.
+
+**PACE-13:** The rule binds every seat in the same way. Nothing in it tells a seat which of the others a person plays.
+
+The owner settled PACE-14 to PACE-17 on the same day, for how a player and the GM speak out of character. They follow research into how tables do it ([S32–S43](sources.md)). They give a place in the beat to two steps of the [resolution lifecycle](authority-and-rules.md#resolution-lifecycle): the GM clarifies an attempt, and the player accepts before the dice. Nothing in them times out, and PACE-13 binds them too.
+
+**PACE-14:** A beat is open from the moment the GM opens it until its last say. While it is open, a player may ask the GM a question out of character. It may ask what their character perceives or knows, whether something can be done and how hard it looks, or how a rule or a ruling works. A question attempts nothing and is not a say. The GM answers with what the character can tell, or that the character would have to try, or that it cannot be done. Whatever a character would have to try is an attempt, and belongs in a say. The other characters may have their say while a question waits, and the GM answers every question before resolving the beat's attempts. Each character may ask three questions in a beat. No source sets such a limit. This one exists because nothing times out, so a seat that kept asking would hold the beat open.
+
+**PACE-15:** Everyone present sees a question and its answer, unless the player addresses the question to the GM alone. Then only that player's seat and the GM's seat receive the question and the answer. The table keeps them from every other seat. It does not hand them over and ask a seat to disregard them ([KNOW-02 and KNOW-03](characters-and-knowledge.md)).
+
+**PACE-16:** Before resolving an attempt, the GM may ask its player for one clarification: what they are after, or how they go about it. The player answers or withdraws the attempt. The answer makes the attempt exact, or corrects it where it rested on a misunderstanding. It adds no second attempt. The GM does not settle an unclear attempt against the player without asking. A correction is no kind of exchange of its own. The GM corrects something it said earlier in an answer or in its next narration, and asks in this way before resolving an attempt that rested on the mistake.
+
+**PACE-17:** When the GM calls a check, it names how hard the attempt is and what the character can tell is at risk. The player then rolls or withdraws. No dice are rolled before the player chooses, and nothing is withdrawn after they are rolled. A withdrawn attempt is not made: the character's words stand, and no other attempt takes its place in that beat. A player withdraws an attempt only here and in PACE-16. Otherwise what is said is said, as PACE-12 has it.
+
 ## Persistence, mistakes, and recovery
 
 **SAVE-01:** Commit accepted actions, speech, relevant revelations, random outcomes, and state changes durably. “Save” is continuous; an explicit checkpoint is an additional convenience.
