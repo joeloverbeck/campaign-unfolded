@@ -285,6 +285,10 @@ struct Seat {
     role: Role,
     /// What the shared seat registry knows this session by, once it has joined.
     identity: Arc<Mutex<Option<String>>>,
+    /// How much of its seat's history the table has shown this session, as its last answer
+    /// that said so told it: what the session tells a table that started again when it joins
+    /// it again.
+    shown: Arc<Mutex<Option<u64>>>,
 }
 
 impl Bridge {
@@ -295,6 +299,7 @@ impl Bridge {
                 session,
                 role: Role::Pc,
                 identity: Arc::new(Mutex::new(None)),
+                shown: Arc::new(Mutex::new(None)),
             },
         }
     }
@@ -390,13 +395,16 @@ impl Seat {
     /// seat's credential and asked once more, with the same key.
     fn ask(&self, gateway: &mut impl Gateway, mut request: Value) -> Result<Value, String> {
         request["identity"] = json!(self.join(gateway)?);
-        let answer = ask(gateway, &request)?;
-        if answer["status"] != "unseated" {
-            return Ok(answer);
+        let mut answer = ask(gateway, &request)?;
+        if answer["status"] == "unseated" {
+            *self.identity.lock().expect("Not poisoned") = None;
+            request["identity"] = json!(self.join(gateway)?);
+            answer = ask(gateway, &request)?;
         }
-        *self.identity.lock().expect("Not poisoned") = None;
-        request["identity"] = json!(self.join(gateway)?);
-        ask(gateway, &request)
+        if let Some(shown) = answer["shown"].as_u64() {
+            *self.shown.lock().expect("Not poisoned") = Some(shown);
+        }
+        Ok(answer)
     }
 
     /// The session leaves its seat, if it holds one.
@@ -411,9 +419,11 @@ impl Seat {
         if let Some(identity) = self.identity.lock().expect("Not poisoned").clone() {
             return Ok(identity);
         }
+        let shown = *self.shown.lock().expect("Not poisoned");
         let answer = ask(
             gateway,
-            &json!({"op": "join", "credential": self.credential, "session": self.session}),
+            &json!({"op": "join", "credential": self.credential, "session": self.session,
+                    "shown": shown}),
         )?;
         let identity = answer["identity"]
             .as_str()

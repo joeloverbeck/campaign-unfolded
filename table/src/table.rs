@@ -1154,6 +1154,10 @@ enum Request {
     Join {
         credential: String,
         session: Option<String>,
+        /// How much of its seat's history the session was shown before the table started
+        /// again, when it joins again.
+        #[serde(default)]
+        shown: Option<usize>,
     },
     Context {
         identity: String,
@@ -1606,8 +1610,17 @@ impl Table {
     /// seat as it stands.
     fn woken(&mut self, identity: &str, view: View, shown: usize) -> serde_json::Value {
         let new = view.history[shown.min(view.history.len())..].to_vec();
-        self.shown.insert(identity.to_owned(), view.history.len());
-        json!({"status": "woken", "new": new, "view": view})
+        let shown = self.shows(identity, view.history.len());
+        json!({"status": "woken", "new": new, "view": view, "shown": shown})
+    }
+
+    /// The session `identity` has been shown the first `shown` entries of its seat's
+    /// history: the count, which its answer carries. A bridge that must join the table again
+    /// after it starts again says how much its session had been shown, so that what the
+    /// session saw before wakes no wait of its after.
+    fn shows(&mut self, identity: &str, shown: usize) -> usize {
+        self.shown.insert(identity.to_owned(), shown);
+        shown
     }
 
     /// Answer one request line from a seat's tools. A wait's answer is held until
@@ -1661,10 +1674,13 @@ impl Table {
                         let shown = self.shown.get(identity).copied().unwrap_or(0);
                         let new = &view.history[shown.min(heard)..heard.min(view.history.len())];
                         answer["new"] = json!(new);
+                        answer["shown"] = json!(self.shows(identity, view.history.len()));
                     }
                     // What a session's own request did, its answer told it: no news to it.
-                    if says || before == Some(true) {
-                        self.shown.insert(identity.clone(), view.history.len());
+                    // Nothing in it answers the session's question, so a bridge that has not
+                    // heard of it wakes for none of it after the table starts again.
+                    if before == Some(true) {
+                        self.shows(identity, view.history.len());
                     }
                 }
                 reply.send(answer.to_string());
@@ -1730,18 +1746,19 @@ impl Table {
             Request::Join {
                 credential,
                 session,
-            } => self.join(&credential, session.as_deref()),
+                shown,
+            } => self.join(&credential, session.as_deref(), shown),
             Request::Context { identity } => {
                 match self.view(Caller::Session {
                     identity: &identity,
                 }) {
                     Ok(view) => {
-                        self.shown.insert(identity.clone(), view.history.len());
+                        let shown = self.shows(&identity, view.history.len());
                         let _ = self.seats.read(
                             &identity,
                             view.pending.as_ref().map(|pending| pending.revision),
                         );
-                        json!({"status": "context", "view": view})
+                        json!({"status": "context", "view": view, "shown": shown})
                     }
                     Err(Refused(reason)) => refused(&reason),
                 }
@@ -1929,15 +1946,22 @@ impl Table {
                     self.lapses.push((seat, Lapse::WaitedOwing { say }));
                 }
                 let _ = self.seats.read(identity, None);
-                self.shown.insert(identity.to_owned(), view.history.len());
-                reply.send(json!({"status": "yours", "view": view}).to_string());
+                let shown = self.shows(identity, view.history.len());
+                reply.send(json!({"status": "yours", "view": view, "shown": shown}).to_string());
             }
         }
     }
 
     /// A session presents `credential` and is granted the control it carries, while that
-    /// is its seat's current control.
-    fn join(&mut self, credential: &str, session: Option<&str>) -> serde_json::Value {
+    /// is its seat's current control. A session joining again after the table started again
+    /// says how much of its seat's history it had been `shown`, so that what it saw before
+    /// wakes no wait of its: the table knows no session from before it started.
+    fn join(
+        &mut self,
+        credential: &str,
+        session: Option<&str>,
+        shown: Option<usize>,
+    ) -> serde_json::Value {
         let control = match self.play.store.control(credential) {
             Ok(Some(control)) => control,
             Ok(None) => return refused("That credential holds no seat at this table."),
@@ -1963,6 +1987,10 @@ impl Table {
             }
             Err(_) => return refused("That seat is not handed over."),
         };
+        if let (Some(shown), Ok(view)) = (shown, self.play.view(control.seat)) {
+            self.shown
+                .insert(identity.clone(), shown.min(view.history.len()));
+        }
         self.granted.retain(|(granted, _)| *granted != identity);
         self.granted.push((identity.clone(), control));
         json!({"status": "joined", "identity": identity})

@@ -10,11 +10,11 @@ mod support;
 
 use serde_json::{Value, json};
 use support::free::{
-    ENDED, MILL, SEATED, Wakes, acts, after, args, number_in, opens, refused, seated, stands_in,
-    until_sessions_wait, waits, woke_for, work,
+    CLOSED, ENDED, MILL, SEATED, Wakes, acts, after, args, number_in, opens, refused, seated,
+    stands_in, stands_in_through_a_restart, until_sessions_wait, waits, woke_for, work,
 };
 use support::holds;
-use support::play::{Agent, Owner};
+use support::play::{Agent, Owner, PATIENCE};
 
 #[test]
 fn everyone_present_sees_a_question_for_everyone_and_the_gms_answer_with_its_kind() {
@@ -910,6 +910,93 @@ fn stand_ins_that_answer_every_wake_ask_and_answer_questions_and_fall_quiet_whil
             .any(|work| work.starts_with("Answer question ")),
         "{gm_woke:?}"
     );
+}
+
+#[test]
+fn after_a_restart_a_seat_that_waits_again_is_woken_by_its_own_work_and_not_by_what_it_was_shown() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &args(SEATED));
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    let wakes = Wakes::default();
+    let mut returns = Vec::new();
+    let mut seat = |file: &std::path::Path, name: &'static str| {
+        let (back, told) = std::sync::mpsc::channel();
+        returns.push(back);
+        stands_in_through_a_restart(file, name, &wakes, told, plays(name))
+    };
+    let garrow = seat(&garrow, "Garrow");
+    let maren = seat(&maren, "Maren");
+    let gm = seat(&gm, "GM");
+    // In beat 1 Garrow and Maren each ask the GM a question and are answered, and have
+    // their say. Ilse holds hers, and every seat falls quiet: the GM waits only once no
+    // question waits for it.
+    owner.sees("Needs your response: Your say in beat 1");
+    owner.sees("The GM answers Maren Esk.");
+    until_sessions_wait(&mut owner, 3);
+    // The owner restarts the table: each seat's wait is answered that the table has closed,
+    // and each waits again once the table runs again.
+    owner.types("/quit");
+    assert!(owner.table.wait().unwrap().success());
+    let mut owner = Owner::launch(data.path(), &args("--free-play --seat ilse"));
+    owner.sees("handed over here.\n> ");
+    let started = std::time::Instant::now();
+    while wakes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, woke)| woke.contains(CLOSED))
+        .count()
+        < 3
+    {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "Not every seat was told the table closed"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let closed = wakes.lock().unwrap().len();
+    for back in &returns {
+        back.send(()).unwrap();
+    }
+    until_sessions_wait(&mut owner, 3);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    until_sessions_wait(&mut owner, 3);
+    let waited_again = wakes.lock().unwrap().len();
+    // Ilse's say is the last of beat 1: the GM resolves, and opens beat 2.
+    owner.types("/attempt Look for another way up.");
+    owner.sees("Said in beat 1.");
+    owner.sees("Needs your response: Your say in beat 2");
+    until_sessions_wait(&mut owner, 3);
+    owner.types("/stop");
+    owner.sees(ENDED);
+    for seat in [garrow, maren, gm] {
+        seat.join().expect("Each seat played to the end");
+    }
+    owner.leaves();
+
+    let woke: Vec<(&str, Vec<String>)> = ["Garrow", "Maren", "GM"]
+        .into_iter()
+        .map(|name| (name, woke_for(&wakes, name)))
+        .collect();
+    assert_eq!(
+        waited_again, closed,
+        "A seat that waited again after the restart was woken with nothing new: {woke:?}"
+    );
+    for (name, woke) in &woke {
+        let at = woke.iter().position(|wake| wake == CLOSED).unwrap();
+        let first = &woke[at + 1];
+        let expected = if *name == "GM" {
+            first.starts_with("Resolve ")
+        } else {
+            first == "Your say in beat 2"
+        };
+        assert!(
+            expected,
+            "{name}'s first wake after the restart was not its own work: {woke:?}"
+        );
+    }
 }
 
 #[test]
