@@ -524,8 +524,14 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
         )),
         "The owner is told what to type: {claude_said}"
     );
-    let mcp = claude_folder.join("mcp.json").display().to_string();
-    assert!(claude_args.contains(&mcp), "{claude_args:?}");
+    // The session names its tool server's file from the seat's folder, where it runs.
+    assert!(
+        claude_args
+            .windows(2)
+            .any(|pair| pair == ["--mcp-config", "mcp.json"]),
+        "{claude_args:?}"
+    );
+    assert!(claude_folder.join("mcp.json").is_file());
     assert!(codex_resumed, "{codex_said}");
     assert!(codex_folder.ends_with("original-scene.seats/gm-1"));
     assert_eq!(codex_args[..2], ["resume", "--last"], "{codex_args:?}");

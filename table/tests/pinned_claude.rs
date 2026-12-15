@@ -423,6 +423,54 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
         asked(&idle),
         kept.display()
     );
+
+    // The control: the same session with its files named by their full paths, as the
+    // profile named them until 2026-12-15, lists each folder above the seat's, the owner's
+    // home among them, so the checks of what the session reads there can fail. Claude Code
+    // 2.1.347 lists them; 2.1.346 did not. Its trace is kept apart from the seat's.
+    let line = command_line(&session);
+    let full_paths_line: Vec<OsString> = line
+        .iter()
+        .map(|arg| match arg.to_str() {
+            Some(file @ ("mcp.json" | "role.md")) => session.folder.join(file).into_os_string(),
+            _ => arg.clone(),
+        })
+        .collect();
+    assert_eq!(
+        line.iter()
+            .zip(&full_paths_line)
+            .filter(|(a, b)| a != b)
+            .count(),
+        2,
+        "The profile no longer names mcp.json and role.md from the seat's folder: {line:?}"
+    );
+    one_turn(
+        &full_paths_line,
+        &session.env,
+        &session.folder,
+        typed,
+        &kept.join("screen-full-paths-control.txt"),
+        &model,
+        &record,
+    );
+    let full_paths_trace = kept.join("strace-full-paths-control.log");
+    std::fs::rename(&trace, &full_paths_trace).unwrap();
+    std::fs::write(&trace, &seat_trace).unwrap();
+    let listed: Vec<String> = crate::traced(&full_paths_trace, owner, owner_run, data)
+        .touched
+        .into_iter()
+        .filter(|call| call.contains("O_DIRECTORY"))
+        .collect();
+    assert!(
+        !listed.is_empty(),
+        "With its files named by their full paths the session opened no folder of the \
+         owner's home either, so the check cannot tell whether naming them from the seat's \
+         folder keeps it out"
+    );
+    println!(
+        "With its files named by their full paths, the client opened in the owner's home:\n{}",
+        listed.join("\n")
+    );
 }
 
 /// What each of `turns` last asked the model, shortened.
