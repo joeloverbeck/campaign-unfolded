@@ -4,6 +4,7 @@
 //! agent session, take it back, or play another of their own.
 
 use crate::admission::Client;
+use crate::beats::Say;
 use crate::handing::Handing;
 use crate::table::{Again, Caller, Controller, Lapse, Refused, Table};
 use std::collections::HashMap;
@@ -13,6 +14,18 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
                        answer with option N, `/dossier` or `/dossier SECTION` to read more of \
                        what is written about your PC, `/stop` to end the scene for the party, \
                        or `/quit` to leave the table.";
+
+const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
+                            say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
+                            `/tell NAME` to say the words privately to one companion (the GM \
+                            hears them too). `/dossier` or `/dossier SECTION` reads more of \
+                            what is written about your PC, `/stop` ends the scene for the \
+                            party, and `/quit` leaves the table.";
+
+/// What the owner alone is told while a scene of free play has no GM.
+const WAITS_FOR_GM: &str = "Only you see this: the scene waits for a GM. Hand the GM's seat \
+                            over: /hand-over gm=claude or gm=codex, or /hand-over gm for a \
+                            stand-in you drive by hand.";
 
 const GM_HELP: &str = "Type what you narrate, `/pose QUESTION` to pose the open decision, \
                        `/outcome WORDS` to narrate what follows a choice, `/stop` to end the \
@@ -34,6 +47,8 @@ pub struct Console {
     /// Whether the owner's seat had had its say when they were last shown it, and what
     /// would give its line back.
     had_its_say: Option<Again>,
+    /// In free play, the beat the owner was last shown.
+    beat: Option<u64>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
@@ -64,6 +79,7 @@ impl Console {
             shown: 0,
             revision: None,
             had_its_say: None,
+            beat: None,
             handing: None,
             resumes: HashMap::new(),
         }
@@ -143,7 +159,9 @@ impl Console {
 
     /// How to play this seat at the console, and how to change who plays which.
     pub fn help(&self) -> String {
-        let play = if self.seat == crate::scene::GM {
+        let play = if self.beat.is_some() {
+            FREE_PC_HELP
+        } else if self.seat == crate::scene::GM {
             GM_HELP
         } else {
             PC_HELP
@@ -171,8 +189,12 @@ impl Console {
         out.push_str(&self.heard(&view));
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
         self.had_its_say = view.had_its_say;
+        self.beat = view.beat.as_ref().map(|beat| beat.number);
         out.push('\n');
         out.push_str(&crate::render::status(&view));
+        if table.waits_for_gm() {
+            out.push_str(&format!("{WAITS_FOR_GM}\n"));
+        }
         out
     }
 
@@ -206,6 +228,27 @@ impl Console {
         let key = crate::key::fresh(16);
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();
+        let admin = [
+            "/quit",
+            "/seats",
+            "/dossier",
+            "/stop",
+            "/hand-over",
+            "/sit",
+            "/take-back",
+        ];
+        if let Some(beat) = self
+            .beat
+            .filter(|_| !line.is_empty() && !admin.contains(&command))
+        {
+            let Some(say) = say(table, &self.seat, line) else {
+                return Some(format!("{}\n", self.help()));
+            };
+            return Some(match table.have_say(caller, &key, beat, &say) {
+                Ok(text) => format!("{text}\n"),
+                Err(refused) => format!("{}\n", refused.0),
+            });
+        }
         let answer = match (command, rest) {
             ("/quit", "") => return None,
             ("/seats", "") => return Some(seats(table)),
@@ -261,7 +304,14 @@ impl Console {
                 return Some(match table.take_back(seat) {
                     Ok(()) => {
                         self.resumes.remove(seat);
-                        self.moves_to(table, seat)
+                        match table.view(Caller::Owner { seat }) {
+                            Ok(_) => self.moves_to(table, seat),
+                            // The GM's seat in free play: the owner holds it, and the
+                            // console does not play it.
+                            Err(refused) => {
+                                format!("That seat is yours again. {}\n", refused.0)
+                            }
+                        }
                     }
                     Err(refused) => format!("{}\n", refused.0),
                 });
@@ -335,6 +385,51 @@ impl Console {
     }
 }
 
+/// The say the owner typed as `line`: what their PC says, if anything, then `/attempt
+/// WHAT` or `/pass`, all begun with `/tell NAME` for words said privately to one
+/// companion. `None` for a line that is no say. Whether it is a whole one, with an attempt
+/// or a pass and not both, is the table's to judge.
+fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
+    let (to, line) = match line.strip_prefix("/tell ") {
+        Some(named) => {
+            let (to, rest) = companion(table, seat, named)?;
+            (Some(to), rest)
+        }
+        None => (None, line.to_owned()),
+    };
+    let mut say = Say {
+        to,
+        ..Say::default()
+    };
+    let mut words = Vec::new();
+    let mut attempt: Option<Vec<&str>> = None;
+    for word in line.split(' ') {
+        match word {
+            "/attempt" => {
+                if attempt.is_some() {
+                    return None;
+                }
+                attempt = Some(Vec::new());
+            }
+            "/pass" => say.pass = true,
+            command if command.starts_with('/') => return None,
+            word => match &mut attempt {
+                Some(attempt) => attempt.push(word),
+                None if say.pass => return None,
+                None => words.push(word),
+            },
+        }
+    }
+    say.words = joined(&words);
+    say.attempt = attempt.as_deref().and_then(joined);
+    Some(say)
+}
+
+/// `words` joined into one text, unless they hold nothing.
+fn joined(words: &[&str]) -> Option<String> {
+    Some(words.join(" ")).filter(|words| !words.trim().is_empty())
+}
+
 /// The companion `named` begins with, by full or first name as the seat hears them, and
 /// the words that follow.
 fn companion(table: &Table, seat: &str, named: &str) -> Option<(String, String)> {
@@ -359,6 +454,9 @@ fn seats(table: &Table) -> String {
         let who = match control.controller {
             Controller::Console => "you, at this console".to_owned(),
             Controller::StandIn => "the scene's prepared words, while nobody holds it".to_owned(),
+            Controller::Owner if control.seat == crate::scene::GM && table.waits_for_gm() => {
+                "yours, and nobody plays it here: the scene waits for a GM".to_owned()
+            }
             Controller::Owner => "yours, not at this console".to_owned(),
             Controller::Unclaimed { client } => format!(
                 "handed over{}, no session holds it yet",

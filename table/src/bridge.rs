@@ -8,9 +8,12 @@
 //! joining again when a restarted table no longer knows it. The running table is reached
 //! on its socket ([`Socket`]); the [`Launch`] file the table wrote names both.
 //!
-//! **Roles.** A PC's session gets the tools to speak and to choose; the GM's gets the
-//! tools to narrate, to pose a decision and to narrate what follows it. Both can read
-//! their seat and wait. The table, not the list of tools, decides what a seat may do.
+//! **Roles.** In a prepared scene, a PC's session gets the tools to speak and to choose;
+//! the GM's gets the tools to narrate, to pose a decision and to narrate what follows it.
+//! In a scene of free play, a PC's session gets the tool to have its say; the GM's gets
+//! the tools to open a beat and to resolve an attempt. All can read their seat and wait.
+//! A seat is offered only the tools its role and scene can use; the table, not the list
+//! of tools, decides what a seat may do.
 //!
 //! **Waiting.** `wait_for_event` is held on a thread of its own until the table answers,
 //! so the session's other calls go on. An MCP cancellation of the call, or the end of the
@@ -67,17 +70,67 @@ const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_
 const STOP: &str = "Your seat keeps its place. End your turn now, and do not call the table \
      again until you are asked to return to it.";
 
+const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in free play. \
+     Call get_context to see your PC, who hears you, what your PC knows, the beat and what \
+     needs your response, with whatever is written about your PC; read_dossier reads more of \
+     what is written. Free play moves in beats. The GM opens a beat, and each PC present then \
+     has one say in it, in any order. Give your say whole with say, naming the beat: your \
+     PC's words, if any, to everyone or privately to one companion, whom the GM hears too, \
+     and then an attempt or a pass, which everyone present sees. What your PC knows stays \
+     theirs unless they choose to tell it. An attempt has not happened until the GM resolves \
+     it; the GM resolves a beat's attempts in the order they were declared, then opens the \
+     next beat. Nothing times out. When nothing needs you, call wait_for_event: it returns \
+     when the next beat opens or something else needs you.";
+
+const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. Call \
+     get_context to see the scene, your preparation, the beat and what needs your response. \
+     Free play moves in beats. Open each beat with open_beat: your narration, and what the \
+     world's people say, in order. The first beat needs narration, and so does a beat after \
+     one in which an attempt stood. Each PC present then has one say: their words, if any, \
+     and an attempt or a pass. The PCs' players decide what their PCs say and attempt. You \
+     hear what one PC tells another privately; the other PCs do not, and the world's people \
+     know it only if the fiction lets them. After the last say, resolve the attempts one at \
+     a time, in the order they were declared, with narrate_outcome, telling what follows \
+     each; then open the next beat. When an attempt would bring a consequence on another PC, \
+     stop there and ask that PC by name, and settle it after their next say. When nothing \
+     needs you, call wait_for_event: it returns when the last say arrives or something else \
+     needs you.";
+
 /// What a seat that has had its say is told to do instead of speaking.
 const MEANWHILE: &str = "Call wait_for_event: it returns when you may speak again and something \
      new has reached you.";
 
-/// Whom a seat plays.
+/// Whom a seat plays, and in what kind of scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// A PC, in a prepared scene.
     #[default]
     Pc,
+    /// The GM, in a prepared scene.
     Gm,
+    /// A PC, in a scene of free play.
+    FreePc,
+    /// The GM, in a scene of free play.
+    FreeGm,
+}
+
+impl Role {
+    /// The role of the GM's seat when `gm`, or a PC's, in a scene of free play when
+    /// `free`.
+    pub fn of(gm: bool, free: bool) -> Self {
+        match (gm, free) {
+            (false, false) => Self::Pc,
+            (true, false) => Self::Gm,
+            (false, true) => Self::FreePc,
+            (true, true) => Self::FreeGm,
+        }
+    }
+
+    /// Whether the seat is the GM's.
+    pub fn gm(self) -> bool {
+        matches!(self, Self::Gm | Self::FreeGm)
+    }
 }
 
 /// How the bridge reaches the table: one request line in, one answer line out.
@@ -479,6 +532,17 @@ fn rendered(answer: &Value) -> Value {
             &format!("{} {STOP}", answer["reason"].as_str().unwrap_or("")),
             false,
         ),
+        Some("accepted") if answer.get("new").is_some() => {
+            let text = answer["text"].as_str().unwrap_or("");
+            match serde_json::from_value::<Vec<Entry>>(answer["new"].clone()) {
+                Ok(new) if new.is_empty() => tool_result(text, false),
+                Ok(new) => tool_result(
+                    &format!("{text}\n\n{}", crate::render::news_before(&new)),
+                    false,
+                ),
+                Err(_) => tool_result("The table's answer was not understood.", true),
+            }
+        }
         Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
         Some(LATER) => tool_result(
             &format!(
@@ -533,10 +597,58 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
             }),
         })
     };
+    let beat = || {
+        arguments["beat"]
+            .as_u64()
+            .ok_or(format!("{tool} needs the beat number get_context shows."))
+    };
+    let parts = || {
+        let parts = arguments["parts"].clone();
+        serde_json::from_value::<Vec<crate::beats::Part>>(parts).map_err(|_| {
+            format!(
+                "{tool}'s parts are a list, each with its words and, for what a non-player \
+                 character says, their name as its speaker."
+            )
+        })
+    };
+    let optional = |name: &str| arguments[name].as_str().map(str::to_owned);
     Some(match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
         (_, "wait_for_event") => Ok(json!({"op": "wait"})),
-        (Role::Pc, "read_dossier") => match &arguments["section"] {
+        (Role::FreePc, "say") => beat().and_then(|beat| {
+            let pass = match &arguments["pass"] {
+                Value::Null => false,
+                Value::Bool(pass) => *pass,
+                _ => return Err("say's pass is true or false.".to_owned()),
+            };
+            Ok(json!({
+                "op": "say",
+                "key": format!("say/{arguments}"),
+                "beat": beat,
+                "words": optional("words"),
+                "to": optional("to"),
+                "attempt": optional("attempt"),
+                "pass": pass,
+            }))
+        }),
+        (Role::FreeGm, "open_beat") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "open_beat",
+                "key": format!("open_beat/{arguments}"),
+                "beat": beat,
+                "parts": parts()?,
+            }))
+        }),
+        (Role::FreeGm, "narrate_outcome") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "resolve",
+                "key": format!("narrate_outcome/{arguments}"),
+                "beat": beat,
+                "pc": text("pc")?,
+                "parts": parts()?,
+            }))
+        }),
+        (Role::Pc | Role::FreePc, "read_dossier") => match &arguments["section"] {
             Value::Null => Ok(json!({"op": "dossier"})),
             Value::String(section) => Ok(json!({"op": "dossier", "section": section})),
             _ => Err("read_dossier's section is a section's title.".to_owned()),
@@ -580,6 +692,8 @@ pub fn instructions(role: Role) -> &'static str {
     match role {
         Role::Pc => PC_INSTRUCTIONS,
         Role::Gm => GM_INSTRUCTIONS,
+        Role::FreePc => FREE_PC_INSTRUCTIONS,
+        Role::FreeGm => FREE_GM_INSTRUCTIONS,
     }
 }
 
@@ -601,6 +715,13 @@ fn tools(role: Role) -> Value {
                          happened in your hearing and the decision that needs your response.",
             Role::Gm => "Your seat at the table: everything that has happened, who hears you, \
                          what needs your response and your preparation for it.",
+            Role::FreePc => "Your seat at the table: the PC you play, who hears you, what has \
+                             happened in your hearing, the beat and its stage, who has had \
+                             their say, whose say is owed and what needs your response.",
+            Role::FreeGm => "Your seat at the table: everything that has happened, the beat \
+                             and its stage, who has had their say, whose say is owed, the \
+                             attempts in the order they were declared, what needs your \
+                             response and your preparation.",
         },
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
@@ -716,6 +837,127 @@ fn tools(role: Role) -> Value {
                         "words": {"type": "string", "description": "What follows the choice."},
                     },
                     "required": ["decision", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            wait,
+        ]),
+        Role::FreePc | Role::FreeGm => free_tools(role, get_context),
+    }
+}
+
+/// The tools of a seat in a scene of free play, after `get_context`.
+fn free_tools(role: Role, get_context: Value) -> Value {
+    let wait = json!({
+        "name": "wait_for_event",
+        "description": match role {
+            Role::FreeGm => "Wait until something needs you at the table: the last say of a \
+                             beat, or the end of the scene. What others say meanwhile comes \
+                             with its answer. It can take a long time; call it again after it \
+                             returns.",
+            _ => "Wait until something needs you at the table: the next beat opening, or the \
+                  end of the scene. What others say meanwhile comes with its answer. It can \
+                  take a long time; call it again after it returns.",
+        },
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    });
+    let beat = json!({
+        "type": "integer",
+        "minimum": 1,
+        "description": "The beat's number, as get_context shows it.",
+    });
+    let parts = |what: &str| {
+        json!({
+            "type": "array",
+            "description": what,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "words": {"type": "string", "description": "What is told or said."},
+                    "speaker": {
+                        "type": "string",
+                        "description": "The non-player character who says the words, by \
+                                        name. Leave it out for narration.",
+                    },
+                },
+                "required": ["words"],
+                "additionalProperties": false,
+            },
+        })
+    };
+    match role {
+        Role::FreeGm => json!([
+            get_context,
+            {
+                "name": "open_beat",
+                "description": "Open the beat get_context names, with your narration and \
+                                what the world's people say, in order. The first beat needs \
+                                narration, and so does a beat after one in which an attempt \
+                                stood; otherwise no parts lets the PCs go on talking.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "parts": parts("Narration, and what named non-player characters say, in order."),
+                    },
+                    "required": ["beat", "parts"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "narrate_outcome",
+                "description": "Resolve the attempt in hand, the first unresolved one in the \
+                                order the beat's attempts were declared: tell what follows \
+                                it, in your own words.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "pc": {"type": "string", "description": "The PC whose attempt this resolves, by name."},
+                        "parts": parts("What follows the attempt: narration, and what named non-player characters say, in order."),
+                    },
+                    "required": ["beat", "pc", "parts"],
+                    "additionalProperties": false,
+                },
+            },
+            wait,
+        ]),
+        _ => json!([
+            get_context,
+            {
+                "name": "read_dossier",
+                "description": "Read more of what is written about your PC: with no section, \
+                                the titles of its sections; with one of those titles, that \
+                                section.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "section": {"type": "string", "description": "A section's title, as read_dossier lists them."},
+                    },
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "say",
+                "description": "Have your PC's one say in the open beat, whole: its words, if \
+                                any, and then an attempt or a pass, which everyone present \
+                                sees. Name one companion in `to` to say the words to them \
+                                privately; the GM hears them too.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "words": {"type": "string", "description": "What your PC says, if anything."},
+                        "to": {
+                            "type": "string",
+                            "description": "One companion's name, to say the words to them \
+                                            privately; the GM hears them too. Leave it out \
+                                            to say them to everyone present.",
+                        },
+                        "attempt": {"type": "string", "description": "What your PC attempts. Give this or pass, not both."},
+                        "pass": {"type": "boolean", "description": "True when your PC attempts nothing this beat."},
+                    },
+                    "required": ["beat"],
                     "additionalProperties": false,
                 },
             },

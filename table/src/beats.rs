@@ -21,7 +21,10 @@
 //! the beat where it was. Questions, clarifications, withdrawals and checks have their own
 //! places in later work: a beat being resolved is where they will stand.
 
-use crate::scene::{GM, Scene};
+use crate::render::list;
+use crate::scene::{GM, GM_NAME, Scene};
+use crate::store::Event;
+use crate::table::{Kind, SCENE_ENDED};
 use serde::{Deserialize, Serialize};
 
 /// Where the beat stands.
@@ -117,6 +120,449 @@ impl Beat {
             Stage::Open if self.owes(scene, seat) => Some(self.opened),
             Stage::Opening | Stage::Resolving if seat == GM => Some(self.revision),
             _ => None,
+        }
+    }
+
+    /// The names of the PCs whose say the open beat waits for.
+    pub fn owed(&self, scene: &Scene) -> Vec<String> {
+        scene
+            .pcs
+            .iter()
+            .filter(|pc| self.owes(scene, pc.id))
+            .map(|pc| pc.name.to_owned())
+            .collect()
+    }
+
+    /// The same beat, at the next revision.
+    fn moved(&self) -> Self {
+        Self {
+            revision: self.revision + 1,
+            ..self.clone()
+        }
+    }
+
+    /// The beat closed: the next one waits for the GM to open it.
+    fn closed(self) -> Self {
+        Self {
+            number: self.number + 1,
+            stage: Stage::Opening,
+            says: Vec::new(),
+            ..self
+        }
+    }
+
+    /// The GM opens beat `number` with `parts`. `stood` says whether an attempt stood in
+    /// the beat before it.
+    pub fn open(
+        &self,
+        scene: &Scene,
+        number: u64,
+        parts: &[Part],
+        stood: bool,
+    ) -> Result<Next, String> {
+        match self.stage {
+            Stage::Ended => return Err(SCENE_ENDED.to_owned()),
+            Stage::Open => {
+                return Err(format!(
+                    "Beat {} is open: the table waits for the say of {}. Open the next beat \
+                     once every PC has had their say and every attempt is resolved.",
+                    self.number,
+                    list(&self.owed(scene))
+                ));
+            }
+            Stage::Resolving => {
+                if let Some(said) = self.in_hand() {
+                    return Err(format!(
+                        "{}'s attempt in beat {} is unresolved: resolve it before you open the \
+                         next beat.",
+                        name(scene, said.seat),
+                        self.number
+                    ));
+                }
+            }
+            Stage::Opening => {}
+        }
+        if number != self.number {
+            return Err(format!("Beat {} is the one to open.", self.number));
+        }
+        let parts = told(scene, parts)?;
+        let narrated = parts.iter().any(|part| part.speaker.is_none());
+        if !narrated && self.number == 1 {
+            return Err(
+                "The first beat opens with narration: tell the scene before anyone \
+                        has their say."
+                    .to_owned(),
+            );
+        }
+        if !narrated && stood {
+            return Err(format!(
+                "An attempt stood in beat {}: open beat {} with narration of what follows.",
+                self.number - 1,
+                self.number
+            ));
+        }
+        let mut events = vec![event(scene, Kind::Opening, self.number, None, "")];
+        events.extend(
+            parts
+                .iter()
+                .map(|part| part.event(scene, self.number, None)),
+        );
+        let mut beat = self.moved();
+        beat.stage = Stage::Open;
+        beat.opened = beat.revision;
+        beat.says = Vec::new();
+        let pcs: Vec<String> = scene.pcs.iter().map(|pc| pc.name.to_owned()).collect();
+        let answer = format!(
+            "Beat {} is open. The table waits for the say of {}.",
+            self.number,
+            list(&pcs)
+        );
+        Ok(Next {
+            beat,
+            events,
+            says: Vec::new(),
+            answer,
+        })
+    }
+
+    /// The PC `seat` has `say` in beat `number`. `companion` finds the companion its words
+    /// are said to privately.
+    pub fn say(
+        &self,
+        scene: &Scene,
+        seat: &'static str,
+        number: u64,
+        say: &Say,
+        companion: impl Fn(&str) -> Result<&'static str, String>,
+    ) -> Result<Next, String> {
+        if self.stage == Stage::Ended {
+            return Err(SCENE_ENDED.to_owned());
+        }
+        if scene.pc(seat).is_none() {
+            return Err(
+                "Only a PC has a say: the GM opens each beat and resolves what the \
+                        PCs attempt."
+                    .to_owned(),
+            );
+        }
+        if number == self.number && self.said(seat).is_some() {
+            return Err(format!(
+                "You have had your say in beat {number}. Each PC has one say in a beat: wait \
+                 for the next."
+            ));
+        }
+        if number != self.number || self.stage != Stage::Open {
+            return Err(self.not_now(seat, number));
+        }
+        let pc = name(scene, seat);
+        let words = filled(say.words.as_deref());
+        let attempt = filled(say.attempt.as_deref());
+        match (&attempt, say.pass) {
+            (None, false) => {
+                return Err(format!(
+                    "A say ends with an attempt or a pass: say what {pc} attempts, or pass."
+                ));
+            }
+            (Some(_), true) => return Err("A say has an attempt or a pass, not both.".to_owned()),
+            _ => {}
+        }
+        let to = match (filled(say.to.as_deref()), words) {
+            (Some(to), None) => {
+                return Err(format!("There are no words to say privately to {to}."));
+            }
+            (Some(to), Some(_)) => Some(companion(to)?),
+            (None, _) => None,
+        };
+        let mut events = Vec::new();
+        let heard = match (words, to) {
+            (Some(words), Some(to)) => {
+                let audience = vec![seat.to_owned(), to.to_owned(), GM.to_owned()];
+                events.push(Event {
+                    speaker: Some(seat.to_owned()),
+                    audience,
+                    ..event(scene, Kind::Words, self.number, None, words)
+                });
+                format!(
+                    " Your words were heard privately by {} and {GM_NAME}.",
+                    name(scene, to)
+                )
+            }
+            (Some(words), None) => {
+                events.push(Event {
+                    speaker: Some(seat.to_owned()),
+                    ..event(scene, Kind::Words, self.number, None, words)
+                });
+                let hearers: Vec<String> = scene
+                    .pcs
+                    .iter()
+                    .filter(|other| other.id != seat)
+                    .map(|other| other.name.to_owned())
+                    .chain(std::iter::once(GM_NAME.to_owned()))
+                    .collect();
+                format!(" Your words were heard by {}.", list(&hearers))
+            }
+            (None, _) => String::new(),
+        };
+        let (kind, text, seen) = match &attempt {
+            Some(attempt) => (Kind::Attempt, *attempt, "your attempt"),
+            None => (Kind::Pass, "", "that you pass"),
+        };
+        events.push(Event {
+            speaker: Some(seat.to_owned()),
+            ..event(scene, kind, self.number, None, text)
+        });
+        let said = Said {
+            seat,
+            declared: self.says.len() as u64 + 1,
+            attempt: attempt.map(str::to_owned),
+            resolved: false,
+        };
+        let mut beat = self.moved();
+        beat.says.push(said.clone());
+        // The last say closes the beat: its attempts are the GM's to resolve, and with none
+        // the next beat waits for the GM.
+        if beat.owed(scene).is_empty() {
+            if beat.in_hand().is_some() {
+                beat.stage = Stage::Resolving;
+            } else {
+                beat = beat.closed();
+            }
+        }
+        Ok(Next {
+            beat,
+            events,
+            says: vec![(self.number, said)],
+            answer: format!(
+                "Said in beat {}.{heard} Everyone present sees {seen}.",
+                self.number
+            ),
+        })
+    }
+
+    /// Why a say for beat `number` from `seat` comes too late or too early, and what the
+    /// seat can do now.
+    fn not_now(&self, seat: &str, number: u64) -> String {
+        let now = match self.stage {
+            Stage::Open if self.said(seat).is_some() => {
+                format!(
+                    "You have had your say in beat {}: wait for the next.",
+                    self.number
+                )
+            }
+            Stage::Open => format!("Beat {} is open: have your say in it.", self.number),
+            Stage::Opening => format!("Wait for the GM to open beat {}.", self.number),
+            Stage::Resolving => {
+                format!("Beat {} is being resolved: wait for the next.", self.number)
+            }
+            Stage::Ended => return SCENE_ENDED.to_owned(),
+        };
+        if number < self.number || (number == self.number && self.stage == Stage::Resolving) {
+            format!("Beat {number} has closed. {now}")
+        } else if number == self.number {
+            format!("Beat {number} is not open yet. {now}")
+        } else {
+            format!("There is no beat {number} yet. {now}")
+        }
+    }
+
+    /// The GM resolves the attempt of the PC named `pc` in beat `number`, telling what
+    /// follows in `parts`.
+    pub fn resolve(
+        &self,
+        scene: &Scene,
+        number: u64,
+        pc: &str,
+        parts: &[Part],
+    ) -> Result<Next, String> {
+        match self.stage {
+            Stage::Ended => return Err(SCENE_ENDED.to_owned()),
+            Stage::Open => {
+                return Err(format!(
+                    "Beat {} is open: its attempts are resolved after its last say. The table \
+                     waits for the say of {}.",
+                    self.number,
+                    list(&self.owed(scene))
+                ));
+            }
+            Stage::Opening if self.number == 1 => {
+                return Err("Nothing has been attempted yet. Open beat 1.".to_owned());
+            }
+            Stage::Opening => {
+                return Err(format!(
+                    "Every attempt of beat {} is resolved. Open beat {} next.",
+                    self.number - 1,
+                    self.number
+                ));
+            }
+            Stage::Resolving => {}
+        }
+        if number != self.number {
+            let when = if number < self.number {
+                format!("Beat {number} has closed.")
+            } else {
+                format!("There is no beat {number} yet.")
+            };
+            return Err(format!(
+                "{when} Resolve the attempts of beat {}.",
+                self.number
+            ));
+        }
+        let Some(in_hand) = self.in_hand() else {
+            return Err(format!("Open beat {} next.", self.number + 1));
+        };
+        let first = name(scene, in_hand.seat);
+        let seat = scene
+            .pcs
+            .iter()
+            .find(|candidate| names(candidate.name, pc))
+            .map(|candidate| candidate.id)
+            .ok_or_else(|| format!("Name the PC whose attempt you resolve: {first}."))?;
+        let named = name(scene, seat);
+        match self.said(seat) {
+            Some(Said { attempt: None, .. }) => {
+                return Err(format!(
+                    "{named} passed in beat {}: there is no attempt of theirs to resolve.",
+                    self.number
+                ));
+            }
+            Some(Said { resolved: true, .. }) => {
+                return Err(format!(
+                    "{named}'s attempt in beat {} is resolved already.",
+                    self.number
+                ));
+            }
+            _ => {}
+        }
+        if seat != in_hand.seat {
+            return Err(format!(
+                "{named}'s attempt was declared after {first}'s. Resolve {first}'s attempt \
+                 first: a beat's attempts are resolved in the order they were declared."
+            ));
+        }
+        let parts = told(scene, parts)?;
+        if parts.is_empty() {
+            return Err(
+                "Tell what follows the attempt: an outcome has at least one part.".to_owned(),
+            );
+        }
+        let mut events = vec![Event {
+            resolves: Some(seat.to_owned()),
+            ..event(scene, Kind::Outcome, self.number, None, "")
+        }];
+        events.extend(
+            parts
+                .iter()
+                .map(|part| part.event(scene, self.number, Some(seat))),
+        );
+        let mut beat = self.moved();
+        let resolved = Said {
+            resolved: true,
+            ..in_hand.clone()
+        };
+        for said in &mut beat.says {
+            if said.seat == seat {
+                said.resolved = true;
+            }
+        }
+        let answer = match beat.in_hand() {
+            Some(next) => format!(
+                "{named}'s attempt is resolved. Resolve {}'s attempt next.",
+                name(scene, next.seat)
+            ),
+            None => {
+                let opening = self.number + 1;
+                beat = beat.closed();
+                format!(
+                    "{named}'s attempt is resolved, and so is every attempt of beat {}. Open \
+                     beat {opening} next.",
+                    self.number
+                )
+            }
+        };
+        Ok(Next {
+            beat,
+            events,
+            says: vec![(self.number, resolved)],
+            answer,
+        })
+    }
+}
+
+/// What a change in free play leaves: the beat after it, what it tells, the says it gave
+/// or changed with their beat, and what its seat is answered.
+pub(crate) struct Next {
+    pub beat: Beat,
+    pub events: Vec<Event>,
+    pub says: Vec<(u64, Said)>,
+    pub answer: String,
+}
+
+/// The name the scene gives the seat `seat`.
+fn name(scene: &Scene, seat: &str) -> &'static str {
+    scene.seat(seat).map_or("someone", |seat| seat.name)
+}
+
+/// Whether `named`, a full or first name in any case, names the PC called `full`.
+fn names(full: &str, named: &str) -> bool {
+    let (full, named) = (full.to_lowercase(), named.trim().to_lowercase());
+    full == named || full.split_whitespace().next() == Some(named.as_str())
+}
+
+/// `text`, trimmed, unless nothing is left of it.
+fn filled(text: Option<&str>) -> Option<&str> {
+    text.map(str::trim).filter(|text| !text.is_empty())
+}
+
+/// An event of `kind` in beat `beat` that everyone present receives: the GM's, or the
+/// table's, unless a PC's `speaker` is set.
+fn event(scene: &Scene, kind: Kind, beat: u64, npc: Option<&str>, text: &str) -> Event {
+    Event {
+        speaker: None,
+        audience: scene.seats().map(|seat| seat.id.to_owned()).collect(),
+        text: text.trim().to_owned(),
+        kind,
+        beat: Some(beat),
+        npc: npc.map(str::to_owned),
+        resolves: None,
+    }
+}
+
+/// `parts` as the GM tells them, trimmed, or why they cannot be told: a part needs words,
+/// and no part is a PC's speech, which is its player's alone.
+fn told(scene: &Scene, parts: &[Part]) -> Result<Vec<Part>, String> {
+    parts
+        .iter()
+        .map(|part| {
+            let words = filled(Some(&part.words))
+                .ok_or("A part of what you tell has no words.")?
+                .to_owned();
+            let speaker = filled(part.speaker.as_deref()).map(str::to_owned);
+            if let Some(pc) = speaker
+                .as_deref()
+                .and_then(|speaker| scene.pcs.iter().find(|pc| names(pc.name, speaker)))
+            {
+                return Err(format!(
+                    "{} is a PC: only their player says what they say.",
+                    pc.name
+                ));
+            }
+            Ok(Part { speaker, words })
+        })
+        .collect()
+}
+
+impl Part {
+    /// The part as an event of beat `beat`, of the outcome of `resolves`'s attempt if it is
+    /// one.
+    fn event(&self, scene: &Scene, beat: u64, resolves: Option<&str>) -> Event {
+        let kind = if self.speaker.is_some() {
+            Kind::Speech
+        } else {
+            Kind::Narration
+        };
+        Event {
+            resolves: resolves.map(str::to_owned),
+            ..event(scene, kind, beat, self.speaker.as_deref(), &self.words)
         }
     }
 }

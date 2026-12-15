@@ -122,6 +122,8 @@ pub struct HandedOver {
     /// The PC's name, or the GM.
     pub pc: &'static str,
     pub gm: bool,
+    /// Whether the scene moves in beats of free play.
+    pub free: bool,
     /// What its controller presents to claim it.
     pub credential: String,
     /// The client chosen to play it, if one was.
@@ -292,6 +294,15 @@ impl Store {
         })
     }
 
+    /// Whether an attempt stood in beat `beat`: one was declared and resolved.
+    pub fn stood(&self, beat: u64) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM says WHERE beat = ?1 AND state = ?2)",
+            params![i64::try_from(beat).unwrap_or(i64::MAX), RESOLVED],
+            |row| row.get(0),
+        )?)
+    }
+
     /// The says given in beat `beat`, in the order they were declared.
     fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
         let mut statement = self.connection.prepare(
@@ -341,6 +352,7 @@ impl Store {
                 seat: seat.id,
                 pc: seat.name,
                 gm: seat.id == GM,
+                free: self.scene.free(),
                 credential,
                 // A client this table no longer knows plays nothing.
                 client: client.as_deref().and_then(Client::named),

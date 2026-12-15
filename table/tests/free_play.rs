@@ -1,0 +1,195 @@
+//! Free play at the running table, as the owner and the seats' tools reach it: the
+//! `campaign-table` process on the public scene of free play, with the owner typing at its
+//! console as one PC, and the real `campaign-seat` bridge driven by scripted MCP clients
+//! for the GM and the other PCs. The GM opens a beat; each PC present has one say, in any
+//! order; the GM resolves the attempts in the order they were declared and opens the next
+//! beat (docs/foundation/time-and-recovery.md, PACE-10 to PACE-13).
+
+mod support;
+
+use serde_json::{Value, json};
+use support::play::{Agent, Owner};
+
+/// The table's command line `line`, split into its arguments.
+fn args(line: &str) -> Vec<&str> {
+    line.split(' ').collect()
+}
+
+/// Call `tool`, which must not fail: what it answered.
+fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
+    let (answer, failed) = agent.calls(tool, arguments);
+    assert!(!failed, "{tool}: {answer}");
+    answer
+}
+
+/// Call `tool`, which the table must refuse: what it answered.
+fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
+    let (answer, failed) = agent.calls(tool, arguments);
+    assert!(failed, "{tool} was not refused: {answer}");
+    answer
+}
+
+/// `agent` waits for the table on a thread of its own: the agent back, and what its wait
+/// answered.
+fn waits(mut agent: Agent) -> std::thread::JoinHandle<(Agent, String)> {
+    std::thread::spawn(move || {
+        let answer = acts(&mut agent, "wait_for_event", json!({}));
+        (agent, answer)
+    })
+}
+
+/// Where `text` first stands in `within`, which must hold it.
+fn at(within: &str, text: &str) -> usize {
+    within
+        .find(text)
+        .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
+}
+
+/// The public scene of free play with the owner as Ilse, and the GM, Garrow and Maren
+/// handed to stand-ins driven by scripted clients: the owner, the GM, Garrow and Maren.
+fn seated(data: &std::path::Path) -> (Owner, Agent, Agent, Agent) {
+    let line = "--free-play --seat ilse --hand-over gm --hand-over garrow --hand-over maren";
+    let mut owner = Owner::launch(data, &args(line));
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    owner.sees("Nothing needs your response now.");
+    (
+        owner,
+        Agent::launch(&gm),
+        Agent::launch(&garrow),
+        Agent::launch(&maren),
+    )
+}
+
+const MILL: &str = "Rain drums on the yard of Sallow Mill.";
+const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
+
+/// The GM opens beat `beat` with narration and Odile's plea.
+fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
+    acts(
+        gm,
+        "open_beat",
+        json!({"beat": beat, "parts": [
+            {"words": narration},
+            {"speaker": "Odile Fenn", "words": ODILE},
+        ]}),
+    )
+}
+
+#[test]
+fn a_whole_beat_plays_from_its_opening_through_says_in_any_order_to_the_next_opening() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+
+    let before = acts(&mut gm, "get_context", json!({}));
+    let opened = opens(&mut gm, 1, MILL);
+    let owner_opening = owner.sees("Needs your response: Your say in beat 1");
+    let gm_waits = waits(gm);
+    let maren_context = acts(&mut maren, "get_context", json!({}));
+    let maren_said = acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "words": "Let me see that axle.", "attempt": "Lever the cart's wheel out of the rut with a fence post."}),
+    );
+    let maren_waits = waits(maren);
+    owner.types("I'll keep watch on the loft. /attempt Climb the wet mill wheel to the loft door.");
+    owner.sees("Said in beat 1.");
+    acts(&mut garrow, "get_context", json!({}));
+    let garrow_said = acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    let (mut gm, gm_woken) = gm_waits.join().unwrap();
+    let out_of_order = refused(
+        &mut gm,
+        "narrate_outcome",
+        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse climbs."}]}),
+    );
+    let first = acts(
+        &mut gm,
+        "narrate_outcome",
+        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The post bites, and the wheel lifts free of the rut."}]}),
+    );
+    let second = acts(
+        &mut gm,
+        "narrate_outcome",
+        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse reaches the loft door, soaked to the skin."}, {"speaker": "Odile Fenn", "words": "Mind the men up there!"}]}),
+    );
+    let to_open = acts(&mut gm, "get_context", json!({}));
+    let next = opens(&mut gm, 2, "A shutter bangs open above the wheel.");
+    let owner_next = owner.sees("Needs your response: Your say in beat 2");
+    let (_maren, maren_woken) = maren_waits.join().unwrap();
+    owner.leaves();
+
+    assert!(
+        before.contains("Needs your response: Open beat 1."),
+        "{before}"
+    );
+    assert!(opened.contains("Beat 1 is open."), "{opened}");
+    assert!(owner_opening.contains("Beat 1 opens."), "{owner_opening}");
+    assert!(owner_opening.contains(MILL), "{owner_opening}");
+    assert!(
+        owner_opening.contains(&format!("Odile Fenn: \"{ODILE}\"")),
+        "{owner_opening}"
+    );
+    assert!(
+        maren_context.contains("Say owed: Ilse Varrow, Garrow Teague and Maren Esk."),
+        "{maren_context}"
+    );
+    assert!(maren_said.contains("Said in beat 1."), "{maren_said}");
+    assert!(garrow_said.contains("Said in beat 1."), "{garrow_said}");
+    // The GM was woken by the last say, with every say of the beat and the attempt in hand.
+    for said in [
+        "Maren Esk: \"Let me see that axle.\"",
+        "Maren Esk attempts: Lever the cart's wheel out of the rut with a fence post.",
+        "Ilse Varrow: \"I'll keep watch on the loft.\"",
+        "Ilse Varrow attempts: Climb the wet mill wheel to the loft door.",
+        "Garrow Teague passes.",
+        "Needs your response: Resolve Maren Esk's attempt in beat 1",
+    ] {
+        assert!(gm_woken.contains(said), "{said:?} in:\n{gm_woken}");
+    }
+    assert!(
+        at(&gm_woken, "Maren Esk attempts") < at(&gm_woken, "Ilse Varrow attempts"),
+        "{gm_woken}"
+    );
+    assert!(
+        out_of_order.contains("Resolve Maren Esk's attempt first"),
+        "{out_of_order}"
+    );
+    assert!(
+        first.contains("Resolve Ilse Varrow's attempt next."),
+        "{first}"
+    );
+    assert!(second.contains("Open beat 2 next."), "{second}");
+    assert!(
+        to_open.contains("Needs your response: Open beat 2."),
+        "{to_open}"
+    );
+    assert!(next.contains("Beat 2 is open."), "{next}");
+    // The owner sees the beat resolved in the order its attempts were declared, then the
+    // next opening, and owes a say again.
+    for told in [
+        "What follows Maren Esk's attempt:",
+        "What follows Ilse Varrow's attempt:",
+        "Odile Fenn: \"Mind the men up there!\"",
+        "Beat 2 opens.",
+        "Needs your response: Your say in beat 2",
+    ] {
+        assert!(owner_next.contains(told), "{told:?} in:\n{owner_next}");
+    }
+    assert!(
+        at(&owner_next, "What follows Maren Esk's attempt:")
+            < at(&owner_next, "What follows Ilse Varrow's attempt:"),
+        "{owner_next}"
+    );
+    // Maren, who waited after her say, was woken by the next opening with everything that
+    // happened meanwhile.
+    for told in [
+        "Ilse Varrow attempts: Climb the wet mill wheel to the loft door.",
+        "Garrow Teague passes.",
+        "What follows Ilse Varrow's attempt:",
+        "Beat 2 opens.",
+        "Needs your response: Your say in beat 2",
+    ] {
+        assert!(maren_woken.contains(told), "{told:?} in:\n{maren_woken}");
+    }
+}

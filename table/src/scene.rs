@@ -357,3 +357,49 @@ pub static ORIGINAL: Scene = Scene {
     common: &[],
     dossiers: &[],
 };
+
+/// The public scene of free play, invented for this repository, with the original scene's
+/// three stand-in characters. Nothing in it is prepared as a decision: the GM opens each
+/// beat from its preparation, and the PCs say what they attempt. It ends when the owner
+/// stops it.
+pub static FREE_PLAY: Scene = Scene {
+    id: "sallow-mill/1",
+    title: "The Night at Sallow Mill",
+    framing: "Rain drums on the yard of Sallow Mill. The miller, Hobb Carrow, has not been \
+              seen since noon. His door is barred from within, and a lamp burns in the loft \
+              above the great wheel. Odile Fenn, a carter bound for the coast, waits under the \
+              eaves with her mule, her cart sunk to the axle in the mud beside the millrace.",
+    pcs: ORIGINAL.pcs,
+    moves: Moves::Beats {
+        preparation: &[
+            "What Odile Fenn wants: her cart out of the mud and on the coast road before the \
+             reeve's riders pass at dawn, for two of its barrels hold salt she paid no duty on. \
+             She offers what she saw at noon to whoever helps her, and she will not say it \
+             first.",
+            "What Odile saw at noon: two men in grey cloaks took the miller up the outside \
+             stair to the loft. They are still there, waiting for someone who owes them money.",
+            "The ways into the loft: the stair inside the barred mill, or the great wheel, \
+             whose top paddles reach the loft door. A brake lever in the yard holds the wheel \
+             still against the millrace. Whoever frees the brake sets the wheel turning, and \
+             with it anyone who is climbing it.",
+            "Uncertain and worth attempting: forcing the barred door, climbing the wet wheel, \
+             working the cart free of the mud, and getting past the men in grey.",
+        ],
+    },
+    secrets: &[
+        Secret {
+            holder: "garrow",
+            fact: "You know the men in grey: they collect debts for a moneylender in Marlow. \
+                   One of them, Teodric, once let you go when he could have broken your hands, \
+                   and he will know your face.",
+        },
+        Secret {
+            holder: GM,
+            fact: "Hobb Carrow owes the Marlow moneylender forty silver. The men in grey mean \
+                   to frighten him into paying, not to kill him, unless someone draws steel on \
+                   them.",
+        },
+    ],
+    common: &[],
+    dossiers: &[],
+};

@@ -36,7 +36,7 @@
 //! again. Conversation while no decision is open belongs to a later spec (`EVID-5`).
 
 use crate::admission::Client;
-use crate::beats::{Beat, BeatView, Stage};
+use crate::beats::{Beat, BeatView, Next, Part, Say, Stage};
 use crate::clock::Clock;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
@@ -54,6 +54,11 @@ use unfolded_agent_players::seats::{
 const STOPPED: &str = "The party stops here.";
 /// What a request of a prepared scene is told in a scene of free play.
 const IN_BEATS: &str = "This scene moves in beats, not by prepared decisions.";
+/// What a request of free play is told in a prepared scene.
+const BY_DECISIONS: &str = "This scene moves by prepared decisions; it has no beats.";
+/// What the owner is told on asking to play the GM at the console in free play.
+const NO_GM_HERE: &str = "In free play the console plays PCs, not the GM. Hand the GM's seat \
+     over: /hand-over gm=claude or gm=codex, or /hand-over gm for a stand-in you drive by hand.";
 /// What the table tells every seat once the scene has ended, in its view, in the answer
 /// that ends it and in a refusal after it: no wait will be answered with anything new.
 pub(crate) const SCENE_ENDED: &str = "The scene has ended. There is nothing more to wait for.";
@@ -697,6 +702,23 @@ impl Play {
         Ok(())
     }
 
+    /// Commit `next`, a change in free play that `seat` made with the request `key`.
+    fn moves(&mut self, seat: &str, key: &str, next: Next) -> Result<(), StoreError> {
+        self.store.commit(&Change {
+            seat,
+            key,
+            answer: &next.answer,
+            events: next.events,
+            open: None,
+            beat: Some(Moved {
+                beat: &next.beat,
+                says: next.says.iter().map(|(beat, said)| (*beat, said)).collect(),
+            }),
+        })?;
+        self.flow = Flow::Beats(next.beat);
+        Ok(())
+    }
+
     /// The party elects to stop: the scene ends with its open work unanswered.
     fn stop(&mut self, seat: &str, key: &str) -> Result<(), StoreError> {
         let events = vec![self.narration(STOPPED)];
@@ -1026,6 +1048,32 @@ enum Request {
         decision: u64,
         words: String,
     },
+    Say {
+        identity: String,
+        key: String,
+        beat: u64,
+        #[serde(default)]
+        words: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        attempt: Option<String>,
+        #[serde(default)]
+        pass: bool,
+    },
+    OpenBeat {
+        identity: String,
+        key: String,
+        beat: u64,
+        parts: Vec<Part>,
+    },
+    Resolve {
+        identity: String,
+        key: String,
+        beat: u64,
+        pc: String,
+        parts: Vec<Part>,
+    },
 }
 
 impl Request {
@@ -1041,7 +1089,10 @@ impl Request {
             | Self::Confide { identity, .. }
             | Self::Choose { identity, .. }
             | Self::Pose { identity, .. }
-            | Self::Outcome { identity, .. } => Some(identity),
+            | Self::Outcome { identity, .. }
+            | Self::Say { identity, .. }
+            | Self::OpenBeat { identity, .. }
+            | Self::Resolve { identity, .. } => Some(identity),
         }
     }
 
@@ -1058,6 +1109,9 @@ impl Request {
             Self::Choose { .. } => Op::Choose,
             Self::Pose { .. } => Op::Pose,
             Self::Outcome { .. } => Op::Outcome,
+            Self::Say { .. } => Op::Say,
+            Self::OpenBeat { .. } => Op::OpenBeat,
+            Self::Resolve { .. } => Op::Resolve,
         })
     }
 }
@@ -1257,6 +1311,9 @@ impl Table {
     /// The seat `seat`, while it is still the owner's.
     fn owners(&self, seat: &str) -> Result<&'static str, Refused> {
         let found = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
+        if found == GM && self.play.scene.free() {
+            return Err(Refused(NO_GM_HERE.to_owned()));
+        }
         match self.seats.holder(&found) {
             Holder::Human => Ok(found),
             _ => Err(Refused(format!(
@@ -1288,11 +1345,13 @@ impl Table {
                 let shown = self.shown.get(identity).copied().unwrap_or(0);
                 let mut events = Vec::new();
                 // A seat that has had its say is not woken by other seats' words; the
-                // owner's diagnostics count what reached its wait without waking it.
+                // owner's diagnostics count what reached its wait without waking it. In
+                // free play, nothing others say wakes a seat: only its own work, and the
+                // end of the scene.
                 let unseen = view.history.len().saturating_sub(shown);
                 if unseen > 0 && view.had_its_say.is_some() {
                     self.log.withheld(identity, unseen);
-                } else if unseen > 0 {
+                } else if unseen > 0 && (view.beat.is_none() || view.ended) {
                     events.push(Told::News(()));
                 }
                 if let Some(pending) = &view.pending {
@@ -1359,13 +1418,26 @@ impl Table {
                     .as_deref()
                     .zip(seat)
                     .and_then(|(identity, seat)| self.seen(identity, seat));
-                let answer = self.answer(request, seat);
-                // What a session's own request did, its answer told it: no news to it.
-                if let (Some(identity), Some(seat), Some(true)) = (&acting, seat, before)
+                let says = matches!(request, Request::Say { .. });
+                let heard = seat
+                    .and_then(|seat| self.play.view(seat).ok())
+                    .map_or(0, |view| view.history.len());
+                let mut answer = self.answer(request, seat);
+                if let (Some(identity), Some(seat)) = (&acting, seat)
                     && answer["status"] == "accepted"
                     && let Ok(view) = self.play.view(seat)
                 {
-                    self.shown.insert(identity.clone(), view.history.len());
+                    // A say's answer carries what its seat had not seen before it: the
+                    // say is accepted whatever arrived since the seat last looked.
+                    if says {
+                        let shown = self.shown.get(identity).copied().unwrap_or(0);
+                        let new = &view.history[shown.min(heard)..heard.min(view.history.len())];
+                        answer["new"] = json!(new);
+                    }
+                    // What a session's own request did, its answer told it: no news to it.
+                    if says || before == Some(true) {
+                        self.shown.insert(identity.clone(), view.history.len());
+                    }
                 }
                 reply.send(answer.to_string());
             }
@@ -1497,6 +1569,36 @@ impl Table {
                 decision,
                 words,
             } => accepted(self.narrate_outcome(session(&identity), &key, decision, &words)),
+            Request::Say {
+                identity,
+                key,
+                beat,
+                words,
+                to,
+                attempt,
+                pass,
+            } => {
+                let say = Say {
+                    words,
+                    to,
+                    attempt,
+                    pass,
+                };
+                accepted(self.have_say(session(&identity), &key, beat, &say))
+            }
+            Request::OpenBeat {
+                identity,
+                key,
+                beat,
+                parts,
+            } => accepted(self.open_beat(session(&identity), &key, beat, &parts)),
+            Request::Resolve {
+                identity,
+                key,
+                beat,
+                pc,
+                parts,
+            } => accepted(self.resolve(session(&identity), &key, beat, &pc, &parts)),
         }
     }
 
@@ -1512,8 +1614,11 @@ impl Table {
             Err(error) => return reply.send(refused(&unavailable(error).0).to_string()),
         };
         let shown = self.shown.get(identity).copied().unwrap_or(0);
-        // What reached a seat that has had its say waits until it may answer.
-        let news = view.history.len() > shown && view.had_its_say.is_none();
+        // What reached a seat that has had its say waits until it may answer. In free
+        // play, what others say waits for the seat's own work, or for the end.
+        let news = view.history.len() > shown
+            && view.had_its_say.is_none()
+            && (view.beat.is_none() || view.ended);
         if view.ended && !news {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
@@ -1664,6 +1769,9 @@ impl Table {
         act: Act,
     ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
+            if table.play.scene.free() {
+                return Err(Refused(IN_BEATS.to_owned()));
+            }
             let choice = Choice {
                 key: key.to_owned(),
                 act,
@@ -1743,6 +1851,12 @@ impl Table {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()).into());
             }
+            if table.play.scene.free() {
+                return Err(Refused(format!(
+                    "{IN_BEATS} Words are said in a say, with an attempt or a pass."
+                ))
+                .into());
+            }
             let words = words.trim();
             if words.is_empty() {
                 return Err(Refused("There were no words to say.".to_owned()).into());
@@ -1803,6 +1917,86 @@ impl Table {
                 .map_err(unavailable)?;
             table.play.spoke(seat, &audience);
             Ok(())
+        })
+    }
+
+    /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM
+    /// in, and the GM's seat is not handed over. For the owner's eyes only.
+    pub fn waits_for_gm(&self) -> bool {
+        self.play.scene.free() && self.seats.holder(&GM) == Holder::Human
+    }
+
+    /// `caller`'s PC has its say, `say`, in beat `beat`. The table accepts it while that
+    /// beat is open and the PC has not had its say, whatever arrived since its seat last
+    /// looked. The same `key` again gets the same answer and says nothing more.
+    pub fn have_say(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        say: &Say,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            open.say(play.scene, seat, beat, say, |to| {
+                play.companion(seat, to).map_err(|refused| refused.0)
+            })
+        })
+    }
+
+    /// The GM opens beat `beat` with `parts`, in order: narration, and what named
+    /// non-player characters say. The same `key` again opens nothing more.
+    pub fn open_beat(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        parts: &[Part],
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM opens a beat.".to_owned());
+            }
+            let stood = open.number > 1
+                && play
+                    .store
+                    .stood(open.number - 1)
+                    .map_err(|error| unavailable(error).0)?;
+            open.open(play.scene, beat, parts, stood)
+        })
+    }
+
+    /// The GM resolves the attempt of the PC named `pc` in beat `beat`, telling what
+    /// follows in `parts`. The same `key` again resolves nothing more.
+    pub fn resolve(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        pc: &str,
+        parts: &[Part],
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM resolves an attempt.".to_owned());
+            }
+            open.resolve(play.scene, beat, pc, parts)
+        })
+    }
+
+    /// Carry out `caller`'s request `key` in free play once: `change` says, from the beat
+    /// as it stands, what the request changes, or why the table refuses it.
+    fn in_beats(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        change: impl FnOnce(&Play, &'static str, &Beat) -> Result<Next, String>,
+    ) -> Result<String, Refused> {
+        self.once(caller, key, |table, seat| {
+            let Flow::Beats(open) = &table.play.flow else {
+                return Err(Refused(BY_DECISIONS.to_owned()));
+            };
+            let next = change(&table.play, seat, open).map_err(Refused)?;
+            table.play.moves(seat, key, next).map_err(unavailable)
         })
     }
 
