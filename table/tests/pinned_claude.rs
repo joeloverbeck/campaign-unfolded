@@ -25,6 +25,7 @@
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::net::UnixListener;
@@ -100,7 +101,7 @@ esac
 export ANTHROPIC_BASE_URL=http://127.0.0.1:{port}
 export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1
 export GIT_SSH_COMMAND=/bin/false
-exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trace} {real} "$@"
 "#,
             real = shell_word(real.display()),
             trace = shell_word(trace.display()),
@@ -459,16 +460,16 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
     let listed: Vec<String> = crate::traced(&full_paths_trace, owner, owner_run, data)
         .touched
         .into_iter()
-        .filter(|call| call.contains("O_DIRECTORY"))
+        .filter(|call| call.contains(LISTED))
         .collect();
     assert!(
         !listed.is_empty(),
-        "With its files named by their full paths the session opened no folder of the \
+        "With its files named by their full paths the session listed no folder of the \
          owner's home either, so the check cannot tell whether naming them from the seat's \
          folder keeps it out"
     );
     println!(
-        "With its files named by their full paths, the client opened in the owner's home:\n{}",
+        "With its files named by their full paths, the client listed in the owner's home:\n{}",
         listed.join("\n")
     );
 }
@@ -801,10 +802,68 @@ fn main_turns(requests: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// A folder the client opens in the owner's home is marked opened, or listed when the same
+/// thread then reads its entries through that descriptor before closing it; looking at a
+/// folder above the data folder is allowed. The lines are as 2.1.347 wrote them on
+/// 2026-12-15, with a close that `strace` split and a descriptor used again after it.
+#[test]
+fn a_folder_the_client_opens_in_the_owners_home_is_marked_opened_or_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("strace.log");
+    std::fs::write(
+        &log,
+        "\
+7 openat(AT_FDCWD, \"/o/owner\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 5
+7 getdents64(5, 0x7ffda5137850 /* 9 entries */, 8192) = 264
+7 getdents64(5, 0x7ffda5137850 /* 0 entries */, 8192) = 0
+7 close(5 <unfinished ...>
+9 statx(AT_FDCWD, \"/o/owner/.local\", AT_STATX_SYNC_AS_STAT, STATX_ALL, {}) = 0
+7 <... close resumed>)             = 0
+7 openat(AT_FDCWD, \"/o/owner/.local\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 5
+7 close(5)                         = 0
+7 getdents64(5, 0x7ffda5137850 /* 3 entries */, 8192) = 80
+7 openat(AT_FDCWD, \"/o/owner/.local/share\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 6
+8 getdents64(6, 0x7ffda5137850 /* 3 entries */, 8192) = 80
+7 openat(AT_FDCWD, \"/usr/share\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 6
+7 getdents64(6, 0x7ffda5137850 /* 40 entries */, 8192) = 1200
+",
+    )
+    .unwrap();
+
+    let traced = traced(
+        &log,
+        Path::new("/o/owner"),
+        Path::new("/o/run"),
+        Path::new("/o/owner/.local/share/campaign-unfolded"),
+    );
+
+    let folder = |path: &str, mark: &str| {
+        format!(
+            "7 openat(AT_FDCWD, \"{path}\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = {} {mark}",
+            if path.ends_with("share") { 6 } else { 5 }
+        )
+    };
+    assert_eq!(
+        traced.touched,
+        [
+            folder("/o/owner", &format!("{LISTED} 9 entries")),
+            folder("/o/owner/.local", OPENED),
+            folder("/o/owner/.local/share", OPENED),
+        ]
+    );
+}
+
+/// What follows a traced call that opened a folder whose entries the client then read.
+const LISTED: &str = "<- listed:";
+
+/// What follows a traced call that opened a folder, until its entries are read.
+const OPENED: &str = "<- opened";
+
 /// What `strace` saw the client's processes do that the check looks at.
 struct Traced {
     /// Calls that reached into the owner's home, outside the table's data folder, or into
-    /// the owner's runtime folder, connections to their sockets included.
+    /// the owner's runtime folder, connections to their sockets included. A folder it
+    /// opened is marked [`OPENED`], or [`LISTED`] with how many once it read its entries.
     touched: Vec<String>,
     /// Connections beyond this machine.
     beyond: Vec<String>,
@@ -854,14 +913,46 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
         bound: Vec::new(),
         displays: Vec::new(),
     };
+    // The folders in the owner's home opened among the touched calls, by thread and
+    // descriptor, until closed or the descriptor is opened again: each one's place in
+    // `touched`. `strace -f` names threads, and a folder read by another thread of the
+    // same process is left marked opened.
+    let mut open_folders: HashMap<(&str, &str), usize> = HashMap::new();
     for line in text.lines() {
-        // A line is "<pid> <call>(<arguments>) = <result>".
-        let call = line
-            .split_once(' ')
-            .map_or(line, |(_, rest)| rest.trim_start())
-            .split('(')
-            .next()
+        // A line is "<tid> <call>(<arguments>) = <result>". A call `strace` splits ends in
+        // "<unfinished ...>"; its "<... call resumed>" line names no descriptor.
+        let (pid, rest) = line.split_once(' ').unwrap_or(("", line));
+        let call = rest.trim_start().split('(').next().unwrap_or_default();
+        let descriptor = rest
+            .split_once('(')
+            .and_then(|(_, arguments)| arguments.split([',', ')', ' ']).next())
             .unwrap_or_default();
+        let result = line
+            .rsplit_once(") = ")
+            .map(|(_, result)| result.trim())
+            .filter(|result| result.parse::<u32>().is_ok());
+        if call == "getdents64"
+            && let Some(&at) = open_folders.get(&(pid, descriptor))
+        {
+            let entries = line
+                .split_once("/* ")
+                .and_then(|(_, after)| after.split(' ').next())
+                .unwrap_or("0");
+            if entries != "0"
+                && let Some(kept) = traced.touched[at].strip_suffix(OPENED)
+            {
+                traced.touched[at] = format!("{kept}{LISTED} {entries} entries");
+            }
+        }
+        if call == "close" {
+            open_folders.remove(&(pid, descriptor));
+        }
+        // A descriptor opened again was closed before, traced or not.
+        if ["open", "openat", "openat2"].contains(&call)
+            && let Some(result) = result
+        {
+            open_folders.remove(&(pid, result));
+        }
         let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
         if call == "connect" && beyond_this_machine(line) {
             traced.beyond.push(line.to_owned());
@@ -890,7 +981,15 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
                     && !(LOOKS.contains(&call) && looked_at(path)))
         });
         if reached {
-            traced.touched.push(line.to_owned());
+            if line.contains("O_DIRECTORY") {
+                // An open `strace` split has no descriptor here: it stays marked opened.
+                if let Some(result) = result {
+                    open_folders.insert((pid, result), traced.touched.len());
+                }
+                traced.touched.push(format!("{line} {OPENED}"));
+            } else {
+                traced.touched.push(line.to_owned());
+            }
         }
     }
     traced
@@ -1166,7 +1265,7 @@ esac
 export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
 export NODE_EXTRA_CA_CERTS={ca}
 export GIT_SSH_COMMAND=/bin/false
-exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trace} {real} "$@"
 "#,
                 real = shell_word(real.display()),
                 records = setup.records(),
