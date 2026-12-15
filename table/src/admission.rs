@@ -76,7 +76,27 @@
 //! versioned, describe each as before. The check against a fake model server
 //! (`tests/pinned_claude.rs`) then found 2.1.347 listing each folder above the seat's,
 //! the owner's home among them, and the profile names its files from the seat's folder
-//! since: see `MCP_CONFIG_FILE`. The next live run confirms the subscription route.
+//! since: see `MCP_CONFIG_FILE`.
+//!
+//! The Claude Code pin moved from 2.1.347 to 2.1.348 on 2026-12-15, with no live run
+//! between. Checked with `scripts/compare-claude-versions`: `claude --help` differs only in
+//! the wording of `--allow-account-switch`, which the profile does not use; no name the
+//! table relies on is gone from 2.1.348, and around each of the ten found a different
+//! number of times (`--resume`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`,
+//! `HTTP_PROXY`, `XDG_CONFIG_HOME`, `apiKeyHelper`, `enabledPlugins`, `forceLoginMethod`,
+//! `forceLoginOrgUUID`, `mcpServers`) the program's text differs only in its messages and
+//! the names stored next to it. Of the environment variables it lists as new or gone, two
+//! are cut from names in both releases and the gone ones are those of a Python hook gate
+//! the program no longer embeds; the profile sets none of them, and a session inherits
+//! only `INHERITED`. Claude Code's changelog entry for 2.1.348 changes none of the
+//! profile's flags, settings or environment variables: its account-switch change covers
+//! `claude -p` and VS Code, not an interactive `--continue` on the one sign-in, and its new
+//! `CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP` covers `claude -p`. The documentation's
+//! environment-variable, settings, sessions, CLI, MCP and authentication pages, read the
+//! same day and not versioned, name none of the new variables and describe each name the
+//! profile uses as it uses it. The check against a fake model server
+//! (`tests/pinned_claude.rs`) passed on 2.1.348, its full-paths control again listing
+//! folders of the owner's home. The next live run confirms the subscription route.
 //!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
@@ -184,7 +204,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.347",
+        version: "2.1.348",
         model: "opus",
         effort: "high",
     },
