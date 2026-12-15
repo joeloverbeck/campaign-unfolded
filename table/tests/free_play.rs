@@ -764,3 +764,121 @@ fn a_pc_that_waits_while_it_owes_its_say_is_answered_at_once_with_its_say() {
     );
     assert!(!garrow.contains("woken by"), "{report}");
 }
+
+/// A table of free play in this process, on a clock that moves only when the test moves
+/// it, as `tests/waiting.rs` keeps one for the prepared scene: the binary always tells the
+/// time by the system's clock.
+mod in_hours {
+    use campaign_table::admission::Client;
+    use campaign_table::scene::FREE_PLAY;
+    use campaign_table::{Caller, Clock, Table};
+    use serde_json::{Value, json};
+    use std::path::Path;
+    use std::sync::mpsc::{Receiver, TryRecvError, channel};
+    use std::time::Duration;
+
+    const THREE_HOURS: Duration = Duration::from_secs(3 * 60 * 60);
+    const ILSE: Caller = Caller::Owner { seat: "ilse" };
+
+    fn send(table: &mut Table, request: Value) -> Receiver<String> {
+        let (reply, answer) = channel();
+        table.receive(&request.to_string(), reply);
+        answer
+    }
+
+    fn ask(table: &mut Table, request: Value) -> Value {
+        let answer = send(table, request).try_recv().expect("An answer at once");
+        serde_json::from_str(&answer).unwrap()
+    }
+
+    fn seated(table: &mut Table, seat: &str) -> String {
+        let credential = table.hand_over_to(seat, Client::named("codex")).unwrap();
+        let joined = ask(table, json!({"op": "join", "credential": credential}));
+        joined["identity"].as_str().unwrap().to_owned()
+    }
+
+    fn context(table: &mut Table, identity: &str) -> Value {
+        ask(table, json!({"op": "context", "identity": identity}))["view"].clone()
+    }
+
+    fn answered(answer: &Receiver<String>) -> Option<Value> {
+        match answer.try_recv() {
+            Ok(line) => Some(serde_json::from_str(&line).unwrap()),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => panic!("The table dropped the wait"),
+        }
+    }
+
+    fn open(store: &Path, clock: &Clock) -> Table {
+        Table::open_scene(store, &FREE_PLAY, clock.clone()).expect("The table opens")
+    }
+
+    #[test]
+    fn a_say_left_owed_for_hours_is_still_owed_and_nothing_else_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("free-play.sqlite");
+        let clock = Clock::manual();
+        let mut table = open(&store, &clock);
+        let gm = seated(&mut table, "gm");
+        let garrow = seated(&mut table, "garrow");
+        let maren = seated(&mut table, "maren");
+        table.sit("ilse");
+        context(&mut table, &gm);
+        let opened = ask(
+            &mut table,
+            json!({"op": "open_beat", "identity": gm, "key": "open-1", "beat": 1,
+                "parts": [{"words": "Rain drums on the yard of Sallow Mill."}]}),
+        );
+        assert_eq!(opened["status"], "accepted", "{opened}");
+        context(&mut table, &garrow);
+        let said = ask(
+            &mut table,
+            json!({"op": "say", "identity": garrow, "key": "say-1", "beat": 1, "pass": true}),
+        );
+        assert_eq!(said["status"], "accepted", "{said}");
+        let maren_before = context(&mut table, &maren);
+        let gm_waits = send(&mut table, json!({"op": "wait", "identity": gm}));
+        let garrow_waits = send(&mut table, json!({"op": "wait", "identity": garrow}));
+        let ilse_before = table.view(ILSE).unwrap();
+        let kept = std::fs::read(&store).unwrap();
+
+        clock.advance(THREE_HOURS);
+        table.tend();
+        let gm_slept = answered(&gm_waits);
+        let garrow_slept = answered(&garrow_waits);
+        let ilse_after = table.view(ILSE).unwrap();
+        let maren_after = context(&mut table, &maren);
+        let kept_after = std::fs::read(&store).unwrap();
+        drop(table);
+        let restarted = open(&store, &clock);
+        let ilse_restarted = restarted.view(ILSE).unwrap();
+
+        assert_eq!(gm_slept, None, "Time alone woke the GM");
+        assert_eq!(garrow_slept, None, "Time alone woke Garrow");
+        assert_eq!(
+            ilse_after, ilse_before,
+            "Time alone changed what Ilse sees or may do"
+        );
+        assert_eq!(
+            maren_after, maren_before,
+            "Time alone changed what Maren sees or may do"
+        );
+        assert!(
+            kept_after == kept,
+            "Time alone changed what the table keeps"
+        );
+        for view in [&maren_after, &serde_json::to_value(&ilse_after).unwrap()] {
+            let work = view["pending"]["question"].as_str().unwrap_or("");
+            assert!(work.starts_with("Your say in beat 1"), "{view}");
+            assert_eq!(
+                view["beat"]["owed"],
+                json!(["Ilse Varrow", "Maren Esk"]),
+                "{view}"
+            );
+        }
+        assert_eq!(
+            ilse_restarted, ilse_after,
+            "A restarted table holds the say still owed"
+        );
+    }
+}
