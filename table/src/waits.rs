@@ -133,6 +133,12 @@ pub enum Op {
     Pose,
     /// `narrate_outcome`.
     Outcome,
+    /// A PC's `say` in free play.
+    Say,
+    /// The GM's `open_beat`.
+    OpenBeat,
+    /// The GM's `narrate_outcome` in free play.
+    Resolve,
 }
 
 impl Op {
@@ -148,6 +154,9 @@ impl Op {
             Self::Choose => "choose",
             Self::Pose => "pose",
             Self::Outcome => "outcome",
+            Self::Say => "say",
+            Self::OpenBeat => "open_beat",
+            Self::Resolve => "resolve",
         }
     }
 }
@@ -557,7 +566,9 @@ fn tool(call: &Call) -> String {
         Op::Confide => "speak, to one companion",
         Op::Choose => "choose_option",
         Op::Pose => "pose_choice",
-        Op::Outcome => "narrate_outcome",
+        Op::Outcome | Op::Resolve => "narrate_outcome",
+        Op::Say => "say",
+        Op::OpenBeat => "open_beat",
         Op::Leave => "(its MCP server left: the client ended)",
     }
     .to_owned()

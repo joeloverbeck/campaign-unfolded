@@ -28,7 +28,7 @@
 //! their output may be shared when something goes wrong.
 
 use crate::render::count;
-use crate::scene::{Dossier, GM, Outcome, Part, Pc, Scene, Secret, Step, same_title};
+use crate::scene::{Dossier, GM, Moves, Outcome, Part, Pc, Scene, Secret, Step, same_title};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -211,7 +211,7 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
         read.pcs.len(),
         count(read.common.len(), "common-history document"),
         count(samples, "speech sample"),
-        count(read.steps.len(), "decision"),
+        count(read.steps().len(), "decision"),
         record.display()
     ))
 }
@@ -827,8 +827,10 @@ fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<
         title: leak(situation.title.trim().to_owned()),
         framing: leak(situation.framing.trim().to_owned()),
         pcs: Box::leak(pcs.into_boxed_slice()),
-        first: leak(situation.first.clone()),
-        steps: Box::leak(steps.into_boxed_slice()),
+        moves: Moves::Prepared {
+            first: leak(situation.first.clone()),
+            steps: Box::leak(steps.into_boxed_slice()),
+        },
         secrets: Box::leak(secrets.into_boxed_slice()),
         common: Box::leak(common.into_boxed_slice()),
         dossiers: Box::leak(dossiers.into_boxed_slice()),

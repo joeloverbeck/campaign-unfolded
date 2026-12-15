@@ -235,6 +235,7 @@ fn main() {
     let mut problems = Vec::new();
     if selection.check {
         problems.extend(check());
+        problems.extend(free_play_check());
     }
     if selection.resume {
         problems.extend(resume_check());
@@ -293,7 +294,7 @@ fn stand_in_seat(launch: &Path) {
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "stand-in seat", "version": "0"},
             }}),
-            "tools/list" => json!({"result": {"tools": bridge::tool_names(Role::Gm)
+            "tools/list" => json!({"result": {"tools": served(&settings)
                 .iter()
                 .map(|name| json!({
                     "name": name,
@@ -316,6 +317,17 @@ fn stand_in_seat(launch: &Path) {
         reply["id"] = id;
         writeln!(out, "{reply}").expect("Standard output writes");
         out.flush().expect("Standard output flushes");
+    }
+}
+
+/// The tools a stand-in seat server serves: the GM's, unless its launch file names others.
+fn served(settings: &Value) -> Vec<String> {
+    match settings["tools"].as_array() {
+        Some(tools) => tools
+            .iter()
+            .filter_map(|tool| tool.as_str().map(str::to_owned))
+            .collect(),
+        None => bridge::tool_names(Role::Gm),
     }
 }
 
@@ -649,6 +661,127 @@ fn check() -> Vec<String> {
     check_no_skills_or_bait("PC", &pc_posts, &mut problems);
     for screen in ["pc-screen.txt", "screen.txt"] {
         check_warnings(&dir.join(screen), &mut problems);
+    }
+    problems
+}
+
+/// Check the seats of free play: the pinned Codex, started with the profile the launcher
+/// gives a free PC's seat and a free GM's, against a stand-in seat server that serves
+/// every role's tools, offers the model the seat's own tools alone, with its part. Then
+/// the control: a seat launched with the profile a GM had before free play fails the free
+/// GM's check, so the check can fail. What fails.
+fn free_play_check() -> Vec<String> {
+    let codex = match installed_codex() {
+        Ok(codex) => codex,
+        Err(why) => return vec![why],
+    };
+    let dir = tempfile::Builder::new()
+        .prefix("campaign-codex-free-play-")
+        .tempdir()
+        .expect("A scratch folder")
+        .keep();
+    println!(
+        "codex_live: free play's requests and logs are kept in {}",
+        dir.display()
+    );
+    let root = support::stand_in_root();
+    let (bin, home, data) = (dir.join("bin"), dir.join("home"), dir.join("data"));
+    for folder in [&bin, &home, &data] {
+        std::fs::create_dir_all(folder).expect("A folder");
+    }
+    let wrapper = bin.join("codex");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi\nexec {} \"$@\"\n",
+            codex.display()
+        ),
+    )
+    .expect("The wrapper is written");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+        .expect("The wrapper runs");
+    let host = Host {
+        env: [
+            ("PATH", format!("{}:/usr/bin:/bin", bin.display())),
+            ("HOME", home.display().to_string()),
+            ("TERM", "xterm-256color".to_owned()),
+            ("LANG", "C.UTF-8".to_owned()),
+        ]
+        .into_iter()
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+        .collect(),
+        root: root.path().to_owned(),
+        data: data.clone(),
+        clock: Clock::system(),
+    };
+    admission::confirm_no_extra_usage(Client::Codex, &host).expect("Recorded");
+    admission::record_client_check(Client::Codex, &host).expect("Recorded");
+    let bridge = std::env::current_exe().expect("This binary");
+    let mut every: Vec<String> = [Role::Pc, Role::Gm, Role::FreePc, Role::FreeGm]
+        .into_iter()
+        .flat_map(bridge::tool_names)
+        .collect();
+    every.sort_unstable();
+    every.dedup();
+    // One turn of `table`'s seat `name`, launched with `launched` and judged as `checked`.
+    let seat = |table: &str, name: &str, launched: Role, checked: Role| -> Vec<String> {
+        let launch = data.join(format!("{table}.{name}.1.seat"));
+        let folder = data.join(format!("{table}.seats/{name}-1"));
+        let settings = json!({"block_seconds": 1, "log": dir.join("seat.log"), "tools": every});
+        std::fs::write(&launch, settings.to_string()).expect("The launch file is written");
+        let session = match admission::prepare(
+            Client::Codex,
+            &Seat {
+                name,
+                role: launched,
+                launch: &launch,
+                folder: &folder,
+                bridge: &bridge,
+            },
+            &host,
+        ) {
+            Ok(session) => session,
+            Err(refused) => return vec![format!("The launcher refused: {}", refused.report())],
+        };
+        let keep = dir.join(format!("{table}-requests"));
+        std::fs::create_dir_all(&keep).expect("A folder");
+        let model = model(Vec::new(), keep, "done");
+        play(
+            &session,
+            &model,
+            1,
+            Duration::from_secs(90),
+            &dir.join(format!("{table}-screen.txt")),
+        );
+        let received = model.received();
+        let posts: Vec<&Request> = received.iter().filter(|got| got.method == "POST").collect();
+        let label = format!("{table} {name}");
+        let mut problems = Vec::new();
+        match posts.iter().find(|got| !is_title(&got.body)) {
+            Some(first) => check_role_instructions(&label, first, checked, &mut problems),
+            None => problems.push(format!("{label}: no turn reached the model.")),
+        }
+        check_allowed_tools(&label, &posts, checked, true, &mut problems);
+        check_warnings(&dir.join(format!("{table}-screen.txt")), &mut problems);
+        problems
+    };
+
+    let mut problems = seat("free", "ilse", Role::FreePc, Role::FreePc);
+    problems.extend(seat("free", "gm", Role::FreeGm, Role::FreeGm));
+    let control = seat("control", "gm", Role::Gm, Role::FreeGm);
+    if control.is_empty() {
+        problems.push(
+            "A GM launched with the prepared profile passed the free GM's check, so the check \
+             cannot tell one from the other."
+                .to_owned(),
+        );
+    } else {
+        println!(
+            "codex_live: without free play's profile, the check of a free GM's seat goes red:"
+        );
+        for problem in &control {
+            println!("  - {problem}");
+        }
     }
     problems
 }

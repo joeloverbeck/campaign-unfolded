@@ -95,7 +95,7 @@ impl Handing {
         Launch {
             socket: self.socket.clone(),
             credential: control.credential.clone(),
-            role: if control.gm { Role::Gm } else { Role::Pc },
+            role: Role::of(control.gm, control.free),
             seat: control.pc.to_owned(),
             client,
             folder: Some(

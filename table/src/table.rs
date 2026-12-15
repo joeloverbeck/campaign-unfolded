@@ -36,9 +36,10 @@
 //! again. Conversation while no decision is open belongs to a later spec (`EVID-5`).
 
 use crate::admission::Client;
+use crate::beats::{Beat, BeatView, Next, Part, Say, Stage};
 use crate::clock::Clock;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
-use crate::store::{Change, Control, Event, HandedOver, Open, Phase, Store, StoreError};
+use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
 use crate::waits::{Asked, Cause, Log, Op};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -51,6 +52,13 @@ use unfolded_agent_players::seats::{
 };
 
 const STOPPED: &str = "The party stops here.";
+/// What a request of a prepared scene is told in a scene of free play.
+const IN_BEATS: &str = "This scene moves in beats, not by prepared decisions.";
+/// What a request of free play is told in a prepared scene.
+const BY_DECISIONS: &str = "This scene moves by prepared decisions; it has no beats.";
+/// What the owner is told on asking to play the GM at the console in free play.
+const NO_GM_HERE: &str = "In free play the console plays PCs, not the GM. Hand the GM's seat \
+     over: /hand-over gm=claude or gm=codex, or /hand-over gm for a stand-in you drive by hand.";
 /// What the table tells every seat once the scene has ended, in its view, in the answer
 /// that ends it and in a refusal after it: no wait will be answered with anything new.
 pub(crate) const SCENE_ENDED: &str = "The scene has ended. There is nothing more to wait for.";
@@ -197,17 +205,88 @@ pub struct View {
     /// What is written for this seat beyond the scene. The original scene has none.
     #[serde(default)]
     pub briefing: Briefing,
+    /// In a scene of free play, the beat as every seat may see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beat: Option<BeatView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    /// The PC who spoke, or `None` for narration.
+    /// The PC who spoke, the non-player character whose speech it is, or `None` for
+    /// narration and what the table marks.
     pub speaker: Option<String>,
     /// Whom the words were said to, when not to everyone at the table: `you` for the seat
     /// that sees them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     pub text: String,
+    /// What kind of thing it is.
+    #[serde(default, skip_serializing_if = "Kind::said")]
+    pub kind: Kind,
+    /// In free play, the beat it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beat: Option<u64>,
+    /// For an outcome, the PC whose attempt it resolves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolves: Option<String>,
+}
+
+/// What kind of thing an entry is. A prepared scene's are all [`Kind::Said`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Words or narration at a prepared scene's table.
+    #[default]
+    Said,
+    /// The table marks where a beat opens.
+    Opening,
+    /// The GM's narration.
+    Narration,
+    /// A non-player character's speech, which the GM gives.
+    Speech,
+    /// A PC's words in its say.
+    Words,
+    /// What a PC attempts in its say.
+    Attempt,
+    /// A PC's pass in its say.
+    Pass,
+    /// The table marks where the GM tells what follows an attempt.
+    Outcome,
+}
+
+impl Kind {
+    const ALL: [Self; 8] = [
+        Self::Said,
+        Self::Opening,
+        Self::Narration,
+        Self::Speech,
+        Self::Words,
+        Self::Attempt,
+        Self::Pass,
+        Self::Outcome,
+    ];
+
+    fn said(&self) -> bool {
+        *self == Self::Said
+    }
+
+    /// The name the store keeps it by.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Said => "said",
+            Self::Opening => "opening",
+            Self::Narration => "narration",
+            Self::Speech => "speech",
+            Self::Words => "words",
+            Self::Attempt => "attempt",
+            Self::Pass => "pass",
+            Self::Outcome => "outcome",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +356,19 @@ pub enum Controller {
 struct Play {
     scene: &'static Scene,
     store: Store,
+    flow: Flow,
+}
+
+/// How the scene moves now.
+enum Flow {
+    /// A prepared scene's open decision, and its floor.
+    Prepared(Floor),
+    /// Free play's beat.
+    Beats(Beat),
+}
+
+/// A prepared scene's open work, and the floor while a decision is open.
+struct Floor {
     /// The open work's revision, which moves with every change of it.
     revision: u64,
     /// The open step, `None` once the scene has ended.
@@ -289,9 +381,55 @@ struct Play {
 }
 
 impl Play {
+    fn floor(&self) -> Option<&Floor> {
+        match &self.flow {
+            Flow::Prepared(floor) => Some(floor),
+            Flow::Beats(_) => None,
+        }
+    }
+
+    fn floor_mut(&mut self) -> Option<&mut Floor> {
+        match &mut self.flow {
+            Flow::Prepared(floor) => Some(floor),
+            Flow::Beats(_) => None,
+        }
+    }
+
+    /// The revision of the table's open work, which moves with every change of it.
+    fn revision(&self) -> u64 {
+        match &self.flow {
+            Flow::Prepared(floor) => floor.revision,
+            Flow::Beats(beat) => beat.revision,
+        }
+    }
+
     /// Whether the scene has ended: its history is closed, and later play is a new scene.
     fn ended(&self) -> bool {
-        self.step.is_none()
+        match &self.flow {
+            Flow::Prepared(floor) => floor.step.is_none(),
+            Flow::Beats(beat) => beat.stage == Stage::Ended,
+        }
+    }
+
+    /// Whether the scene's authored words play the GM now.
+    fn stands_in(&self) -> bool {
+        self.floor().is_some_and(|floor| floor.stand_in)
+    }
+
+    /// Let the scene's authored words play the GM, or stop them: only a prepared scene
+    /// has words to stand in with.
+    fn stand_in_for_gm(&mut self, stand_in: bool) {
+        if let Some(floor) = self.floor_mut() {
+            floor.stand_in = stand_in;
+        }
+    }
+
+    /// The number the open work of `seat` is told by, if it has open work of its own.
+    fn pending(&self, seat: &str) -> Option<u64> {
+        match &self.flow {
+            Flow::Prepared(floor) => (self.worker() == Some(seat)).then_some(floor.revision),
+            Flow::Beats(beat) => beat.pending(self.scene, seat),
+        }
     }
 
     fn everyone(&self) -> Vec<String> {
@@ -353,10 +491,11 @@ impl Play {
             })
     }
 
-    /// The seat whose response the open work waits for.
+    /// The seat whose response a prepared scene's open work waits for.
     fn worker(&self) -> Option<&'static str> {
-        let step = self.step?;
-        Some(match self.phase {
+        let floor = self.floor()?;
+        let step = floor.step?;
+        Some(match floor.phase {
             Phase::Decide { .. } => step.seat,
             Phase::Pose | Phase::Narrate { .. } => GM,
         })
@@ -366,26 +505,34 @@ impl Play {
     /// and nothing has given its line back since. If it has, what will.
     fn had_its_say(&self, seat: &str) -> Option<Again> {
         let holder = self.worker().filter(|holder| *holder != seat)?;
-        self.said.contains(seat).then_some(if holder == GM {
-            Again::GmActs
-        } else {
-            Again::PcSpeaksOrChooses
-        })
+        self.floor()?
+            .said
+            .contains(seat)
+            .then_some(if holder == GM {
+                Again::GmActs
+            } else {
+                Again::PcSpeaksOrChooses
+            })
     }
 
     /// `seat` said a line, which `audience` heard.
     fn spoke(&mut self, seat: &'static str, audience: &[String]) {
-        match self.worker() {
+        let worker = self.worker();
+        let Some(floor) = self.floor_mut() else {
+            return;
+        };
+        match worker {
             // The deciding PC's line gives each seat that heard it one more. The GM's own
             // narration gives none: see the module's note on the floor.
             Some(holder) if holder == seat => {
-                if matches!(self.phase, Phase::Decide { .. }) {
-                    self.said
+                if matches!(floor.phase, Phase::Decide { .. }) {
+                    floor
+                        .said
                         .retain(|other| !audience.iter().any(|heard| heard == other));
                 }
             }
             Some(_) => {
-                self.said.insert(seat);
+                floor.said.insert(seat);
             }
             None => {}
         }
@@ -393,11 +540,14 @@ impl Play {
 
     /// Whether `seat` may make `choice` now, and if not, why.
     fn check(&self, seat: &str, choice: &Choice) -> Result<(), String> {
-        let Some(step) = self.step.filter(|_| self.worker() == Some(seat)) else {
+        let Some(floor) = self.floor() else {
+            return Err(IN_BEATS.to_owned());
+        };
+        let Some(step) = floor.step.filter(|_| self.worker() == Some(seat)) else {
             return Err(format!("Nothing needs {}'s response now.", self.name(seat)));
         };
         let pc = self.name(step.seat);
-        match (&self.phase, &choice.act) {
+        match (&floor.phase, &choice.act) {
             (Phase::Decide { .. }, Act::Option(option)) => {
                 if *option == 0 || *option > step.options.len() {
                     return Err(format!(
@@ -423,11 +573,7 @@ impl Play {
     }
 
     fn narration(&self, text: &str) -> Event {
-        Event {
-            speaker: None,
-            audience: self.everyone(),
-            text: text.trim().to_owned(),
-        }
+        Event::said(None, self.everyone(), text.trim())
     }
 
     /// The GM's work the scene's authored words do while they stand in: from `step` and
@@ -438,13 +584,13 @@ impl Play {
         mut step: Option<&'static Step>,
         mut phase: Phase,
     ) -> (Option<&'static Step>, Phase) {
-        if !self.stand_in {
+        if !self.stands_in() {
             return (step, phase);
         }
         loop {
             match (step, &phase) {
                 (Some(open), Phase::Pose) => {
-                    if open.id == self.scene.first {
+                    if Some(open.id) == self.scene.first() {
                         events.push(self.narration(self.scene.framing));
                     }
                     return (step, Phase::Decide { question: None });
@@ -464,9 +610,10 @@ impl Play {
     /// retry gets.
     fn commit(&mut self, seat: &str, choice: &Choice) -> Result<String, String> {
         self.check(seat, choice)?;
-        let step = self.step.expect("Checked");
+        let floor = self.floor().expect("Checked");
+        let step = floor.step.expect("Checked");
         let mut events = Vec::new();
-        let (next, phase, answer) = match (&self.phase, &choice.act) {
+        let (next, phase, answer) = match (&floor.phase, &choice.act) {
             (Phase::Decide { .. }, Act::Option(option)) => {
                 let action = step.options[option - 1].action;
                 events.push(self.narration(&format!("{} acts: {action}", self.name(seat))));
@@ -509,12 +656,16 @@ impl Play {
 
     /// The scene's authored words do the GM's open work, if they stand in for it.
     fn stand_in_now(&mut self) -> Result<(), StoreError> {
-        if !self.stand_in || self.worker() != Some(GM) {
+        let Some(floor) = self.floor() else {
+            return Ok(());
+        };
+        if !floor.stand_in || self.worker() != Some(GM) {
             return Ok(());
         }
+        let (step, phase, revision) = (floor.step, floor.phase.clone(), floor.revision);
         let mut events = Vec::new();
-        let (next, phase) = self.stand_in(&mut events, self.step, self.phase.clone());
-        let key = format!("stand-in/{}", self.revision);
+        let (next, phase) = self.stand_in(&mut events, step, phase);
+        let key = format!("stand-in/{revision}");
         self.record(GM, &key, "", events, next, phase)
     }
 
@@ -528,7 +679,7 @@ impl Play {
         step: Option<&'static Step>,
         phase: Phase,
     ) -> Result<(), StoreError> {
-        let revision = self.revision + 1;
+        let revision = self.revision() + 1;
         self.store.commit(&Change {
             seat,
             key,
@@ -539,13 +690,61 @@ impl Play {
                 step: step.map(|step| step.id.to_owned()),
                 phase: phase.clone(),
             }),
+            beat: None,
         })?;
-        self.revision = revision;
-        self.step = step;
-        self.phase = phase;
-        // An act of the floor's holder: every seat has its line again.
-        self.said.clear();
+        if let Some(floor) = self.floor_mut() {
+            floor.revision = revision;
+            floor.step = step;
+            floor.phase = phase;
+            // An act of the floor's holder: every seat has its line again.
+            floor.said.clear();
+        }
         Ok(())
+    }
+
+    /// Commit `next`, a change in free play that `seat` made with the request `key`.
+    fn moves(&mut self, seat: &str, key: &str, next: Next) -> Result<(), StoreError> {
+        self.store.commit(&Change {
+            seat,
+            key,
+            answer: &next.answer,
+            events: next.events,
+            open: None,
+            beat: Some(Moved {
+                beat: &next.beat,
+                says: next.says.iter().map(|(beat, said)| (*beat, said)).collect(),
+            }),
+        })?;
+        self.flow = Flow::Beats(next.beat);
+        Ok(())
+    }
+
+    /// The party elects to stop: the scene ends with its open work unanswered.
+    fn stop(&mut self, seat: &str, key: &str) -> Result<(), StoreError> {
+        let events = vec![self.narration(STOPPED)];
+        match &self.flow {
+            Flow::Prepared(_) => self.record(seat, key, STOPPED, events, None, Phase::Pose),
+            Flow::Beats(beat) => {
+                let ended = Beat {
+                    revision: beat.revision + 1,
+                    stage: Stage::Ended,
+                    ..beat.clone()
+                };
+                self.store.commit(&Change {
+                    seat,
+                    key,
+                    answer: STOPPED,
+                    events,
+                    open: None,
+                    beat: Some(Moved {
+                        beat: &ended,
+                        says: Vec::new(),
+                    }),
+                })?;
+                self.flow = Flow::Beats(ended);
+                Ok(())
+            }
+        }
     }
 
     /// What `seat` may see now.
@@ -577,20 +776,56 @@ impl Play {
                             .collect();
                         crate::render::list(&named)
                     });
-                Entry {
-                    speaker: event
+                let speaker = match event.kind {
+                    Kind::Speech => event.npc,
+                    _ => event
                         .speaker
                         .as_deref()
                         .map(|seat| self.name(seat).to_owned()),
+                };
+                Entry {
+                    speaker,
                     to,
                     text: event.text,
+                    kind: event.kind,
+                    beat: event.beat,
+                    resolves: event
+                        .resolves
+                        .as_deref()
+                        .map(|seat| self.name(seat).to_owned()),
                 }
             })
             .collect();
-        let open = self.step.filter(|_| self.worker() == Some(seat));
-        let pending = open.map(|step| {
+        let pending = match &self.flow {
+            Flow::Prepared(floor) => self.decision(floor, seat),
+            Flow::Beats(beat) => beat.pending(self.scene, seat).map(|revision| Decision {
+                revision,
+                question: self.work(beat),
+                options: Vec::new(),
+            }),
+        };
+        Ok(View {
+            scene: self.scene.title.to_owned(),
+            pc: self.name(seat).to_owned(),
+            gm: seat == GM,
+            hearers: self.hearers(seat),
+            history,
+            pending,
+            ended: self.ended(),
+            knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
+            had_its_say: self.had_its_say(seat),
+            notes: if seat == GM { self.notes() } else { Vec::new() },
+            briefing: self.scene.briefing(seat),
+            beat: self.beat_view(),
+        })
+    }
+
+    /// The prepared scene's open decision, when it is `seat`'s.
+    fn decision(&self, floor: &Floor, seat: &str) -> Option<Decision> {
+        let open = floor.step.filter(|_| self.worker() == Some(seat));
+        open.map(|step| {
             let pc = self.name(step.seat);
-            let (question, options) = match &self.phase {
+            let (question, options) = match &floor.phase {
                 Phase::Decide { question } => (
                     question.clone().unwrap_or_else(|| step.question.to_owned()),
                     step.options
@@ -604,24 +839,63 @@ impl Play {
                 }
             };
             Decision {
-                revision: self.revision,
+                revision: floor.revision,
                 question,
                 options,
             }
-        });
-        Ok(View {
-            scene: self.scene.title.to_owned(),
-            pc: self.name(seat).to_owned(),
-            gm: seat == GM,
-            hearers: self.hearers(seat),
-            history,
-            pending,
-            ended: self.ended(),
-            knows: self.scene.secrets_of(seat).map(str::to_owned).collect(),
-            had_its_say: self.had_its_say(seat),
-            notes: if seat == GM { self.notes() } else { Vec::new() },
-            briefing: self.scene.briefing(seat),
         })
+    }
+
+    /// The beat as every seat may see it, in a scene of free play.
+    fn beat_view(&self) -> Option<BeatView> {
+        let Flow::Beats(beat) = &self.flow else {
+            return None;
+        };
+        let name = |seat: &str| self.name(seat).to_owned();
+        Some(BeatView {
+            number: beat.number,
+            stage: beat.stage,
+            said: beat.says.iter().map(|said| name(said.seat)).collect(),
+            owed: self
+                .scene
+                .pcs
+                .iter()
+                .filter(|pc| beat.owes(self.scene, pc.id))
+                .map(|pc| name(pc.id))
+                .collect(),
+            attempts: beat
+                .says
+                .iter()
+                .filter_map(|said| {
+                    Some(crate::beats::Attempted {
+                        by: name(said.seat),
+                        attempt: said.attempt.clone()?,
+                        resolved: said.resolved,
+                    })
+                })
+                .collect(),
+        })
+    }
+
+    /// What `seat` must do now in free play, in words.
+    fn work(&self, beat: &Beat) -> String {
+        match beat.stage {
+            Stage::Open => format!(
+                "Your say in beat {}: your words, if any, then an attempt or a pass.",
+                beat.number
+            ),
+            Stage::Opening => format!("Open beat {}.", beat.number),
+            Stage::Resolving => match beat.in_hand() {
+                Some(said) => format!(
+                    "Resolve {}'s attempt in beat {}: {}",
+                    self.name(said.seat),
+                    beat.number,
+                    said.attempt.as_deref().unwrap_or_default()
+                ),
+                None => format!("Open beat {}.", beat.number + 1),
+            },
+            Stage::Ended => String::new(),
+        }
     }
 
     /// A section of `seat`'s own dossier, or the titles of its sections when `section` is
@@ -656,16 +930,25 @@ impl Play {
         Ok(texts.join("\n\n"))
     }
 
-    /// The GM's preparation for the work in hand.
+    /// The GM's preparation for the work in hand: in free play, the whole of it.
     fn notes(&self) -> Vec<String> {
-        let Some(step) = self.step else {
+        let Some(floor) = self.floor() else {
+            let situation = format!("The situation: {}", self.scene.framing);
+            let preparation = self
+                .scene
+                .preparation()
+                .iter()
+                .map(|note| (*note).to_owned());
+            return std::iter::once(situation).chain(preparation).collect();
+        };
+        let Some(step) = floor.step else {
             return Vec::new();
         };
         let pc = self.name(step.seat);
         let mut notes = Vec::new();
-        match &self.phase {
+        match &floor.phase {
             Phase::Pose => {
-                if step.id == self.scene.first {
+                if Some(step.id) == self.scene.first() {
                     notes.push(format!("The situation: {}", self.scene.framing));
                 }
                 notes.push(format!("A question for {pc}: {}", step.question));
@@ -695,7 +978,7 @@ impl Game for Play {
     type Choice = Choice;
 
     fn revision(&self) -> u64 {
-        self.revision
+        Play::revision(self)
     }
 
     /// Nothing at this table is in motion between requests: a response applies at once.
@@ -765,6 +1048,32 @@ enum Request {
         decision: u64,
         words: String,
     },
+    Say {
+        identity: String,
+        key: String,
+        beat: u64,
+        #[serde(default)]
+        words: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        attempt: Option<String>,
+        #[serde(default)]
+        pass: bool,
+    },
+    OpenBeat {
+        identity: String,
+        key: String,
+        beat: u64,
+        parts: Vec<Part>,
+    },
+    Resolve {
+        identity: String,
+        key: String,
+        beat: u64,
+        pc: String,
+        parts: Vec<Part>,
+    },
 }
 
 impl Request {
@@ -780,7 +1089,10 @@ impl Request {
             | Self::Confide { identity, .. }
             | Self::Choose { identity, .. }
             | Self::Pose { identity, .. }
-            | Self::Outcome { identity, .. } => Some(identity),
+            | Self::Outcome { identity, .. }
+            | Self::Say { identity, .. }
+            | Self::OpenBeat { identity, .. }
+            | Self::Resolve { identity, .. } => Some(identity),
         }
     }
 
@@ -797,6 +1109,9 @@ impl Request {
             Self::Choose { .. } => Op::Choose,
             Self::Pose { .. } => Op::Pose,
             Self::Outcome { .. } => Op::Outcome,
+            Self::Say { .. } => Op::Say,
+            Self::OpenBeat { .. } => Op::OpenBeat,
+            Self::Resolve { .. } => Op::Resolve,
         })
     }
 }
@@ -843,29 +1158,32 @@ impl Table {
         clock: Clock,
     ) -> Result<Self, StoreError> {
         let store = Store::open(path, scene)?;
-        let open = store.open_work()?;
-        let step = match open.step {
-            Some(id) => Some(scene.step(&id).ok_or_else(|| {
-                StoreError(format!("the store's open step {id} is not in the scene"))
-            })?),
-            None => None,
+        let flow = if scene.free() {
+            Flow::Beats(store.beat()?)
+        } else {
+            let open = store.open_work()?;
+            let step = match open.step {
+                Some(id) => Some(scene.step(&id).ok_or_else(|| {
+                    StoreError(format!("the store's open step {id} is not in the scene"))
+                })?),
+                None => None,
+            };
+            Flow::Prepared(Floor {
+                revision: open.revision,
+                step,
+                phase: open.phase,
+                stand_in: false,
+                said: HashSet::new(),
+            })
         };
         let mut seats = Holders::new(std::iter::once(GM).chain(scene.pcs.iter().map(|pc| pc.id)));
         let mut clients = HashMap::new();
-        let mut play = Play {
-            scene,
-            store,
-            revision: open.revision,
-            step,
-            phase: open.phase,
-            stand_in: false,
-            said: HashSet::new(),
-        };
+        let mut play = Play { scene, store, flow };
         for handed in play.store.handed_over()? {
             seats.hand_over(&handed.seat);
             clients.insert(handed.seat, handed.client);
         }
-        play.stand_in = seats.holder(&GM) == Holder::Human;
+        play.stand_in_for_gm(seats.holder(&GM) == Holder::Human);
         Ok(Self {
             play,
             seats,
@@ -909,7 +1227,7 @@ impl Table {
         if self.console == Some(seat) {
             self.console = None;
         }
-        self.play.stand_in = self.stand_in();
+        self.play.stand_in_for_gm(self.stand_in());
         Ok(credential)
     }
 
@@ -927,7 +1245,7 @@ impl Table {
         self.play.store.take_back(seat).map_err(unavailable)?;
         self.release(seat);
         self.clients.remove(seat);
-        self.play.stand_in = self.stand_in();
+        self.play.stand_in_for_gm(self.stand_in());
         Ok(())
     }
 
@@ -957,7 +1275,7 @@ impl Table {
                 let client = self.clients.get(seat).copied().flatten();
                 let controller = match self.seats.holder(&seat) {
                     Holder::Human if self.console == Some(seat) => Controller::Console,
-                    Holder::Human if seat == GM && self.play.stand_in => Controller::StandIn,
+                    Holder::Human if seat == GM && self.play.stands_in() => Controller::StandIn,
                     Holder::Human => Controller::Owner,
                     Holder::Unclaimed => Controller::Unclaimed { client },
                     Holder::Session(identity) => Controller::Session {
@@ -979,16 +1297,23 @@ impl Table {
     }
 
     fn pending_revision(&self, seat: &str) -> Option<u64> {
-        (self.play.worker() == Some(seat)).then_some(self.play.revision)
+        self.play.pending(seat)
     }
 
+    /// Whether the scene's authored words are to play the GM: nobody holds its seat, and
+    /// the scene has words for it.
     fn stand_in(&self) -> bool {
-        self.seats.holder(&GM) == Holder::Human && self.console != Some(GM)
+        self.seats.holder(&GM) == Holder::Human
+            && self.console != Some(GM)
+            && !self.play.scene.free()
     }
 
     /// The seat `seat`, while it is still the owner's.
     fn owners(&self, seat: &str) -> Result<&'static str, Refused> {
         let found = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
+        if found == GM && self.play.scene.free() {
+            return Err(Refused(NO_GM_HERE.to_owned()));
+        }
         match self.seats.holder(&found) {
             Holder::Human => Ok(found),
             _ => Err(Refused(format!(
@@ -1003,8 +1328,9 @@ impl Table {
     /// reached.
     pub fn tend(&mut self) {
         let now = self.clock.now();
-        self.play.stand_in = self.stand_in();
-        if self.play.stand_in && self.play.worker() == Some(GM) {
+        let stand_in = self.stand_in();
+        self.play.stand_in_for_gm(stand_in);
+        if stand_in && self.play.worker() == Some(GM) {
             self.log.cause(Cause::of(GM, "stand-in", None));
         }
         // A store that cannot be written leaves the work open, for the next request.
@@ -1019,11 +1345,13 @@ impl Table {
                 let shown = self.shown.get(identity).copied().unwrap_or(0);
                 let mut events = Vec::new();
                 // A seat that has had its say is not woken by other seats' words; the
-                // owner's diagnostics count what reached its wait without waking it.
+                // owner's diagnostics count what reached its wait without waking it. In
+                // free play, nothing others say wakes a seat: only its own work, and the
+                // end of the scene.
                 let unseen = view.history.len().saturating_sub(shown);
                 if unseen > 0 && view.had_its_say.is_some() {
                     self.log.withheld(identity, unseen);
-                } else if unseen > 0 {
+                } else if unseen > 0 && (view.beat.is_none() || view.ended) {
                     events.push(Told::News(()));
                 }
                 if let Some(pending) = &view.pending {
@@ -1090,13 +1418,26 @@ impl Table {
                     .as_deref()
                     .zip(seat)
                     .and_then(|(identity, seat)| self.seen(identity, seat));
-                let answer = self.answer(request, seat);
-                // What a session's own request did, its answer told it: no news to it.
-                if let (Some(identity), Some(seat), Some(true)) = (&acting, seat, before)
+                let says = matches!(request, Request::Say { .. });
+                let heard = seat
+                    .and_then(|seat| self.play.view(seat).ok())
+                    .map_or(0, |view| view.history.len());
+                let mut answer = self.answer(request, seat);
+                if let (Some(identity), Some(seat)) = (&acting, seat)
                     && answer["status"] == "accepted"
                     && let Ok(view) = self.play.view(seat)
                 {
-                    self.shown.insert(identity.clone(), view.history.len());
+                    // A say's answer carries what its seat had not seen before it: the
+                    // say is accepted whatever arrived since the seat last looked.
+                    if says {
+                        let shown = self.shown.get(identity).copied().unwrap_or(0);
+                        let new = &view.history[shown.min(heard)..heard.min(view.history.len())];
+                        answer["new"] = json!(new);
+                    }
+                    // What a session's own request did, its answer told it: no news to it.
+                    if says || before == Some(true) {
+                        self.shown.insert(identity.clone(), view.history.len());
+                    }
                 }
                 reply.send(answer.to_string());
             }
@@ -1143,7 +1484,7 @@ impl Table {
             identity: identity.to_owned(),
             op,
             looked: shown.is_some(),
-            owed: self.play.worker() == Some(seat),
+            owed: self.play.pending(seat).is_some(),
             unseen: heard.saturating_sub(shown.unwrap_or(0)),
             ended: self.play.ended(),
         };
@@ -1228,6 +1569,36 @@ impl Table {
                 decision,
                 words,
             } => accepted(self.narrate_outcome(session(&identity), &key, decision, &words)),
+            Request::Say {
+                identity,
+                key,
+                beat,
+                words,
+                to,
+                attempt,
+                pass,
+            } => {
+                let say = Say {
+                    words,
+                    to,
+                    attempt,
+                    pass,
+                };
+                accepted(self.have_say(session(&identity), &key, beat, &say))
+            }
+            Request::OpenBeat {
+                identity,
+                key,
+                beat,
+                parts,
+            } => accepted(self.open_beat(session(&identity), &key, beat, &parts)),
+            Request::Resolve {
+                identity,
+                key,
+                beat,
+                pc,
+                parts,
+            } => accepted(self.resolve(session(&identity), &key, beat, &pc, &parts)),
         }
     }
 
@@ -1243,8 +1614,11 @@ impl Table {
             Err(error) => return reply.send(refused(&unavailable(error).0).to_string()),
         };
         let shown = self.shown.get(identity).copied().unwrap_or(0);
-        // What reached a seat that has had its say waits until it may answer.
-        let news = view.history.len() > shown && view.had_its_say.is_none();
+        // What reached a seat that has had its say waits until it may answer. In free
+        // play, what others say waits for the seat's own work, or for the end.
+        let news = view.history.len() > shown
+            && view.had_its_say.is_none()
+            && (view.beat.is_none() || view.ended);
         if view.ended && !news {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
@@ -1395,13 +1769,16 @@ impl Table {
         act: Act,
     ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
+            if table.play.scene.free() {
+                return Err(Refused(IN_BEATS.to_owned()));
+            }
             let choice = Choice {
                 key: key.to_owned(),
                 act,
             };
             match caller {
                 Caller::Owner { .. } => {
-                    if revision != table.play.revision {
+                    if revision != table.play.revision() {
                         return Err(stale());
                     }
                     table
@@ -1474,6 +1851,12 @@ impl Table {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()).into());
             }
+            if table.play.scene.free() {
+                return Err(Refused(format!(
+                    "{IN_BEATS} Words are said in a say, with an attempt or a pass."
+                ))
+                .into());
+            }
             let words = words.trim();
             if words.is_empty() {
                 return Err(Refused("There were no words to say.".to_owned()).into());
@@ -1523,16 +1906,97 @@ impl Table {
                     seat,
                     key,
                     answer: &answer,
-                    events: vec![Event {
-                        speaker: (seat != GM).then(|| seat.to_owned()),
-                        audience: audience.clone(),
-                        text: words.to_owned(),
-                    }],
+                    events: vec![Event::said(
+                        (seat != GM).then(|| seat.to_owned()),
+                        audience.clone(),
+                        words,
+                    )],
                     open: None,
+                    beat: None,
                 })
                 .map_err(unavailable)?;
             table.play.spoke(seat, &audience);
             Ok(())
+        })
+    }
+
+    /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM
+    /// in, and the GM's seat is not handed over. For the owner's eyes only.
+    pub fn waits_for_gm(&self) -> bool {
+        self.play.scene.free() && self.seats.holder(&GM) == Holder::Human
+    }
+
+    /// `caller`'s PC has its say, `say`, in beat `beat`. The table accepts it while that
+    /// beat is open and the PC has not had its say, whatever arrived since its seat last
+    /// looked. The same `key` again gets the same answer and says nothing more.
+    pub fn have_say(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        say: &Say,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            open.say(play.scene, seat, beat, say, |to| {
+                play.companion(seat, to).map_err(|refused| refused.0)
+            })
+        })
+    }
+
+    /// The GM opens beat `beat` with `parts`, in order: narration, and what named
+    /// non-player characters say. The same `key` again opens nothing more.
+    pub fn open_beat(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        parts: &[Part],
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM opens a beat.".to_owned());
+            }
+            let stood = open.number > 1
+                && play
+                    .store
+                    .stood(open.number - 1)
+                    .map_err(|error| unavailable(error).0)?;
+            open.open(play.scene, beat, parts, stood)
+        })
+    }
+
+    /// The GM resolves the attempt of the PC named `pc` in beat `beat`, telling what
+    /// follows in `parts`. The same `key` again resolves nothing more.
+    pub fn resolve(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        pc: &str,
+        parts: &[Part],
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM resolves an attempt.".to_owned());
+            }
+            open.resolve(play.scene, beat, pc, parts)
+        })
+    }
+
+    /// Carry out `caller`'s request `key` in free play once: `change` says, from the beat
+    /// as it stands, what the request changes, or why the table refuses it.
+    fn in_beats(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        change: impl FnOnce(&Play, &'static str, &Beat) -> Result<Next, String>,
+    ) -> Result<String, Refused> {
+        self.once(caller, key, |table, seat| {
+            let Flow::Beats(open) = &table.play.flow else {
+                return Err(Refused(BY_DECISIONS.to_owned()));
+            };
+            let next = change(&table.play, seat, open).map_err(Refused)?;
+            table.play.moves(seat, key, next).map_err(unavailable)
         })
     }
 
@@ -1543,11 +2007,7 @@ impl Table {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()));
             }
-            let events = vec![table.play.narration(STOPPED)];
-            table
-                .play
-                .record(seat, key, STOPPED, events, None, Phase::Pose)
-                .map_err(unavailable)
+            table.play.stop(seat, key).map_err(unavailable)
         })
     }
 

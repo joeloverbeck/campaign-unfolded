@@ -1,11 +1,13 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
 use crate::admission::Client;
+use crate::beats::{Beat, Said, Stage};
 use crate::scene::{GM, Pc, Scene};
+use crate::table::Kind;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::path::Path;
 
-const SCHEMA: &str = "4";
+const SCHEMA: &str = "5";
 
 /// The role a PC's seat is played in.
 const PC: &str = "pc";
@@ -31,9 +33,34 @@ impl From<rusqlite::Error> for StoreError {
 /// One recorded event and who received it.
 #[derive(Clone, Debug)]
 pub struct Event {
+    /// The PC whose words, attempt or pass it is, or `None` for what the GM or the table
+    /// tells.
     pub speaker: Option<String>,
     pub audience: Vec<String>,
     pub text: String,
+    /// What kind of thing it is: in a prepared scene, always [`Kind::Said`].
+    pub kind: Kind,
+    /// In free play, the beat it belongs to.
+    pub beat: Option<u64>,
+    /// The non-player character whose speech it is, as the GM named them.
+    pub npc: Option<String>,
+    /// For an outcome, the seat whose attempt it resolves.
+    pub resolves: Option<String>,
+}
+
+impl Event {
+    /// Words or narration at a prepared scene's table: `speaker`'s, or the GM's for none.
+    pub fn said(speaker: Option<String>, audience: Vec<String>, text: &str) -> Self {
+        Self {
+            speaker,
+            audience,
+            text: text.to_owned(),
+            kind: Kind::Said,
+            beat: None,
+            npc: None,
+            resolves: None,
+        }
+    }
 }
 
 /// The work the scene waits on: who must do what for which step.
@@ -66,6 +93,15 @@ pub struct Change<'a> {
     pub events: Vec<Event>,
     /// The work that is open after it, when the request moves it.
     pub open: Option<Open>,
+    /// In free play, the beat as it stands after it, with every say it gave or changed.
+    pub beat: Option<Moved<'a>>,
+}
+
+/// What a change in free play leaves: the beat, and the says it gave or changed, each
+/// with the beat it belongs to.
+pub struct Moved<'a> {
+    pub beat: &'a Beat,
+    pub says: Vec<(u64, &'a Said)>,
 }
 
 /// The authority a seat's credential grants: the seat, the role played from it, the
@@ -86,6 +122,8 @@ pub struct HandedOver {
     /// The PC's name, or the GM.
     pub pc: &'static str,
     pub gm: bool,
+    /// Whether the scene moves in beats of free play.
+    pub free: bool,
     /// What its controller presents to claim it.
     pub credential: String,
     /// The client chosen to play it, if one was.
@@ -122,7 +160,11 @@ impl Store {
                  seq INTEGER PRIMARY KEY,
                  speaker TEXT,
                  audience TEXT NOT NULL,
-                 text TEXT NOT NULL
+                 text TEXT NOT NULL,
+                 kind TEXT,
+                 beat INTEGER,
+                 npc TEXT,
+                 resolves TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -150,17 +192,20 @@ impl Store {
             }
             (Some(_), Some(SCHEMA)) => {}
             // Each earlier schema is brought up one step at a time.
-            (Some(_), Some(schema @ ("1" | "2" | "3"))) => {
+            (Some(_), Some(schema @ ("1" | "2" | "3" | "4"))) => {
                 // Schema 1 recorded no role, and every seat it knew was a PC's.
                 if schema == "1" {
                     transaction.execute_batch(
                         "ALTER TABLE controls ADD COLUMN role TEXT NOT NULL DEFAULT 'pc';",
                     )?;
                 }
-                if schema != "3" {
+                if matches!(schema, "1" | "2") {
                     before_the_gm(&transaction)?;
                 }
-                the_gm_hears_confidences(&transaction)?;
+                if schema != "4" {
+                    the_gm_hears_confidences(&transaction)?;
+                }
+                before_free_play(&transaction)?;
                 transaction.execute(
                     "UPDATE meta SET value = ?1 WHERE key = 'schema'",
                     params![SCHEMA],
@@ -226,6 +271,64 @@ impl Store {
         })
     }
 
+    /// The beat a scene of free play holds, with the says given in it.
+    pub fn beat(&self) -> Result<Beat, StoreError> {
+        let (revision, number, stage, opened): (i64, i64, String, i64) =
+            self.connection.query_row(
+                "SELECT revision, number, stage, opened FROM beat",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+        let stage = Stage::named(&stage).ok_or_else(|| {
+            StoreError(format!(
+                "the store's beat stage {stage} is not one this table knows"
+            ))
+        })?;
+        let number = number.unsigned_abs();
+        Ok(Beat {
+            revision: revision.unsigned_abs(),
+            number,
+            stage,
+            opened: opened.unsigned_abs(),
+            says: self.says(number)?,
+        })
+    }
+
+    /// Whether an attempt stood in beat `beat`: one was declared and resolved.
+    pub fn stood(&self, beat: u64) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM says WHERE beat = ?1 AND state = ?2)",
+            params![i64::try_from(beat).unwrap_or(i64::MAX), RESOLVED],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The says given in beat `beat`, in the order they were declared.
+    fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT seat, declared, attempt, state FROM says WHERE beat = ?1 ORDER BY declared",
+        )?;
+        let rows = statement.query_map([i64::try_from(beat).unwrap_or(i64::MAX)], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut says = Vec::new();
+        for row in rows {
+            let (seat, declared, attempt, state) = row?;
+            says.push(Said {
+                seat: self.seat(&seat)?.id,
+                declared: declared.unsigned_abs(),
+                attempt,
+                resolved: state == RESOLVED,
+            });
+        }
+        Ok(says)
+    }
+
     /// The seats the owner has handed over, each with the credential of its current
     /// controller epoch.
     pub fn handed_over(&self) -> Result<Vec<HandedOver>, StoreError> {
@@ -249,6 +352,7 @@ impl Store {
                 seat: seat.id,
                 pc: seat.name,
                 gm: seat.id == GM,
+                free: self.scene.free(),
                 credential,
                 // A client this table no longer knows plays nothing.
                 client: client.as_deref().and_then(Client::named),
@@ -348,10 +452,53 @@ impl Store {
     pub fn commit(&mut self, change: &Change) -> Result<(), StoreError> {
         let transaction = self.connection.transaction()?;
         for event in &change.events {
+            let kind = (event.kind != Kind::Said).then(|| event.kind.name());
             transaction.execute(
-                "INSERT INTO events (speaker, audience, text) VALUES (?1, ?2, ?3)",
-                params![event.speaker, event.audience.join(","), event.text],
+                "INSERT INTO events (speaker, audience, text, kind, beat, npc, resolves)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    event.speaker,
+                    event.audience.join(","),
+                    event.text,
+                    kind,
+                    event
+                        .beat
+                        .map(|beat| i64::try_from(beat).unwrap_or(i64::MAX)),
+                    event.npc,
+                    event.resolves
+                ],
             )?;
+        }
+        if let Some(moved) = &change.beat {
+            let number = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+            let beat = moved.beat;
+            transaction.execute(
+                "UPDATE beat SET revision = ?1, number = ?2, stage = ?3, opened = ?4",
+                params![
+                    number(beat.revision),
+                    number(beat.number),
+                    beat.stage.name(),
+                    number(beat.opened)
+                ],
+            )?;
+            for (at, said) in &moved.says {
+                let state = match (&said.attempt, said.resolved) {
+                    (None, _) => PASSED,
+                    (Some(_), false) => DECLARED,
+                    (Some(_), true) => RESOLVED,
+                };
+                transaction.execute(
+                    "INSERT OR REPLACE INTO says (beat, seat, declared, attempt, state)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        number(*at),
+                        said.seat,
+                        number(said.declared),
+                        said.attempt,
+                        state
+                    ],
+                )?;
+            }
         }
         if let Some(open) = &change.open {
             let (phase, question, chosen) = match &open.phase {
@@ -385,20 +532,34 @@ impl Store {
 
     /// Every event `seat` received, in order.
     pub fn events_for(&self, seat: &str) -> Result<Vec<Event>, StoreError> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT speaker, audience, text FROM events ORDER BY seq")?;
+        let mut statement = self.connection.prepare(
+            "SELECT speaker, audience, text, kind, beat, npc, resolves FROM events ORDER BY seq",
+        )?;
         let events = statement.query_map([], |row| {
             let audience: String = row.get(1)?;
-            Ok(Event {
-                speaker: row.get(0)?,
-                audience: audience.split(',').map(str::to_owned).collect(),
-                text: row.get(2)?,
-            })
+            Ok((
+                Event {
+                    speaker: row.get(0)?,
+                    audience: audience.split(',').map(str::to_owned).collect(),
+                    text: row.get(2)?,
+                    kind: Kind::Said,
+                    beat: row.get::<_, Option<i64>>(4)?.map(i64::unsigned_abs),
+                    npc: row.get(5)?,
+                    resolves: row.get(6)?,
+                },
+                row.get::<_, Option<String>>(3)?,
+            ))
         })?;
         let mut received = Vec::new();
         for event in events {
-            let event = event?;
+            let (mut event, kind) = event?;
+            if let Some(kind) = kind {
+                event.kind = Kind::named(&kind).ok_or_else(|| {
+                    StoreError(format!(
+                        "the store's event kind {kind} is not one this table knows"
+                    ))
+                })?;
+            }
             if event.audience.iter().any(|member| member == seat) {
                 received.push(event);
             }
@@ -407,8 +568,10 @@ impl Store {
     }
 }
 
-/// A new store: nothing has happened, and the GM is to pose the first decision.
+/// A new store: nothing has happened, and the GM is to pose the first decision or to
+/// open the first beat.
 fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
+    free_play_tables(transaction)?;
     transaction.execute_batch(
         "CREATE TABLE decision (
              id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -430,10 +593,24 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
         "INSERT INTO meta (key, value) VALUES ('schema', ?1), ('scene', ?2)",
         params![SCHEMA, scene.id],
     )?;
-    transaction.execute(
-        "INSERT INTO decision (id, revision, step, phase) VALUES (1, 0, ?1, 'pose')",
-        params![scene.first],
-    )?;
+    match scene.first() {
+        Some(first) => transaction.execute(
+            "INSERT INTO decision (id, revision, step, phase) VALUES (1, 0, ?1, 'pose')",
+            params![first],
+        )?,
+        None => {
+            let first = Beat::first();
+            transaction.execute(
+                "INSERT INTO beat (id, revision, number, stage, opened) VALUES (1, ?1, ?2, ?3, ?4)",
+                params![
+                    i64::try_from(first.revision).unwrap_or(i64::MAX),
+                    i64::try_from(first.number).unwrap_or(i64::MAX),
+                    first.stage.name(),
+                    i64::try_from(first.opened).unwrap_or(i64::MAX)
+                ],
+            )?
+        }
+    };
     for seat in scene.seats() {
         transaction.execute(
             "INSERT INTO controls (seat, role, epoch, credential) VALUES (?1, ?2, 0, NULL)",
@@ -484,6 +661,58 @@ fn gained(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
         }
     }
     Ok(())
+}
+
+/// How the store records a say: a pass, an attempt the GM has yet to resolve, or one it
+/// resolved.
+const PASSED: &str = "passed";
+const DECLARED: &str = "declared";
+const RESOLVED: &str = "resolved";
+
+/// The tables a scene of free play keeps its beat and says in: one row for the beat the
+/// table holds, and one for each say in each beat.
+fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS beat (
+             id INTEGER PRIMARY KEY CHECK (id = 1),
+             revision INTEGER NOT NULL,
+             number INTEGER NOT NULL,
+             stage TEXT NOT NULL,
+             opened INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS says (
+             beat INTEGER NOT NULL,
+             seat TEXT NOT NULL,
+             declared INTEGER NOT NULL,
+             attempt TEXT,
+             state TEXT NOT NULL,
+             PRIMARY KEY (beat, seat)
+         );",
+    )?;
+    Ok(())
+}
+
+/// A store from before free play: its events gain what free play records of each, and
+/// it gains the tables of the beat, which its prepared scene never fills. What it has of
+/// them already it keeps.
+fn before_free_play(transaction: &Transaction) -> Result<(), StoreError> {
+    let mut statement = transaction.prepare("SELECT name FROM pragma_table_info('events')")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    drop(statement);
+    for (column, kind) in [
+        ("kind", "TEXT"),
+        ("beat", "INTEGER"),
+        ("npc", "TEXT"),
+        ("resolves", "TEXT"),
+    ] {
+        if !columns.iter().any(|known| known == column) {
+            transaction
+                .execute_batch(&format!("ALTER TABLE events ADD COLUMN {column} {kind};"))?;
+        }
+    }
+    free_play_tables(transaction)
 }
 
 /// A store from before the GM heard what one PC tells another (owner decision,
