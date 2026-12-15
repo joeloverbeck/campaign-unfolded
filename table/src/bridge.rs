@@ -23,6 +23,7 @@
 //! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
 //! up.
 
+use crate::scene::{GM, Scene};
 use crate::table::{Entry, LATER, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -150,10 +151,9 @@ pub enum Role {
 }
 
 impl Role {
-    /// The role of the GM's seat when `gm`, or a PC's, in a scene of free play when
-    /// `free`.
-    pub fn of(gm: bool, free: bool) -> Self {
-        match (gm, free) {
+    /// The role of the seat `seat` in `scene`.
+    pub fn of(seat: &str, scene: &Scene) -> Self {
+        match (seat == GM, scene.free()) {
             (false, false) => Self::Pc,
             (true, false) => Self::Gm,
             (false, true) => Self::FreePc,

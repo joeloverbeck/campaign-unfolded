@@ -453,6 +453,11 @@ impl Play {
         }
     }
 
+    /// Whether the scene moves in beats of free play, which no prepared words play.
+    fn in_beats(&self) -> bool {
+        matches!(self.flow, Flow::Beats(_))
+    }
+
     /// Whether the scene has ended: its history is closed, and later play is a new scene.
     fn ended(&self) -> bool {
         match &self.flow {
@@ -1533,15 +1538,13 @@ impl Table {
     /// Whether the scene's authored words are to play the GM: nobody holds its seat, and
     /// the scene has words for it.
     fn stand_in(&self) -> bool {
-        self.seats.holder(&GM) == Holder::Human
-            && self.console != Some(GM)
-            && !self.play.scene.free()
+        self.seats.holder(&GM) == Holder::Human && self.console != Some(GM) && !self.play.in_beats()
     }
 
     /// The seat `seat`, while it is still the owner's.
     fn owners(&self, seat: &str) -> Result<&'static str, Refused> {
         let found = self.play.seat(seat).ok_or_else(|| no_seat(seat))?;
-        if found == GM && self.play.scene.free() {
+        if found == GM && self.play.in_beats() {
             return Err(Refused(NO_GM_HERE.to_owned()));
         }
         match self.seats.holder(&found) {
@@ -2089,7 +2092,7 @@ impl Table {
         act: Act,
     ) -> Result<String, Refused> {
         self.once(caller, key, |table, seat| {
-            if table.play.scene.free() {
+            if table.play.in_beats() {
                 return Err(Refused(IN_BEATS.to_owned()));
             }
             let choice = Choice {
@@ -2171,7 +2174,7 @@ impl Table {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()).into());
             }
-            if table.play.scene.free() {
+            if table.play.in_beats() {
                 return Err(Refused(format!(
                     "{IN_BEATS} Words are said in a say, with an attempt or a pass."
                 ))
@@ -2243,7 +2246,7 @@ impl Table {
     /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM
     /// in, and the GM's seat is not handed over. For the owner's eyes only.
     pub fn waits_for_gm(&self) -> bool {
-        self.play.scene.free() && self.seats.holder(&GM) == Holder::Human
+        self.play.in_beats() && self.seats.holder(&GM) == Holder::Human
     }
 
     /// In free play, where the beat stands and which seats hold it, in words for the

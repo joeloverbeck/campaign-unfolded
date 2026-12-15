@@ -2,6 +2,7 @@
 
 use crate::admission::Client;
 use crate::beats::{Beat, Clarification, Question, Reply, Said, Stage, Standing};
+use crate::bridge::Role;
 use crate::check::{Check, Difficulty};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
@@ -131,9 +132,8 @@ pub struct HandedOver {
     pub seat: &'static str,
     /// The PC's name, or the GM.
     pub pc: &'static str,
-    pub gm: bool,
-    /// Whether the scene moves in beats of free play.
-    pub free: bool,
+    /// What it plays: the GM or a PC, in a prepared scene or in free play.
+    pub role: Role,
     /// What its controller presents to claim it.
     pub credential: String,
     /// The client chosen to play it, if one was.
@@ -462,8 +462,7 @@ impl Store {
             handed.push(HandedOver {
                 seat: seat.id,
                 pc: seat.name,
-                gm: seat.id == GM,
-                free: self.scene.free(),
+                role: Role::of(seat.id, self.scene),
                 credential,
                 // A client this table no longer knows plays nothing.
                 client: client.as_deref().and_then(Client::named),
