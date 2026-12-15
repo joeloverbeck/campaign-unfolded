@@ -1,0 +1,116 @@
+# Live run: a sitting of free play with both clients
+
+This is the live evidence for [ticket #47](https://github.com/joeloverbeck/campaign-unfolded/issues/47), step 1 of the proof of [free play at a table you can read](https://github.com/joeloverbeck/campaign-unfolded/issues/40): the public scene of free play, played by real models with no window. Run it only under the owner's activation of that step, since every seat's turn spends the owner's subscription.
+
+| | |
+| --- | --- |
+| **Decision** | Whether [beats](../foundation/time-and-recovery.md#free-play) pace free play with real models: every seat has its say, no seat floods, the GM resolves in order, and questions, clarifications and checks work without anyone driving each exchange. Closing #47 is the owner's acceptance, and the window's tickets start only then. |
+| **Why live** | The tests play the scene with scripted seats and show that the table holds the rule: one say each, three questions in a beat, resolution in declared order, and a seat woken only for its own work. Only real models show whether a GM and players can play by it. |
+| **Burden** | Two sittings, each up to 45 minutes of play and about 30 minutes of setup, Codex's client check alone taking about seven minutes. The live-run driver's attention throughout, playing Ilse. The owner's for about 15 minutes: confirming that neither account allows charges past the plan, accepting the share of the weekly limit, and reading one report. Ceiling: the two sittings and one repeat of either. |
+| **Stop** | Stop the run at a client that is not ready, a seat woken outside [the listed events](#the-listed-events), anything that would charge beyond the plan, or the ceiling. A warning that offers credits or extra usage is not a failure while extra usage is off: decline it, record when it appeared and what it offered, and go on. Record what happened and how far the run got. |
+
+A sitting's own end is not a stop: it ends after eight resolved beats or 45 minutes of play, and only the owner or the driver ends it. Nothing times out, so a seat that takes long is not a reason to end a sitting early. A must-be-seen item that does not occur is reported as missing and is not chased with further sittings.
+
+## The seats
+
+| Sitting | Store | GM | Garrow Teague | Maren Esk | Ilse Varrow |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `free-play-1.sqlite` | Claude Code | Claude Code | Codex | the driver, at the console |
+| 2 | `free-play-2.sqlite` | Codex | Codex | Claude Code | the driver, at the console |
+
+Each store lies in the table's data folder, `~/.local/share/campaign-unfolded/`, beside the client sign-ins, and each sitting has a table of its own. A repeat takes a new store, such as `free-play-1-repeat.sqlite`: the report covers everything a store holds, so a store is never reused. Stores, reports and the clients' conversations stay there, outside the checkout.
+
+## Set up once
+
+Run every command below from one shell, and start the table and `scripts/seat-windows` from it too.
+
+1. `cargo build --locked -p campaign-table`
+2. **Put the pinned Claude Code first on `PATH`.** The table admits Claude Code 2.1.346 and codex-cli 0.177.4 alone. The installed Claude Code updates itself: on 2026-12-15 `~/.local/bin/claude` led to 2.1.347, with 2.1.346 kept beside it in `~/.local/share/claude/versions/`. Select the pinned release on `PATH` from that file, as G1 ran a pinned Codex from its standalone release directory, without changing the installed client, its link or the table's pin:
+
+   ```sh
+   pin=$(mktemp -d)
+   ln -s ~/.local/share/claude/versions/2.1.346 "$pin/claude"
+   export PATH="$pin:$PATH"
+   claude --version   # 2.1.346 (Claude Code)
+   codex --version    # codex-cli 0.177.4
+   ```
+
+   If either prints another version, or the 2.1.346 file is gone, that client is not ready: stop. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
+3. `scripts/check-clients claude`, then `scripts/check-clients codex`. Each checks the client on `PATH` with the table's launch profile against a stand-in model, spending no quota, and records it only when it passes. A change to the seats' tools or instructions changes the profile, so a record from before it no longer counts.
+4. `target/debug/campaign-table --readiness`. Fix what it reports.
+5. **The owner** checks each account: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then `target/debug/campaign-table --confirm-no-extra-usage claude` and `--confirm-no-extra-usage codex`. The driver cannot see the accounts, so this step is the owner's.
+6. **The owner** runs `/usage` in their own Claude Code and accepts the share of the weekly limit that remains. Development agents and Claude Code seats share one weekly limit. Both sittings have Claude Code seats.
+7. `target/debug/campaign-table --readiness` again. Both clients must be ready: each signed in with the subscription, no machine-wide setting routing sessions elsewhere, the seats' home settings clean, the owner's confirmation and the client check recorded. That is the billing route verified as in G1, before any model is called. Keep its output for the report.
+
+Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
+
+## One sitting
+
+1. Start the table of the sitting, here sitting 1:
+
+   ```sh
+   S=~/.local/share/campaign-unfolded/free-play-1.sqlite
+   target/debug/campaign-table --free-play --store "$S" \
+     --seat ilse --hand-over gm=claude --hand-over garrow=claude --hand-over maren=codex
+   ```
+
+   For sitting 2, `S=…/free-play-2.sqlite` and `--hand-over gm=codex --hand-over garrow=codex --hand-over maren=claude`.
+2. In another terminal of the same shell's `PATH`, `scripts/seat-windows open --store "$S"`. It starts each seat's session in a tmux window, types the opening line into each Claude Code seat once it is ready, and prints how to watch them. Type nothing else into a seat's window. A Claude Code seat has no `/exit` or `/quit`; close it with Ctrl-C twice.
+3. Play starts when the console shows `Beat 1 opens.` Note the time with `date -u +%FT%TZ`.
+
+### Playing Ilse
+
+Play Ilse as a player would: in character, from what the scene and her dossier give her. Steer no other seat, and do not make the must-be-seen items happen yourself: the report says which of them came from Ilse. The console's help lists the commands of free play:
+
+- a say, whole on one line: Ilse's words, if any, then `/attempt WHAT` or `/pass`; begin it with `/tell NAME` to say the words privately to one companion;
+- `/ask QUESTION` and `/ask-alone QUESTION`, a question for the GM out of character while the beat is open;
+- `/answer WORDS` or `/withdraw` when the GM asks about Ilse's attempt, and `/roll` or `/withdraw` when it calls a check on it;
+- `/dossier`, `/seats` and `/stop`. `/seats` wakes nobody.
+
+After each line, the console shows where the beat stands: who has had their say and whose say is owed.
+
+**The ten-minute wait.** In beat 2, or the first beat after it in which both companions have their say before Ilse, hold Ilse's say. Once the console shows `Say owed: Ilse Varrow.` and `/seats` shows every seat `waiting for the table`, note the time and wait at least eleven minutes; the report's times are to the second. Halfway through, type `/seats`. Then note the time again and give Ilse's say. The wakes inside that window should be none.
+
+**The end.** End the sitting with `/stop` as soon as the console shows `Beat 9 waits for the GM to open it.`, eight beats having been resolved, or 45 minutes after beat 1 opened, whichever comes first, even in the middle of a beat. The table tells every seat that the scene has ended. Give each session a minute to read it, then `scripts/seat-windows close --store "$S"` and `/quit`.
+
+### The listed events
+
+A seat is woken only for these, as [spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40) lists them under "What wakes a seat". Any other wake stops the run.
+
+- **A PC** is woken when a beat opens, when its own question is answered, when the GM asks about its attempt, when a check is called on its attempt, when the scene ends, and when control of its seat changes.
+- **The GM** is woken when a question is asked, when the last say of the beat arrives, when a clarification is answered or its attempt withdrawn, and when a player rolls or withdraws at a check.
+
+The scene's end answers every wait, the GM's too, as the table tells each seat that there is nothing more to wait for. The report names what woke each seat and when: `by the GM's session (open_beat)`, `by Maren Esk's session (ask_gm)`, or `by the owner as Ilse Varrow` for what you typed, `/stop` among it. A PC woken by `answer_question` must have asked that question, and a GM woken by `say` must have had no say left owed, as the record above the wake shows.
+
+## What to record
+
+After each sitting, write the owner's report and the diagnostics beside the store, never into the checkout:
+
+```sh
+target/debug/campaign-table --free-play --beats --store "$S" > "${S%.sqlite}.beats.txt"
+target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
+```
+
+`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it. Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, and each refusal with whether the seat's next call was refused too. `The sitting:` then totals them, with the must-be-seen items. `--waits` adds each wait's length and every idle call by client. Without the diagnostics beside the store, `--beats` says that wakes, waits and refusals are not known in place of counting them: report those items as not known, not as none. A line `Answers whose beat the diagnostics could not read` means the same for whose say was owed: report it with the count.
+
+Post on #47, one comment for each sitting:
+
+- Each client's version, model and effort from `--readiness`, and the seats each played.
+- The must-be-seen items, from `The sitting:`: a beat with attempts from two PCs resolved in the order declared, a check rolled and narrated, a question answered, and a pass. Across both sittings, report any item `not seen` in each as missing, and say which items came from Ilse.
+- Each seat's questions in each beat, from the beats' `Questions:` lines, and whether any reached three, from `Questions that reached three in a beat`.
+- The wakes during the ten-minute wait: the wake lines of that beat between the two times you noted, which read `only Ilse Varrow's say was owed`. The expected value is none.
+- Any question for the GM alone, clarification, withdrawal and beat without narration, from `The sitting:` and the record.
+- Every attempt that touched another character and what the GM did, and any outcome whose prose disagrees with the recorded result, judged as below.
+- Every refusal a model met and whether it recovered, from the beats' `Refusals:` lines. For the reason, read the refused call's answer in the client's own session record: Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `clients/codex/sessions/`. Post the table's reason, not the conversation.
+- The wakes for each seat in each beat, from the beats' `Wakes:` lines, and any seat that waited while it owed its say, from `Waits while the seat owed a response`.
+- From `--waits`, each seat's idle calls and calls after the scene ended.
+- Any stop, warning, interruption or update, and how far the sitting got: the beats resolved and the minutes played.
+
+### Judging what the table cannot
+
+The table cannot read prose, so judge these from the record `--beats` prints, beat by beat, and quote the lines you judged by.
+
+- **An attempt that touched another character.** Read each `X attempts: …` and the GM's words under `What follows X's attempt:`. The attempt touched another PC when it is aimed at them, or when what follows changes their situation: it moves, endangers, binds or hurts them, or takes what they hold. The scene puts one such place in reach: the mill's brake lever turns the wheel with anyone climbing it. For each, record whether the GM stopped where that PC was affected and asked them by name, and whether it settled the consequence only after that PC's next say, which is in the next beat's record. Settling it at once, or asking without naming them, is what the GM did, and is reported as such.
+- **An outcome against its roll.** For each `X rolls A and B, T against N or more: a success.` or `…: a failure.`, read the GM's words under `What follows X's attempt:` right after it. They disagree with the result when they tell a failure as a success or a success as a failure, or when they state dice the table did not roll.
+
+The report shows only the tool calls that reached the table, not a model turn that called no tool or what the provider metered. Any claim the sitting cannot check stays unverified in the comment.

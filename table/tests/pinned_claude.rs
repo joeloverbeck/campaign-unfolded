@@ -34,6 +34,7 @@ use std::time::Duration;
 
 mod support;
 
+use support::Judged;
 use support::pause::{
     Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Tls,
     beyond_this_machine, pause, result_text, to_a_display, wait_for, words_in_home,
@@ -1146,4 +1147,182 @@ impl ClaudeCode {
         request.path.starts_with("/v1/messages")
             && !request.path.starts_with("/v1/messages/count_tokens")
     }
+}
+
+#[test]
+#[ignore = "needs the pinned Claude Code and script; see docs/runbooks/pinned-claude-check.md"]
+fn the_pinned_claude_code_offers_a_seat_in_free_play_its_own_tools_alone() {
+    let real = installed_claude();
+    assert!(on_path("script").is_some(), "script is not installed");
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pinned-claude-free-play-check");
+    let _ = std::fs::remove_dir_all(&kept);
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::create_dir_all(dir.path().join("root/tmp")).unwrap();
+    let machine = OwnersMachine::new(dir.path());
+    std::fs::create_dir_all(machine.home.join("tmp")).unwrap();
+    let model = StandIn::start(answering);
+    support::install_script(
+        &machine.bin.join("claude"),
+        &format!(
+            r#"#!/bin/sh
+case "$1 $2" in
+  "auth status") printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
+  "--version "*) exec {real} --version ;;
+esac
+export ANTHROPIC_BASE_URL=http://127.0.0.1:{port}
+export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1
+export GIT_SSH_COMMAND=/bin/false
+exec {real} "$@"
+"#,
+            real = shell_word(real.display()),
+            port = model.port,
+        ),
+    );
+    let path = format!(
+        "{}:{}",
+        machine.bin.display(),
+        std::env::var("PATH").unwrap()
+    );
+    let mut env = machine.env();
+    env.retain(|(key, _)| key != "PATH");
+    env.push(("PATH".to_owned(), path));
+    env.push((
+        "TMPDIR".to_owned(),
+        machine.home.join("tmp").display().to_string(),
+    ));
+    let host = Host {
+        env: env
+            .into_iter()
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .collect(),
+        root: dir.path().join("root"),
+        data: machine.data.clone(),
+        clock: campaign_table::Clock::system(),
+    };
+    admission::confirm_no_extra_usage(Client::ClaudeCode, &host).unwrap();
+    admission::record_client_check(Client::ClaudeCode, &host).unwrap();
+    let seat = |seat: &str, launched: Role, checked: Role| {
+        free_play_seat(&host, dir.path(), &model, &kept, seat, launched, checked)
+    };
+
+    let pc = seat("garrow", Role::FreePc, Role::FreePc);
+    let gm = seat("gm", Role::FreeGm, Role::FreeGm);
+    // The control: a PC seat launched with the profile a PC had before free play, its
+    // prepared part and tools, fails the free PC's check, so the check can fail.
+    let control = seat("maren", Role::Pc, Role::FreePc);
+
+    assert_eq!(pc.problems(), Vec::<String>::new(), "The free PC's seat");
+    assert_eq!(gm.problems(), Vec::<String>::new(), "The free GM's seat");
+    if let Some(why) = control.not_a_control() {
+        panic!(
+            "The control, a PC launched with the prepared profile and checked as a free PC, \
+             {why}. Kept in {}",
+            kept.display()
+        );
+    }
+    println!(
+        "Without free play's profile, the check of a free PC's seat goes red:\n  {}\nKept in {}",
+        control.problems().join("\n  "),
+        kept.display()
+    );
+}
+
+/// Launch `seat` as the launcher does a seat of free play's, with the role `launched`, for
+/// one turn of the pinned Claude Code against the fake model `model`: what in that turn
+/// differs from what the role `checked` must be given. The tools offered must be its own
+/// alone, with the client's own [`CLIENT_TOOL`], and the system prompt must hold its part.
+/// A turn that never reached the model is not judged.
+fn free_play_seat(
+    host: &Host,
+    dir: &Path,
+    model: &StandIn,
+    kept: &Path,
+    seat: &str,
+    launched: Role,
+    checked: Role,
+) -> Judged {
+    let table = "free-play-check";
+    let launch_file = host.data.join(format!("{table}.{seat}.1.seat"));
+    let folder = host.data.join(format!("{table}.seats/{seat}-1"));
+    Launch {
+        socket: dir.join("no-table.sock"),
+        credential: "no-table".to_owned(),
+        role: launched,
+        seat: seat.to_owned(),
+        client: Some(Client::ClaudeCode),
+        folder: Some(folder.clone()),
+    }
+    .write(&launch_file)
+    .unwrap();
+    let name = format!("check-{seat}-1");
+    let session = admission::prepare(
+        Client::ClaudeCode,
+        &Seat {
+            name: &name,
+            role: launched,
+            launch: &launch_file,
+            folder: &folder,
+            bridge: Path::new(env!("CARGO_BIN_EXE_campaign-seat")),
+        },
+        host,
+    )
+    .unwrap_or_else(|refused| panic!("{}", refused.report()));
+    sign_in_as_a_fake_subscription(&host.home(Client::ClaudeCode));
+    let earlier = model.received().len();
+    let typed = session.typed.expect("The owner types the launcher's line");
+    one_turn(
+        &command_line(&session),
+        &session.env,
+        &session.folder,
+        typed,
+        &kept.join(format!("screen-{seat}.txt")),
+        model,
+        &campaign_table::boundary::record_path(&folder),
+    );
+    let requests: Vec<Value> = model.received()[earlier..]
+        .iter()
+        .map(|request| request.body.clone())
+        .collect();
+    std::fs::write(
+        kept.join(format!("requests-{seat}.json")),
+        serde_json::to_string_pretty(&requests).unwrap(),
+    )
+    .unwrap();
+    let mut wanted: Vec<String> = tool_names(checked)
+        .iter()
+        .map(|name| format!("mcp__campaign-seat__{name}"))
+        .chain([CLIENT_TOOL.to_owned()])
+        .collect();
+    wanted.sort();
+    let part = admission::role_instructions(checked);
+    let mut judged = Judged::default();
+    let turns = main_turns(&requests);
+    if turns.is_empty() {
+        judged
+            .unjudged
+            .push(format!("{seat}: no turn reached the model"));
+    }
+    for turn in &turns {
+        let mut offered: Vec<String> = turn["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect();
+        offered.sort();
+        if offered != wanted {
+            judged
+                .tools
+                .push(format!("{seat} was offered {offered:?}, not {wanted:?}"));
+        }
+        let system = turn["system"].as_array().into_iter().flatten();
+        let mut texts = system.filter_map(|block| block["text"].as_str());
+        if !texts.any(|text| text.contains(part.trim())) {
+            judged
+                .part
+                .push(format!("{seat}'s system prompt does not hold its part"));
+        }
+    }
+    judged
 }

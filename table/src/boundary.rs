@@ -516,11 +516,11 @@ fn told_at_the_table(store: &Path) -> Option<Vec<Event>> {
     statement
         .query_map([], |row| {
             let audience: String = row.get(1)?;
-            Ok(Event {
-                speaker: row.get(0)?,
-                audience: audience.split(',').map(str::to_owned).collect(),
-                text: row.get(2)?,
-            })
+            Ok(Event::said(
+                row.get(0)?,
+                audience.split(',').map(str::to_owned).collect(),
+                &row.get::<_, String>(2)?,
+            ))
         })
         .ok()?
         .collect::<Result<_, _>>()

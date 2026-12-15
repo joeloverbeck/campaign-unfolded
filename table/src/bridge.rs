@@ -8,15 +8,22 @@
 //! joining again when a restarted table no longer knows it. The running table is reached
 //! on its socket ([`Socket`]); the [`Launch`] file the table wrote names both.
 //!
-//! **Roles.** A PC's session gets the tools to speak and to choose; the GM's gets the
-//! tools to narrate, to pose a decision and to narrate what follows it. Both can read
-//! their seat and wait. The table, not the list of tools, decides what a seat may do.
+//! **Roles.** In a prepared scene, a PC's session gets the tools to speak and to choose;
+//! the GM's gets the tools to narrate, to pose a decision and to narrate what follows it.
+//! In a scene of free play, a PC's session gets the tools to have its say, to ask the GM
+//! a question, to answer the GM's clarification of its attempt, to roll for a check called
+//! on it and to withdraw the attempt; the GM's gets the tools to open a beat, to answer a
+//! question, to ask a clarification of an attempt, to call a check on it and to resolve
+//! it. All can read their seat and wait.
+//! A seat is offered only the tools its role and scene can use; the table, not the list
+//! of tools, decides what a seat may do.
 //!
 //! **Waiting.** `wait_for_event` is held on a thread of its own until the table answers,
 //! so the session's other calls go on. An MCP cancellation of the call, or the end of the
 //! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
 //! up.
 
+use crate::scene::{GM, Scene};
 use crate::table::{Entry, LATER, Table, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -67,17 +74,97 @@ const GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table. Call get_
 const STOP: &str = "Your seat keeps its place. End your turn now, and do not call the table \
      again until you are asked to return to it.";
 
+const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in free play. \
+     `get_context` shows your PC, who hears you, what your PC knows, the beat and what needs \
+     your response; `read_dossier` reads more of what is written about your PC. What your PC \
+     knows stays theirs unless they choose to tell it.\n\n\
+     Free play goes in beats. The GM opens each beat, and each PC present then has one say in \
+     it, in any order. Give your say whole with `say`: your PC's words, if any, to everyone or \
+     privately to one companion, whom the GM hears too, and then an attempt or a pass, which \
+     everyone present sees. Nothing times out.\n\n\
+     An attempt has not happened until the GM resolves it, in the order the beat's attempts \
+     were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
+     after your say is yours to answer in the next beat. When the GM asks your PC by name how \
+     they meet what another's attempt brings on them, answer in your next say.\n\n\
+     While the beat is open, `ask_gm` asks the GM a question out of character: what your PC \
+     perceives or knows, whether something can be done and how hard it looks, or how a rule \
+     works. A question is not your say and attempts nothing. You have three in each beat; \
+     everyone present sees each one and its answer unless you ask the GM alone.\n\n\
+     Before resolving your attempt, the GM may ask you one clarification: answer it with \
+     `answer_gm`, which makes the attempt exact and adds no other. When the outcome is \
+     uncertain, the GM may call a check instead, naming how hard the attempt is and what your \
+     PC can tell is at risk: roll with `roll_dice`. At either, `withdraw_attempt` makes a \
+     withdrawal: the attempt is not made, your words stand, and your PC attempts nothing else \
+     in that beat. Nothing is withdrawn after the roll; otherwise what is said is said.\n\n\
+     When nothing needs you, call `wait_for_event`: it returns when the next beat opens, when \
+     the GM answers your question, asks about your attempt or calls a check on it, or when the \
+     scene ends.";
+
+const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. \
+     `get_context` shows the scene, your preparation, the beat and what needs your response. \
+     The PCs' players decide what their PCs say and attempt. You hear what one PC tells \
+     another privately; the other PCs do not, and the world's people know it only if the \
+     fiction lets them.\n\n\
+     Free play goes in beats. Open each beat with `open_beat`: your narration, and what the \
+     world's people say, in order. The first beat needs narration, and so does one after a \
+     beat in which an attempt stood; otherwise you may open it without narration, so that the \
+     PCs go on talking. Each PC present then has one say: their words, if any, and an attempt or a \
+     pass. Nothing times out.\n\n\
+     While a beat is open, your only act is to answer each question a PC asks you out of \
+     character, with `answer_question`: what the character can tell, that they would have to \
+     try it, or that it cannot be done, and your words. Whatever they would have to try is an \
+     attempt, which belongs in their say. A question for you alone and its answer reach that \
+     PC alone.\n\n\
+     After the last say, answer any question still waiting, then resolve the attempts one at \
+     a time, in the order they were declared; a later attempt that opposes an earlier one \
+     does not undo it. Before resolving an attempt you may ask its player one clarification \
+     with `ask_about_attempt`: what they are after, or how they go about it. Do not settle an \
+     unclear attempt against the player without asking. Then tell what follows with \
+     `narrate_outcome`; when the outcome is uncertain, first call a check with `call_check`: \
+     how hard it is and what the PC can tell is at risk. The player then rolls or withdraws. \
+     The table rolls the dice and shows everyone the result, and you tell what follows from \
+     it: you never roll or state dice. After a withdrawal the attempt is not made; go on to \
+     the next. Correct a mistake of yours in an answer or in your next narration.\n\n\
+     When an attempt would bring a consequence on another PC, stop where that PC is affected \
+     and ask them by name. Settle the consequence only after their next say.\n\n\
+     When every attempt is resolved or withdrawn, open the next beat. When nothing needs you, \
+     call `wait_for_event`: it returns when a question is asked, when the last say arrives, \
+     when a player answers your clarification, rolls or withdraws, or when the scene ends.";
+
 /// What a seat that has had its say is told to do instead of speaking.
 const MEANWHILE: &str = "Call wait_for_event: it returns when you may speak again and something \
      new has reached you.";
 
-/// Whom a seat plays.
+/// Whom a seat plays, and in what kind of scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// A PC, in a prepared scene.
     #[default]
     Pc,
+    /// The GM, in a prepared scene.
     Gm,
+    /// A PC, in a scene of free play.
+    FreePc,
+    /// The GM, in a scene of free play.
+    FreeGm,
+}
+
+impl Role {
+    /// The role of the seat `seat` in `scene`.
+    pub fn of(seat: &str, scene: &Scene) -> Self {
+        match (seat == GM, scene.free()) {
+            (false, false) => Self::Pc,
+            (true, false) => Self::Gm,
+            (false, true) => Self::FreePc,
+            (true, true) => Self::FreeGm,
+        }
+    }
+
+    /// Whether the seat is the GM's.
+    pub fn gm(self) -> bool {
+        matches!(self, Self::Gm | Self::FreeGm)
+    }
 }
 
 /// How the bridge reaches the table: one request line in, one answer line out.
@@ -198,6 +285,10 @@ struct Seat {
     role: Role,
     /// What the shared seat registry knows this session by, once it has joined.
     identity: Arc<Mutex<Option<String>>>,
+    /// How much of its seat's history the table has shown this session, as its last answer
+    /// that said so told it: what the session tells a table that started again when it joins
+    /// it again.
+    shown: Arc<Mutex<Option<u64>>>,
 }
 
 impl Bridge {
@@ -208,6 +299,7 @@ impl Bridge {
                 session,
                 role: Role::Pc,
                 identity: Arc::new(Mutex::new(None)),
+                shown: Arc::new(Mutex::new(None)),
             },
         }
     }
@@ -303,13 +395,16 @@ impl Seat {
     /// seat's credential and asked once more, with the same key.
     fn ask(&self, gateway: &mut impl Gateway, mut request: Value) -> Result<Value, String> {
         request["identity"] = json!(self.join(gateway)?);
-        let answer = ask(gateway, &request)?;
-        if answer["status"] != "unseated" {
-            return Ok(answer);
+        let mut answer = ask(gateway, &request)?;
+        if answer["status"] == "unseated" {
+            *self.identity.lock().expect("Not poisoned") = None;
+            request["identity"] = json!(self.join(gateway)?);
+            answer = ask(gateway, &request)?;
         }
-        *self.identity.lock().expect("Not poisoned") = None;
-        request["identity"] = json!(self.join(gateway)?);
-        ask(gateway, &request)
+        if let Some(shown) = answer["shown"].as_u64() {
+            *self.shown.lock().expect("Not poisoned") = Some(shown);
+        }
+        Ok(answer)
     }
 
     /// The session leaves its seat, if it holds one.
@@ -324,9 +419,11 @@ impl Seat {
         if let Some(identity) = self.identity.lock().expect("Not poisoned").clone() {
             return Ok(identity);
         }
+        let shown = *self.shown.lock().expect("Not poisoned");
         let answer = ask(
             gateway,
-            &json!({"op": "join", "credential": self.credential, "session": self.session}),
+            &json!({"op": "join", "credential": self.credential, "session": self.session,
+                    "shown": shown}),
         )?;
         let identity = answer["identity"]
             .as_str()
@@ -479,6 +576,17 @@ fn rendered(answer: &Value) -> Value {
             &format!("{} {STOP}", answer["reason"].as_str().unwrap_or("")),
             false,
         ),
+        Some("accepted") if answer.get("new").is_some() => {
+            let text = answer["text"].as_str().unwrap_or("");
+            match serde_json::from_value::<Vec<Entry>>(answer["new"].clone()) {
+                Ok(new) if new.is_empty() => tool_result(text, false),
+                Ok(new) => tool_result(
+                    &format!("{text}\n\n{}", crate::render::news_before(&new)),
+                    false,
+                ),
+                Err(_) => tool_result("The table's answer was not understood.", true),
+            }
+        }
         Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
         Some(LATER) => tool_result(
             &format!(
@@ -533,10 +641,134 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
             }),
         })
     };
+    let beat = || {
+        arguments["beat"]
+            .as_u64()
+            .ok_or(format!("{tool} needs the beat number get_context shows."))
+    };
+    let parts = || {
+        let parts = arguments["parts"].clone();
+        serde_json::from_value::<Vec<crate::beats::Part>>(parts).map_err(|_| {
+            format!(
+                "{tool}'s parts are a list, each with its words and, for what a non-player \
+                 character says, their name as its speaker."
+            )
+        })
+    };
+    let optional = |name: &str| arguments[name].as_str().map(str::to_owned);
     Some(match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
         (_, "wait_for_event") => Ok(json!({"op": "wait"})),
-        (Role::Pc, "read_dossier") => match &arguments["section"] {
+        (Role::FreePc, "say") => beat().and_then(|beat| {
+            let pass = match &arguments["pass"] {
+                Value::Null => false,
+                Value::Bool(pass) => *pass,
+                _ => return Err("say's pass is true or false.".to_owned()),
+            };
+            Ok(json!({
+                "op": "say",
+                "key": format!("say/{arguments}"),
+                "beat": beat,
+                "words": optional("words"),
+                "to": optional("to"),
+                "attempt": optional("attempt"),
+                "pass": pass,
+            }))
+        }),
+        (Role::FreePc, "ask_gm") => beat().and_then(|beat| {
+            let alone = match &arguments["alone"] {
+                Value::Null => false,
+                Value::Bool(alone) => *alone,
+                _ => return Err("ask_gm's alone is true or false.".to_owned()),
+            };
+            Ok(json!({
+                "op": "ask",
+                "key": format!("ask_gm/{arguments}"),
+                "beat": beat,
+                "words": text("words")?,
+                "alone": alone,
+            }))
+        }),
+        (Role::FreeGm, "answer_question") => {
+            let question = arguments["question"].as_u64().ok_or(
+                "answer_question needs the number of the question get_context shows.".to_owned(),
+            );
+            let kind = arguments["kind"]
+                .as_str()
+                .and_then(crate::beats::Reply::named)
+                .ok_or(
+                    "answer_question's kind is can_tell, would_have_to_try or cannot_be_done."
+                        .to_owned(),
+                );
+            question.and_then(|question| {
+                Ok(json!({
+                    "op": "answer_question",
+                    "key": format!("answer_question/{arguments}"),
+                    "question": question,
+                    "kind": kind?.name(),
+                    "words": text("words")?,
+                }))
+            })
+        }
+        (Role::FreeGm, "open_beat") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "open_beat",
+                "key": format!("open_beat/{arguments}"),
+                "beat": beat,
+                "parts": parts()?,
+            }))
+        }),
+        (Role::FreeGm, "ask_about_attempt") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "ask_about_attempt",
+                "key": format!("ask_about_attempt/{arguments}"),
+                "beat": beat,
+                "pc": text("pc")?,
+                "words": text("words")?,
+            }))
+        }),
+        (Role::FreePc, "answer_gm") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "answer_gm",
+                "key": format!("answer_gm/{arguments}"),
+                "beat": beat,
+                "words": text("words")?,
+            }))
+        }),
+        (Role::FreePc, "withdraw_attempt") => beat().map(|beat| {
+            json!({
+                "op": "withdraw_attempt",
+                "key": format!("withdraw_attempt/{arguments}"),
+                "beat": beat,
+            })
+        }),
+        (Role::FreeGm, "call_check") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "call_check",
+                "key": format!("call_check/{arguments}"),
+                "beat": beat,
+                "pc": text("pc")?,
+                "difficulty": optional("difficulty"),
+                "risk": optional("risk"),
+            }))
+        }),
+        (Role::FreePc, "roll_dice") => beat().map(|beat| {
+            json!({
+                "op": "roll_dice",
+                "key": format!("roll_dice/{arguments}"),
+                "beat": beat,
+            })
+        }),
+        (Role::FreeGm, "narrate_outcome") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "resolve",
+                "key": format!("narrate_outcome/{arguments}"),
+                "beat": beat,
+                "pc": text("pc")?,
+                "parts": parts()?,
+            }))
+        }),
+        (Role::Pc | Role::FreePc, "read_dossier") => match &arguments["section"] {
             Value::Null => Ok(json!({"op": "dossier"})),
             Value::String(section) => Ok(json!({"op": "dossier", "section": section})),
             _ => Err("read_dossier's section is a section's title.".to_owned()),
@@ -580,6 +812,8 @@ pub fn instructions(role: Role) -> &'static str {
     match role {
         Role::Pc => PC_INSTRUCTIONS,
         Role::Gm => GM_INSTRUCTIONS,
+        Role::FreePc => FREE_PC_INSTRUCTIONS,
+        Role::FreeGm => FREE_GM_INSTRUCTIONS,
     }
 }
 
@@ -601,6 +835,13 @@ fn tools(role: Role) -> Value {
                          happened in your hearing and the decision that needs your response.",
             Role::Gm => "Your seat at the table: everything that has happened, who hears you, \
                          what needs your response and your preparation for it.",
+            Role::FreePc => "Your seat at the table: the PC you play, who hears you, what has \
+                             happened in your hearing, the beat and its stage, who has had \
+                             their say, whose say is owed and what needs your response.",
+            Role::FreeGm => "Your seat at the table: everything that has happened, the beat \
+                             and its stage, who has had their say, whose say is owed, the \
+                             attempts in the order they were declared, what needs your \
+                             response and your preparation.",
         },
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
@@ -716,6 +957,260 @@ fn tools(role: Role) -> Value {
                         "words": {"type": "string", "description": "What follows the choice."},
                     },
                     "required": ["decision", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            wait,
+        ]),
+        Role::FreePc | Role::FreeGm => free_tools(role, get_context),
+    }
+}
+
+/// The tools of a seat in a scene of free play, after `get_context`.
+fn free_tools(role: Role, get_context: Value) -> Value {
+    let wait = json!({
+        "name": "wait_for_event",
+        "description": match role {
+            Role::FreeGm => "Wait until something needs you at the table: a question, the last \
+                             say of a beat, the answer to your clarification, the roll for \
+                             your check or the attempt's withdrawal, or the end of the scene. \
+                             What others say meanwhile comes with its answer. It can take a \
+                             long time; call it again after it returns.",
+            _ => "Wait until something needs you at the table: the next beat opening, the GM's \
+                  answer to your question, the GM asking about your attempt or calling a check \
+                  on it, or the end of the scene. What others say meanwhile comes with its \
+                  answer. It can take a long time; call it again after it returns.",
+        },
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    });
+    let beat = json!({
+        "type": "integer",
+        "minimum": 1,
+        "description": "The beat's number, as `get_context` shows it.",
+    });
+    let parts = |what: &str| {
+        json!({
+            "type": "array",
+            "description": what,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "words": {"type": "string", "description": "What is told or said."},
+                    "speaker": {
+                        "type": "string",
+                        "description": "The non-player character who says the words, by \
+                                        name. Leave it out for narration.",
+                    },
+                },
+                "required": ["words"],
+                "additionalProperties": false,
+            },
+        })
+    };
+    match role {
+        Role::FreeGm => json!([
+            get_context,
+            {
+                "name": "open_beat",
+                "description": "Open the beat `get_context` names, with your narration and \
+                                what the world's people say, in order. The first beat needs \
+                                narration, and so does a beat after one in which an attempt \
+                                stood; otherwise no parts lets the PCs go on talking.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "parts": parts("Narration, and what named non-player characters say, in order."),
+                    },
+                    "required": ["beat", "parts"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "answer_question",
+                "description": "Answer a question a PC asked you, which `get_context` shows with \
+                                its number: what the character can tell, that they would have \
+                                to try it, or that it cannot be done, and your words. Whoever \
+                                saw the question sees the answer. Answer every question before \
+                                you ask about an attempt, call a check, resolve an attempt or \
+                                open a beat.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "question": {"type": "integer", "minimum": 1, "description": "The question's number, as `get_context` shows it."},
+                        "kind": {
+                            "type": "string",
+                            "enum": ["can_tell", "would_have_to_try", "cannot_be_done"],
+                            "description": "can_tell: what the character can tell. \
+                                            would_have_to_try: the character would have to \
+                                            try it, in a say. cannot_be_done: it cannot be \
+                                            done.",
+                        },
+                        "words": {"type": "string", "description": "Your answer, in your own words."},
+                    },
+                    "required": ["question", "kind", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "ask_about_attempt",
+                "description": "Before you resolve the attempt in hand, ask its player one \
+                                clarification: what they are after, or how they go about it. \
+                                Everyone present sees it. The player answers, which makes the \
+                                attempt exact and adds no other, or withdraws the attempt. Each \
+                                attempt has one clarification.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "pc": {"type": "string", "description": "The PC whose attempt is in hand, by name."},
+                        "words": {"type": "string", "description": "What you ask about the attempt."},
+                    },
+                    "required": ["beat", "pc", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "call_check",
+                "description": "Call a check on the attempt in hand when its outcome is \
+                                uncertain, instead of telling what follows: how hard it is and \
+                                what the PC can tell is at risk. Likely needs 6 or more on two \
+                                six-sided dice, uncertain 8 or more, unlikely 10 or more. \
+                                Everyone present sees it. The player rolls or withdraws the \
+                                attempt; the table rolls the dice. One attempt has at most one \
+                                check.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "pc": {"type": "string", "description": "The PC whose attempt is in hand, by name."},
+                        "difficulty": {
+                            "type": "string",
+                            "enum": ["likely", "uncertain", "unlikely"],
+                            "description": "How hard the attempt is.",
+                        },
+                        "risk": {"type": "string", "description": "What the PC can tell is at risk."},
+                    },
+                    "required": ["beat", "pc", "difficulty", "risk"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "narrate_outcome",
+                "description": "Resolve the attempt in hand, the first unresolved one in the \
+                                order the beat's attempts were declared: tell what follows \
+                                it, in your own words. When dice were rolled for it, tell what \
+                                follows from the recorded result.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "pc": {"type": "string", "description": "The PC whose attempt this resolves, by name."},
+                        "parts": parts("What follows the attempt: narration, and what named non-player characters say, in order."),
+                    },
+                    "required": ["beat", "pc", "parts"],
+                    "additionalProperties": false,
+                },
+            },
+            wait,
+        ]),
+        _ => json!([
+            get_context,
+            {
+                "name": "read_dossier",
+                "description": "Read more of what is written about your PC: with no section, \
+                                the titles of its sections; with one of those titles, that \
+                                section.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "section": {"type": "string", "description": "A section's title, as `read_dossier` lists them."},
+                    },
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "say",
+                "description": "Have your PC's one say in the open beat, whole: its words, if \
+                                any, and then an attempt or a pass, which everyone present \
+                                sees. Name one companion in `to` to say the words to them \
+                                privately; the GM hears them too.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "words": {"type": "string", "description": "What your PC says, if anything."},
+                        "to": {
+                            "type": "string",
+                            "description": "One companion's name, to say the words to them \
+                                            privately; the GM hears them too. Leave it out \
+                                            to say them to everyone present.",
+                        },
+                        "attempt": {"type": "string", "description": "What your PC attempts. Give this or pass, not both."},
+                        "pass": {"type": "boolean", "description": "True when your PC attempts nothing this beat."},
+                    },
+                    "required": ["beat"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "ask_gm",
+                "description": "Ask the GM a question out of character while the beat is open, \
+                                before or after your say: what your PC perceives or knows, \
+                                whether something can be done and how hard it looks, or how a \
+                                rule works. It is not your say and attempts nothing. Three in \
+                                each beat. Everyone present sees it and its answer, unless you \
+                                ask the GM alone.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "words": {"type": "string", "description": "Your question."},
+                        "alone": {"type": "boolean", "description": "True to ask the GM alone: only you and the GM see the question and its answer."},
+                    },
+                    "required": ["beat", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "answer_gm",
+                "description": "Answer the GM's clarification of your attempt: what your PC is \
+                                after, or how they go about it. Everyone present sees it. It \
+                                makes the attempt exact and adds no other attempt.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "words": {"type": "string", "description": "Your answer."},
+                    },
+                    "required": ["beat", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "roll_dice",
+                "description": "Roll for the check the GM called on your attempt. The table \
+                                rolls two six-sided dice, records them and shows everyone \
+                                present the dice, the number needed and the result. The same \
+                                call again tells the same dice.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"beat": beat},
+                    "required": ["beat"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "withdraw_attempt",
+                "description": "Withdraw your attempt while the GM's clarification of it, or a \
+                                check called on it, waits for you. It is not made: your words \
+                                stand, everyone present sees the withdrawal, and your PC \
+                                attempts nothing else in this beat. Nothing is withdrawn after \
+                                the roll.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"beat": beat},
+                    "required": ["beat"],
                     "additionalProperties": false,
                 },
             },

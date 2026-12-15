@@ -121,13 +121,32 @@ pub struct Scene {
     pub title: &'static str,
     pub framing: &'static str,
     pub pcs: &'static [Pc],
-    pub first: &'static str,
-    pub steps: &'static [Step],
+    /// How the scene moves: by prepared decisions, or in beats of free play.
+    pub moves: Moves,
     pub secrets: &'static [Secret],
     /// The common history every seat is given, the GM's included.
     pub common: &'static [String],
     /// What is written about each PC, for its own seat.
     pub dossiers: &'static [Dossier],
+}
+
+/// How a scene moves. What every scene shares, its seats, framing, secrets and what is
+/// written for each seat, is the [`Scene`]'s own.
+#[derive(Debug)]
+pub enum Moves {
+    /// By decisions someone prepared: the GM poses each to its PC, who chooses one of its
+    /// options, and the GM tells what follows.
+    Prepared {
+        /// The step that opens first.
+        first: &'static str,
+        steps: &'static [Step],
+    },
+    /// In beats of free play, with no decisions: the GM opens each beat, each PC present
+    /// has one say, and the GM resolves what they attempted. `preparation` is the GM's,
+    /// for its seat alone.
+    Beats {
+        preparation: &'static [&'static str],
+    },
 }
 
 /// The GM's seat, named as the table names it to the players.
@@ -155,8 +174,37 @@ impl Scene {
         std::iter::once(&GM_SEAT).chain(pcs.iter())
     }
 
+    /// Whether the scene moves in beats of free play.
+    pub fn free(&self) -> bool {
+        matches!(self.moves, Moves::Beats { .. })
+    }
+
+    /// The step that opens first, in a prepared scene.
+    pub fn first(&self) -> Option<&'static str> {
+        match self.moves {
+            Moves::Prepared { first, .. } => Some(first),
+            Moves::Beats { .. } => None,
+        }
+    }
+
+    /// The prepared scene's steps; a scene of free play has none.
+    pub fn steps(&self) -> &'static [Step] {
+        match self.moves {
+            Moves::Prepared { steps, .. } => steps,
+            Moves::Beats { .. } => &[],
+        }
+    }
+
+    /// The GM's preparation for free play; a prepared scene's is in its steps.
+    pub fn preparation(&self) -> &'static [&'static str] {
+        match self.moves {
+            Moves::Prepared { .. } => &[],
+            Moves::Beats { preparation } => preparation,
+        }
+    }
+
     pub fn step(&self, id: &str) -> Option<&'static Step> {
-        self.steps.iter().find(|step| step.id == id)
+        self.steps().iter().find(|step| step.id == id)
     }
 
     /// What is written about the PC seated at `id`, if anything is.
@@ -190,12 +238,14 @@ impl Scene {
     /// dossier.
     pub fn given(&self, id: &str) -> Vec<&'static str> {
         let mut given = vec![self.title, self.framing];
-        let steps: &'static [Step] = self.steps;
-        for step in steps {
+        for step in self.steps() {
             given.push(step.question);
             for option in step.options {
                 given.extend([option.action, option.consequence]);
             }
+        }
+        if id == GM {
+            given.extend(self.preparation());
         }
         given.extend(self.secrets_of(id));
         let common: &'static [String] = self.common;
@@ -227,7 +277,6 @@ pub static ORIGINAL: Scene = Scene {
             name: "Maren Esk",
         },
     ],
-    first: "ferry",
     secrets: &[
         Secret {
             holder: "garrow",
@@ -240,66 +289,115 @@ pub static ORIGINAL: Scene = Scene {
                    while his men carry stolen grain along the far bank by torchlight.",
         },
     ],
-    steps: &[
-        Step {
-            id: "ferry",
-            seat: "ilse",
-            question: "The ferryman offers to take one passenger across tonight for a silver \
+    moves: Moves::Prepared {
+        first: "ferry",
+        steps: &[
+            Step {
+                id: "ferry",
+                seat: "ilse",
+                question: "The ferryman offers to take one passenger across tonight for a silver \
                        piece. What does Ilse do?",
-            options: &[
-                Outcome {
-                    action: "Pay the ferryman and cross tonight.",
-                    consequence: "Halfway across, the guide rope snaps. The raft swings into the \
+                options: &[
+                    Outcome {
+                        action: "Pay the ferryman and cross tonight.",
+                        consequence: "Halfway across, the guide rope snaps. The raft swings into the \
                                   current with Ilse and the ferryman aboard, and the weir roars \
                                   somewhere downstream.",
-                    next: Some("drift"),
-                },
-                Outcome {
-                    action: "Refuse, and keep watch on the bank until the water falls.",
-                    consequence: "Ilse settles beneath the alders to watch. Near midnight, \
+                        next: Some("drift"),
+                    },
+                    Outcome {
+                        action: "Refuse, and keep watch on the bank until the water falls.",
+                        consequence: "Ilse settles beneath the alders to watch. Near midnight, \
                                   torches gather on the far bank and a horn sounds from the \
                                   direction of the village.",
-                    next: Some("horn"),
-                },
-            ],
-        },
-        Step {
-            id: "drift",
-            seat: "ilse",
-            question: "The raft is drifting toward the weir. What does Ilse do?",
-            options: &[
-                Outcome {
-                    action: "Drive the pole into the riverbed and steer for the far bank.",
-                    consequence: "The pole bites. The raft grounds on the far bank, soaked but \
+                        next: Some("horn"),
+                    },
+                ],
+            },
+            Step {
+                id: "drift",
+                seat: "ilse",
+                question: "The raft is drifting toward the weir. What does Ilse do?",
+                options: &[
+                    Outcome {
+                        action: "Drive the pole into the riverbed and steer for the far bank.",
+                        consequence: "The pole bites. The raft grounds on the far bank, soaked but \
                                   whole, and the ferryman scrambles ashore after Ilse.",
-                    next: None,
-                },
-                Outcome {
-                    action: "Lash herself to the raft and ride out the weir.",
-                    consequence: "The raft strikes the weir's lip and lodges there, tilted but \
+                        next: None,
+                    },
+                    Outcome {
+                        action: "Lash herself to the raft and ride out the weir.",
+                        consequence: "The raft strikes the weir's lip and lodges there, tilted but \
                                   holding. Ilse is wet through, and still on the river.",
-                    next: None,
-                },
-            ],
-        },
-        Step {
-            id: "horn",
-            seat: "ilse",
-            question: "The horn sounds again. What does Ilse do?",
-            options: &[
-                Outcome {
-                    action: "Cross on the ferry now.",
-                    consequence: "The ferryman grumbles but takes her silver. Ilse reaches the \
+                        next: None,
+                    },
+                ],
+            },
+            Step {
+                id: "horn",
+                seat: "ilse",
+                question: "The horn sounds again. What does Ilse do?",
+                options: &[
+                    Outcome {
+                        action: "Cross on the ferry now.",
+                        consequence: "The ferryman grumbles but takes her silver. Ilse reaches the \
                                   far bank as the torches move off toward the village.",
-                    next: None,
-                },
-                Outcome {
-                    action: "Stay hidden and watch the torches.",
-                    consequence: "The torches wait an hour, then turn back the way they came. \
+                        next: None,
+                    },
+                    Outcome {
+                        action: "Stay hidden and watch the torches.",
+                        consequence: "The torches wait an hour, then turn back the way they came. \
                                   Whoever they were, they did not see Ilse.",
-                    next: None,
-                },
-            ],
+                        next: None,
+                    },
+                ],
+            },
+        ],
+    },
+    common: &[],
+    dossiers: &[],
+};
+
+/// The public scene of free play, invented for this repository, with the original scene's
+/// three stand-in characters. Nothing in it is prepared as a decision: the GM opens each
+/// beat from its preparation, and the PCs say what they attempt. It ends when the owner
+/// stops it.
+pub static FREE_PLAY: Scene = Scene {
+    id: "sallow-mill/1",
+    title: "The Night at Sallow Mill",
+    framing: "Rain drums on the yard of Sallow Mill. The miller, Hobb Carrow, has not been \
+              seen since noon. His door is barred from within, and a lamp burns in the loft \
+              above the great wheel. Odile Fenn, a carter bound for the coast, waits under the \
+              eaves with her mule, her cart sunk to the axle in the mud beside the millrace.",
+    pcs: ORIGINAL.pcs,
+    moves: Moves::Beats {
+        preparation: &[
+            "What Odile Fenn wants: her cart out of the mud and on the coast road before the \
+             reeve's riders pass at dawn, for two of its barrels hold salt she paid no duty on. \
+             She offers what she saw at noon to whoever helps her, and she will not say it \
+             first.",
+            "What Odile saw at noon: two men in grey cloaks took the miller up the outside \
+             stair to the loft. They are still there, waiting for someone who owes them money.",
+            "The ways into the loft: the stair inside the barred mill, or the great wheel, \
+             whose top paddles reach the loft door. A brake lever in the yard holds the wheel \
+             still against the millrace. Whoever frees the brake sets the wheel turning, and \
+             with it anyone who is climbing it.",
+            "Uncertain and worth attempting: forcing the barred door, climbing the wet wheel, \
+             working the cart free of the mud, and getting past the men in grey.",
+        ],
+    },
+    secrets: &[
+        Secret {
+            holder: "garrow",
+            fact: "You know the men in grey: they collect debts for a moneylender in Marlow. \
+                   One of them, Teodric, once let you go when he could have broken your hands, \
+                   and he will know your face.",
+        },
+        Secret {
+            holder: GM,
+            fact: "Hobb Carrow owes the Marlow moneylender forty silver. The men in grey mean \
+                   to frighten him into paying, not to kill him, unless someone draws steel on \
+                   them.",
         },
     ],
     common: &[],

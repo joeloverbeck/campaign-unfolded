@@ -3,8 +3,8 @@
 
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
-use campaign_table::scene::{ORIGINAL, Scene};
-use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, waits};
+use campaign_table::scene::{FREE_PLAY, ORIGINAL, Scene};
+use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, sitting, waits};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -17,6 +17,8 @@ fn usage() -> String {
     format!(
         "usage: campaign-table [--seat {seats}] [--hand-over SEAT[=claude|codex]]...
                       [--store PATH]
+       campaign-table --free-play [--seat SEAT] [--hand-over SEAT[=claude|codex]]...
+                      [--store PATH]
        campaign-table --prepare-rehearsal SITUATION [--store PATH]
        campaign-table --rehearsal SITUATION [--seat SEAT] [--hand-over SEAT[=claude|codex]]...
                       [--store PATH]
@@ -24,12 +26,19 @@ fn usage() -> String {
        campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
        campaign-table --record-client-check claude|codex [--store PATH]
        campaign-table --waits [--store PATH]
+       campaign-table --free-play --beats [--store PATH]
 
 Plays the original scene at a text table, as the scene's first PC unless --seat names
 another seat: a PC, or the GM. The table is kept in PATH, by default
 $XDG_DATA_HOME/campaign-unfolded/original-scene.sqlite, and resumes from it. While it
 runs, agent seats reach it on a socket beside PATH. While nobody holds the GM's seat,
 the scene's prepared words stand in for the GM.
+
+--free-play plays the public scene of free play instead, with the same three PCs: the GM
+opens each beat, each PC present has one say, and the GM resolves what they attempted.
+Nothing in it is prepared as a decision, so nothing stands in for the GM: hand the GM's
+seat over, and play a PC at the console. Its table is kept by default in
+$XDG_DATA_HOME/campaign-unfolded/free-play.sqlite.
 
 --prepare-rehearsal reads the private situation file SITUATION and the party archive it
 names, checks them, and records the archive's SHA-256 privately beside the rehearsal's
@@ -59,7 +68,14 @@ client and seat: when each wait started and ended, what woke it, the lines that 
 it without waking it because its seat had had its say, and the calls a seat made with
 nothing to act on; words the table accepts are play, not idle calls, and words it did
 not say because the seat had had its say are idle calls. The running table keeps them
-beside PATH."
+beside PATH.
+
+--beats shows the owner's report of free play at that table, beat by beat: everything
+said and done there, private words and questions for the GM alone among them; each PC's
+questions, the clarifications, withdrawals and checks with their dice; and from the
+diagnostics, what woke each seat in each beat, a seat that waited while it owed a
+response, and each refusal a seat met. It changes nothing at the table, and no seat
+sees it."
     )
 }
 
@@ -73,10 +89,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// What the owner is told on naming free play and a rehearsal together.
+const ONE_SCENE: &str = "Name one scene: --free-play, or a situation with --prepare-rehearsal \
+                         or --rehearsal.";
+
 /// The table the command line asks for.
 enum Asked {
     /// The original scene.
     Original,
+    /// The public scene of free play.
+    FreePlay,
     /// The preparation of the private rehearsal the situation file describes.
     Prepare(PathBuf),
     /// The private rehearsal the situation file describes.
@@ -92,15 +114,21 @@ fn play() -> Result<(), String> {
     let mut confirm = None;
     let mut checked = None;
     let mut waits = false;
+    let mut beats = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seat" | "--pc" => seat = Some(args.next().ok_or_else(usage)?),
             "--rehearsal" | "--prepare-rehearsal" => {
-                if !matches!(asked, Asked::Original) {
-                    return Err(
-                        "Name one situation, with --prepare-rehearsal or --rehearsal.".to_owned(),
-                    );
+                match asked {
+                    Asked::Original => {}
+                    Asked::FreePlay => return Err(ONE_SCENE.to_owned()),
+                    Asked::Prepare(_) | Asked::Rehearse(_) => {
+                        return Err(
+                            "Name one situation, with --prepare-rehearsal or --rehearsal."
+                                .to_owned(),
+                        );
+                    }
                 }
                 let situation = PathBuf::from(args.next().ok_or_else(usage)?);
                 let situation = std::path::absolute(&situation)
@@ -110,6 +138,12 @@ fn play() -> Result<(), String> {
                 } else {
                     Asked::Rehearse(situation)
                 };
+            }
+            "--free-play" => {
+                if !matches!(asked, Asked::Original) {
+                    return Err(ONE_SCENE.to_owned());
+                }
+                asked = Asked::FreePlay;
             }
             "--store" => store = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             "--hand-over" => {
@@ -126,6 +160,7 @@ fn play() -> Result<(), String> {
             }
             "--readiness" => readiness = true,
             "--waits" => waits = true,
+            "--beats" => beats = true,
             "--confirm-no-extra-usage" => {
                 let client = args.next().ok_or_else(usage)?;
                 confirm = Some(
@@ -150,6 +185,7 @@ fn play() -> Result<(), String> {
     let store = match (store, &asked) {
         (Some(store), _) => store,
         (None, Asked::Original) => private_data()?.join("original-scene.sqlite"),
+        (None, Asked::FreePlay) => private_data()?.join("free-play.sqlite"),
         (None, _) => private_data()?.join("rehearsal.sqlite"),
     };
     let store = std::path::absolute(&store)
@@ -180,6 +216,22 @@ fn play() -> Result<(), String> {
         print!("{}", waits::report(&waits::read(&kept)?));
         return Ok(());
     }
+    if beats {
+        if !matches!(asked, Asked::FreePlay) {
+            return Err("--beats reports free play: add --free-play.".to_owned());
+        }
+        if !store.exists() {
+            println!("No table is kept in {}.", store.display());
+            return Ok(());
+        }
+        let calls = if kept.exists() {
+            Some(waits::read(&kept)?)
+        } else {
+            None
+        };
+        print!("{}", sitting::report(&store, &FREE_PLAY, calls.as_deref())?);
+        return Ok(());
+    }
     let scene: &'static Scene = match &asked {
         Asked::Prepare(situation) => {
             print!(
@@ -197,6 +249,7 @@ fn play() -> Result<(), String> {
             rehearsal.scene
         }
         Asked::Original => &ORIGINAL,
+        Asked::FreePlay => &FREE_PLAY,
     };
     let seat = seat.unwrap_or_else(|| scene.pcs[0].id.to_owned());
     let known = |seat: &str| scene.seat(seat).is_some();

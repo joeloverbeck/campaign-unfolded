@@ -1198,7 +1198,8 @@ pub fn record_client_check(client: Client, host: &Host) -> Result<String, String
 }
 
 /// The launch profile the table gives a client's seats, as text: for a PC seat and a GM
-/// seat, the arguments that start a fresh session and a resumed one, what the owner types
+/// seat, in a prepared scene and in free play, the arguments that start a fresh session
+/// and a resumed one, what the owner types
 /// into each, the session's environment, and every file and folder the profile writes. A
 /// client check holds for the profile it was run with, named by its fingerprint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1247,6 +1248,8 @@ fn profile_in(client: Client, scratch: &Path) -> Result<Profile, String> {
     for (name, role) in [
         ("pc", crate::bridge::Role::Pc),
         ("gm", crate::bridge::Role::Gm),
+        ("free-pc", crate::bridge::Role::FreePc),
+        ("free-gm", crate::bridge::Role::FreeGm),
     ] {
         let launch = scratch.join(format!("table.{name}.1.seat"));
         let folder = scratch.join(format!("table.seats/{name}-1"));
