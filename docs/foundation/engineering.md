@@ -18,7 +18,7 @@ The owner accepted a scoped waiver of `EVID-6` under `ADOPT-2`: three materially
 
 ## EVID-6 waiver widened 2026-12-15
 
-The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40). The waiver of 2026-12-11 stays as it is, and this one does not edit the constitution either.
+The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40). It waives the same rule: `EVID-6`'s three materially different real cases and an independent holdout before cross-product adoption. The waiver of 2026-12-11 stays as it is, and this one does not edit the constitution either.
 
 - **Scope.** These mechanisms, as Campaign Unfolded uses them with at least one existing Unfolded game:
   - `unfolded-random`'s fresh seed, generator and index;
@@ -29,10 +29,12 @@ The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40
   - the `wgpu-hal` patch;
   - the upstream change that gives typed text to the agent seat's keys, whose other consumer is Cuba Libre.
 - **Not covered.** `unfolded-lettering`, `drawable_text`, and any extraction of the conversation panel, the pacing rule or the themes.
-- **Reason.** Spec #40 needs dice for its stand-in check and a window that tests can drive, observe and picture. The shared repository holds each of these, and the owner ruled that Campaign duplicates no behavior it holds.
+- **Reason.** Spec #40 needs dice for its stand-in check and a window that tests can drive, observe and picture. The shared repository holds each of these, and on the same day the owner ruled that Campaign duplicates no behavior it holds.
 - **Accepted risk.** Campaign is the first game whose window is a client of a separate headless table, and the first to type whole paragraphs and scroll a conversation through the agent seat. That may expose assumptions the existing games share, so a later case may force an interface change or a reversal. The typing change may also reach a game whose own text field reads typed text, so its pull request checks every consumer.
-- **Appetite.** Reassess after two active hours per extraction attempt. One extraction is planned, the typing change, and it still follows step 4 above.
-- **Ends.** For a given mechanism: an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. It also ends when spec #40 closes, for any mechanism Campaign does not consume by then.
+- **Appetite.** Two active hours per extraction attempt, then reassess. One extraction is planned: the typing change.
+- **Ends.** For a given mechanism: an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. It also ends when spec #40 closes, for any mechanism Campaign does not consume by then. The owner added this end because the window's mechanisms are decided before step 1 of that spec is accepted. If the pacing proof changes the plan, nothing stays waived unused.
+
+The typing change still follows step 4 above.
 
 [Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7729934988)
 
