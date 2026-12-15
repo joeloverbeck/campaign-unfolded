@@ -145,6 +145,10 @@ pub enum Op {
     AnswerGm,
     /// A PC's `withdraw_attempt`.
     WithdrawAttempt,
+    /// The GM's `call_check`.
+    CallCheck,
+    /// A PC's `roll_dice`.
+    RollDice,
 }
 
 impl Op {
@@ -166,6 +170,8 @@ impl Op {
             Self::AskAboutAttempt => "ask_about_attempt",
             Self::AnswerGm => "answer_gm",
             Self::WithdrawAttempt => "withdraw_attempt",
+            Self::CallCheck => "call_check",
+            Self::RollDice => "roll_dice",
         }
     }
 }
@@ -581,6 +587,8 @@ fn tool(call: &Call) -> String {
         Op::AskAboutAttempt => "ask_about_attempt",
         Op::AnswerGm => "answer_gm",
         Op::WithdrawAttempt => "withdraw_attempt",
+        Op::CallCheck => "call_check",
+        Op::RollDice => "roll_dice",
         Op::Leave => "(its MCP server left: the client ended)",
     }
     .to_owned()

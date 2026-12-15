@@ -19,8 +19,9 @@ const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one li
                             say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
                             `/tell NAME` to say the words privately to one companion (the GM \
                             hears them too). When the GM asks about your attempt, `/answer \
-                            WORDS` answers it and `/withdraw` withdraws the attempt. \
-                            `/dossier` or `/dossier SECTION` reads more of what is written \
+                            WORDS` answers it and `/withdraw` withdraws the attempt; when it \
+                            calls a check on your attempt, `/roll` rolls the dice and \
+                            `/withdraw` withdraws the attempt. `/dossier` or `/dossier SECTION` reads more of what is written \
                             about your PC, `/stop` ends the scene for the party, and `/quit` \
                             leaves the table.";
 
@@ -239,11 +240,13 @@ impl Console {
             "/sit",
             "/take-back",
         ];
-        // What the GM asked of the owner's attempt is answered, or the attempt withdrawn.
+        // What the GM asked of the owner's attempt is answered or rolled for, or the attempt
+        // withdrawn.
         if let Some(beat) = self.beat {
             let answered = match (command, rest) {
                 ("/answer", "") => return Some(format!("{}\n", self.help())),
                 ("/answer", words) => Some(table.answer_gm(caller, &key, beat, words)),
+                ("/roll", "") => Some(table.roll_dice(caller, &key, beat)),
                 ("/withdraw", "") => Some(table.withdraw_attempt(caller, &key, beat)),
                 _ => None,
             };

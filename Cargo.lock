@@ -42,6 +42,7 @@ dependencies = [
  "tempfile",
  "unfolded-agent-players",
  "unfolded-agent-transport",
+ "unfolded-random",
  "zip",
 ]
 
@@ -539,6 +540,11 @@ dependencies = [
  "rustix",
  "tempfile",
 ]
+
+[[package]]
+name = "unfolded-random"
+version = "0.1.0"
+source = "git+https://github.com/joeloverbeck/unfolded-tabletop?rev=0e1f4c46af5ebaf03498c28d712ed006640b8a0c#0e1f4c46af5ebaf03498c28d712ed006640b8a0c"
 
 [[package]]
 name = "unfolded-seat-client"

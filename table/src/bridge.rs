@@ -11,9 +11,9 @@
 //! **Roles.** In a prepared scene, a PC's session gets the tools to speak and to choose;
 //! the GM's gets the tools to narrate, to pose a decision and to narrate what follows it.
 //! In a scene of free play, a PC's session gets the tools to have its say, to answer the
-//! GM's clarification of its attempt and to withdraw the attempt; the GM's gets the tools
-//! to open a beat, to ask a clarification of an attempt and to resolve it. All can read
-//! their seat and wait.
+//! GM's clarification of its attempt, to roll for a check called on it and to withdraw the
+//! attempt; the GM's gets the tools to open a beat, to ask a clarification of an attempt,
+//! to call a check on it and to resolve it. All can read their seat and wait.
 //! A seat is offered only the tools its role and scene can use; the table, not the list
 //! of tools, decides what a seat may do.
 //!
@@ -85,8 +85,14 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      your PC is after, or how they go about it. Answer it with answer_gm, which makes the \
      attempt exact and adds no other, or withdraw the attempt with withdraw_attempt: a \
      withdrawn attempt is not made, your words stand, and your PC attempts nothing else in \
-     that beat. Otherwise what is said is said. Nothing times out. When nothing needs you, \
-     call wait_for_event: it returns when the next beat opens or something else needs you.";
+     that beat. When the outcome is uncertain, the GM may call a check on your attempt \
+     instead: it names how hard the attempt is and what your PC can tell is at risk. Then \
+     roll with roll_dice, or withdraw the attempt with withdraw_attempt. No dice are rolled \
+     before you choose: the table rolls two six-sided dice, records them and shows everyone \
+     present the dice, the number needed and the result, and the GM tells what follows. \
+     Nothing is withdrawn after the roll. Otherwise what is said is said. Nothing times out. \
+     When nothing needs you, call wait_for_event: it returns when the next beat opens or \
+     something else needs you.";
 
 const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. Call \
      get_context to see the scene, your preparation, the beat and what needs your response. \
@@ -101,7 +107,13 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      clarification with ask_about_attempt: what they are after, or how they go about it. Do \
      not settle an unclear attempt against the player without asking. The player answers, \
      which makes the attempt exact and adds no other, or withdraws the attempt: a withdrawn \
-     attempt is not made, and you go on to the next. When an attempt would bring a \
+     attempt is not made, and you go on to the next. When an attempt's outcome is \
+     uncertain, call a check on it with call_check instead of telling what follows: how hard \
+     it is, likely, uncertain or unlikely, and what the PC can tell is at risk. One attempt \
+     has at most one check, and a clarification comes before it. The player then rolls or \
+     withdraws the attempt. You do not roll, and you state no dice: the table rolls two \
+     six-sided dice, records them and shows everyone the dice, the number needed and the \
+     result. Tell what follows from that recorded result. When an attempt would bring a \
      consequence on another PC, stop there and ask that PC by name, and settle it after \
      their next say. When nothing needs you, call wait_for_event: it returns when the last \
      say arrives or something else needs you.";
@@ -673,6 +685,23 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
                 "beat": beat,
             })
         }),
+        (Role::FreeGm, "call_check") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "call_check",
+                "key": format!("call_check/{arguments}"),
+                "beat": beat,
+                "pc": text("pc")?,
+                "difficulty": optional("difficulty"),
+                "risk": optional("risk"),
+            }))
+        }),
+        (Role::FreePc, "roll_dice") => beat().map(|beat| {
+            json!({
+                "op": "roll_dice",
+                "key": format!("roll_dice/{arguments}"),
+                "beat": beat,
+            })
+        }),
         (Role::FreeGm, "narrate_outcome") => beat().and_then(|beat| {
             Ok(json!({
                 "op": "resolve",
@@ -886,12 +915,12 @@ fn free_tools(role: Role, get_context: Value) -> Value {
         "name": "wait_for_event",
         "description": match role {
             Role::FreeGm => "Wait until something needs you at the table: the last say of a \
-                             beat, the answer to your clarification or the attempt's \
-                             withdrawal, or the end of the scene. What others say meanwhile \
+                             beat, the answer to your clarification, the roll for your \
+                             check, the attempt's withdrawal, or the end of the scene. What others say meanwhile \
                              comes with its answer. It can take a long time; call it again \
                              after it returns.",
             _ => "Wait until something needs you at the table: the next beat opening, the GM \
-                  asking about your attempt, or the end of the scene. What others say \
+                  asking about your attempt or calling a check on it, or the end of the scene. What others say \
                   meanwhile comes with its answer. It can take a long time; call it again \
                   after it returns.",
         },
@@ -959,10 +988,36 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 },
             },
             {
+                "name": "call_check",
+                "description": "Call a check on the attempt in hand when its outcome is \
+                                uncertain, instead of telling what follows: how hard it is and \
+                                what the PC can tell is at risk. Likely needs 6 or more on two \
+                                six-sided dice, uncertain 8 or more, unlikely 10 or more. \
+                                Everyone present sees it. The player rolls or withdraws the \
+                                attempt; the table rolls the dice. One attempt has at most one \
+                                check.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "pc": {"type": "string", "description": "The PC whose attempt is in hand, by name."},
+                        "difficulty": {
+                            "type": "string",
+                            "enum": ["likely", "uncertain", "unlikely"],
+                            "description": "How hard the attempt is.",
+                        },
+                        "risk": {"type": "string", "description": "What the PC can tell is at risk."},
+                    },
+                    "required": ["beat", "pc", "difficulty", "risk"],
+                    "additionalProperties": false,
+                },
+            },
+            {
                 "name": "narrate_outcome",
                 "description": "Resolve the attempt in hand, the first unresolved one in the \
                                 order the beat's attempts were declared: tell what follows \
-                                it, in your own words.",
+                                it, in your own words. When dice were rolled for it, tell what \
+                                follows from the recorded result.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1031,11 +1086,25 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 },
             },
             {
+                "name": "roll_dice",
+                "description": "Roll for the check the GM called on your attempt. The table \
+                                rolls two six-sided dice, records them and shows everyone \
+                                present the dice, the number needed and the result. The same \
+                                call again tells the same dice.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"beat": beat},
+                    "required": ["beat"],
+                    "additionalProperties": false,
+                },
+            },
+            {
                 "name": "withdraw_attempt",
-                "description": "Withdraw your attempt while the GM's clarification of it \
-                                waits for you. It is not made: your words stand, everyone \
-                                present sees the withdrawal, and your PC attempts nothing else \
-                                in this beat.",
+                "description": "Withdraw your attempt while the GM's clarification of it, or a \
+                                check called on it, waits for you. It is not made: your words \
+                                stand, everyone present sees the withdrawal, and your PC \
+                                attempts nothing else in this beat. Nothing is withdrawn after \
+                                the roll.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"beat": beat},

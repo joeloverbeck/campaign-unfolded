@@ -21,6 +21,22 @@ pub fn entry(entry: &Entry) -> String {
         ),
         Kind::Clarified => format!("{speaker} clarifies: {}", entry.text),
         Kind::Withdrawal => format!("{speaker} withdraws the attempt: {}", entry.text),
+        Kind::Check => format!(
+            "The GM calls a check on {}'s attempt: {}. At risk: {}",
+            entry.resolves.as_deref().unwrap_or("someone"),
+            entry
+                .check
+                .as_ref()
+                .map_or_else(String::new, crate::check::Check::stakes),
+            entry.text
+        ),
+        Kind::Roll => format!(
+            "{speaker} rolls {}.",
+            entry
+                .check
+                .as_ref()
+                .map_or_else(String::new, crate::check::Check::outcome)
+        ),
         Kind::Said | Kind::Narration | Kind::Speech | Kind::Words => {
             match (&entry.speaker, &entry.to) {
                 (Some(speaker), Some(to)) => {
@@ -231,6 +247,25 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
                         "     The table waits for {} to answer or withdraw it.\n",
                         attempted.by
                     )),
+                }
+            }
+            if let Some(check) = &attempted.check {
+                out.push_str(&format!(
+                    "     The GM called a check: {}. At risk: {}\n",
+                    check.stakes(),
+                    check.risk
+                ));
+                if check.roll.is_some() {
+                    out.push_str(&format!(
+                        "     {} rolled {}.\n",
+                        attempted.by,
+                        check.outcome()
+                    ));
+                } else if !attempted.withdrawn {
+                    out.push_str(&format!(
+                        "     The table waits for {} to roll or withdraw it.\n",
+                        attempted.by
+                    ));
                 }
             }
         }
