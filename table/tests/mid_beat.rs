@@ -12,7 +12,7 @@ mod support;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use support::holds;
-use support::play::{Agent, Owner};
+use support::play::{Agent, Owner, PATIENCE};
 
 /// The table's command line `line`, split into its arguments.
 fn args(line: &str) -> Vec<&str> {
@@ -511,6 +511,43 @@ impl Party {
         };
         std::mem::replace(playing, incoming)
     }
+
+    /// The owner hands the seat `seat`, its PC named `name`, to a new controller while its
+    /// session holds a wait for the table: the outgoing session, what its wait answered,
+    /// and whether the wait was refused.
+    fn hands_over_waiting(&mut self, seat: &str, name: &str) -> (Agent, String, bool) {
+        let Self {
+            owner,
+            gm,
+            garrow,
+            maren,
+            ..
+        } = self;
+        let playing = match seat {
+            "gm" => gm,
+            "garrow" => garrow,
+            "maren" => maren,
+            _ => panic!("No session plays {seat} here"),
+        };
+        let bridge = playing.bridge.id();
+        let (sent, answered) = std::sync::mpsc::channel();
+        let (woken, refused) = std::thread::scope(|scope| {
+            scope.spawn(|| sent.send(playing.calls("wait_for_event", json!({}))));
+            owner.until_seats(&format!(
+                "{name}: handed over, held by a session: waiting for the table"
+            ));
+            owner.types(&format!("/hand-over {seat}"));
+            answered.recv_timeout(PATIENCE).unwrap_or_else(|_| {
+                // The wait was never answered: its bridge ends, so the test does.
+                let _ = std::process::Command::new("kill")
+                    .arg(bridge.to_string())
+                    .status();
+                panic!("The outgoing session's wait was never answered")
+            })
+        });
+        let incoming = Agent::launch(&owner.seat_file(name));
+        (std::mem::replace(playing, incoming), woken, refused)
+    }
 }
 
 /// Check that `outgoing`, a session whose seat has a new controller, can do nothing more:
@@ -686,7 +723,11 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
             // Garrow has rolled: nothing more is his until the GM tells what follows.
             Stage::Rolled => {
                 let before = acts(&mut party.garrow, "get_context", json!({}));
-                let mut outgoing = party.hands_over("garrow", "Garrow Teague");
+                // His session waits for the table, and the change of control answers it.
+                let (mut outgoing, woken, refused_wait) =
+                    party.hands_over_waiting("garrow", "Garrow Teague");
+                assert!(refused_wait, "{woken}");
+                assert_eq!(woken, SUPERSEDED);
                 outgoing_refused(&mut outgoing, &[("withdraw_attempt", json!({"beat": 1}))]);
                 let incoming = acts(&mut party.garrow, "get_context", json!({}));
                 let withdrawn = refused(&mut party.garrow, "withdraw_attempt", json!({"beat": 1}));
@@ -740,7 +781,16 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
 
     party.walk(|party, stage| {
         stages.push(stage);
-        let mut outgoing = party.hands_over("gm", "The GM");
+        // While two says are owed, the GM's session waits for the table, and the change of
+        // control answers it.
+        let mut outgoing = if stage == Stage::Says {
+            let (outgoing, woken, refused_wait) = party.hands_over_waiting("gm", "The GM");
+            assert!(refused_wait, "{woken}");
+            assert_eq!(woken, SUPERSEDED);
+            outgoing
+        } else {
+            party.hands_over("gm", "The GM")
+        };
         let incoming = acts(&mut party.gm, "get_context", json!({}));
         let (late, told): (Vec<(&str, Value)>, Vec<String>) = match stage {
             Stage::Says => (
