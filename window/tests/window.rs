@@ -114,13 +114,90 @@ impl Seat {
 
     /// The window's picture, written to `path`.
     fn captures(&self, path: &Path) -> Vec<u8> {
+        self.pictured(path).into_raw()
+    }
+
+    /// The window's picture, written to `path`, as an image.
+    fn pictured(&self, path: &Path) -> image::RgbImage {
         let response = self.ask(&json!({"op": "capture", "path": path}));
         assert_eq!(response["status"], "captured", "{response:#}");
         image::open(path)
             .expect("The window's picture is a PNG")
             .to_rgb8()
-            .into_raw()
     }
+
+    /// Turn the wheel over the stream by `lines`, upward when positive, at the window's
+    /// revision: the window's response once it has settled.
+    fn scrolls(&self, lines: f32) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let response = self.ask(&json!({"op": "scroll", "revision": revision,
+                                         "component": "stream", "y": lines}));
+        assert_eq!(response["status"], "scrolled", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+
+    /// Press `key` at the window's revision: the window's response once it has settled.
+    fn keys(&self, key: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let response = self.ask(&json!({"op": "key", "key": key, "revision": revision}));
+        assert_eq!(response["status"], "pressed", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+}
+
+/// How far below the stream's top the compared region of a picture begins, in logical
+/// pixels: the band at the rail's edge where the count of entries below stands.
+const EDGE_BAND: f64 = 40.0;
+
+/// A rectangle a response's layout gives, in logical pixels: its left, top, width and height.
+fn rect(at: &Value) -> [f64; 4] {
+    let at: Vec<f64> = at
+        .as_array()
+        .unwrap_or_else(|| panic!("{at} is no rectangle"))
+        .iter()
+        .map(|side| side.as_f64().unwrap())
+        .collect();
+    [at[0], at[1], at[2], at[3]]
+}
+
+/// The part of `picture` inside `at`, a rectangle in logical pixels of the window that
+/// `response` lays out.
+fn crop(picture: &image::RgbImage, response: &Value, at: [f64; 4]) -> image::RgbImage {
+    let scale = f64::from(picture.width()) / response["table"]["viewport"][0].as_f64().unwrap();
+    let [left, top, width, height] = at.map(|side| (side * scale).round() as u32);
+    image::imageops::crop_imm(picture, left, top, width, height).to_image()
+}
+
+/// The compared region of a picture: the stream's view, below the band at the rail's edge.
+fn stream_region(picture: &image::RgbImage, response: &Value) -> image::RgbImage {
+    let [left, top, width, height] = rect(&response["table"]["view"]);
+    crop(
+        picture,
+        response,
+        [left, top + EDGE_BAND, width, height - EDGE_BAND],
+    )
+}
+
+/// The first and the last entry of the seat's history that the stream's view shows.
+fn in_view(response: &Value) -> (u64, u64) {
+    let in_view = &response["table"]["in_view"];
+    (
+        in_view[0].as_u64().unwrap_or_else(|| panic!("{in_view}")),
+        in_view[1].as_u64().unwrap_or_else(|| panic!("{in_view}")),
+    )
+}
+
+/// Where the mark stands in a report's stream, by the entries above it.
+fn mark_of(report: &Value) -> Option<usize> {
+    report["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|item| item["mark"] == "New since you last read")
 }
 
 impl Drop for Seat {
@@ -370,22 +447,25 @@ fn entries(report: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|item| match item["rule"].as_str() {
-            Some(rule) => format!("-- {rule} --"),
-            None => {
-                let private = if item["sees"].is_null() {
-                    ""
-                } else {
-                    ", private"
-                };
-                format!(
-                    "{} ({}): {}{private}",
-                    item["speaker"].as_str().unwrap(),
-                    item["shape"].as_str().unwrap(),
-                    item["kind"].as_str().unwrap()
-                )
-            }
-        })
+        .map(
+            |item| match (item["rule"].as_str(), item["mark"].as_str()) {
+                (Some(rule), _) => format!("-- {rule} --"),
+                (None, Some(mark)) => format!("== {mark} =="),
+                (None, None) => {
+                    let private = if item["sees"].is_null() {
+                        ""
+                    } else {
+                        ", private"
+                    };
+                    format!(
+                        "{} ({}): {}{private}",
+                        item["speaker"].as_str().unwrap(),
+                        item["shape"].as_str().unwrap(),
+                        item["kind"].as_str().unwrap()
+                    )
+                }
+            },
+        )
         .collect()
 }
 
@@ -872,4 +952,265 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
     assert_eq!(reopened["table"], light_kept["table"]);
     let _ = (gm, garrow, maren, garrow_file, gm_file);
+}
+
+/// How many entries the seat's history holds at the studies' moment: the window's report
+/// shows one item for each, the rules where beats open included.
+const MOMENT: usize = 39;
+
+/// The window's report shows Garrow's say in beat 4, which arrives in two entries.
+fn garrow_has_spoken(report: &Value) -> bool {
+    entries(report).last().map(String::as_str) == Some("Garrow Teague (rounded square): pass")
+}
+
+#[test]
+fn scrolled_back_the_stream_stays_in_place_as_entries_arrive_and_the_rail_s_edge_counts_them_and_takes_the_reader_there()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::rebuilt("1280x720");
+    let newest = moment.seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(newest["table"]["follows_newest"], true);
+    assert_eq!(
+        in_view(&newest).1,
+        MOMENT as u64 - 1,
+        "The newest entry is in view"
+    );
+    assert_eq!(newest["observation"]["below"], Value::Null);
+    assert_eq!(
+        mark_of(&newest["observation"]),
+        None,
+        "A window that kept nothing marks nothing"
+    );
+    let at_newest = moment
+        .seat
+        .pictured(&moment.picture("reading-at-the-newest-entry-1280x720.png"));
+
+    // The wheel takes the reader back, which the compared region shows.
+    let back = moment.seat.scrolls(6.0);
+    let scrolled = moment
+        .seat
+        .pictured(&moment.picture("reading-scrolled-back-1280x720.png"));
+    assert!(
+        stream_region(&scrolled, &back) != stream_region(&at_newest, &newest),
+        "The scrolling has a visible effect in the compared region"
+    );
+    assert_eq!(back["table"]["follows_newest"], false);
+    assert!(
+        in_view(&back).1 < in_view(&newest).1,
+        "Scrolled back, the newest entry is out of view: {:?}",
+        in_view(&back)
+    );
+
+    // Garrow has his say, in two entries, which arrive below the view.
+    says(
+        &mut moment.garrow,
+        4,
+        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
+    );
+    let arrived = moment.seat.until("Garrow's say", garrow_has_spoken);
+    let counted = moment
+        .seat
+        .pictured(&moment.picture("reading-new-below-1280x720.png"));
+    assert!(
+        stream_region(&counted, &arrived) == stream_region(&scrolled, &back),
+        "New entries leave the compared region in place"
+    );
+    let report = &arrived["observation"];
+    assert_eq!(
+        entries(report)[MOMENT..],
+        [
+            "== New since you last read ==",
+            "Garrow Teague (rounded square): words",
+            "Garrow Teague (rounded square): pass",
+        ],
+        "The mark stands where the unread entries begin"
+    );
+    assert_eq!(
+        report["below"],
+        json!({"count": 2, "words": "2 new below"}),
+        "The rail's edge counts what arrived below"
+    );
+    assert_eq!(arrived["table"]["follows_newest"], false);
+    assert_eq!(
+        in_view(&arrived),
+        in_view(&back),
+        "The view stands where it was"
+    );
+    let edge = &arrived["table"]["new_below"];
+    assert_eq!(edge["whole"], true, "The count is whole: {edge:#}");
+    let edge = rect(&edge["at"]);
+    let view = rect(&arrived["table"]["view"]);
+    let mark = rect(&arrived["table"]["mark"]);
+    assert!(
+        mark[1] >= view[1] + view[3],
+        "The mark is drawn below the view, with what arrived: {mark:?}"
+    );
+    assert!(
+        edge[1] + edge[3] <= view[1] + EDGE_BAND,
+        "The count stands at the rail's edge, outside the compared region: {edge:?}"
+    );
+    assert!(
+        crop(&counted, &arrived, edge) != crop(&scrolled, &back, edge),
+        "The count shows at the rail's edge"
+    );
+
+    // A switch of text size or theme keeps the entry at the top of the view.
+    let (top, _) = in_view(&arrived);
+    let mut looked = arrived.clone();
+    for choice in [
+        "text-larger",
+        "text-larger",
+        "theme-light",
+        "text-smaller",
+        "text-smaller",
+        "text-smaller",
+    ] {
+        let before = looked;
+        looked = moment.seat.presses(choice);
+        assert_eq!(in_view(&looked).0, top, "{choice} keeps the reader's place");
+        assert_eq!(looked["table"]["follows_newest"], false, "{choice}");
+        if choice.starts_with("theme") {
+            assert_eq!(looked["table"], before["table"], "A theme keeps the layout");
+        }
+    }
+    assert_eq!(look_of(&looked), ("light".to_owned(), 0.875));
+    assert_eq!(looked["observation"]["below"]["count"], 2);
+    moment
+        .seat
+        .captures(&moment.picture("reading-new-below-light-text-0.875x-1280x720.png"));
+
+    // The count takes the reader to the entries below, which the view now holds whole, so
+    // the reader is at the newest entry.
+    let taken = moment.seat.presses("new-below");
+    assert_eq!(taken["table"]["follows_newest"], true);
+    let (first, last) = in_view(&taken);
+    assert!(
+        first < MOMENT as u64 && last == MOMENT as u64 + 1,
+        "The mark and the entries below it are in view: {:?}",
+        (first, last)
+    );
+    assert_eq!(taken["observation"]["below"], Value::Null, "Nothing unread");
+    assert_eq!(taken["table"]["new_below"], Value::Null);
+    assert_eq!(
+        mark_of(&taken["observation"]),
+        Some(MOMENT),
+        "The mark stays where the entries began"
+    );
+
+    // At the newest entry, the stream follows each new one.
+    for (asked, words) in [
+        (1, "Is the stair to the loft the only way up?"),
+        (2, "Does the hoist door open from inside?"),
+    ] {
+        acts(
+            &mut moment.maren,
+            "ask_gm",
+            json!({"beat": 4, "words": words}),
+        );
+        // Garrow's two entries, the mark and Maren's questions.
+        let followed = moment.seat.until("Maren's question", |report| {
+            report["stream"].as_array().unwrap().len() == MOMENT + 3 + asked
+        });
+        assert_eq!(followed["table"]["follows_newest"], true);
+        assert_eq!(in_view(&followed).1, (MOMENT + 1 + asked) as u64);
+        assert_eq!(followed["observation"]["below"], Value::Null);
+    }
+    moment
+        .seat
+        .captures(&moment.picture("reading-following-light-1280x720.png"));
+    let _ = (&mut moment.owner, &mut moment.gm);
+}
+
+#[test]
+fn the_reader_scrolls_from_the_keyboard_and_a_window_closed_and_reopened_marks_where_the_reader_stopped()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        seat,
+        pictures,
+        gm,
+        mut garrow,
+        maren,
+        garrow_file,
+        gm_file,
+        _folder,
+    } = Moment::rebuilt("1280x720");
+    let picture = |name: &str| {
+        std::fs::create_dir_all(&pictures).unwrap();
+        pictures.join(name)
+    };
+    let newest = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    let at_newest = seat.pictured(&picture("keys-at-the-newest-entry-1280x720.png"));
+
+    // Page Up takes the reader back a page, which the compared region shows; Page Down
+    // takes the reader to the newest entry again, which the stream then follows.
+    let back = seat.keys("PageUp");
+    let paged = seat.pictured(&picture("keys-a-page-back-1280x720.png"));
+    assert!(
+        stream_region(&paged, &back) != stream_region(&at_newest, &newest),
+        "Page Up has a visible effect in the compared region"
+    );
+    assert_eq!(back["table"]["follows_newest"], false);
+    assert!(in_view(&back).1 < in_view(&newest).1);
+    let forth = seat.keys("PageDown");
+    let paged_on = seat.pictured(&picture("keys-a-page-on-1280x720.png"));
+    assert!(
+        stream_region(&paged_on, &forth) == stream_region(&at_newest, &newest),
+        "Page Down brings back the newest entry"
+    );
+    assert_eq!(forth["table"]["follows_newest"], true);
+
+    // Scrolled back again, Garrow has his say.
+    seat.keys("PageUp");
+    says(
+        &mut garrow,
+        4,
+        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
+    );
+    let arrived = seat.until("Garrow's say", garrow_has_spoken);
+    assert_eq!(mark_of(&arrived["observation"]), Some(MOMENT));
+    assert_eq!(arrived["observation"]["below"]["count"], 2);
+
+    // The window keeps how far its seat's conversation was read, readable by the owner
+    // alone.
+    seat.closes(&mut owner);
+    let kept = data.join("campaign-unfolded/window-reading.json");
+    let mode = std::fs::metadata(&kept).unwrap().permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
+        0o600
+    );
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+    assert_eq!(
+        held,
+        json!({"Ilse Varrow": {"scene": "The Night at Sallow Mill", "read": MOMENT}})
+    );
+
+    // Reopened, the window shows the same conversation, with the mark where the reader
+    // stopped, in view.
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("Garrow's say", garrow_has_spoken);
+    assert_eq!(
+        entries(&reopened["observation"]),
+        entries(&arrived["observation"])
+    );
+    let mark = rect(&reopened["table"]["mark"]);
+    let view = rect(&reopened["table"]["view"]);
+    assert!(
+        mark[1] >= view[1] && mark[1] + mark[3] <= view[1] + view[3],
+        "The mark is drawn in view: {mark:?} in {view:?}"
+    );
+    seat.captures(&picture("reopened-at-the-mark-1280x720.png"));
+    let _ = (gm, maren, garrow_file, gm_file);
 }

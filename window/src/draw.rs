@@ -4,8 +4,9 @@
 //! the left margin and what was said to the right; a rule marks where each beat opens.
 //! What the table waits for, and the notice of a scene that has ended or a seat the
 //! window no longer plays, stand at the stream's end. The stream keeps one measure and
-//! stands in the middle, so a narrower window gives up the empty sides first. It follows
-//! the newest entry.
+//! stands in the middle, so a narrower window gives up the empty sides first. Where the
+//! reader is in it, and the mark where the unread entries begin, are the reader's
+//! (`reading`); the count of the entries below stands at the rail's edge.
 //!
 //! The rail ends with the text size and the theme switch. Both themes have one layout:
 //! only colours and drawn marks change between them. The text size scales the stream,
@@ -14,6 +15,7 @@
 
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
+use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
 use crate::table::Table;
 use crate::theme::{Palette, Theme, tray};
@@ -57,6 +59,7 @@ pub struct Drawn {
     ended: Handle<Image>,
     not_yours: Handle<Image>,
     broken: Handle<Image>,
+    below: Handle<Image>,
 }
 
 macro_rules! art {
@@ -93,6 +96,7 @@ macro_rules! drawn {
             ended: art!($images, $folder, "ended"),
             not_yours: art!($images, $folder, "not-yours"),
             broken: art!($images, $folder, "broken-outline"),
+            below: art!($images, $folder, "below"),
         }
     };
 }
@@ -177,6 +181,10 @@ pub struct Viewport;
 #[derive(Component)]
 pub struct Stream;
 
+/// The rail's edge, where the count of the entries below stands over the stream.
+#[derive(Component)]
+pub struct Edge;
+
 /// Spawn the window's camera and frame.
 pub fn frame(mut commands: Commands) {
     commands.spawn((Camera2d, IsDefaultUiCamera));
@@ -218,9 +226,24 @@ pub fn frame(mut commands: Commands) {
                     },
                     ScrollPosition::default(),
                 ))
+                .observe(reading::wheel)
                 .with_children(|viewport| {
                     viewport.spawn((Stream, stream(1.0)));
                 });
+            // Over the stream, hanging from the rail's lower edge, in the middle; only the
+            // count in it takes the pointer.
+            frame.spawn((
+                Edge,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(RAIL - 1.0),
+                    left: px(0),
+                    right: px(0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
         });
 }
 
@@ -270,21 +293,25 @@ pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>) {
     }
 }
 
-/// Draw the rail and the stream again whenever what is shown or the window's look changes.
+/// Draw the rail and the stream again whenever what is shown, the window's look or the
+/// place of the mark changes.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 pub fn draw(
     mut commands: Commands,
     shown: Res<Shown>,
     look: Res<Look>,
+    reading: Res<Reading>,
+    mut marked: Local<Option<usize>>,
     faces: Res<Faces>,
     marks: Res<Marks>,
     rail: Single<Entity, With<Rail>>,
     stream: Single<Entity, With<Stream>>,
     mut windows: Query<&mut Window>,
 ) {
-    if !shown.is_changed() && !look.is_changed() {
+    if !shown.is_changed() && !look.is_changed() && *marked == reading.mark() {
         return;
     }
+    *marked = reading.mark();
     let shown = &*shown;
     let look = *look;
     // The rail keeps its size; the stream is drawn at the text size.
@@ -315,16 +342,39 @@ pub fn draw(
     commands.entity(*stream).despawn_related::<Children>();
     commands
         .entity(*stream)
-        .with_children(|stream| draw.stream(stream, shown));
+        .with_children(|stream| draw.stream(stream, shown, reading.mark()));
 }
 
-/// The stream follows the newest entry: its end stays in view.
-pub fn follow(mut viewport: Query<&mut ScrollPosition, With<Viewport>>) {
-    for mut position in &mut viewport {
-        if position.y != f32::MAX {
-            position.y = f32::MAX;
-        }
+/// Draw the count of the entries below at the rail's edge again whenever it or the
+/// window's look changes: nothing while the reader has read everything.
+pub fn edge(
+    mut commands: Commands,
+    mut reading: ResMut<Reading>,
+    look: Res<Look>,
+    faces: Res<Faces>,
+    marks: Res<Marks>,
+    edge: Single<Entity, With<Edge>>,
+) {
+    let below = reading.below();
+    if reading.edge_drawn() && !look.is_changed() {
+        return;
     }
+    reading.drew_edge(below);
+    commands.entity(*edge).despawn_related::<Children>();
+    if below == 0 {
+        return;
+    }
+    let draw = Drawing {
+        faces: &faces,
+        marks: marks.of(look.theme),
+        dice: &marks,
+        palette: look.theme.palette(),
+        look: *look,
+        scale: 1.0,
+    };
+    commands
+        .entity(*edge)
+        .with_children(|edge| draw.new_below(edge, below));
 }
 
 /// What the window is drawn with: its faces, the theme's marks and colours, and the scale
@@ -347,6 +397,8 @@ const NAME: Set = Set::new(NAMES, 14.5, 600);
 const SMALL: Set = Set::new(TABLE, 11.0, 400);
 const CAPS: Set = Set::new(TABLE, 10.0, 700);
 const SAID: Set = Set::new(SPOKEN, 17.5, 400);
+/// The height of a line of what is said, at the selected direction's text size.
+pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
 const NOTICE: Set = Set::new(NAMES, 16.0, 600);
 const TOTAL: Set = Set::new(NAMES, 26.0, 600);
@@ -619,12 +671,16 @@ impl Drawing<'_> {
             });
     }
 
-    fn stream(&self, stream: &mut ChildSpawnerCommands, shown: &Shown) {
+    fn stream(&self, stream: &mut ChildSpawnerCommands, shown: &Shown, mark: Option<usize>) {
         let palette = self.palette;
-        for item in shown.stream() {
+        for (index, item) in shown.stream().into_iter().enumerate() {
+            if mark == Some(index) {
+                self.unread(stream);
+            }
+            let entry = Entry(index);
             match item {
-                Item::Beat(number) => self.rule(stream, number),
-                Item::Line(line) => self.line(stream, &line),
+                Item::Beat(number) => self.rule(stream, entry, number),
+                Item::Line(line) => self.line(stream, entry, &line),
             }
         }
         if let Some(asked) = shown.asked() {
@@ -639,15 +695,18 @@ impl Drawing<'_> {
     }
 
     /// The rule across the stream where a beat opens.
-    fn rule(&self, stream: &mut ChildSpawnerCommands, number: u64) {
+    fn rule(&self, stream: &mut ChildSpawnerCommands, entry: Entry, number: u64) {
         let palette = self.palette;
         stream
-            .spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: self.px(12.0),
-                margin: UiRect::top(self.px(6.0)),
-                ..default()
-            })
+            .spawn((
+                entry,
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(12.0),
+                    margin: UiRect::top(self.px(6.0)),
+                    ..default()
+                },
+            ))
             .with_children(|rule| {
                 let line = || {
                     (
@@ -665,13 +724,87 @@ impl Drawing<'_> {
             });
     }
 
-    fn line(&self, stream: &mut ChildSpawnerCommands, line: &Line) {
+    /// The mark where the unread entries begin: a rule as a beat's, in the colour of what
+    /// asks for the owner, with the studies' words.
+    fn unread(&self, stream: &mut ChildSpawnerCommands) {
+        let open = self.palette.open;
+        stream
+            .spawn((
+                Unread,
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(12.0),
+                    margin: UiRect::vertical(self.px(4.0)),
+                    ..default()
+                },
+            ))
+            .with_children(|mark| {
+                let line = || {
+                    (
+                        Node {
+                            flex_grow: 1.0,
+                            height: px(2),
+                            ..default()
+                        },
+                        BackgroundColor(open),
+                    )
+                };
+                mark.spawn(line());
+                self.caps(mark, open, reading::MARK);
+                mark.spawn(line());
+            });
+    }
+
+    /// The count of the entries below, hanging from the rail's edge as a tab of the rail,
+    /// with an arrow down to them: pressed, it takes the reader there.
+    fn new_below(&self, edge: &mut ChildSpawnerCommands, count: usize) {
+        let palette = self.palette;
+        edge.spawn((
+            NewBelow,
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: px(6),
+                padding: UiRect::new(px(12), px(12), px(4), px(5)),
+                border: UiRect {
+                    left: px(1),
+                    right: px(1),
+                    bottom: px(1),
+                    top: px(0),
+                },
+                border_radius: BorderRadius::bottom(px(8)),
+                ..default()
+            },
+            BackgroundColor(palette.rail),
+            BorderColor::all(palette.open),
+        ))
+        .observe(reading::press)
+        .with_children(|tab| {
+            tab.spawn((
+                ImageNode::new(self.marks.below.clone()),
+                Node {
+                    width: px(12),
+                    height: px(12),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            let words = reading::below(count).to_uppercase();
+            self.text_with(tab, KEY, palette.open, &words, Justify::Left, 1.4)
+                .insert(Pickable::IGNORE);
+        });
+    }
+
+    fn line(&self, stream: &mut ChildSpawnerCommands, entry: Entry, line: &Line) {
         let palette = self.palette;
         stream
-            .spawn(Node {
-                width: percent(100),
-                ..default()
-            })
+            .spawn((
+                entry,
+                Node {
+                    width: percent(100),
+                    ..default()
+                },
+            ))
             .with_children(|row| {
                 row.spawn(Node {
                     width: self.px(150.0),
