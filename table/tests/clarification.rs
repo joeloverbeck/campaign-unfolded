@@ -674,9 +674,11 @@ fn a_clarification_wakes_its_player_alone_and_the_answer_or_withdrawal_the_gm_an
         owner.sees(&format!(
             "{NEEDS}Answer the GM about your attempt in beat {beat}, or withdraw it."
         ));
+        // The GM has gone back to waiting after its clarification, so Ilse's answer wakes
+        // it; Garrow and Maren wait too.
+        until_waiting(&mut owner, 3);
         if beat == 3 {
             // Ilse holds her answer: every other seat waits, and nothing wakes one.
-            until_waiting(&mut owner, 3);
             holding = wakes.lock().unwrap().len();
             std::thread::sleep(Duration::from_millis(500));
             until_waiting(&mut owner, 3);
