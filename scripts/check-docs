@@ -4,32 +4,46 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-# A glossary entry uses the glossary's own words. A word an _Avoid_ line lists may appear only where it
-# names a term of its own, as "question" does.
+# A glossary entry uses the glossary's own words. It fails on a word or pair of words that an _Avoid_
+# line lists, alone or with a plural s, unless the word is part of a term's name, as "question" is.
+# A longer item on an _Avoid_ line is a remark and is not searched for.
 awk '
+    function trimmed(text) { gsub(/^[ \t]+|[ \t]+$/, "", text); return text }
+    { sub(/\r$/, "") }
     FNR == NR {
-        if ($0 ~ /^\*\*.+\*\*$/) term[tolower(substr($0, 3, length($0) - 4))] = 1
+        if ($0 ~ /^\*\*.+\*\*$/) {
+            n = split(tolower(substr($0, 3, length($0) - 4)), words, /[^a-z]+/)
+            for (i = 1; i <= n; i++) if (words[i] != "") term[words[i]] = 1
+        }
         if (sub(/^_Avoid_: */, "")) {
-            n = split(tolower($0), items, / *, */)
-            for (i = 1; i <= n; i++) avoid[items[i]] = 1
+            n = split(tolower($0), items, /,/)
+            for (i = 1; i <= n; i++) {
+                item = trimmed(items[i])
+                if (item != "" && split(item, parts, / +/) <= 2) avoid[item] = 1
+            }
         }
         next
     }
     /^_Avoid_:/ || /^#/ { next }
     {
         line = tolower($0)
-        for (word in avoid)
-            if (!(word in term) && line ~ ("(^|[^a-z])" word "s?([^a-z]|$)")) {
+        for (word in avoid) {
+            if (word in term) continue
+            pattern = word
+            gsub(/[][\\.^$*+?(){}|]/, "\\\\&", pattern)
+            if (line ~ ("(^|[^a-z])" pattern "s?([^a-z]|$)")) {
                 printf "GLOSSARY.md:%d: \"%s\" is a word the glossary avoids\n", FNR, word > "/dev/stderr"
                 bad = 1
             }
+        }
     }
     END { exit bad }
 ' GLOSSARY.md GLOSSARY.md
 
-# A study opens from any checkout. An editor's project file can save absolute paths, so no file under
-# art/ may name a home directory.
-if git grep --untracked -l -a -E '/(home|Users)/[A-Za-z0-9._-]+/' -- art >&2; then
+# A study opens from any checkout. An editor's project file can save absolute paths, so this fails on
+# the path of a home directory in any file under art/. It reads each file's bytes and does not unpack
+# a packed file such as a .figcraft study. A path that follows a host or a folder name is left alone.
+if git grep --untracked -l -a -E '(^|[^A-Za-z0-9._-])/(home|Users)/[A-Za-z0-9._-]+/' -- art >&2; then
     echo "check-docs: the files above name a home directory; write those paths relative to the file's folder" >&2
     exit 1
 fi

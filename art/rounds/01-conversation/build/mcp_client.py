@@ -11,6 +11,8 @@ import sys
 
 from artmcp import Session, ToolError
 
+KEYS = {"tool", "arguments", "note", "show", "stop"}
+
 
 def outcome(data):
     """(summary, failed) for one call's result."""
@@ -24,6 +26,10 @@ def outcome(data):
 def main():
     server, calls_path = sys.argv[1], sys.argv[2]
     calls = json.load(open(calls_path, encoding="utf-8"))
+    for i, call in enumerate(calls):
+        unknown = sorted(set(call) - KEYS)
+        if unknown or "tool" not in call:
+            sys.exit(f"call {i}: a call takes {sorted(KEYS)} and needs \"tool\"; found {unknown or sorted(call)}")
     session = Session(server)
     failures = 0
     for i, call in enumerate(calls):

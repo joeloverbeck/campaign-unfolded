@@ -208,7 +208,7 @@ The versions are what each editor reported on 2026-12-15. The source revision of
 
 ### Build scripts
 
-The scripts in [build](build/) drive the project's three editors over stdio, started as [.mcp.json](../../../.mcp.json) starts them. Run one from this round's `tmp/` folder, which Git ignores and which receives the working files and previews:
+The scripts in [build](build/) drive the project's three editors over stdio, started as [.mcp.json](../../../.mcp.json) starts them. Run one from this round's `tmp/` folder, which Git ignores and which receives the previews and the working files `roll-geo.json`, `bounds-*.json` and `dice-calls.json`:
 
 ```sh
 mkdir -p tmp && cd tmp
@@ -217,12 +217,12 @@ python3 ../build/build_boards.py nosave D   # rebuilds D as tmp/D.png and leaves
 
 | Run, in this order | What it builds |
 |---|---|
-| `build_boards.py save D E F D0 E0 F0` | D, E and F, and each as it stands before the roll, in `conversation.figcraft` and as stills |
+| `build_boards.py save D E F D0 E0 F0` | D, E and F in `conversation.figcraft` and as stills. D0, E0 and F0 are the same boards before the roll: they go into `conversation.figcraft`, with a preview of each in `tmp/` |
 | `gen_dice.py dice-calls.json`, then `mcp_client.py vectorcraft dice-calls.json` | The tumbling dice in `elements/` |
-| `build_roll_parts.py` | The trays and every plate the clips need. It writes `roll-geo.json`, which the next three scripts read |
-| `build_motion.py final`, then `finish_project.py roll-motion-merged.ecproj 1 2 3` | The rolls of D, E and F |
-| `build_g.py` | G in light and dark |
-| `build_motion_g.py final`, then `finish_project.py roll-motion-script-table.ecproj 1 2` | G's rolls |
+| `build_roll_parts.py` | The trays, and every plate the clips of D, E and F need. It writes `roll-geo.json` |
+| `build_motion.py final`, then `finish_project.py roll-motion-merged.ecproj 1 2 3` | The rolls of D, E and F, from `roll-geo.json` |
+| `build_g.py` | G in light and dark, and the plates its clips need. It adds G's entries to `roll-geo.json` |
+| `build_motion_g.py final`, then `finish_project.py roll-motion-script-table.ecproj 1 2` | G's rolls, from G's entries in `roll-geo.json` and D's tray, total and stamp in `motion/` |
 | `build_states.py` | G's three further states |
 
 `artmcp.py` is the editor session and `dsl.py` the layout vocabulary over FigCraft's `node.create`. `content.py` holds the moment every board shows, and `boards.py` and `states.py` the boards. `finish_project.py` empties a motion project's render queue and writes its footage paths relative to this folder.

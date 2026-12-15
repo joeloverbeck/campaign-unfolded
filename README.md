@@ -204,7 +204,7 @@ Use the [party archive inventory](docs/foundation/private-data.md#inspecting-a-p
 
 Run `scripts/check-workspace` to check the Rust workspace. It runs formatting, Clippy and the tests. It also confirms that every unfolded-tabletop package comes from one revision and that nothing in the workspace reaches Bevy.
 
-Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also checks that the glossary uses none of the words it avoids, and that no file under `art/` names a home directory. CI installs the pinned Linux release and runs the same command. All three checks run without private inputs.
+Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
 
 ## Licensing and upstream material
 

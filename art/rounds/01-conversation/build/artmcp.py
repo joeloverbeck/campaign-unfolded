@@ -1,15 +1,16 @@
-"""A small MCP stdio session for the project's ArtCraft servers, started as `.mcp.json` starts them."""
+"""A small MCP stdio session for the project's ArtCraft servers, started by the command `.mcp.json` registers."""
 import json
 import subprocess
 from pathlib import Path
 
 # The checkout root: build -> 01-conversation -> rounds -> art -> root.
 ROOT = str(Path(__file__).resolve().parents[4])
-SERVERS = {
-    "vectorcraft": ["vectorcraft-cli", "mcp", "--headless", "--automation-read-root", ".", "--automation-write-root", "art"],
-    "figcraft": ["figcraft-cli", "mcp", "--headless", "--automation-read-root", ".", "--automation-write-root", "art"],
-    "effectcraft": ["effectcraft-cli", "mcp", "--automation-read-root", ".", "--automation-write-root", "art"],
-}
+
+
+def command(server):
+    """The command line `.mcp.json` registers for vectorcraft, figcraft or effectcraft."""
+    registered = json.load(open(ROOT + "/.mcp.json", encoding="utf-8"))["mcpServers"][server + "-campaign"]
+    return [registered["command"], *registered["args"]]
 
 
 class ToolError(Exception):
@@ -18,7 +19,7 @@ class ToolError(Exception):
 
 class Session:
     def __init__(self, server):
-        self.p = subprocess.Popen(SERVERS[server], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen(command(server), cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.n = 0
         self._send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},

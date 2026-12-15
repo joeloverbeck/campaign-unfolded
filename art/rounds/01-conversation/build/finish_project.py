@@ -8,9 +8,9 @@ editor reports a missing file.
 """
 import sys
 
-from artmcp import ROOT, Session
+from artmcp import Session
+from dsl import R
 
-R = ROOT + "/art/rounds/01-conversation"
 project = R + "/" + sys.argv[1]
 queue_items = [int(a) for a in sys.argv[2:]]
 
