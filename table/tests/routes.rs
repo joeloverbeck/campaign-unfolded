@@ -458,12 +458,12 @@ fn the_stand_ins_seat_server_serves_no_agent_session() {
 
     // A Claude Code or Codex session that runs the stand-in's server gives its session's
     // identifier to it, as the client gives it to every command it runs.
-    let refused = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+    let with_session = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
         .map(|variable| (variable, bare_server(&file, &[(variable, "a-session")])));
     let (by_hand, said) = bare_server(&file, &[]);
     owner.leaves();
 
-    for (variable, (served, refusal)) in refused {
+    for (variable, (served, refusal)) in with_session {
         assert!(!served, "{variable}: {refusal}");
         assert!(
             refusal.contains("hand it over with =claude or =codex"),
