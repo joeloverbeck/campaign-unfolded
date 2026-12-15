@@ -339,3 +339,125 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         assert_eq!(control_words(refusal), Vec::<&str>::new(), "{refusal}");
     }
 }
+
+#[test]
+fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only_the_say_and_its_attempt()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let to_garrow = "The one by the door is Teodric's man.";
+    let to_maren = "Leave the brake alone until I'm down.";
+
+    opens(&mut gm, 1, MILL);
+    let mut ilse_saw = owner.sees("Needs your response: Your say in beat 1");
+    let maren_said = acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "words": to_garrow, "to": "Garrow", "attempt": "Slip round to the brake lever."}),
+    );
+    ilse_saw += &owner.sees("Maren Esk attempts: Slip round to the brake lever.");
+    owner.types(&format!(
+        "/tell Maren {to_maren} /attempt Climb the wet mill wheel."
+    ));
+    let ilse_said = owner.sees("Everyone present sees your attempt.");
+    ilse_saw += &ilse_said;
+    let garrow_before = acts(&mut garrow, "get_context", json!({}));
+    let garrow_said = acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    let garrow_after = acts(&mut garrow, "get_context", json!({}));
+    let maren_after = acts(&mut maren, "get_context", json!({}));
+    let gm_after = acts(&mut gm, "get_context", json!({}));
+    ilse_saw += &owner.sees("Garrow Teague passes.");
+    owner.types("/seats");
+    ilse_saw += &owner.sees("> ");
+    owner.leaves();
+
+    assert!(
+        maren_said.contains("Your words were heard privately by Garrow Teague and the GM."),
+        "{maren_said}"
+    );
+    assert!(
+        ilse_said.contains("Your words were heard privately by Maren Esk and the GM."),
+        "{ilse_said}"
+    );
+    let words_to_garrow = format!("Maren Esk, privately to Garrow Teague: \"{to_garrow}\"");
+    let words_to_maren = format!("Ilse Varrow, privately to Maren Esk: \"{to_maren}\"");
+    // The companion and the GM hear the words.
+    let garrow_hears = format!("Maren Esk, privately to you: \"{to_garrow}\"");
+    let maren_hears = format!("Ilse Varrow, privately to you: \"{to_maren}\"");
+    assert!(garrow_before.contains(&garrow_hears), "{garrow_before}");
+    assert!(maren_after.contains(&maren_hears), "{maren_after}");
+    assert!(gm_after.contains(&words_to_garrow), "{gm_after}");
+    assert!(gm_after.contains(&words_to_maren), "{gm_after}");
+    // A third seat sees that the character had their say and what they attempted.
+    assert!(
+        garrow_before.contains("Had their say: Maren Esk and Ilse Varrow."),
+        "{garrow_before}"
+    );
+    assert!(
+        garrow_before.contains("Ilse Varrow attempts: Climb the wet mill wheel."),
+        "{garrow_before}"
+    );
+    assert!(
+        ilse_saw.contains("Maren Esk attempts: Slip round to the brake lever."),
+        "{ilse_saw}"
+    );
+    // And nothing else: not the words, nor that there were any.
+    for (third, seen) in [
+        ("Ilse", ilse_saw.as_str()),
+        ("Garrow", garrow_before.as_str()),
+        ("Garrow", garrow_said.as_str()),
+        ("Garrow", garrow_after.as_str()),
+    ] {
+        let (by, theirs) = if third == "Ilse" {
+            ("Maren Esk", to_garrow)
+        } else {
+            ("Ilse Varrow", to_maren)
+        };
+        assert!(!seen.contains(theirs), "{third} heard {theirs:?}:\n{seen}");
+        assert!(
+            !seen.contains(&format!("{by}, privately")),
+            "{third}:\n{seen}"
+        );
+    }
+}
+
+#[test]
+fn the_scene_of_free_play_gives_one_pc_a_fact_alone_and_the_gm_what_its_people_want() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let only_garrow = "they collect debts for a moneylender in Marlow";
+
+    let gm_context = acts(&mut gm, "get_context", json!({}));
+    let garrow_context = acts(&mut garrow, "get_context", json!({}));
+    let maren_context = acts(&mut maren, "get_context", json!({}));
+    owner.types("/seats");
+    let ilse_saw = owner.sees("> ");
+    owner.leaves();
+
+    assert!(garrow_context.contains(only_garrow), "{garrow_context}");
+    assert!(!maren_context.contains(only_garrow), "{maren_context}");
+    assert!(!ilse_saw.contains(only_garrow), "{ilse_saw}");
+    // The PCs learn the situation from the GM's narration of the first beat; the GM has
+    // it to tell.
+    assert!(gm_context.contains("The situation: Rain"), "{gm_context}");
+    // An NPC who wants something, something uncertain and worth attempting, and a place
+    // where one character's attempt touches another's.
+    assert!(
+        gm_context.contains("What Odile Fenn wants:"),
+        "{gm_context}"
+    );
+    assert!(
+        gm_context.contains("Uncertain and worth attempting:"),
+        "{gm_context}"
+    );
+    assert!(
+        gm_context.contains(
+            "Whoever frees the brake sets the wheel turning, and with it anyone who is climbing it."
+        ),
+        "{gm_context}"
+    );
+    assert!(
+        gm_context.contains("Needs your response: Open beat 1."),
+        "{gm_context}"
+    );
+}
