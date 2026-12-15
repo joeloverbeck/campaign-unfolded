@@ -16,6 +16,7 @@ mod render;
 mod running;
 pub mod runtime;
 pub mod scene;
+pub mod sitting;
 mod store;
 mod table;
 pub mod waits;

@@ -10,9 +10,10 @@
 //! table can see. Words the table accepts from a seat are play, never idle; a refused
 //! call is counted, and so are words not said because the seat had had its say.
 //!
-//! **Sanitized.** A line holds seats, clients, request names, times and counts. It holds
-//! no words of the fiction, no credential and no session identity: sessions are numbered
-//! in the order they first called. A request's name, and the wait it woke, can show that
+//! **Sanitized.** A line holds seats, clients, request names, times and counts, and in free
+//! play the beat the answer showed and the PCs whose say it still waited for. It holds no
+//! words of the fiction, no credential and no session identity: sessions are numbered in
+//! the order they first called. A request's name, and the wait it woke, can show that
 //! one PC told another something privately, never what.
 //!
 //! **What the table cannot see.** Only tool calls reach it. A model turn that calls no
@@ -71,6 +72,15 @@ pub struct Call {
     /// it, because the seat had had its say.
     #[serde(default)]
     pub withheld: usize,
+    /// In free play, the last beat the GM had opened when the call was answered, as the
+    /// answer showed it: the beat it showed, or the one before while that beat waited for
+    /// the GM to open it. None when the answer showed no beat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beat: Option<u64>,
+    /// In free play, the PCs whose say that beat still waited for, by name, as the answer
+    /// showed them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says_owed: Vec<String>,
 }
 
 impl Call {
@@ -326,6 +336,8 @@ impl Log {
                 decision: None,
                 ended: asked.ended,
                 withheld: 0,
+                beat: None,
+                says_owed: Vec::new(),
             },
             arrived,
             book: book.clone(),
@@ -369,6 +381,18 @@ impl Noted {
                 }
                 .to_owned();
                 call.decision = answer["view"]["pending"]["revision"].as_u64();
+                let beat = &answer["view"]["beat"];
+                let waits_to_open = beat["stage"].as_str() == Some("opening");
+                call.beat = beat["number"].as_u64().map(|number| match waits_to_open {
+                    true => number.saturating_sub(1).max(1),
+                    false => number,
+                });
+                call.says_owed = beat["owed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|pc| pc.as_str().map(str::to_owned))
+                    .collect();
                 if status == "woken" {
                     call.new = answer["new"].as_array().map_or(0, Vec::len);
                     if call.held {
@@ -576,9 +600,13 @@ fn counted(label: &str, calls: &[String], flag: Option<&str>) -> String {
 }
 
 /// The tool a call came from.
-fn tool(call: &Call) -> String {
-    let gm = call.seat == crate::scene::GM;
-    match call.op {
+pub(crate) fn tool(call: &Call) -> String {
+    tool_of(call.op, call.seat == crate::scene::GM).to_owned()
+}
+
+/// The tool a request `op` comes from, for the GM's seat when `gm`.
+pub(crate) fn tool_of(op: Op, gm: bool) -> &'static str {
+    match op {
         Op::Context => "get_context",
         Op::Dossier => "read_dossier",
         Op::Wait => "wait_for_event",
@@ -599,7 +627,6 @@ fn tool(call: &Call) -> String {
         Op::RollDice => "roll_dice",
         Op::Leave => "(its MCP server left: the client ended)",
     }
-    .to_owned()
 }
 
 fn cause(cause: Option<&Cause>) -> String {
@@ -622,7 +649,7 @@ fn minutes(millis: u64) -> String {
 }
 
 /// A length of time in hours, minutes and seconds.
-fn duration(millis: u64) -> String {
+pub(crate) fn duration(millis: u64) -> String {
     let seconds = millis / 1000;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (hours, minutes) {
@@ -633,7 +660,7 @@ fn duration(millis: u64) -> String {
 }
 
 /// A moment as a UTC date and time.
-fn date(millis: u64) -> String {
+pub(crate) fn date(millis: u64) -> String {
     let seconds = millis / 1000;
     let (days, of_day) = (seconds / 86_400, seconds % 86_400);
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).

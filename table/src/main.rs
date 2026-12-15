@@ -4,7 +4,7 @@
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
 use campaign_table::scene::{FREE_PLAY, ORIGINAL, Scene};
-use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, waits};
+use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, sitting, waits};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ fn usage() -> String {
        campaign-table --confirm-no-extra-usage claude|codex [--store PATH]
        campaign-table --record-client-check claude|codex [--store PATH]
        campaign-table --waits [--store PATH]
+       campaign-table --free-play --beats [--store PATH]
 
 Plays the original scene at a text table, as the scene's first PC unless --seat names
 another seat: a PC, or the GM. The table is kept in PATH, by default
@@ -67,7 +68,14 @@ client and seat: when each wait started and ended, what woke it, the lines that 
 it without waking it because its seat had had its say, and the calls a seat made with
 nothing to act on; words the table accepts are play, not idle calls, and words it did
 not say because the seat had had its say are idle calls. The running table keeps them
-beside PATH."
+beside PATH.
+
+--beats shows the owner's report of free play at that table, beat by beat: everything
+said and done there, private words and questions for the GM alone among them; each PC's
+questions, the clarifications, withdrawals and checks with their dice; and from the
+diagnostics, what woke each seat in each beat, a seat that waited while it owed a
+response, and each refusal a seat met. It changes nothing at the table, and no seat
+sees it."
     )
 }
 
@@ -106,6 +114,7 @@ fn play() -> Result<(), String> {
     let mut confirm = None;
     let mut checked = None;
     let mut waits = false;
+    let mut beats = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -151,6 +160,7 @@ fn play() -> Result<(), String> {
             }
             "--readiness" => readiness = true,
             "--waits" => waits = true,
+            "--beats" => beats = true,
             "--confirm-no-extra-usage" => {
                 let client = args.next().ok_or_else(usage)?;
                 confirm = Some(
@@ -204,6 +214,22 @@ fn play() -> Result<(), String> {
             return Ok(());
         }
         print!("{}", waits::report(&waits::read(&kept)?));
+        return Ok(());
+    }
+    if beats {
+        if !matches!(asked, Asked::FreePlay) {
+            return Err("--beats reports free play: add --free-play.".to_owned());
+        }
+        if !store.exists() {
+            println!("No table is kept in {}.", store.display());
+            return Ok(());
+        }
+        let calls = if kept.exists() {
+            waits::read(&kept)?
+        } else {
+            Vec::new()
+        };
+        print!("{}", sitting::report(&store, &FREE_PLAY, &calls)?);
         return Ok(());
     }
     let scene: &'static Scene = match &asked {
