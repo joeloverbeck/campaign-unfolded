@@ -1095,6 +1095,67 @@ mod named {
     }
 
     #[test]
+    fn the_table_lets_only_the_gm_call_a_check_and_only_the_attempts_player_roll_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut table, sessions) = seated(&dir.path().join("free-play.sqlite"), Dice::named([7]));
+        let [gm, garrow, maren] = sessions.clone();
+        attempts(&mut table, &sessions, 1);
+        let maren_calls = ask(
+            &mut table,
+            json!({"op": "call_check", "identity": maren, "key": "check", "beat": 1,
+                "pc": "Garrow", "difficulty": "likely", "risk": RISK}),
+        );
+        accepts(
+            &mut table,
+            json!({"op": "call_check", "identity": gm, "key": "check", "beat": 1,
+                "pc": "Garrow", "difficulty": "likely", "risk": RISK}),
+        );
+        let before = views(&mut table, &sessions);
+        let gm_rolls = ask(
+            &mut table,
+            json!({"op": "roll_dice", "identity": gm, "key": "roll", "beat": 1}),
+        );
+        let maren_rolls = ask(
+            &mut table,
+            json!({"op": "roll_dice", "identity": maren, "key": "roll", "beat": 1}),
+        );
+        let ilse_rolls = table.roll_dice(ILSE, "roll", 1);
+        let after = views(&mut table, &sessions);
+        let rolled = accepts(
+            &mut table,
+            json!({"op": "roll_dice", "identity": garrow, "key": "roll", "beat": 1}),
+        );
+
+        assert_eq!(
+            maren_calls["reason"], "Only the GM calls a check.",
+            "{maren_calls}"
+        );
+        assert_eq!(
+            gm_rolls["reason"],
+            "The GM does not roll: when a check is called, its attempt's player chooses to \
+             roll, and the table rolls the dice.",
+            "{gm_rolls}"
+        );
+        let ilse_refused = ilse_rolls.unwrap_err().0;
+        for refused in [
+            maren_rolls["reason"].as_str().unwrap(),
+            ilse_refused.as_str(),
+        ] {
+            assert_eq!(
+                refused,
+                "Your attempt in beat 1 stands until the GM resolves it. You roll only when the \
+                 GM calls a check on your attempt."
+            );
+        }
+        assert_eq!(after, before, "A refused roll changed what a seat sees");
+        // Nothing was drawn for the refused rolls: Garrow's is the first seed's.
+        assert!(
+            rolled.contains("You rolled 4 and 1, 5 against 6 or more: a failure."),
+            "{rolled}"
+        );
+    }
+
+    #[test]
     fn with_no_seed_the_roll_is_refused_nothing_is_recorded_and_the_check_still_waits_for_its_player()
      {
         let dir = tempfile::tempdir().unwrap();

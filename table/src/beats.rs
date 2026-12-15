@@ -623,7 +623,7 @@ impl Beat {
             .ok_or_else(|| {
                 format!(
                     "Name how hard {named}'s attempt is: {}.",
-                    Difficulty::choices()
+                    Difficulty::CHOICES
                 )
             })?;
         let risk = filled(risk).ok_or_else(|| {

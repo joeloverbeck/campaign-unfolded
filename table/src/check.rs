@@ -56,9 +56,8 @@ impl Difficulty {
     }
 
     /// The three difficulties and what each needs, in words.
-    pub(crate) fn choices() -> String {
-        "likely, 6 or more on two dice; uncertain, 8 or more; or unlikely, 10 or more".to_owned()
-    }
+    pub(crate) const CHOICES: &str =
+        "likely, 6 or more on two dice; uncertain, 8 or more; or unlikely, 10 or more";
 }
 
 /// A check the GM called on an attempt: how hard it is, what is at risk, and the roll once
