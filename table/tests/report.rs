@@ -522,3 +522,71 @@ fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read()
          were answered is not known."
     );
 }
+
+/// Close `agent`'s input, as its client does when it ends, and wait until its bridge has
+/// gone.
+fn ends(mut agent: Agent) {
+    agent.requests = None;
+    let started = Instant::now();
+    while agent.bridge.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "The bridge outlived its input"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_client_that_ends_is_no_refusal_and_is_counted_apart_after_the_scene_ended_and_before() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = support::free::seated(data.path());
+    support::free::opens(&mut gm, 1, MILL);
+    // Garrow's second say is refused, and his next call recovers.
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "words": "Not tonight.", "pass": true}),
+    );
+    refused(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    acts(&mut garrow, "get_context", json!({}));
+    // Maren has her say and waits, and her client ends while the scene goes on.
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    maren.sends(json!({"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "wait_for_event", "arguments": {}}}));
+    until_waiting(&mut owner, &["Maren Esk"]);
+    ends(maren);
+    owner.sees("Only you see this: Maren Esk's session has ended.");
+    // The owner ends the scene, and the GM's and Garrow's clients end after it.
+    owner.types("/stop");
+    owner.sees("The scene has ended.");
+    ends(gm);
+    owner.sees("Only you see this: The GM's session");
+    ends(garrow);
+    owner.sees("Only you see this: Garrow Teague's session");
+    owner.leaves();
+    let report = report(data.path());
+
+    let first = part(&report, "Beat 1, opened with narration:");
+    assert_eq!(line(&first, "Refusals:"), "Refusals: 1.", "{first}");
+    assert!(
+        first.contains("Garrow Teague's say, refused; recovered: its next call, get_context"),
+        "{first}"
+    );
+    let sitting = part(&report, "The sitting:");
+    assert_eq!(
+        line(&sitting, "Refusals:"),
+        "Refusals: 1; recovered: 1.",
+        "{sitting}"
+    );
+    assert!(
+        line(&sitting, "Clients that ended while the scene went on:")
+            .starts_with("Clients that ended while the scene went on: Maren Esk at "),
+        "{sitting}"
+    );
+    assert_eq!(
+        line(&sitting, "Clients that ended after the scene ended:"),
+        "Clients that ended after the scene ended: the GM and Garrow Teague.",
+        "{sitting}"
+    );
+}

@@ -12,8 +12,10 @@
 //! without narration, and which beats were resolved. From the seats' calls: each seat's
 //! wakes in each beat and what woke it, the wakes while one PC alone owed its say, a seat's
 //! wait while it owed a response, and each refusal with whether the seat's next call was
-//! refused too. A call whose answer showed no beat, as an accepted say or a refusal does,
-//! is counted in the beat the table showed last before it.
+//! refused too. A client's ending is no refusal: the sitting counts the clients that ended
+//! while the scene went on and those that ended after it, apart. A call whose answer showed
+//! no beat, as an accepted say or a refusal does, is counted in the beat the table showed
+//! last before it.
 //!
 //! **What it leaves to the reader.** The table cannot read prose: whom an attempt touched,
 //! whether the GM stopped there and asked that PC first, and whether an outcome's words
@@ -544,6 +546,25 @@ impl<'a> Diagnostics<'a> {
         out.push_str(&format!(
             "  Refusals: {}; recovered: {recovered}.\n",
             refused.len()
+        ));
+        // A client's ending is no refusal. After the scene's end it is expected, as when
+        // the seats' windows are closed; before it, it is when the scene lost the seat.
+        let leaves = || calls.iter().filter(|call| call.op == Op::Leave);
+        let during: Vec<String> = leaves()
+            .filter(|call| !call.ended)
+            .map(|call| format!("{} at {}", self.name(&call.seat), waits::date(call.asked)))
+            .collect();
+        let after: Vec<String> = leaves()
+            .filter(|call| call.ended)
+            .map(|call| self.name(&call.seat).to_owned())
+            .collect();
+        out.push_str(&format!(
+            "  Clients that ended while the scene went on: {}.\n",
+            or_none(&list(&during))
+        ));
+        out.push_str(&format!(
+            "  Clients that ended after the scene ended: {}.\n",
+            or_none(&list(&after))
         ));
         let first = calls.iter().map(|call| call.asked).min();
         let last = calls.iter().map(|call| call.answered).max();

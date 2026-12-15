@@ -116,8 +116,12 @@ impl Call {
         self.op == Op::Wait && self.outcome == outcome::YOURS
     }
 
-    /// Whether the table refused the call, with why in the owner's words.
+    /// Whether the table refused the call, with why in the owner's words. A leave is the
+    /// client ending, which the table answers `left`: it refuses nothing.
     pub fn refusal(&self) -> Option<&'static str> {
+        if self.op == Op::Leave {
+            return None;
+        }
         match self.outcome.as_str() {
             outcome::REFUSED => Some("refused"),
             outcome::SUPERSEDED => Some("refused, as the seat had a new controller"),
