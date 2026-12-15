@@ -135,11 +135,13 @@ struct Turn {
 
 impl Shown {
     pub fn hear(&mut self, heard: Heard) {
-        self.heard += 1;
         match heard {
             Heard::Seat(view) => self.view = Some(*view),
             Heard::Gone(reason) => self.gone = Some(reason),
+            // The table's answer to what the window sent is the composer's.
+            Heard::Answered(_) => return,
         }
+        self.heard += 1;
         let turn = Turn {
             pending: self
                 .view
@@ -174,6 +176,20 @@ impl Shown {
 
     pub fn scene(&self) -> &str {
         self.view.as_ref().map_or("", |view| view.scene.as_str())
+    }
+
+    /// The last view the table sent the window's seat.
+    pub fn view(&self) -> Option<&View> {
+        self.view.as_ref()
+    }
+
+    /// Whether the open beat waits for the say of the PC the window plays.
+    pub fn owes_say(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| {
+            view.beat.as_ref().is_some_and(|beat| {
+                beat.stage == Stage::Open && beat.owed.iter().any(|pc| *pc == view.pc)
+            })
+        })
     }
 
     /// The PC the window plays.
@@ -448,10 +464,11 @@ impl Shown {
         waiting
     }
 
-    /// What the table asks of the window's own seat, which the window does not take.
+    /// What the table asks of the window's own seat, which the window does not take yet:
+    /// anything but its say, which the composer takes.
     pub fn asked(&self) -> Option<String> {
         let decision = self.view.as_ref()?.pending.as_ref()?;
-        self.gone.is_none().then(|| {
+        (self.gone.is_none() && !self.owes_say()).then(|| {
             format!(
                 "{} This window does not take it: close the window to answer at the console.",
                 decision.question
@@ -544,7 +561,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
-fn is_gm(name: &str) -> bool {
+pub(crate) fn is_gm(name: &str) -> bool {
     name.eq_ignore_ascii_case("the gm") || name == campaign_table::scene::GM
 }
 

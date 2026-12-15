@@ -3,7 +3,8 @@
 //! happens to it, and the table's answer to its held follow wakes it through the shared
 //! window waker. The control, the same run with the waker turned off, must not show the
 //! entry, which shows that nothing else draws the sleeping window. The window's pixels are
-//! read through the shared window reader.
+//! read through the shared window reader. And real keyboard typing, which xdotool sends
+//! through the X server as a keyboard does, reaches the composer.
 //!
 //! Opt-in and outside CI: `scripts/real-window` runs it on an isolated display that Xvfb
 //! serves. It needs `DISPLAY` to name an X11 display, and says so in plain words when none
@@ -18,6 +19,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use support::free::{MILL, SEATED, acts, args, opens};
+use support::holds;
 use support::play::{Agent, Owner};
 use unfolded_dev_tools::window_capture;
 use x11rb::connection::Connection;
@@ -285,6 +287,21 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Give the window the display's keyboard focus, as clicking into it does, and type
+    /// with the keyboard: each of `steps` is xdotool's command and its arguments, sent
+    /// through the X server's test extension as real keys are.
+    fn keyboard(&self, steps: &[&[&str]]) {
+        xdotool(&["windowfocus", "--sync", &self.window.to_string()]);
+        for step in steps {
+            xdotool(step);
+        }
+    }
+
+    /// What Garrow's seat is told of the scene.
+    fn garrow_hears(&mut self) -> String {
+        acts(&mut self.garrow, "get_context", json!({}))
+    }
+
     /// The owner closes the window, and the console plays Ilse again.
     fn closes(mut self) {
         self.display.close(self.window);
@@ -301,6 +318,17 @@ impl Drop for Run<'_> {
             .stderr(std::process::Stdio::null())
             .status();
     }
+}
+
+/// Run xdotool on the display, which must succeed.
+fn xdotool(arguments: &[&str]) {
+    let status = std::process::Command::new("xdotool")
+        .args(arguments)
+        .status()
+        .unwrap_or_else(|error| {
+            panic!("xdotool, which types in the window, did not start ({error}): install it")
+        });
+    assert!(status.success(), "xdotool {arguments:?} failed: {status}");
 }
 
 /// Wait up to [`PATIENCE`] for `found` to find what it looks for.
@@ -384,5 +412,63 @@ fn an_idle_window_shows_a_new_entry_by_itself_and_its_control_without_the_waker_
         "With its waker, the idle window showed Garrow's say {after:?} after the table accepted \
          it, with no input. Without the waker, it still showed its idle frame {SHOWN_WITHIN:?} \
          later, and drew the say only once exposed."
+    );
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn real_keyboard_typing_reaches_the_composer_and_only_ctrl_enter_sends_the_say() {
+    let display = Display::connect();
+    let mut run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    let idle = run.drawn();
+    keep(&idle, "typing-idle.png");
+
+    // From the words, which have focus, Tab to the pass and Space chooses it: the say is
+    // ready to send. Tab on, past the start, back to the words.
+    let chose = Instant::now();
+    run.keyboard(&[&["key", "--delay", "200", "Tab", "Tab", "space"]]);
+    let (chosen, _) = run
+        .changed(&idle, chose)
+        .unwrap_or_else(|_| panic!("The real keys did not reach the window"));
+    let chosen = run.still(chosen);
+    keep(&chosen, "typing-pass-chosen.png");
+    run.keyboard(&[&["key", "--delay", "200", "Tab", "Tab", "Tab"]]);
+
+    // The owner types two lines of words, with Enter between them: Enter makes a new line
+    // and sends nothing, though the say is ready.
+    let typed = Instant::now();
+    run.keyboard(&[
+        &["type", "--delay", "30", "Who keeps a lamp lit"],
+        &["key", "Return"],
+        &["type", "--delay", "30", "at this hour?"],
+    ]);
+    let (shown, _) = run
+        .changed(&chosen, typed)
+        .unwrap_or_else(|_| panic!("The typed words did not reach the window"));
+    let shown = run.still(shown);
+    keep(&shown, "typing-typed.png");
+    std::thread::sleep(Duration::from_secs(1));
+    let heard = run.garrow_hears();
+    assert!(
+        !holds(&heard, "keeps a lamp lit") && !heard.contains("Ilse Varrow passes."),
+        "Enter sent the say:\n{heard}"
+    );
+
+    // Ctrl+Enter sends it.
+    run.keyboard(&[&["key", "ctrl+Return"]]);
+    let said = until("Garrow hearing Ilse's say", || {
+        let heard = run.garrow_hears();
+        heard.contains("Ilse Varrow passes.").then_some(heard)
+    });
+    assert!(
+        said.contains("Ilse Varrow: \"Who keeps a lamp lit\nat this hour?\""),
+        "The say reached the table as typed:\n{said}"
+    );
+    let sent = run.still(run.frame());
+    keep(&sent, "typing-sent.png");
+    run.closes();
+    println!(
+        "Real keys typed two lines into the composer; Enter sent nothing, and Ctrl+Enter sent the say as typed."
     );
 }

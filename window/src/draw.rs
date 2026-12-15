@@ -7,9 +7,10 @@
 //! stands in the middle, so a narrower window gives up the empty sides first. It follows
 //! the newest entry.
 
+use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
-use crate::table::Table;
+use crate::table::{Heard, Table};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::prelude::*;
@@ -25,10 +26,12 @@ pub const RAIL: f32 = 60.0;
 pub const SMALLEST: UVec2 = UVec2::new(1280, 720);
 
 /// The dark theme's colours (`art/rounds/01-conversation/build/boards.py`).
-mod colour {
+pub(crate) mod colour {
     use bevy::prelude::Color;
 
     pub const BACKGROUND: Color = Color::srgb_u8(0x17, 0x13, 0x0F);
+    /// What a field is filled with, under what is typed into it.
+    pub const FIELD: Color = Color::srgb_u8(0x1A, 0x15, 0x11);
     pub const RAIL: Color = Color::srgb_u8(0x1D, 0x18, 0x13);
     pub const CARD: Color = Color::srgb_u8(0x23, 0x1D, 0x17);
     pub const STRIP: Color = Color::srgb_u8(0x2D, 0x25, 0x1D);
@@ -53,12 +56,12 @@ mod colour {
 #[derive(Resource)]
 pub struct Marks {
     tokens: [Handle<Image>; 6],
-    attempt: Handle<Image>,
-    pass: Handle<Image>,
+    pub(crate) attempt: Handle<Image>,
+    pub(crate) pass: Handle<Image>,
     withdrawal: Handle<Image>,
-    private: Handle<Image>,
+    pub(crate) private: Handle<Image>,
     said: Handle<Image>,
-    waiting: Handle<Image>,
+    pub(crate) waiting: Handle<Image>,
     question: Handle<Image>,
     answer: Handle<Image>,
     outcome: Handle<Image>,
@@ -128,7 +131,7 @@ impl Marks {
         app.insert_resource(marks);
     }
 
-    fn token(&self, who: Who) -> Handle<Image> {
+    pub(crate) fn token(&self, who: Who) -> Handle<Image> {
         self.tokens[match who {
             Who::Gm => 0,
             Who::Npc => 1,
@@ -227,13 +230,33 @@ pub fn frame(mut commands: Commands) {
                         },
                     ));
                 });
+            // The composer, under the stream and as wide as its measure.
+            frame.spawn((
+                Dock,
+                Node {
+                    width: percent(100),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect {
+                        left: px(24),
+                        right: px(24),
+                        top: px(6),
+                        bottom: px(14),
+                    },
+                    display: Display::None,
+                    ..default()
+                },
+            ));
         });
 }
 
 /// Take what the table told the window.
-pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>) {
+pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>, mut composer: ResMut<Composer>) {
     for heard in table.take() {
-        shown.hear(heard);
+        match heard {
+            Heard::Answered(answer) => composer.answered(answer),
+            heard => shown.hear(heard),
+        }
     }
 }
 
@@ -470,11 +493,12 @@ impl Drawing<'_> {
                 Item::Line(line) => self.line(stream, &line),
             }
         }
-        if let Some(asked) = shown.asked() {
-            self.waits(stream, &asked, colour::ACCENT, colour::INK);
-        }
-        for waiting in shown.waiting() {
-            self.waits(stream, &waiting, colour::LINE, colour::SOFT);
+        // What the table asks of the seat stands in the composer, and so does what it waits
+        // for once the seat has had its say.
+        if !matches!(Form::of(shown), Form::Had(_)) {
+            for waiting in shown.waiting() {
+                self.waits(stream, &waiting, colour::LINE, colour::SOFT);
+            }
         }
         if let Some(notice) = shown.notice() {
             self.notice(stream, &notice);

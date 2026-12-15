@@ -1,11 +1,12 @@
 //! The window's connection to the running table: it joins with the credential the console
 //! offered, reads its seat's view, and then follows the table on a thread of its own, one
-//! held request at a time, as the table's socket answers it. What the table tells it is
-//! posted to a channel that the app drains, and wakes the window, which sleeps between
-//! frames on a display, through the shared window waker. The window keeps no state of play:
-//! what it shows is the last view the table sent. When the window closes, its process ends
-//! and its held request with it, and the table takes that as the window leaving: the
-//! console plays the seat again.
+//! held request at a time, as the table's socket answers it. What the owner sends, the
+//! window sends as a seat's bridge does, one request a connection, on a thread of its own.
+//! What the table tells it is posted to a channel that the app drains, and wakes the
+//! window, which sleeps between frames on a display, through the shared window waker. The
+//! window keeps no state of play: what it shows is the last view the table sent. When the
+//! window closes, its process ends and its held request with it, and the table takes that
+//! as the window leaving: the console plays the seat again.
 
 use bevy::prelude::*;
 use campaign_table::View;
@@ -15,18 +16,20 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use unfolded_agent_players::client::{self, Unanswered};
 use unfolded_tabletop::agent_transport::Waker;
 
 /// What the console wrote for the window: where the table listens, what the window joins
-/// with and whom it plays. Only the owner can read it.
+/// with, whom it plays and where it keeps its drafts. Only the owner can read it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Launch {
     pub socket: PathBuf,
     pub credential: String,
     /// The PC the window plays.
     pub seat: String,
+    /// The file in the table's private data folder that keeps each seat's drafts.
+    pub drafts: PathBuf,
 }
 
 impl Launch {
@@ -44,6 +47,9 @@ pub enum Heard {
     Seat(Box<View>),
     /// The window no longer plays its seat, or cannot reach the table: the table's words.
     Gone(String),
+    /// The table's answer to what the window sent: its words when it did what the window
+    /// asked, or why it did not.
+    Answered(Result<String, String>),
 }
 
 /// The table, as the window reaches it.
@@ -53,6 +59,10 @@ pub struct Table {
     /// How many answers the connection has posted, and how many the app has taken.
     posted: Arc<AtomicU64>,
     taken: u64,
+    socket: PathBuf,
+    /// The identity the window joined with, once it has.
+    identity: Arc<OnceLock<String>>,
+    posting: Posting,
 }
 
 impl Table {
@@ -62,18 +72,40 @@ impl Table {
     pub fn join(launch: Launch, waker: Option<Waker>) -> Self {
         let (post, heard) = channel();
         let posted = Arc::new(AtomicU64::new(0));
-        let table = Self {
-            heard: Mutex::new(heard),
-            posted: posted.clone(),
-            taken: 0,
-        };
         let posting = Posting {
             post,
-            posted,
+            posted: posted.clone(),
             waker,
         };
-        std::thread::spawn(move || follow(&launch, &posting));
+        let identity = Arc::new(OnceLock::new());
+        let table = Self {
+            heard: Mutex::new(heard),
+            posted,
+            taken: 0,
+            socket: launch.socket.clone(),
+            identity: identity.clone(),
+            posting: posting.clone(),
+        };
+        std::thread::spawn(move || follow(&launch, &identity, &posting));
         table
+    }
+
+    /// Send `request` as the window's seat, on a thread of its own: the table's answer is
+    /// posted with whatever else it tells the window.
+    pub fn send(&self, mut request: Value) {
+        let socket = self.socket.clone();
+        let identity = self.identity.clone();
+        let posting = self.posting.clone();
+        std::thread::spawn(move || {
+            let answer = match identity.get() {
+                Some(identity) => {
+                    request["identity"] = json!(identity);
+                    ask(&socket, &request).map_or_else(Err, |answer| answered(&answer))
+                }
+                None => Err("The window has not joined the table yet.".to_owned()),
+            };
+            posting.post(Heard::Answered(answer));
+        });
     }
 
     /// What the table told the window since the app last took it.
@@ -89,6 +121,7 @@ impl Table {
     }
 }
 
+#[derive(Clone)]
 struct Posting {
     post: Sender<Heard>,
     posted: Arc<AtomicU64>,
@@ -108,7 +141,7 @@ impl Posting {
 }
 
 /// Join, read the seat, and follow the table until the window no longer plays its seat.
-fn follow(launch: &Launch, posting: &Posting) {
+fn follow(launch: &Launch, identity: &OnceLock<String>, posting: &Posting) {
     let joined = json!({"op": "join", "credential": launch.credential, "session": null});
     let joined = match ask(&launch.socket, &joined) {
         Ok(answer) if answer["status"] == "joined" => {
@@ -122,6 +155,7 @@ fn follow(launch: &Launch, posting: &Posting) {
             "The table gave the window no identity.".to_owned(),
         ));
     };
+    let _ = identity.set(joined.clone());
     let mut request = json!({"op": "context", "identity": joined});
     loop {
         let answer = match ask(&launch.socket, &request) {
@@ -143,6 +177,14 @@ fn follow(launch: &Launch, posting: &Posting) {
             _ => return posting.post(Heard::Gone(reason(&answer))),
         }
         request = json!({"op": "follow", "identity": joined});
+    }
+}
+
+/// The table's answer to a request that acts: its words when it accepted it, or why not.
+fn answered(answer: &Value) -> Result<String, String> {
+    match answer["status"].as_str() {
+        Some("accepted") => Ok(answer["text"].as_str().unwrap_or_default().to_owned()),
+        _ => Err(reason(answer)),
     }
 }
 
