@@ -107,7 +107,7 @@ impl Machine {
             bin,
             home,
         };
-        machine.set("claude-version", "2.1.346 (Claude Code)");
+        machine.set("claude-version", "2.1.347 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
         machine.set("codex-version", "codex-cli 0.177.4");
@@ -180,7 +180,7 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 
     let home = machine.host.data.join("clients/claude");
     assert!(ready.ready, "{}", ready.report());
-    assert_eq!(ready.version.as_deref(), Some("2.1.346"));
+    assert_eq!(ready.version.as_deref(), Some("2.1.347"));
     let args: Vec<String> = session
         .args
         .iter()
@@ -198,6 +198,27 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
             "{wanted:?} in {args:?}"
         );
     }
+    // Claude Code 2.1.347 lists each folder above a file its command line names by a full
+    // path, the owner's home included: the session names its files from its own folder.
+    assert_eq!(session.folder, folder);
+    for (flag, file) in [
+        ("--mcp-config", "mcp.json"),
+        ("--append-system-prompt-file", "role.md"),
+    ] {
+        assert!(
+            args.windows(2).any(|pair| pair == [flag, file]),
+            "{flag} {file} in {args:?}"
+        );
+        assert!(
+            folder.join(file).is_file(),
+            "{file} is in the seat's folder"
+        );
+    }
+    let data = machine.host.data.to_string_lossy().into_owned();
+    assert!(
+        !args.iter().any(|arg| arg.contains(&data)),
+        "An argument names a path in the table's data folder: {args:?}"
+    );
     let mcp: Value =
         serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap()).unwrap();
     let servers = mcp["mcpServers"].as_object().unwrap();
@@ -268,8 +289,8 @@ fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
         }
     }
     assert_eq!(
-        fresh.args.last(),
-        Some(&folder.join("role.md").into_os_string())
+        fresh.args.last().map(OsString::as_os_str),
+        Some(std::ffi::OsStr::new("role.md"))
     );
     assert_eq!(
         resumed.args.last().map(OsString::as_os_str),
@@ -1159,7 +1180,8 @@ fn the_seats_claude_code_settings_that_could_bill_or_reroute_a_session_are_refus
 #[test]
 fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can_do() {
     let machine = Machine::new().confirmed();
-    machine.set("codex-version", "codex-cli 0.177.3");
+    // The owner keeps each client updated, so the installed one runs ahead of the pin.
+    machine.set("codex-version", "codex-cli 0.177.5");
     let (launch, folder) = (machine.launch_file(), machine.folder());
 
     let codex = admission::readiness(Client::Codex, &machine.host);
@@ -1173,24 +1195,35 @@ fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can
     let pinned = admission::readiness(Client::Codex, &machine.host);
 
     assert!(!codex.ready, "{}", codex.report());
-    assert_eq!(codex.version.as_deref(), Some("0.177.3"));
+    assert_eq!(codex.version.as_deref(), Some("0.177.5"));
     assert!(
         codex.refused.iter().any(|why| why
             == "This table admits Codex 0.177.4 alone, the version its launch profile was \
-                checked with; 0.177.3 is installed."),
+                checked with; 0.177.5 is installed."),
+        "{}",
+        codex.report()
+    );
+    // The advice is to move the pin, by the written steps, not to go back to the pinned
+    // version.
+    assert!(
+        codex.fix.iter().any(|fix| fix
+            == "Move the table's pin to Codex 0.177.5 by the steps under \"Moving a pin\" \
+                in the table's checkout, docs/agents/clients.md; they include a live check \
+                of 0.177.5 with its launch profile."),
         "{}",
         codex.report()
     );
     assert!(
-        codex
+        !codex
             .fix
             .iter()
-            .any(|fix| fix.contains("Install Codex 0.177.4") && fix.contains("live check")),
+            .any(|fix| fix.contains("Install Codex 0.177.4")),
         "{}",
         codex.report()
     );
     let refused = confirmed.expect_err("No confirmation for a version the table does not admit");
-    assert!(refused.contains("0.177.3"), "{refused}");
+    assert!(refused.contains("0.177.5"), "{refused}");
+    assert!(refused.contains("Moving a pin"), "{refused}");
     assert!(prepared.is_err());
     assert!(!folder.exists(), "Nothing is written for a refused version");
     assert!(
@@ -1608,7 +1641,7 @@ fn a_client_whose_check_matches_its_version_and_launch_profile_plays() {
         &machine.host,
     );
 
-    assert!(said.contains("Claude Code 2.1.346"), "{said}");
+    assert!(said.contains("Claude Code 2.1.347"), "{said}");
     assert!(claude.ready, "{}", claude.report());
     assert!(
         claude
@@ -1689,7 +1722,7 @@ fn a_check_recorded_for_another_version_of_the_client_is_refused() {
             .refused
             .iter()
             .any(|why| why.contains("scripts/check-clients")
-                && why.contains("2.1.346")
+                && why.contains("2.1.347")
                 && why.contains("2.2.0 is installed")),
         "{}",
         claude.report()

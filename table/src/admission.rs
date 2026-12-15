@@ -64,6 +64,20 @@
 //! `.model_reasoning_effort`; models.json lists `gpt-6.2-sol` with `high` among its
 //! levels and `low` as its default).
 //!
+//! The Claude Code pin moved from 2.1.346 to 2.1.347 on 2026-12-15. Checked: `claude
+//! --help` prints the same text at both versions; each environment variable, settings
+//! key and feature flag the profile sets or the README names occurs in the 2.1.347
+//! program as often as in 2.1.346's, and around the profile's environment variables the
+//! program's text differs only in the names stored next to them; Claude Code's changelog
+//! entry for 2.1.347 changes none of them. Its one breaking change near the profile, that
+//! `~/.claude` instructions stop loading once `CLAUDE_CONFIG_DIR` is set, leaves the
+//! seats with none, as `CLAUDE_CODE_DISABLE_CLAUDE_MDS` already did. The documentation's
+//! environment-variable, settings, sessions, CLI and MCP pages, read the same day and not
+//! versioned, describe each as before. The check against a fake model server
+//! (`tests/pinned_claude.rs`) then found 2.1.347 listing each folder above the seat's,
+//! the owner's home among them, and the profile names its files from the seat's folder
+//! since: see `MCP_CONFIG`. The next live run confirms the subscription route.
+//!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
 //! `--version`, `--profile`, `-C/--cd`, `resume --last` and `login status`, as the
@@ -170,7 +184,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.346",
+        version: "2.1.347",
         model: "opus",
         effort: "high",
     },
@@ -360,8 +374,9 @@ impl Client {
                     title = self.title()
                 ),
                 format!(
-                    "Install {title} {pinned}, or keep {version} and have the table's pin \
-                     moved to it after a live check of {version} with its launch profile.",
+                    "Move the table's pin to {title} {version} by the steps under \"Moving a \
+                     pin\" in the table's checkout, docs/agents/clients.md; they include a \
+                     live check of {version} with its launch profile.",
                     title = self.title()
                 ),
             )
@@ -1593,6 +1608,15 @@ fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'s
     }
 }
 
+/// The files of a Claude Code seat's profile in its seat's folder: its one tool server and
+/// its part. Its command line names them from that folder, where the session runs: Claude
+/// Code 2.1.347 lists every folder above a file its command line names by a full path, from
+/// `/` down, and a seat's folder lies in the owner's home. Measured on 2026-12-15 with
+/// `strace` for `--mcp-config` and `--append-system-prompt-file`, whenever another argument
+/// follows the file; a name from the working folder lists none above it.
+const MCP_CONFIG: &str = "mcp.json";
+const ROLE: &str = "role.md";
+
 /// Claude Code's profile for `seat`: its one tool server, its part, and the arguments that
 /// start it with nothing else on the pinned model and effort, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
@@ -1601,7 +1625,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
     // README's admission section.
     settings_file(&home.join("settings.json"), &seats_settings())?;
     first_run_answered(home, seat.folder)?;
-    let mcp = seat.folder.join("mcp.json");
+    let mcp = seat.folder.join(MCP_CONFIG);
     let server = json!({
         "type": "stdio",
         "command": seat.bridge,
@@ -1613,8 +1637,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         &mcp,
         &serde_json::to_string_pretty(&json!({"mcpServers": {SERVER: server}})).expect("JSON"),
     )?;
-    let role = seat.folder.join("role.md");
-    private::write(&role, &role_instructions(seat.role))?;
+    private::write(&seat.folder.join(ROLE), &role_instructions(seat.role))?;
     let pin = Client::ClaudeCode.pin();
     Ok([
         "--model",
@@ -1623,7 +1646,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         pin.effort,
         "--strict-mcp-config",
         "--mcp-config",
-        &mcp.to_string_lossy(),
+        MCP_CONFIG,
         "--tools",
         "",
         "--allowedTools",
@@ -1634,7 +1657,7 @@ fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>
         "user",
         "--disable-slash-commands",
         "--append-system-prompt-file",
-        &role.to_string_lossy(),
+        ROLE,
     ]
     .iter()
     .map(OsString::from)

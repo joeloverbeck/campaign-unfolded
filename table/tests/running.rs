@@ -631,13 +631,8 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     assert!(recorded);
     assert!(started, "{failure}");
     let args = std::fs::read_to_string(machine.path("home/session-args")).unwrap();
-    assert!(
-        args.contains(&format!(
-            "--mcp-config\n{}\n",
-            folder.join("mcp.json").display()
-        )),
-        "{args}"
-    );
+    // The session names its tool server's file from the seat's folder, where it runs.
+    assert!(args.contains("--mcp-config\nmcp.json\n"), "{args}");
     let session_env = std::fs::read_to_string(machine.path("home/session-env")).unwrap();
     assert!(!session_env.contains("ANTHROPIC_API_KEY"), "{session_env}");
     assert!(
