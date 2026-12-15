@@ -909,7 +909,9 @@ fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
         (false, "speak"),
         (false, "choose_option"),
         (false, "open_beat"),
+        (false, "answer_question"),
         (true, "say"),
+        (true, "ask_gm"),
         (true, "narrate"),
         (true, "pose_choice"),
     ] {
@@ -925,13 +927,20 @@ fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
         [
             "get_context",
             "open_beat",
+            "answer_question",
             "narrate_outcome",
             "wait_for_event"
         ]
     );
     assert_eq!(
         pc_tools,
-        ["get_context", "read_dossier", "say", "wait_for_event"]
+        [
+            "get_context",
+            "read_dossier",
+            "say",
+            "ask_gm",
+            "wait_for_event"
+        ]
     );
     let instructions = gm_instructions["result"]["instructions"]
         .as_str()
@@ -956,8 +965,8 @@ fn each_clients_launch_profile_covers_the_seats_of_free_play() {
 
     // Codex enables each seat's tools by name; a client check of the profile checks them.
     for tools in [
-        r#"enabled_tools = ["get_context", "read_dossier", "say", "wait_for_event"]"#,
-        r#"enabled_tools = ["get_context", "open_beat", "narrate_outcome", "wait_for_event"]"#,
+        r#"enabled_tools = ["get_context", "read_dossier", "say", "ask_gm", "wait_for_event"]"#,
+        r#"enabled_tools = ["get_context", "open_beat", "answer_question", "narrate_outcome", "wait_for_event"]"#,
     ] {
         assert!(codex.contains(tools), "{tools} is not in:\n{codex}");
     }

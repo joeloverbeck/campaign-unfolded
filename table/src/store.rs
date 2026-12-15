@@ -1,7 +1,7 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
 use crate::admission::Client;
-use crate::beats::{Beat, Said, Stage};
+use crate::beats::{Beat, Question, Reply, Said, Stage};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -46,6 +46,10 @@ pub struct Event {
     pub npc: Option<String>,
     /// For an outcome, the seat whose attempt it resolves.
     pub resolves: Option<String>,
+    /// For a question or its answer, the question's number in the scene.
+    pub question: Option<u64>,
+    /// For an answer, its kind.
+    pub reply: Option<Reply>,
 }
 
 impl Event {
@@ -59,6 +63,8 @@ impl Event {
             beat: None,
             npc: None,
             resolves: None,
+            question: None,
+            reply: None,
         }
     }
 }
@@ -97,11 +103,12 @@ pub struct Change<'a> {
     pub beat: Option<Moved<'a>>,
 }
 
-/// What a change in free play leaves: the beat, and the says it gave or changed, each
-/// with the beat it belongs to.
+/// What a change in free play leaves: the beat, the says it gave or changed, each with the
+/// beat it belongs to, and the questions it asked or answered.
 pub struct Moved<'a> {
     pub beat: &'a Beat,
     pub says: Vec<(u64, &'a Said)>,
+    pub questions: Vec<&'a Question>,
 }
 
 /// The authority a seat's credential grants: the seat, the role played from it, the
@@ -164,7 +171,9 @@ impl Store {
                  kind TEXT,
                  beat INTEGER,
                  npc TEXT,
-                 resolves TEXT
+                 resolves TEXT,
+                 question INTEGER,
+                 reply TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -285,13 +294,62 @@ impl Store {
             ))
         })?;
         let number = number.unsigned_abs();
+        let asked: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(number), 0) FROM questions",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(Beat {
             revision: revision.unsigned_abs(),
             number,
             stage,
             opened: opened.unsigned_abs(),
             says: self.says(number)?,
+            questions: self.questions(number)?,
+            asked: asked.unsigned_abs(),
         })
+    }
+
+    /// The questions asked in beat `beat`, and any asked before it that still wait for an
+    /// answer, in the order they were asked.
+    fn questions(&self, beat: u64) -> Result<Vec<Question>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT number, beat, seat, alone, words, told, reply FROM questions
+             WHERE beat = ?1 OR reply IS NULL ORDER BY number",
+        )?;
+        let rows = statement.query_map([i64::try_from(beat).unwrap_or(i64::MAX)], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        let mut questions = Vec::new();
+        for row in rows {
+            let (number, beat, seat, alone, words, told, reply) = row?;
+            let reply = match reply {
+                Some(reply) => Some(Reply::named(&reply).ok_or_else(|| {
+                    StoreError(format!(
+                        "the store's answer kind {reply} is not one this table knows"
+                    ))
+                })?),
+                None => None,
+            };
+            questions.push(Question {
+                number: number.unsigned_abs(),
+                beat: beat.unsigned_abs(),
+                seat: self.seat(&seat)?.id,
+                alone,
+                words,
+                told: told.unsigned_abs(),
+                reply,
+            });
+        }
+        Ok(questions)
     }
 
     /// Whether an attempt stood in beat `beat`: one was declared and resolved.
@@ -453,19 +511,21 @@ impl Store {
         let transaction = self.connection.transaction()?;
         for event in &change.events {
             let kind = (event.kind != Kind::Said).then(|| event.kind.name());
+            let number = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
             transaction.execute(
-                "INSERT INTO events (speaker, audience, text, kind, beat, npc, resolves)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO events
+                 (speaker, audience, text, kind, beat, npc, resolves, question, reply)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     event.speaker,
                     event.audience.join(","),
                     event.text,
                     kind,
-                    event
-                        .beat
-                        .map(|beat| i64::try_from(beat).unwrap_or(i64::MAX)),
+                    event.beat.map(number),
                     event.npc,
-                    event.resolves
+                    event.resolves,
+                    event.question.map(number),
+                    event.reply.map(Reply::name)
                 ],
             )?;
         }
@@ -496,6 +556,22 @@ impl Store {
                         number(said.declared),
                         said.attempt,
                         state
+                    ],
+                )?;
+            }
+            for question in &moved.questions {
+                transaction.execute(
+                    "INSERT OR REPLACE INTO questions
+                     (number, beat, seat, alone, words, told, reply)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        number(question.number),
+                        number(question.beat),
+                        question.seat,
+                        question.alone,
+                        question.words,
+                        number(question.told),
+                        question.reply.map(Reply::name)
                     ],
                 )?;
             }
@@ -533,7 +609,8 @@ impl Store {
     /// Every event `seat` received, in order.
     pub fn events_for(&self, seat: &str) -> Result<Vec<Event>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT speaker, audience, text, kind, beat, npc, resolves FROM events ORDER BY seq",
+            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply
+             FROM events ORDER BY seq",
         )?;
         let events = statement.query_map([], |row| {
             let audience: String = row.get(1)?;
@@ -546,13 +623,23 @@ impl Store {
                     beat: row.get::<_, Option<i64>>(4)?.map(i64::unsigned_abs),
                     npc: row.get(5)?,
                     resolves: row.get(6)?,
+                    question: row.get::<_, Option<i64>>(7)?.map(i64::unsigned_abs),
+                    reply: None,
                 },
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         })?;
         let mut received = Vec::new();
         for event in events {
-            let (mut event, kind) = event?;
+            let (mut event, kind, reply) = event?;
+            if let Some(reply) = reply {
+                event.reply = Some(Reply::named(&reply).ok_or_else(|| {
+                    StoreError(format!(
+                        "the store's answer kind {reply} is not one this table knows"
+                    ))
+                })?);
+            }
             if let Some(kind) = kind {
                 event.kind = Kind::named(&kind).ok_or_else(|| {
                     StoreError(format!(
@@ -669,8 +756,9 @@ const PASSED: &str = "passed";
 const DECLARED: &str = "declared";
 const RESOLVED: &str = "resolved";
 
-/// The tables a scene of free play keeps its beat and says in: one row for the beat the
-/// table holds, and one for each say in each beat.
+/// The tables a scene of free play keeps its beat, says and questions in: one row for the
+/// beat the table holds, one for each say in each beat, and one for each question asked,
+/// with the kind of its answer once the GM answers.
 fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS beat (
@@ -687,6 +775,15 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
              attempt TEXT,
              state TEXT NOT NULL,
              PRIMARY KEY (beat, seat)
+         );
+         CREATE TABLE IF NOT EXISTS questions (
+             number INTEGER PRIMARY KEY,
+             beat INTEGER NOT NULL,
+             seat TEXT NOT NULL,
+             alone INTEGER NOT NULL,
+             words TEXT NOT NULL,
+             told INTEGER NOT NULL,
+             reply TEXT
          );",
     )?;
     Ok(())
@@ -706,6 +803,8 @@ fn before_free_play(transaction: &Transaction) -> Result<(), StoreError> {
         ("beat", "INTEGER"),
         ("npc", "TEXT"),
         ("resolves", "TEXT"),
+        ("question", "INTEGER"),
+        ("reply", "TEXT"),
     ] {
         if !columns.iter().any(|known| known == column) {
             transaction

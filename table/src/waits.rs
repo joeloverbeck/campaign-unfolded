@@ -139,6 +139,10 @@ pub enum Op {
     OpenBeat,
     /// The GM's `narrate_outcome` in free play.
     Resolve,
+    /// A PC's `ask_gm`.
+    Ask,
+    /// The GM's `answer_question`.
+    AnswerQuestion,
 }
 
 impl Op {
@@ -157,6 +161,8 @@ impl Op {
             Self::Say => "say",
             Self::OpenBeat => "open_beat",
             Self::Resolve => "resolve",
+            Self::Ask => "ask_gm",
+            Self::AnswerQuestion => "answer_question",
         }
     }
 }
@@ -569,6 +575,8 @@ fn tool(call: &Call) -> String {
         Op::Outcome | Op::Resolve => "narrate_outcome",
         Op::Say => "say",
         Op::OpenBeat => "open_beat",
+        Op::Ask => "ask_gm",
+        Op::AnswerQuestion => "answer_question",
         Op::Leave => "(its MCP server left: the client ended)",
     }
     .to_owned()

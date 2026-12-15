@@ -36,7 +36,7 @@
 //! again. Conversation while no decision is open belongs to a later spec (`EVID-5`).
 
 use crate::admission::Client;
-use crate::beats::{Beat, BeatView, Next, Part, Say, Stage};
+use crate::beats::{Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Unanswered};
 use crate::clock::Clock;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
@@ -208,6 +208,9 @@ pub struct View {
     /// In a scene of free play, the beat as every seat may see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat: Option<BeatView>,
+    /// In a scene of free play, the questions to the GM as this seat alone may see them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub questions: Option<Questions>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +232,12 @@ pub struct Entry {
     /// For an outcome, the PC whose attempt it resolves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolves: Option<String>,
+    /// For an answer, the PC whose question it answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    /// For an answer, which of its three kinds it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
 }
 
 /// What kind of thing an entry is. A prepared scene's are all [`Kind::Said`].
@@ -252,10 +261,14 @@ pub enum Kind {
     Pass,
     /// The table marks where the GM tells what follows an attempt.
     Outcome,
+    /// A PC's question to the GM, out of character.
+    Question,
+    /// The GM's answer to a question.
+    Answer,
 }
 
 impl Kind {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
@@ -264,6 +277,8 @@ impl Kind {
         Self::Attempt,
         Self::Pass,
         Self::Outcome,
+        Self::Question,
+        Self::Answer,
     ];
 
     fn said(&self) -> bool {
@@ -281,6 +296,8 @@ impl Kind {
             Self::Attempt => "attempt",
             Self::Pass => "pass",
             Self::Outcome => "outcome",
+            Self::Question => "question",
+            Self::Answer => "answer",
         }
     }
 
@@ -713,6 +730,7 @@ impl Play {
             beat: Some(Moved {
                 beat: &next.beat,
                 says: next.says.iter().map(|(beat, said)| (*beat, said)).collect(),
+                questions: next.questions.iter().collect(),
             }),
         })?;
         self.flow = Flow::Beats(next.beat);
@@ -739,6 +757,7 @@ impl Play {
                     beat: Some(Moved {
                         beat: &ended,
                         says: Vec::new(),
+                        questions: Vec::new(),
                     }),
                 })?;
                 self.flow = Flow::Beats(ended);
@@ -750,6 +769,9 @@ impl Play {
     /// What `seat` may see now.
     fn view(&self, seat: &'static str) -> Result<View, StoreError> {
         let everyone = self.everyone();
+        // Who asked each question the seat saw asked, for the answers it sees: a question
+        // and its answer reach the same seats.
+        let mut askers: HashMap<u64, String> = HashMap::new();
         let history = self
             .store
             .events_for(seat)?
@@ -761,11 +783,17 @@ impl Play {
                     .then(|| {
                         // The GM hears every PC's private words as the table's referee, so
                         // they are named for the PC they were said to.
+                        // A question for the GM alone is named for the GM, and its answer
+                        // for the PC who asked it.
                         let named: Vec<String> = event
                             .audience
                             .iter()
                             .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
-                            .filter(|member| event.speaker.is_none() || member.as_str() != GM)
+                            .filter(|member| match event.kind {
+                                Kind::Question => true,
+                                Kind::Answer => member.as_str() != GM,
+                                _ => event.speaker.is_none() || member.as_str() != GM,
+                            })
                             .map(|member| {
                                 if member == seat {
                                     "you".to_owned()
@@ -783,6 +811,14 @@ impl Play {
                         .as_deref()
                         .map(|seat| self.name(seat).to_owned()),
                 };
+                let asker = match (event.kind, event.question, &speaker) {
+                    (Kind::Question, Some(number), Some(speaker)) => {
+                        askers.insert(number, speaker.clone());
+                        None
+                    }
+                    (Kind::Answer, Some(number), _) => askers.get(&number).cloned(),
+                    _ => None,
+                };
                 Entry {
                     speaker,
                     to,
@@ -793,6 +829,8 @@ impl Play {
                         .resolves
                         .as_deref()
                         .map(|seat| self.name(seat).to_owned()),
+                    asker,
+                    reply: event.reply,
                 }
             })
             .collect();
@@ -800,7 +838,7 @@ impl Play {
             Flow::Prepared(floor) => self.decision(floor, seat),
             Flow::Beats(beat) => beat.pending(self.scene, seat).map(|revision| Decision {
                 revision,
-                question: self.work(beat),
+                question: self.work(beat, seat),
                 options: Vec::new(),
             }),
         };
@@ -817,6 +855,29 @@ impl Play {
             notes: if seat == GM { self.notes() } else { Vec::new() },
             briefing: self.scene.briefing(seat),
             beat: self.beat_view(),
+            questions: self.questions(seat),
+        })
+    }
+
+    /// The questions to the GM as `seat` may see them, in a scene of free play: a PC's
+    /// count in the beat and its own that wait, or every question that waits, for the GM.
+    fn questions(&self, seat: &str) -> Option<Questions> {
+        let Flow::Beats(beat) = &self.flow else {
+            return None;
+        };
+        let gm = seat == GM;
+        Some(Questions {
+            asked: if gm { 0 } else { beat.asked_by(seat) },
+            waiting: beat
+                .waiting()
+                .filter(|question| gm || question.seat == seat)
+                .map(|question| Unanswered {
+                    number: gm.then_some(question.number),
+                    by: self.name(question.seat).to_owned(),
+                    alone: question.alone,
+                    words: question.words.clone(),
+                })
+                .collect(),
         })
     }
 
@@ -877,8 +938,22 @@ impl Play {
         })
     }
 
-    /// What `seat` must do now in free play, in words.
-    fn work(&self, beat: &Beat) -> String {
+    /// What `seat` must do now in free play, in words. The GM answers each question that
+    /// waits before anything else.
+    fn work(&self, beat: &Beat, seat: &str) -> String {
+        if let Some(question) = beat.waiting().next().filter(|_| seat == GM) {
+            let alone = if question.alone {
+                ", for you alone"
+            } else {
+                ""
+            };
+            return format!(
+                "Answer question {} from {}{alone}: {}",
+                question.number,
+                self.name(question.seat),
+                question.words
+            );
+        }
         match beat.stage {
             Stage::Open => format!(
                 "Your say in beat {}: your words, if any, then an attempt or a pass.",
@@ -1074,6 +1149,21 @@ enum Request {
         pc: String,
         parts: Vec<Part>,
     },
+    Ask {
+        identity: String,
+        key: String,
+        beat: u64,
+        words: String,
+        #[serde(default)]
+        alone: bool,
+    },
+    AnswerQuestion {
+        identity: String,
+        key: String,
+        question: u64,
+        kind: Reply,
+        words: String,
+    },
 }
 
 impl Request {
@@ -1092,7 +1182,9 @@ impl Request {
             | Self::Outcome { identity, .. }
             | Self::Say { identity, .. }
             | Self::OpenBeat { identity, .. }
-            | Self::Resolve { identity, .. } => Some(identity),
+            | Self::Resolve { identity, .. }
+            | Self::Ask { identity, .. }
+            | Self::AnswerQuestion { identity, .. } => Some(identity),
         }
     }
 
@@ -1112,6 +1204,8 @@ impl Request {
             Self::Say { .. } => Op::Say,
             Self::OpenBeat { .. } => Op::OpenBeat,
             Self::Resolve { .. } => Op::Resolve,
+            Self::Ask { .. } => Op::Ask,
+            Self::AnswerQuestion { .. } => Op::AnswerQuestion,
         })
     }
 }
@@ -1346,12 +1440,14 @@ impl Table {
                 let mut events = Vec::new();
                 // A seat that has had its say is not woken by other seats' words; the
                 // owner's diagnostics count what reached its wait without waking it. In
-                // free play, nothing others say wakes a seat: only its own work, and the
-                // end of the scene.
+                // free play, nothing others say wakes a seat: only its own work, the
+                // answer to its own question, and the end of the scene.
                 let unseen = view.history.len().saturating_sub(shown);
                 if unseen > 0 && view.had_its_say.is_some() {
                     self.log.withheld(identity, unseen);
-                } else if unseen > 0 && (view.beat.is_none() || view.ended) {
+                } else if (unseen > 0 && (view.beat.is_none() || view.ended))
+                    || answered(&view, shown)
+                {
                     events.push(Told::News(()));
                 }
                 if let Some(pending) = &view.pending {
@@ -1599,6 +1695,20 @@ impl Table {
                 pc,
                 parts,
             } => accepted(self.resolve(session(&identity), &key, beat, &pc, &parts)),
+            Request::Ask {
+                identity,
+                key,
+                beat,
+                words,
+                alone,
+            } => accepted(self.ask_gm(session(&identity), &key, beat, &words, alone)),
+            Request::AnswerQuestion {
+                identity,
+                key,
+                question,
+                kind,
+                words,
+            } => accepted(self.answer_question(session(&identity), &key, question, kind, &words)),
         }
     }
 
@@ -1616,9 +1726,10 @@ impl Table {
         let shown = self.shown.get(identity).copied().unwrap_or(0);
         // What reached a seat that has had its say waits until it may answer. In free
         // play, what others say waits for the seat's own work, or for the end.
-        let news = view.history.len() > shown
+        let news = (view.history.len() > shown
             && view.had_its_say.is_none()
-            && (view.beat.is_none() || view.ended);
+            && (view.beat.is_none() || view.ended))
+            || answered(&view, shown);
         if view.ended && !news {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
@@ -1983,6 +2094,41 @@ impl Table {
         })
     }
 
+    /// `caller`'s PC asks the GM `words` in beat `beat`, out of character: for everyone
+    /// present, or for the GM alone when `alone`. The table accepts it while that beat is
+    /// open, up to [`QUESTIONS`](crate::beats::QUESTIONS) from each PC in a beat, and it does not use the PC's say.
+    /// The same `key` again asks nothing more.
+    pub fn ask_gm(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        words: &str,
+        alone: bool,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            open.ask(play.scene, seat, beat, words, alone)
+        })
+    }
+
+    /// The GM answers question `question` with `reply`, its kind, and `words`. Whoever saw
+    /// the question asked sees the answer. The same `key` again answers nothing more.
+    pub fn answer_question(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        question: u64,
+        reply: Reply,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM answers a question.".to_owned());
+            }
+            open.answer(play.scene, question, reply, words)
+        })
+    }
+
     /// Carry out `caller`'s request `key` in free play once: `change` says, from the beat
     /// as it stands, what the request changes, or why the table refuses it.
     fn in_beats(
@@ -2033,6 +2179,16 @@ impl Table {
         Ok(recorded
             .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))?)
     }
+}
+
+/// Whether what `view` holds beyond the first `shown` entries answers a question its
+/// seat's PC asked.
+fn answered(view: &View, shown: usize) -> bool {
+    let unseen = view.history.get(shown..).unwrap_or_default();
+    !view.gm
+        && unseen
+            .iter()
+            .any(|entry| entry.kind == Kind::Answer && entry.asker.as_deref() == Some(&view.pc))
 }
 
 fn session(identity: &str) -> Caller<'_> {

@@ -12,14 +12,24 @@
 //! It names the beat it belongs to, and the table accepts it while that beat is open and
 //! the PC has not had their say, whatever arrived since its seat last looked.
 //!
-//! **Waking.** A PC is woken when a beat opens; the GM when the last say arrives and
-//! while it has work: nobody is woken only because another seat spoke. A seat's open work
+//! **Waking.** A PC is woken when a beat opens; the GM when a question is asked, when the
+//! last say arrives and while it has work: nobody is woken only because another seat
+//! spoke. A seat's open work
 //! carries the number its wake is told by ([`Beat::pending`]), which other seats' says do
 //! not move.
 //!
+//! **Questions.** While the beat is open, a PC may ask the GM a question out of
+//! character, for everyone present or for the GM alone, up to three in the beat
+//! (PACE-14 and PACE-15). A question is not a say, and the PCs have their say while it
+//! waits. The GM answers every question before it resolves an attempt or opens a beat, so
+//! a question still waiting after the last say holds both. A question and its answer do
+//! not move the beat's revision, by which every PC's work is told: nothing a PC is told
+//! counts a question another PC asked the GM alone. The GM's work, which sees every
+//! question, is told by a number that counts them too ([`Beat::told`]).
+//!
 //! Everything here is recorded in the table's store, so a table that starts again finds
-//! the beat where it was. Questions, clarifications, withdrawals and checks have their own
-//! places in later work: a beat being resolved is where they will stand.
+//! the beat where it was. Clarifications, withdrawals and checks have their own places in
+//! later work: a beat being resolved is where they will stand.
 
 use crate::render::list;
 use crate::scene::{GM, GM_NAME, Scene};
@@ -70,10 +80,73 @@ pub(crate) struct Said {
     pub resolved: bool,
 }
 
+/// How many questions each PC may ask the GM in a beat (PACE-14).
+pub const QUESTIONS: u64 = 3;
+
+/// Which of its three kinds the GM's answer to a question is (PACE-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    /// What the character can tell.
+    CanTell,
+    /// That the character would have to try it: an attempt, which belongs in a say.
+    WouldHaveToTry,
+    /// That it cannot be done.
+    CannotBeDone,
+}
+
+impl Reply {
+    const ALL: [Self; 3] = [Self::CanTell, Self::WouldHaveToTry, Self::CannotBeDone];
+
+    /// The name the store and the seats' tools know it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CanTell => "can_tell",
+            Self::WouldHaveToTry => "would_have_to_try",
+            Self::CannotBeDone => "cannot_be_done",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reply| reply.name() == name)
+    }
+}
+
+/// A question a PC asked the GM, as the table keeps it: its words and its answer are
+/// events of their own too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Question {
+    /// Its number in the scene, from 1, by which the GM answers it. No PC is told it.
+    pub number: u64,
+    /// The beat it was asked in.
+    pub beat: u64,
+    pub seat: &'static str,
+    /// Whether it is for the GM alone.
+    pub alone: bool,
+    pub words: String,
+    /// The number the GM's work of answering it is told by.
+    pub told: u64,
+    /// The kind of the GM's answer, once it has answered.
+    pub reply: Option<Reply>,
+}
+
+impl Question {
+    /// Who receives the question and its answer: its PC's seat and the GM's when it is for
+    /// the GM alone, and everyone present otherwise.
+    fn audience(&self, scene: &Scene) -> Vec<String> {
+        if self.alone {
+            vec![self.seat.to_owned(), GM.to_owned()]
+        } else {
+            scene.seats().map(|seat| seat.id.to_owned()).collect()
+        }
+    }
+}
+
 /// The beat the table holds, and the says given in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Beat {
-    /// Moves with every change the table accepts in free play.
+    /// Moves with every change the table accepts in free play but a question and its
+    /// answer.
     pub revision: u64,
     /// The beat that waits to open, is open, or is being resolved, from 1.
     pub number: u64,
@@ -82,6 +155,11 @@ pub(crate) struct Beat {
     pub opened: u64,
     /// The says given in this beat, in the order they were declared.
     pub says: Vec<Said>,
+    /// The questions asked in this beat, and any asked before it that still wait, in the
+    /// order they were asked.
+    pub questions: Vec<Question>,
+    /// How many questions have been asked in the scene.
+    pub asked: u64,
 }
 
 impl Beat {
@@ -93,7 +171,30 @@ impl Beat {
             stage: Stage::Opening,
             opened: 0,
             says: Vec::new(),
+            questions: Vec::new(),
+            asked: 0,
         }
+    }
+
+    /// The number the GM's work is told by: it moves with every change, a question
+    /// included, so the GM is told of each question it is asked.
+    pub fn told(&self) -> u64 {
+        self.revision + self.asked
+    }
+
+    /// The questions that wait for the GM's answer, in the order they were asked.
+    pub fn waiting(&self) -> impl Iterator<Item = &Question> {
+        self.questions
+            .iter()
+            .filter(|question| question.reply.is_none())
+    }
+
+    /// How many questions the PC `seat` has asked in this beat.
+    pub fn asked_by(&self, seat: &str) -> u64 {
+        let asked = self.questions.iter();
+        asked
+            .filter(|question| question.beat == self.number && question.seat == seat)
+            .count() as u64
     }
 
     pub fn said(&self, seat: &str) -> Option<&Said> {
@@ -118,7 +219,9 @@ impl Beat {
     pub fn pending(&self, scene: &Scene, seat: &str) -> Option<u64> {
         match self.stage {
             Stage::Open if self.owes(scene, seat) => Some(self.opened),
-            Stage::Opening | Stage::Resolving if seat == GM => Some(self.revision),
+            // While the beat is open, the GM's only work is to answer what it is asked.
+            Stage::Open if seat == GM => self.waiting().next().map(|question| question.told),
+            Stage::Opening | Stage::Resolving if seat == GM => Some(self.told()),
             _ => None,
         }
     }
@@ -141,13 +244,28 @@ impl Beat {
         }
     }
 
-    /// The beat closed: the next one waits for the GM to open it.
-    fn closed(self) -> Self {
+    /// The beat closed: the next one waits for the GM to open it, and for the answer to
+    /// any question still waiting.
+    fn closed(mut self) -> Self {
+        self.questions.retain(|question| question.reply.is_none());
         Self {
             number: self.number + 1,
             stage: Stage::Opening,
             says: Vec::new(),
             ..self
+        }
+    }
+
+    /// Why the GM cannot `act` now, if a question waits for its answer.
+    fn unanswered(&self, scene: &Scene, act: &str) -> Result<(), String> {
+        match self.waiting().next() {
+            Some(question) => Err(format!(
+                "Question {} from {} waits for your answer. Answer every question before you \
+                 {act}.",
+                question.number,
+                name(scene, question.seat)
+            )),
+            None => Ok(()),
         }
     }
 
@@ -170,17 +288,15 @@ impl Beat {
                     list(&self.owed(scene))
                 ));
             }
-            Stage::Resolving => {
-                if let Some(said) = self.in_hand() {
-                    return Err(format!(
-                        "{}'s attempt in beat {} is unresolved: resolve it before you open the \
-                         next beat.",
-                        name(scene, said.seat),
-                        self.number
-                    ));
-                }
-            }
-            Stage::Opening => {}
+            Stage::Opening | Stage::Resolving => self.unanswered(scene, "open the next beat")?,
+        }
+        if let (Stage::Resolving, Some(said)) = (self.stage, self.in_hand()) {
+            return Err(format!(
+                "{}'s attempt in beat {} is unresolved: resolve it before you open the next \
+                 beat.",
+                name(scene, said.seat),
+                self.number
+            ));
         }
         if number != self.number {
             return Err(format!("Beat {} is the one to open.", self.number));
@@ -221,6 +337,7 @@ impl Beat {
             beat,
             events,
             says: Vec::new(),
+            questions: Vec::new(),
             answer,
         })
     }
@@ -332,6 +449,7 @@ impl Beat {
             beat,
             events,
             says: vec![(self.number, said)],
+            questions: Vec::new(),
             answer: format!(
                 "Said in beat {}.{heard} Everyone present sees {seen}.",
                 self.number
@@ -365,6 +483,180 @@ impl Beat {
         }
     }
 
+    /// The PC `seat` asks the GM `words` in beat `number`, for everyone present or, when
+    /// `alone`, for the GM alone. It does not use the PC's say.
+    pub fn ask(
+        &self,
+        scene: &Scene,
+        seat: &'static str,
+        number: u64,
+        words: &str,
+        alone: bool,
+    ) -> Result<Next, String> {
+        if self.stage == Stage::Ended {
+            return Err(SCENE_ENDED.to_owned());
+        }
+        if scene.pc(seat).is_none() {
+            return Err("Only a PC asks the GM a question.".to_owned());
+        }
+        if number != self.number || self.stage != Stage::Open {
+            return Err(self.not_asked_now(number));
+        }
+        let words = filled(Some(words)).ok_or(
+            "A question needs words: ask what your PC perceives or knows, whether something \
+             can be done and how hard it looks, or how a rule works.",
+        )?;
+        let asked = self.asked_by(seat);
+        if asked >= QUESTIONS {
+            return Err(format!(
+                "You have asked the GM {QUESTIONS} questions in beat {}, as many as a PC may \
+                 ask in a beat. Ask again once beat {} opens.",
+                self.number,
+                self.number + 1
+            ));
+        }
+        let question = Question {
+            number: self.asked + 1,
+            beat: self.number,
+            seat,
+            alone,
+            words: words.to_owned(),
+            told: self.told() + 1,
+            reply: None,
+        };
+        let events = vec![Event {
+            speaker: Some(seat.to_owned()),
+            audience: question.audience(scene),
+            question: Some(question.number),
+            ..event(scene, Kind::Question, self.number, None, words)
+        }];
+        let mut beat = self.clone();
+        beat.asked = question.number;
+        beat.questions.push(question.clone());
+        let (to, who) = if alone {
+            (
+                " alone",
+                "Only you and the GM see the question and its answer",
+            )
+        } else {
+            ("", "Everyone present sees the question and its answer")
+        };
+        let answer = format!(
+            "Asked the GM{to}. {who}. You have asked {} of your {QUESTIONS} questions in beat \
+             {}.",
+            asked + 1,
+            self.number
+        );
+        Ok(Next {
+            beat,
+            events,
+            says: Vec::new(),
+            questions: vec![question],
+            answer,
+        })
+    }
+
+    /// Why a question for beat `number` cannot be asked now, and when it can.
+    fn not_asked_now(&self, number: u64) -> String {
+        let now = match self.stage {
+            Stage::Open => format!("Beat {} is open: ask in it.", self.number),
+            Stage::Opening => format!(
+                "Wait for the GM to open beat {}, and ask then.",
+                self.number
+            ),
+            Stage::Resolving => format!(
+                "Beat {} is being resolved: ask once beat {} opens.",
+                self.number,
+                self.number + 1
+            ),
+            Stage::Ended => return SCENE_ENDED.to_owned(),
+        };
+        if number < self.number || (number == self.number && self.stage == Stage::Resolving) {
+            format!(
+                "Beat {number} has had its last say, and a question is asked only while its \
+                 beat is open. {now}"
+            )
+        } else if number == self.number {
+            format!("Beat {number} is not open yet. {now}")
+        } else {
+            format!("There is no beat {number} yet. {now}")
+        }
+    }
+
+    /// The GM answers question `number` with `reply` and `words`, to whoever saw it asked.
+    pub fn answer(
+        &self,
+        scene: &Scene,
+        number: u64,
+        reply: Reply,
+        words: &str,
+    ) -> Result<Next, String> {
+        if self.stage == Stage::Ended {
+            return Err(SCENE_ENDED.to_owned());
+        }
+        let next = match self.waiting().next() {
+            Some(question) => format!("Question {} waits for your answer.", question.number),
+            None => "No question waits for your answer.".to_owned(),
+        };
+        let Some(question) = self
+            .questions
+            .iter()
+            .find(|question| question.number == number)
+        else {
+            return Err(format!(
+                "No question {number} waits for your answer. {next}"
+            ));
+        };
+        if question.reply.is_some() {
+            return Err(format!("Question {number} is answered already. {next}"));
+        }
+        let words = filled(Some(words)).ok_or(
+            "An answer needs words: what the character can tell, what they would have to try, \
+             or why it cannot be done.",
+        )?;
+        let answered = Question {
+            reply: Some(reply),
+            ..question.clone()
+        };
+        let events = vec![Event {
+            audience: answered.audience(scene),
+            question: Some(number),
+            reply: Some(reply),
+            ..event(scene, Kind::Answer, question.beat, None, words)
+        }];
+        let mut beat = self.clone();
+        for asked in &mut beat.questions {
+            if asked.number == number {
+                asked.reply = Some(reply);
+            }
+        }
+        let asker = name(scene, question.seat);
+        let who = if question.alone {
+            format!("Only {asker} and you see the answer.")
+        } else {
+            "Everyone present sees the answer.".to_owned()
+        };
+        let then = match (beat.waiting().next(), beat.stage, beat.in_hand()) {
+            (Some(waiting), _, _) => format!(
+                " Answer question {} from {} next.",
+                waiting.number,
+                name(scene, waiting.seat)
+            ),
+            (None, Stage::Resolving, Some(said)) => {
+                format!(" Resolve {}'s attempt next.", name(scene, said.seat))
+            }
+            (None, Stage::Opening, _) => format!(" Open beat {} next.", beat.number),
+            _ => String::new(),
+        };
+        Ok(Next {
+            beat,
+            events,
+            says: Vec::new(),
+            questions: vec![answered],
+            answer: format!("Answered question {number}, from {asker}. {who}{then}"),
+        })
+    }
+
     /// The GM resolves the attempt of the PC named `pc` in beat `number`, telling what
     /// follows in `parts`.
     pub fn resolve(
@@ -374,6 +666,9 @@ impl Beat {
         pc: &str,
         parts: &[Part],
     ) -> Result<Next, String> {
+        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
+            self.unanswered(scene, "resolve an attempt")?;
+        }
         match self.stage {
             Stage::Ended => return Err(SCENE_ENDED.to_owned()),
             Stage::Open => {
@@ -483,17 +778,20 @@ impl Beat {
             beat,
             events,
             says: vec![(self.number, resolved)],
+            questions: Vec::new(),
             answer,
         })
     }
 }
 
 /// What a change in free play leaves: the beat after it, what it tells, the says it gave
-/// or changed with their beat, and what its seat is answered.
+/// or changed with their beat, the questions it asked or answered, and what its seat is
+/// answered.
 pub(crate) struct Next {
     pub beat: Beat,
     pub events: Vec<Event>,
     pub says: Vec<(u64, Said)>,
+    pub questions: Vec<Question>,
     pub answer: String,
 }
 
@@ -524,6 +822,8 @@ fn event(scene: &Scene, kind: Kind, beat: u64, npc: Option<&str>, text: &str) ->
         beat: Some(beat),
         npc: npc.map(str::to_owned),
         resolves: None,
+        question: None,
+        reply: None,
     }
 }
 
@@ -616,4 +916,28 @@ pub struct Attempted {
     pub by: String,
     pub attempt: String,
     pub resolved: bool,
+}
+
+/// The questions to the GM as one seat may see them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Questions {
+    /// For a PC, how many questions it has asked in the beat, of the
+    /// [`QUESTIONS`] it may.
+    pub asked: u64,
+    /// The questions that wait for the GM's answer, in the order they were asked: every
+    /// one for the GM, and a PC's own.
+    pub waiting: Vec<Unanswered>,
+}
+
+/// A question that waits for the GM's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unanswered {
+    /// The number the GM answers it by. Only the GM is told it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
+    /// The PC who asked it.
+    pub by: String,
+    /// Whether it is for the GM alone.
+    pub alone: bool,
+    pub words: String,
 }
