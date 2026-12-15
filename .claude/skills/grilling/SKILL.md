@@ -27,4 +27,6 @@ Each round the user answers reshapes the tree: settled decisions push the fronti
 
 Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent with a fresh context window to find it; don't ask the user for anything you could look up yourself. The _decisions_ are the user's: put each to them and wait.
 
+Keep a **decision log**: one scratch file outside the checkout. After each answered round, append that round's questions with the user's answers in their own words, and append each sub-agent's report when it arrives. Work from the log after a context compaction. The log is a working note: the spec, the foundations or the tracked issue record what was decided.
+
 The session is done when the frontier is empty: every branch of the design tree visited, every fact looked up, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
