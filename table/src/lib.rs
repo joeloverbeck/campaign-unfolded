@@ -22,7 +22,7 @@ mod table;
 pub mod waits;
 
 pub use clock::Clock;
-pub use console::{Console, Resume};
+pub use console::{Console, Resume, Windowing};
 pub use running::Running;
 pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};

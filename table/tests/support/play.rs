@@ -25,8 +25,23 @@ pub struct Owner {
 impl Owner {
     /// Launch the table over the owner's environment, with its data in `data`.
     pub fn launch(data: &Path, args: &[&str]) -> Self {
-        let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"));
+        let mut table = Command::new(super::program("campaign-table"));
         table.args(args).env("XDG_DATA_HOME", data);
+        Self::start(table)
+    }
+
+    /// Launch the table over the owner's environment and `env`, with its data in `data`.
+    pub fn launch_with<K, V>(
+        data: &Path,
+        args: &[&str],
+        env: impl IntoIterator<Item = (K, V)>,
+    ) -> Self
+    where
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
+        let mut table = Command::new(super::program("campaign-table"));
+        table.args(args).env("XDG_DATA_HOME", data).envs(env);
         Self::start(table)
     }
 
@@ -36,7 +51,7 @@ impl Owner {
         K: AsRef<OsStr>,
         V: AsRef<OsStr>,
     {
-        let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"));
+        let mut table = Command::new(super::program("campaign-table"));
         table.args(args).env_clear().envs(env);
         Self::start(table)
     }
@@ -158,7 +173,7 @@ pub struct Agent {
 impl Agent {
     /// The stand-in's bridge, as the owner starts it by hand.
     pub fn launch(seat: &Path) -> Self {
-        let mut bridge = Command::new(env!("CARGO_BIN_EXE_campaign-seat"));
+        let mut bridge = Command::new(super::program("campaign-seat"));
         bridge
             .arg("--seat")
             .arg(seat)

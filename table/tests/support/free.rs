@@ -62,7 +62,7 @@ pub fn ends(mut agent: Agent) {
 /// The owner's report `flag`, `--beats` or `--waits`, of the table of free play kept in
 /// `data`, which must run to its end.
 pub fn reports(data: &Path, flag: &str) -> String {
-    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+    let report = std::process::Command::new(super::program("campaign-table"))
         .args(["--free-play", flag])
         .env("XDG_DATA_HOME", data)
         .output()

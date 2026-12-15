@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
-# Check the Rust workspace: formatting, lints and tests, that every unfolded-tabletop
-# package comes from one revision, and that nothing in it reaches Bevy.
+# Check the Rust workspace: formatting, lints and tests, and that the table's package
+# reaches no Bevy. Every unfolded-tabletop package and the `wgpu-hal` patch are held at one
+# full commit by the shared `shared_pins` check, which `table/tests/shared_pins.rs` runs.
+#
+# The window's package is checked here and not in hosted CI: its Bevy build took 3 minutes
+# 32 seconds and 1.06 GB of memory at its peak on the owner's machine with a warm cache of
+# nothing else, and its tests draw on a GPU, which hosted runners lack (#49).
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+packages=(--workspace)
+if [[ -n ${CI:-} ]]; then
+  packages+=(--exclude campaign-window)
+fi
 cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
+cargo test --locked "${packages[@]}"
 cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 
-revisions=$(grep -o 'unfolded-tabletop?rev=[0-9a-f]*' Cargo.lock | sort -u)
-if [[ $(wc -l <<<"$revisions") -ne 1 ]] || ! grep -qE 'rev=[0-9a-f]{40}$' <<<"$revisions"; then
-  echo "error: unfolded-tabletop packages must share one full revision:" >&2
-  echo "$revisions" >&2
-  exit 1
-fi
-
-tree=$(cargo tree --locked --workspace --target all -e normal,build,dev --prefix none --format '{p}')
+tree=$(cargo tree --locked -p campaign-table --target all -e normal,build,dev --prefix none --format '{p}')
 if grep -E '^bevy(_[a-z0-9_]+)? ' <<<"$tree"; then
-  echo "error: the workspace reaches Bevy" >&2
+  echo "error: the table's package reaches Bevy" >&2
   exit 1
 fi
 

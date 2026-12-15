@@ -1,8 +1,24 @@
-# The text table. `tools/party-readback` keeps its own manifest and lock.
+# The text table, and the window that plays the owner's seat at it. `tools/party-readback`
+# keeps its own manifest and lock.
 #
-# Every package from unfolded-tabletop is pinned to one full revision. Nothing here
-# reaches Bevy, so the `wgpu-hal` patch that render consumers carry does not apply.
+# Every package from unfolded-tabletop, and the `wgpu-hal` patch below, is pinned to one
+# full revision, which `table/tests/shared_pins.rs` holds. Only the window reaches Bevy; the
+# table's package does not, which `scripts/check-workspace` holds.
 [workspace]
-members = ["table"]
+members = ["table", "window"]
 exclude = ["tools/party-readback"]
 resolver = "3"
+
+# Bevy's debug builds are slow to run and heavy to link: the window's own code is built
+# lightly optimised and without debug information, and its dependencies optimised, as Cuba
+# Libre builds its table.
+[profile.dev]
+opt-level = 1
+debug = 0
+[profile.dev.package."*"]
+opt-level = 3
+
+# The window renders through wgpu, and render consumers carry unfolded-tabletop's patch of
+# `wgpu-hal`. Patches do not propagate from a dependency, so the workspace root names it.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }

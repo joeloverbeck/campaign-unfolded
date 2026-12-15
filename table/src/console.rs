@@ -8,6 +8,8 @@ use crate::beats::Say;
 use crate::handing::Handing;
 use crate::table::{Again, Caller, Controller, Lapse, Refused, Table};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell NAME WORDS` to say \
                        it privately to one companion (the GM hears it too), `/choose N` to \
@@ -44,6 +46,10 @@ const SEATS_HELP: &str = "`/seats` shows who plays each seat, `/sit SEAT` plays 
                           stand-in you drive by hand, and `/take-back SEAT` plays a seat you \
                           handed over here.";
 
+/// The console's one command for the window: free play's seat played in a window instead.
+const WINDOW_HELP: &str = "`/window` opens a window that plays your seat instead of this \
+                           console; closing it plays the seat here again.";
+
 /// The owner at the console, playing `seat`.
 pub struct Console {
     seat: String,
@@ -60,6 +66,78 @@ pub struct Console {
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
     resumes: HashMap<String, Resume>,
+    /// Where the console opens a window for the seat the owner plays.
+    windowing: Option<Windowing>,
+    /// Whether a window played the owner's seat when the owner was last shown it.
+    in_window: bool,
+}
+
+/// How the console opens a window for the seat the owner plays: the window program, with a
+/// launch file in the table's private data folder that says where the table listens and what
+/// the window joins with.
+pub struct Windowing {
+    /// The window program.
+    program: PathBuf,
+    /// The launch file it is opened with.
+    launch: PathBuf,
+    /// What the window program writes, beside the launch file.
+    log: PathBuf,
+    /// The table's socket.
+    socket: PathBuf,
+}
+
+impl Windowing {
+    /// Open `program` as the window of the table kept in `store` and listening on `socket`.
+    pub fn new(store: &Path, socket: &Path, program: &Path) -> Self {
+        Self {
+            program: program.to_owned(),
+            launch: store.with_extension("window"),
+            log: store.with_extension("window.log"),
+            socket: socket.to_owned(),
+        }
+    }
+
+    /// Write the launch file, readable only by the owner, for the window that joins with
+    /// `credential` to play `pc`, and open the window program with it: what to tell the owner.
+    fn open(&self, credential: &str, pc: &str) -> Result<String, String> {
+        let folder = self.launch.parent().unwrap_or(Path::new("."));
+        let launch = serde_json::json!({
+            "socket": self.socket,
+            "credential": credential,
+            "seat": pc,
+            "folder": folder,
+        });
+        crate::private::write(&self.launch, &format!("{launch}\n"))?;
+        let command = format!(
+            "{} --launch {}",
+            crate::admission::shell_word(self.program.display()),
+            crate::admission::shell_word(self.launch.display())
+        );
+        if !self.program.exists() {
+            return Ok(format!(
+                "The window program is not built. Build it with `cargo build --locked -p \
+                 campaign-window`, then open the window:\n  {command}\n"
+            ));
+        }
+        let log = crate::private::append(&self.log)?;
+        let errors = log
+            .try_clone()
+            .map_err(|error| format!("cannot keep {}: {error}", self.log.display()))?;
+        let mut window = Command::new(&self.program)
+            .arg("--launch")
+            .arg(&self.launch)
+            .stdin(Stdio::null())
+            .stdout(log)
+            .stderr(errors)
+            .spawn()
+            .map_err(|error| format!("cannot open the window: {error}"))?;
+        // The window runs beside the table; its end is collected here.
+        std::thread::spawn(move || window.wait());
+        Ok(format!(
+            "Opening a window for {pc}. Once it opens, you play {pc} there and not here; close \
+             it to play here again.\n"
+        ))
+    }
 }
 
 /// How the owner brings a seat's session back to the table: the commands to show.
@@ -89,7 +167,28 @@ impl Console {
             beat: None,
             handing: None,
             resumes: HashMap::new(),
+            windowing: None,
+            in_window: false,
         }
+    }
+
+    /// The owner may open a window for their seat from this console, as `windowing` says.
+    pub fn windowing(mut self, windowing: Windowing) -> Self {
+        self.windowing = Some(windowing);
+        self
+    }
+
+    /// Whether a window plays the seat the owner plays at this console.
+    fn windowed(&self, table: &Table) -> bool {
+        table.in_window() == Some(self.seat.as_str())
+    }
+
+    /// What the owner is shown while a window plays their seat.
+    fn at_the_window(&self, table: &Table) -> String {
+        let pc = table
+            .view(Caller::Owner { seat: &self.seat })
+            .map_or_else(|_| self.seat.clone(), |view| view.pc);
+        format!("You play {pc} in the window now. Close the window to play here.\n")
     }
 
     /// The owner may hand seats over from this console, launched as `handing` says.
@@ -187,12 +286,21 @@ impl Console {
         } else {
             PC_HELP
         };
-        format!("{play}\n{SEATS_HELP}")
+        let window = if self.windowing.is_some() && self.beat.is_some() {
+            format!(" {WINDOW_HELP}")
+        } else {
+            String::new()
+        };
+        format!("{play}{window}\n{SEATS_HELP}")
     }
 
     /// What the owner sees before typing: anything new at the table, whom they play, who
     /// hears them and what needs their response.
     pub fn show(&mut self, table: &Table) -> String {
+        self.in_window = self.windowed(table);
+        if self.in_window {
+            return self.at_the_window(table);
+        }
         let view = match table.view(Caller::Owner { seat: &self.seat }) {
             Ok(view) => view,
             Err(refused) => {
@@ -234,6 +342,22 @@ impl Console {
     /// other seats did that the owner's seat saw or heard, work that became theirs, or
     /// their line given back.
     pub fn news(&mut self, table: &Table) -> Option<String> {
+        // A window opened or closed: the owner is told where they play, once.
+        if self.windowed(table) != self.in_window {
+            if self.in_window {
+                let pc = table
+                    .view(Caller::Owner { seat: &self.seat })
+                    .map_or_else(|_| self.seat.clone(), |view| view.pc);
+                return Some(format!(
+                    "The window no longer plays {pc}: you play {pc} here again.\n{}",
+                    self.show(table)
+                ));
+            }
+            return Some(self.show(table));
+        }
+        if self.in_window {
+            return None;
+        }
         let view = table.view(Caller::Owner { seat: &self.seat }).ok()?;
         let revision = view.pending.as_ref().map(|pending| pending.revision);
         (view.history.len() > self.shown
@@ -257,6 +381,7 @@ impl Console {
             "/hand-over",
             "/sit",
             "/take-back",
+            "/window",
         ];
         // What the GM asked of the owner's attempt is answered or rolled for, or the attempt
         // withdrawn.
@@ -339,6 +464,7 @@ impl Console {
                 return Some(format!("{}\n", self.help()));
             }
             ("/hand-over", named) => return Some(self.hands_over(table, named)),
+            ("/window", "") => return Some(self.opens_window(table)),
             ("/sit", seat) => {
                 return Some(match table.view(Caller::Owner { seat }) {
                     Ok(_) => self.moves_to(table, seat),
@@ -376,6 +502,13 @@ impl Console {
     /// The answer to a choice or a stop: the lines it added to the table, which the
     /// owner's seat hears, shown once as what the owner has now heard.
     fn added(&mut self, table: &Table, answer: Result<String, Refused>) -> String {
+        // While a window plays the seat, the window shows what was added.
+        if self.windowed(table) {
+            return match answer {
+                Ok(text) => format!("{text}\n"),
+                Err(refused) => format!("{}\n", refused.0),
+            };
+        }
         match answer.and_then(|_| table.view(Caller::Owner { seat: &self.seat })) {
             Ok(view) => self.heard(&view),
             Err(refused) => format!("{}\n", refused.0),
@@ -414,6 +547,24 @@ impl Console {
         let resume = handing.resume(&control);
         self.resumes.insert(control.seat.to_owned(), resume);
         out
+    }
+
+    /// The owner opens a window for the seat they play: the table offers it a credential,
+    /// and the window program opens with it. Until the window joins, the console plays on.
+    fn opens_window(&mut self, table: &mut Table) -> String {
+        let Some(windowing) = &self.windowing else {
+            return "This console cannot open a window.\n".to_owned();
+        };
+        let pc = match table.view(Caller::Owner { seat: &self.seat }) {
+            Ok(view) => view.pc,
+            Err(refused) => return format!("{}\n", refused.0),
+        };
+        match table.offer_window(&self.seat) {
+            Ok(credential) => windowing
+                .open(&credential, &pc)
+                .unwrap_or_else(|error| format!("{error}\n")),
+            Err(refused) => format!("{}\n", refused.0),
+        }
     }
 
     /// The owner plays `seat` at the console from now on. Their own memory of the seat
@@ -498,6 +649,7 @@ fn seats(table: &Table) -> String {
     for control in table.controls() {
         let who = match control.controller {
             Controller::Console => "you, at this console".to_owned(),
+            Controller::Window => "you, in the window".to_owned(),
             Controller::StandIn => "the scene's prepared words, while nobody holds it".to_owned(),
             Controller::Owner if control.seat == crate::scene::GM && table.waits_for_gm() => {
                 "yours, and nobody plays it here: the scene waits for a GM".to_owned()
