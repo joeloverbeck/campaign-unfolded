@@ -45,10 +45,14 @@ pin_of() {
   case $1 in
     claude) name=ClaudeCode ;;
     codex) name=Codex ;;
+    *) return 1 ;;
   esac
+  # The version is read inside its own client's entry of PINNED, never the next one's.
   awk -v want="client: Client::$name," '
-    /^pub const PINNED/ { pins = 1 }
+    /^pub const PINNED/ { pins = 1; next }
+    pins && /^\];/ { exit }
     pins && index($0, want) { found = 1; next }
+    found && /^ *}/ { exit }
     found && /version: "/ { sub(/.*version: "/, ""); sub(/".*/, ""); print; exit }
   ' table/src/admission.rs
 }
@@ -60,8 +64,10 @@ at_pin() {
     echo "check-clients: no $client pin found in PINNED in table/src/admission.rs." >&2
     return 1
   fi
-  installed=$("$client" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1) ||
-    installed=""
+  # Read as the table reads it (admission.rs): Claude Code's first word, Codex's last.
+  installed=$("$client" --version 2>/dev/null | awk -v last="$([[ $client == codex ]] && echo 1)" '
+    NF { if (!seen) { first = $1; seen = 1 } final = $NF }
+    END { print (last ? final : first) }') || installed=""
   if [[ -z $installed ]]; then
     echo "check-clients: $client is not installed, or printed no version." >&2
     return 1

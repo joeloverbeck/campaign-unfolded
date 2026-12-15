@@ -25,14 +25,14 @@ Each store lies in the table's data folder, `~/.local/share/campaign-unfolded/`,
 Run every command below from one shell, and start the table and `scripts/seat-windows` from it too.
 
 1. `cargo build --locked -p campaign-table`
-2. **Check that each client is the version the table admits**, its pin in [`docs/agents/clients.md`](../agents/clients.md):
+2. **Check that each client is the version the table admits**, its pin in `PINNED` (`table/src/admission.rs`):
 
    ```sh
    command claude --version
    command codex --version
    ```
 
-   `command` runs the client first on `PATH`, as the table, the checks and the launcher do, where an interactive shell's function or alias of the same name could run another version. A client that has updated past its pin is not ready: [move its pin](../agents/clients.md#moving-a-pin) first. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
+   `command` runs the client first on `PATH`, as the table, the checks and the launcher do, where an interactive shell's function or alias of the same name could run another version. A client that has updated past its pin is not ready: [move its pin](../agents/clients.md#moving-a-pin) first, then pull the merged move and start again from step 1, since the table is built with its pins. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
 3. `scripts/check-clients claude`, then `scripts/check-clients codex`. Each checks the client on `PATH` with the table's launch profile against a stand-in model, spending no quota, and records it only when it passes. A change to the seats' tools or instructions changes the profile, so a record from before it no longer counts.
 4. `target/debug/campaign-table --readiness`. Fix what it reports.
 5. **The owner** checks each account: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then `target/debug/campaign-table --confirm-no-extra-usage claude` and `--confirm-no-extra-usage codex`. The driver cannot see the accounts, so this step is the owner's.
