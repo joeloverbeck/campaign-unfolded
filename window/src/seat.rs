@@ -1,15 +1,18 @@
 //! The window at the shared agent seat (`unfolded_tabletop::seat`), without a display: an
 //! agent reads what the window shows, in the words it draws, lets it settle and captures
-//! its picture. It presses the rail's controls of the theme and the text size by their
-//! choices, and the composer's controls and fields by their names as components, and types
-//! into the composer's fields with the shared seat's typed keys. The layout says where each
-//! of the rail's controls stands and whether it is whole, inside the window and unclipped,
-//! and where the composer stands.
+//! its picture. It presses the rail's controls of the theme and the text size, and the
+//! count of the entries below at the rail's edge, by their choices; it turns the wheel over
+//! the stream, the component `stream`, and presses Page Up and Page Down. It presses the
+//! composer's controls and fields by their names as components, and types into its fields
+//! with the shared seat's typed keys. The layout says where the stream's view stands, which
+//! entries it shows, where each control stands and whether it is whole, inside the window
+//! and unclipped, and where the composer stands.
 
 use crate::composer::{Composer, Dock, Form, Named};
 use crate::draw::{MEASURE, Stream, Viewport};
 use crate::faces::Faces;
 use crate::look::{Control, Look};
+use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::Shown;
 use crate::table::Table;
 use bevy::input::keyboard::Key;
@@ -22,12 +25,16 @@ use unfolded_tabletop::seat::{
     Admission, Focus, Game, Hit, Logical, Name, Observed, SeatKey, TYPED_KEYS, ui_target,
 };
 
+/// The stream, as the seat names it to turn the wheel over it.
+pub const STREAM: &str = "stream";
+
 /// The window, as the seat reaches it.
 pub struct Seated;
 
 /// The keys an agent presses in the window: the shared printable keys, which type their
-/// text into the focused field, and Space, Enter and Backspace. None commits: Enter makes a
-/// new line, and only Ctrl+Enter, which the seat cannot press, or the send control sends.
+/// text into the focused field, Space, Enter and Backspace, and Page Up and Page Down, which
+/// move the stream's view a page and never type. None commits: Enter makes a new line, and
+/// only Ctrl+Enter, which the seat cannot press, or the send control sends.
 static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
     let named = |name, code, key| SeatKey {
         name,
@@ -42,6 +49,8 @@ static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
             named("Space", KeyCode::Space, Key::Space),
             named("Enter", KeyCode::Enter, Key::Enter),
             named("Backspace", KeyCode::Backspace, Key::Backspace),
+            named("PageUp", KeyCode::PageUp, Key::PageUp),
+            named("PageDown", KeyCode::PageDown, Key::PageDown),
         ])
         .collect()
 });
@@ -61,6 +70,19 @@ impl Game for Seated {
         let look = *world.resource::<Look>();
         report["theme"] = json!(look.theme.name());
         report["text_size"] = json!(look.scale());
+        // The mark where the unread entries begin stands in the stream, before the first of
+        // them; the count of the entries below stands at the rail's edge.
+        let reading = world.resource::<Reading>();
+        if let Some(mark) = reading.mark()
+            && let Some(stream) = report["stream"].as_array_mut()
+            && mark <= stream.len()
+        {
+            stream.insert(mark, json!({"mark": reading::MARK}));
+        }
+        report["below"] = match reading.below() {
+            0 => Value::Null,
+            count => json!({"count": count, "words": reading::below(count)}),
+        };
         Observed {
             observation: report,
             table: layout(world),
@@ -74,12 +96,28 @@ impl Game for Seated {
     fn resolve(&self, world: &mut World, name: &Name) -> Result<Vec<Vec2>, String> {
         let viewport = viewport(world);
         let found: Vec<Entity> = match name {
-            Name::Choice(wanted) => world
-                .query::<(Entity, &Control)>()
-                .iter(world)
-                .filter(|(_, control)| control.choice() == wanted)
-                .map(|(entity, _)| entity)
-                .collect(),
+            Name::Choice(wanted) => {
+                let mut found: Vec<Entity> = world
+                    .query::<(Entity, &Control)>()
+                    .iter(world)
+                    .filter(|(_, control)| control.choice() == wanted)
+                    .map(|(entity, _)| entity)
+                    .collect();
+                if wanted == reading::CHOICE {
+                    found.extend(world.query_filtered::<Entity, With<NewBelow>>().iter(world));
+                }
+                found
+            }
+            Name::Component(stream) if stream == STREAM => {
+                let entity = world
+                    .query_filtered::<Entity, With<Viewport>>()
+                    .single(world)
+                    .map_err(|_| "The window shows no stream.".to_owned())?;
+                return match ui_target(world, entity, viewport) {
+                    Some(target) if target.on_screen => Ok(vec![target.position]),
+                    _ => Err("The stream is not in view.".to_owned()),
+                };
+            }
             Name::Component(wanted) => world
                 .query::<(Entity, &Named)>()
                 .iter(world)
@@ -110,17 +148,36 @@ impl Game for Seated {
                     description: json!({"control": control.label()}),
                 };
             }
+            if world.get::<NewBelow>(at).is_some() {
+                let count = world.resource::<Reading>().below();
+                return Hit {
+                    name: Some(Name::Choice(reading::CHOICE.to_owned())),
+                    description: json!({"control": reading::below(count)}),
+                };
+            }
+            if world.get::<Viewport>(at).is_some() {
+                return Hit {
+                    name: Some(Name::Component(STREAM.to_owned())),
+                    description: json!("the conversation"),
+                };
+            }
             if let Some(named) = world.get::<Named>(at) {
                 return Hit {
                     name: Some(Name::Component(named.0.clone())),
                     description: json!({"composer": named.0}),
                 };
             }
+            if world.get::<Dock>(at).is_some() {
+                return Hit {
+                    name: None,
+                    description: json!("the composer"),
+                };
+            }
             current = world.get::<ChildOf>(at).map(ChildOf::parent);
         }
         Hit {
             name: None,
-            description: json!("the conversation"),
+            description: json!("the rail"),
         }
     }
 
@@ -134,6 +191,13 @@ impl Game for Seated {
         }
         if world.resource::<Composer>().sending() {
             unsettled.push("The window's say is on its way to the table.".to_owned());
+        }
+        let reading = world.resource::<Reading>();
+        if reading.placing() {
+            unsettled.push("The stream is still moving to the reader's place.".to_owned());
+        }
+        if !reading.edge_drawn() {
+            unsettled.push("The rail's edge does not show the count below yet.".to_owned());
         }
         unsettled
     }
@@ -169,11 +233,15 @@ fn focused(world: &World) -> Option<String> {
 
 /// The choices of the rail's controls.
 fn choices() -> String {
-    let choices: Vec<&str> = Control::ALL
+    let mut choices: Vec<&str> = Control::ALL
         .iter()
         .map(|control| control.choice())
         .collect();
-    format!("its controls are {}", choices.join(", "))
+    choices.push(reading::CHOICE);
+    format!(
+        "its controls are {}, the last while entries wait below",
+        choices.join(", ")
+    )
 }
 
 /// The window's size in logical pixels.
@@ -229,9 +297,11 @@ fn whole(world: &World, entity: Entity, bounds: Rect) -> bool {
         && children_whole
 }
 
-/// Where the stream stands in the window, in logical pixels, how tall what it holds is, and
-/// whether its newest entry is in view; where each control stands and whether it is whole;
-/// and where the composer stands, when it shows.
+/// Where the stream stands in the window, in logical pixels, how tall what it holds is,
+/// where its view stands, which entries show in it, whether its newest entry is in view and
+/// where the mark is drawn; where each control and the count at the rail's edge stand and
+/// whether they are whole; and where the composer stands, when it shows, and whether it is
+/// whole.
 fn layout(world: &mut World) -> Value {
     let viewport = viewport(world);
     let scale = world.resource::<Look>().scale();
@@ -262,14 +332,55 @@ fn layout(world: &mut World) -> Value {
         .collect();
     controls.sort_by_key(|(_, control)| Control::ALL.iter().position(|each| each == control));
     let bounds = Rect::from_corners(Vec2::ZERO, viewport.unwrap_or_default());
+    let corners = |at: Rect| [at.min.x, at.min.y, at.width(), at.height()];
     let controls: Vec<Value> = controls
         .into_iter()
         .map(|(entity, control)| {
-            let at = area(world, entity).map(|at| [at.min.x, at.min.y, at.width(), at.height()]);
+            let at = area(world, entity).map(corners);
             json!({"choice": control.choice(), "label": control.label(), "at": at,
                    "whole": whole(world, entity, bounds)})
         })
         .collect();
+    // Where the stream's view stands, and the first and the last entry of the seat's
+    // history that show in it.
+    let view = world
+        .query_filtered::<Entity, With<Viewport>>()
+        .iter(world)
+        .next()
+        .and_then(|entity| area(world, entity));
+    let entries: Vec<(Entity, usize)> = world
+        .query::<(Entity, &Entry)>()
+        .iter(world)
+        .map(|(entity, entry)| (entity, entry.0))
+        .collect();
+    let in_view = view.and_then(|view| {
+        let shown: Vec<usize> = entries
+            .into_iter()
+            .filter(|(entity, _)| {
+                area(world, *entity)
+                    .is_some_and(|at| at.max.y > view.min.y + 0.5 && at.min.y < view.max.y - 0.5)
+            })
+            .map(|(_, index)| index)
+            .collect();
+        Some([*shown.iter().min()?, *shown.iter().max()?])
+    });
+    // The mark as it is drawn in the stream.
+    let mark = world
+        .query_filtered::<Entity, With<Unread>>()
+        .iter(world)
+        .next()
+        .and_then(|entity| area(world, entity))
+        .map(corners);
+    // The count of the entries below, at the rail's edge.
+    let new_below = world
+        .query_filtered::<Entity, With<NewBelow>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            json!({"at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        });
+    // The composer, under the stream, when it shows.
     let dock = world
         .query_filtered::<(Entity, &Node), With<Dock>>()
         .iter(world)
@@ -280,5 +391,6 @@ fn layout(world: &mut World) -> Value {
                "whole": dock.is_some_and(|dock| whole(world, dock, bounds))})
     });
     json!({"viewport": viewport.map(|size| [size.x, size.y]), "stream": stream,
-           "follows_newest": follows, "controls": controls, "composer": composer})
+           "view": view.map(corners), "in_view": in_view, "follows_newest": follows,
+           "mark": mark, "new_below": new_below, "controls": controls, "composer": composer})
 }

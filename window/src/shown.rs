@@ -201,6 +201,12 @@ impl Shown {
         self.view.as_ref()?.beat.as_ref().map(|beat| beat.number)
     }
 
+    /// How many entries the seat's history holds, once the table has sent its view: the
+    /// stream shows one item for each.
+    pub fn entries(&self) -> Option<usize> {
+        self.view.as_ref().map(|view| view.history.len())
+    }
+
     /// The PCs at the table: the window's own first, then the others as the table lists
     /// who hears its seat.
     fn pcs(&self) -> Vec<String> {

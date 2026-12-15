@@ -2,16 +2,18 @@
 //! direction draws it. The console's `/window` starts it with the launch file it wrote;
 //! the window joins the table with that file's credential and plays the owner's seat, so
 //! the console does not, until the window closes. It shows the conversation, in the theme
-//! and at the text size the owner chooses from its rail and keyboard, and its composer has
-//! the seat's say. On a display it sleeps between frames, and its input and the table's
-//! answers wake it. With `--agent-seat` it sits an agent at the same window without a
-//! display, through the shared agent seat.
+//! and at the text size the owner chooses from its rail and keyboard, and keeps the reader's
+//! place in it, which the wheel and the keyboard move; its composer has the seat's say. On
+//! a display it sleeps between frames, and its input and the table's answers wake it. With
+//! `--agent-seat` it sits an agent at the same window without a display, through the
+//! shared agent seat.
 
 pub mod composer;
 pub mod drafts;
 pub mod draw;
 pub mod faces;
 pub mod look;
+pub mod reading;
 pub mod seat;
 pub mod shown;
 pub mod table;
@@ -189,6 +191,8 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
     app.insert_resource(ClearColor(look.theme.palette().background))
         .insert_resource(look)
         .insert_resource(kept)
+        .insert_resource(reading::Reading::default())
+        .insert_resource(reading::Kept::in_folder(&launch.folder))
         .insert_resource(shown::Shown::default())
         .insert_resource(table::Table::join(launch, waker))
         .add_systems(Startup, draw::frame)
@@ -196,13 +200,20 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
             Update,
             (
                 draw::hear,
+                reading::arrive,
                 look::keys,
+                reading::keys,
                 draw::paint,
                 draw::draw,
-                draw::follow,
+                draw::edge,
+                reading::follow,
                 look::keep,
             )
                 .chain(),
+        )
+        .add_systems(
+            PostUpdate,
+            reading::settle.after(bevy::ui::UiSystems::Layout),
         );
 }
 
