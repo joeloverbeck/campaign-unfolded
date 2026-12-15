@@ -58,12 +58,20 @@ The owner plays one PC in the window while agent seats play the GM and the other
 
 | Where | What |
 | --- | --- |
-| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, private words, checks and outcomes told apart. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. A light and a dark theme, switched in the window. |
+| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, private words, checks and outcomes told apart. Questions to the GM and their answers, for everyone present or for the GM alone. The GM's clarification of an attempt, with the answer or the withdrawal. The choice to roll or to withdraw when a check is called. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. A light and a dark theme, switched in the window. |
 | In the terminal | Launching seats, handing a seat over, taking it back, and the readiness checks. |
-| Later specs | Sheets, maps, rules explanations, search, portraits, talk out of character, and watching without a seat. |
+| Later specs | Sheets, maps, rules explanations, search, portraits, talk out of character among the players, and watching without a seat. |
 
 The owner selected the window's visual direction on 15 December 2026: [the script table](../../art/rounds/01-conversation/README.md#g-the-script-table-selected). It is one layout in two themes. Who spoke and what kind of thing it was stand in the left margin, and what was said stands to the right. A check opens a dice tray under the last say, and the roll is shown there. The window starts in the dark theme and remembers the choice on this machine.
 
-Until the first rules adapter exists, a stand-in check settles an attempt whose outcome is uncertain. The GM names how hard the attempt is. The table rolls and records the dice before anyone sees them, and the GM narrates from the recorded result. The stand-in uses no character values, and the rules adapter replaces it. Everyone present sees every attempt. A note that only the GM sees waits for a later spec.
+Until the first rules adapter exists, a stand-in check settles an attempt whose outcome is uncertain. The GM names how hard the attempt is and what the character can tell is at risk, and the player rolls or withdraws ([PACE-17](time-and-recovery.md#free-play)). The table then rolls and records the dice before anyone sees them, and the GM narrates from the recorded result. The stand-in uses no character values, and the rules adapter replaces it. Everyone present sees every attempt. A question can be for the GM alone ([PACE-15](time-and-recovery.md#free-play)); an attempt that only the GM sees waits for a later spec.
+
+Some of what a table does out of character stays out of this spec, each by the owner's decision of 15 December 2026.
+
+- **Talk out of character among the players** waits for a later spec.
+- **A roll that settles a question,** such as a roll to know or to notice, belongs to the first rules adapter. Until then the GM answers that the character would have to try.
+- **Hidden rolls, and help declared before another character's roll,** belong to the rules adapter too.
+- **A safety signal of its own** is not built. The owner can stop the scene, close the window, which pauses and saves, or ask the GM to pass over something.
+- **The GM asking a player to invent part of the world** is not a kind of exchange here. The sources dispute it ([S32–S43](sources.md)).
 
 Prove this in two steps, as G1 did. First play a new, original scene of free play with stand-in characters and both clients, and prove the pacing there without the window before building the window. Then rehearse privately with the owner's four PCs in a new situation, with the owner at the window. Leave the expedition's authored opening unused and keep rehearsal events out of campaign history. The owner's ceiling for that rehearsal is one live session of about three hours. A rerun after a repair is a new activation.

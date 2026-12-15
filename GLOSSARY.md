@@ -48,3 +48,18 @@ _Avoid_: skip
 
 A roll the GM calls for to settle an **attempt** whose outcome is uncertain.
 _Avoid_: test, save
+
+**Question**
+
+What a player asks the GM out of character while a **beat** is open: what their character can see or would know, whether something can be done, or how a rule works. It attempts nothing and is not a **say**.
+_Avoid_: aside, table talk
+
+**Clarification**
+
+What the GM asks a player about their **attempt** before resolving it, together with the player's answer.
+_Avoid_: question, which is the player's
+
+**Withdraw**
+
+To give up an **attempt** before the GM resolves it. A withdrawn attempt is not made, and the character's words stand.
+_Avoid_: cancel, take back

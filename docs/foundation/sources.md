@@ -49,6 +49,8 @@ The research into how players and GMs talk out of character, on 15 December 2026
 - **None limits how many questions a player asks.** They limit asking by making a closer look cost an action or time.
 - **They add exchanges the claim left out:** the GM asks what a player intends, and how, before resolving; the GM names what is at stake before the dice, and the player may reconsider; a player asks about rules or whether something is possible; and a player speaks to the GM privately.
 
+The owner settled [PACE-14 to PACE-17](time-and-recovery.md#free-play) on these sources on 15 December 2026, and left out the exchanges listed under [the first window](playing.md#the-first-window). The claim was set aside as too narrow, not adopted.
+
 An agent read about forty pages in one run, most of them through a tool that summarises the page it fetches. The quotations used from S31, S32, S33, S35, S36, S37, S38 and S40, and from the Secrets page of S39, were then checked word for word against the pages. Its limits:
 
 - No source considers agent seats or one say in a beat. Any limit on the number of questions is Campaign's own and rests on no source.

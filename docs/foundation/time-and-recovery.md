@@ -32,6 +32,16 @@ The owner settled this rule on 15 December 2026 for play outside a structured se
 
 **PACE-13:** The rule binds every seat in the same way. Nothing in it tells a seat which of the others a person plays.
 
+The owner settled PACE-14 to PACE-17 on the same day, for how a player and the GM speak out of character. They follow research into how tables do it ([S32–S43](sources.md)). They give a place in the beat to two steps of the [resolution lifecycle](authority-and-rules.md#resolution-lifecycle): the GM clarifies an attempt, and the player accepts before the dice. Nothing in them times out, and PACE-13 binds them too.
+
+**PACE-14:** From the opening of a beat until its last say, a player may ask the GM a question out of character. It may ask what their character perceives or knows, whether something can be done and how hard it looks, or how a rule or a ruling works. A question attempts nothing and is not a say. The GM answers with what the character can tell, or that the character would have to try, or that it cannot be done. Whatever a character would have to try is an attempt, and belongs in a say. The other characters may have their say while a question waits, and the GM answers every question before resolving the beat's attempts. Each character may ask three questions in a beat. No source sets such a limit. This one exists because nothing times out, so a seat that kept asking would hold the beat open.
+
+**PACE-15:** Everyone present sees a question and its answer, unless the player addresses the question to the GM alone. Then only that player's seat and the GM's seat receive the question and the answer. The table keeps them from every other seat. It does not hand them over and ask a seat to disregard them ([KNOW-02 and KNOW-03](characters-and-knowledge.md)).
+
+**PACE-16:** Before resolving an attempt, the GM may ask its player for one clarification: what they are after, or how they go about it. The player answers or withdraws the attempt. The answer makes the attempt exact, or corrects it where it rested on a misunderstanding. It adds no second attempt. The GM does not settle an unclear attempt against the player without asking. When the GM corrects something it said earlier, it asks in this way before resolving an attempt that rested on the mistake.
+
+**PACE-17:** When the GM calls a check, it names how hard the attempt is and what the character can tell is at risk. The player then rolls or withdraws. No dice are rolled before the player chooses, and nothing is withdrawn after they are rolled. A withdrawn attempt is not made: the character's words stand, and no other attempt takes its place in that beat. A player withdraws an attempt only here and in PACE-16. Otherwise what is said is said, as PACE-12 has it.
+
 ## Persistence, mistakes, and recovery
 
 **SAVE-01:** Commit accepted actions, speech, relevant revelations, random outcomes, and state changes durably. “Save” is continuous; an explicit checkpoint is an additional convenience.
