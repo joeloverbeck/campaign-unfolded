@@ -882,3 +882,66 @@ mod in_hours {
         );
     }
 }
+
+/// The names of the tools `agent`'s bridge offers its seat.
+fn tool_names(agent: &mut Agent) -> Vec<String> {
+    let listed = agent.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"]
+        .as_array()
+        .expect("A list of tools")
+        .clone();
+    tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_seat_in_free_play_is_offered_only_the_tools_its_role_can_use_there() {
+    let data = tempfile::tempdir().unwrap();
+    let (owner, mut gm, mut garrow, maren) = seated(data.path());
+
+    let gm_tools = tool_names(&mut gm);
+    let pc_tools = tool_names(&mut garrow);
+    let gm_instructions = gm.request("initialize", json!({"protocolVersion": "2025-11-25"}));
+    let mut unknown = Vec::new();
+    for (gm_tool, tool) in [
+        (false, "speak"),
+        (false, "choose_option"),
+        (false, "open_beat"),
+        (true, "say"),
+        (true, "narrate"),
+        (true, "pose_choice"),
+    ] {
+        let agent = if gm_tool { &mut gm } else { &mut garrow };
+        let call = json!({"name": tool, "arguments": {"beat": 1, "pass": true}});
+        unknown.push((tool, agent.request("tools/call", call)));
+    }
+    drop(maren);
+    owner.leaves();
+
+    assert_eq!(
+        gm_tools,
+        [
+            "get_context",
+            "open_beat",
+            "narrate_outcome",
+            "wait_for_event"
+        ]
+    );
+    assert_eq!(
+        pc_tools,
+        ["get_context", "read_dossier", "say", "wait_for_event"]
+    );
+    let instructions = gm_instructions["result"]["instructions"]
+        .as_str()
+        .unwrap_or("");
+    assert!(instructions.contains("in free play"), "{gm_instructions}");
+    for (tool, answer) in unknown {
+        assert_eq!(
+            answer["error"]["message"],
+            format!("Unknown tool: {tool}"),
+            "{answer}"
+        );
+    }
+}
