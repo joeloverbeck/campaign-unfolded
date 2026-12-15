@@ -11,31 +11,11 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use support::free::{MILL, SEATED, acts, args, at, refused};
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
 
-/// The table's command line `line`, split into its arguments.
-fn args(line: &str) -> Vec<&str> {
-    line.split(' ').collect()
-}
-
-/// Call `tool`, which must not fail: what it answered.
-fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(!failed, "{tool}: {answer}");
-    answer
-}
-
-/// Call `tool`, which the table must refuse: what it answered.
-fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(failed, "{tool} was not refused: {answer}");
-    answer
-}
-
-const SEATED: &str = "--free-play --seat ilse --hand-over gm --hand-over garrow --hand-over maren";
 const TITLE: &str = "The Night at Sallow Mill";
-const MILL: &str = "Rain drums on the yard of Sallow Mill.";
 const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
 const GARROW_ASKS: &str = "How deep is the millrace by the cart?";
 const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";
@@ -207,13 +187,6 @@ impl Party {
         );
         self.owner.sees("Needs your response: Your say in beat 2");
     }
-}
-
-/// Where `text` first stands in `within`, which must hold it.
-fn at(within: &str, text: &str) -> usize {
-    within
-        .find(text)
-        .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
 }
 
 impl Party {

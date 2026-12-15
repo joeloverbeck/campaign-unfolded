@@ -13,56 +13,13 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use support::play::{Agent, Owner, PATIENCE};
+use std::time::Duration;
+use support::free::{
+    ENDED, MILL, NEEDS, Wakes, acts, after, args, at, number_in, opens, refused, seated, stands_in,
+    until_sessions_wait, woke_for, work,
+};
+use support::play::{Agent, Owner};
 
-/// The table's command line `line`, split into its arguments.
-fn args(line: &str) -> Vec<&str> {
-    line.split(' ').collect()
-}
-
-/// Call `tool`, which must not fail: what it answered.
-fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(!failed, "{tool}: {answer}");
-    answer
-}
-
-/// Call `tool`, which the table must refuse: what it answered.
-fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(failed, "{tool} was not refused: {answer}");
-    answer
-}
-
-/// The public scene of free play with the owner as Ilse, and the GM, Garrow and Maren
-/// handed to stand-ins driven by scripted clients: the owner, the GM, Garrow and Maren.
-fn seated(data: &Path) -> (Owner, Agent, Agent, Agent) {
-    let line = "--free-play --seat ilse --hand-over gm --hand-over garrow --hand-over maren";
-    let mut owner = Owner::launch(data, &args(line));
-    let garrow = owner.seat_file("Garrow Teague");
-    let gm = owner.seat_file("The GM");
-    let maren = owner.seat_file("Maren Esk");
-    owner.sees("Nothing needs your response now.");
-    (
-        owner,
-        Agent::launch(&gm),
-        Agent::launch(&garrow),
-        Agent::launch(&maren),
-    )
-}
-
-/// The GM opens beat `beat` with `narration`.
-fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
-    acts(
-        gm,
-        "open_beat",
-        json!({"beat": beat, "parts": [{"words": narration}]}),
-    )
-}
-
-const MILL: &str = "Rain drums on the yard of Sallow Mill.";
 const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";
 const RISK: &str = "The post may snap and drop the cart on Maren's foot.";
 
@@ -607,139 +564,57 @@ fn a_roll_asked_again_after_a_lost_answer_or_a_crash_tells_the_same_dice_and_wai
     );
 }
 
-/// What the table tells each seat when the scene ends.
-const ENDED: &str = "The scene has ended.";
-
-const NEEDS: &str = "Needs your response: ";
-
-/// Every wait a stand-in seat made and what answered it: the seat's name, and the answer.
-type Wakes = Arc<Mutex<Vec<(&'static str, String)>>>;
-
-/// Where `text` first stands in `within`, which must hold it.
-fn at(within: &str, text: &str) -> usize {
-    within
-        .find(text)
-        .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
-}
-
-/// The rest of the line in `text` after `label`, which `text` must hold.
-fn after<'a>(text: &'a str, label: &str) -> &'a str {
-    let rest = &text[at(text, label) + label.len()..];
-    rest.lines().next().unwrap_or("")
-}
-
-/// The beat number that starts `text`.
-fn beat_in(text: &str) -> u64 {
-    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
-    digits
-        .parse()
-        .unwrap_or_else(|_| panic!("No beat in {text:?}"))
-}
-
-/// A stand-in seat that answers every wake: it reads its seat, does the work that needs
-/// its response, and waits when nothing does, until the scene ends. The GM opens each beat
-/// with narration, calls a check on each attempt, and tells what follows from its roll.
+/// What the stand-in seat `name` does with what it reads of its seat: the GM opens each
+/// beat with narration, calls a check on each attempt, and tells what follows from its roll.
 /// Garrow attempts something in every beat, rolls in odd beats and withdraws the attempt in
-/// even ones; Maren passes. Every wait and its answer goes in `wakes`.
-fn stand_in(mut agent: Agent, name: &'static str, wakes: &Wakes) {
-    for _ in 0..80 {
-        let seen = acts(&mut agent, "get_context", json!({}));
-        if seen.contains(ENDED) {
-            return;
-        }
-        let work = seen.contains(NEEDS).then(|| after(&seen, NEEDS));
-        match work {
+/// even ones; Maren passes. Whether it did anything.
+fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 'static {
+    move |agent, seen| {
+        match work(seen) {
             Some(work) if work.starts_with("Open beat ") => {
-                let beat = beat_in(&work["Open beat ".len()..]);
+                let beat = number_in(&work["Open beat ".len()..]);
                 opens(
-                    &mut agent,
+                    agent,
                     beat,
                     &format!("Beat {beat}: the rain does not let up."),
                 );
             }
             Some(work) if work.starts_with("Resolve ") => {
                 let pc = work["Resolve ".len()..at(work, "'s attempt in beat ")].to_owned();
-                let beat = beat_in(after(work, "'s attempt in beat "));
+                let beat = number_in(after(work, "'s attempt in beat "));
                 if work.contains(" from its roll.") {
                     let parts = json!([{"words": format!("{pc}'s roll decides it.")}]);
                     let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                    acts(&mut agent, "narrate_outcome", resolved);
+                    acts(agent, "narrate_outcome", resolved);
                 } else {
                     let risk = format!("{pc} may slip in the mud.");
                     let call =
                         json!({"beat": beat, "pc": pc, "difficulty": "uncertain", "risk": risk});
-                    acts(&mut agent, "call_check", call);
+                    acts(agent, "call_check", call);
                 }
             }
             Some(work) if work.starts_with("Your say in beat ") => {
-                let beat = beat_in(&work["Your say in beat ".len()..]);
+                let beat = number_in(&work["Your say in beat ".len()..]);
                 let say = if name == "Garrow" {
                     json!({"beat": beat, "attempt": "Try the barred door again."})
                 } else {
                     json!({"beat": beat, "pass": true})
                 };
-                acts(&mut agent, "say", say);
+                acts(agent, "say", say);
             }
             Some(work) if work.starts_with("Roll the dice for your attempt in beat ") => {
-                let beat = beat_in(&work["Roll the dice for your attempt in beat ".len()..]);
+                let beat = number_in(&work["Roll the dice for your attempt in beat ".len()..]);
                 let tool = if beat % 2 == 1 {
                     "roll_dice"
                 } else {
                     "withdraw_attempt"
                 };
-                acts(&mut agent, tool, json!({"beat": beat}));
+                acts(agent, tool, json!({"beat": beat}));
             }
-            _ => {
-                let woke = acts(&mut agent, "wait_for_event", json!({}));
-                wakes.lock().unwrap().push((name, woke.clone()));
-                if woke.contains(ENDED) {
-                    return;
-                }
-            }
+            _ => return false,
         }
+        true
     }
-    panic!("{name} never saw the scene end");
-}
-
-/// Start a stand-in seat on its own thread.
-fn stands_in(seat: &Path, name: &'static str, wakes: &Wakes) -> std::thread::JoinHandle<()> {
-    let (seat, wakes) = (seat.to_owned(), wakes.clone());
-    std::thread::spawn(move || stand_in(Agent::launch(&seat), name, &wakes))
-}
-
-/// Wait until `count` sessions wait for the table, as the owner's diagnostics show it.
-fn until_waiting(owner: &mut Owner, count: usize) {
-    let started = Instant::now();
-    loop {
-        let seats = owner.seats();
-        if seats.matches("waiting for the table").count() == count {
-            return;
-        }
-        assert!(
-            started.elapsed() < PATIENCE,
-            "Never {count} sessions waiting:\n{seats}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// What woke `name`, in order: the work each wake gave it, to its first stop or colon,
-/// or the end of the scene.
-fn woke_for(wakes: &Wakes, name: &str) -> Vec<String> {
-    let wakes = wakes.lock().unwrap();
-    let theirs = wakes.iter().filter(|(whose, _)| *whose == name);
-    theirs
-        .map(|(_, answer)| {
-            if answer.contains(ENDED) {
-                ENDED.to_owned()
-            } else if answer.contains(NEEDS) {
-                let work = after(answer, NEEDS);
-                work[..work.find([':', '.']).unwrap_or(work.len())].to_owned()
-            } else {
-                format!("nothing of its own: {answer}")
-            }
-        })
-        .collect()
 }
 
 #[test]
@@ -751,16 +626,16 @@ fn a_check_wakes_its_player_alone_and_the_roll_or_withdrawal_the_gm_and_the_tabl
     let gm = owner.seat_file("The GM");
     let maren = owner.seat_file("Maren Esk");
     let wakes = Wakes::default();
-    let garrow = stands_in(&garrow, "Garrow", &wakes);
-    let maren = stands_in(&maren, "Maren", &wakes);
-    until_waiting(&mut owner, 2);
-    let gm = stands_in(&gm, "GM", &wakes);
+    let garrow = stands_in(&garrow, "Garrow", &wakes, plays("Garrow"));
+    let maren = stands_in(&maren, "Maren", &wakes, plays("Maren"));
+    until_sessions_wait(&mut owner, 2);
+    let gm = stands_in(&gm, "GM", &wakes, plays("GM"));
     let mut holding = 0;
     let mut held = 0;
     for beat in 1..=3 {
         owner.sees(&format!("{NEEDS}Your say in beat {beat}"));
         // Garrow and Maren have had their say, so Ilse's attempt is declared last.
-        until_waiting(&mut owner, 3);
+        until_sessions_wait(&mut owner, 3);
         owner.types("/attempt Look for another way up.");
         owner.sees(&format!("Said in beat {beat}."));
         owner.sees(&format!(
@@ -768,19 +643,19 @@ fn a_check_wakes_its_player_alone_and_the_roll_or_withdrawal_the_gm_and_the_tabl
         ));
         // The GM has gone back to waiting after its check, so Ilse's roll wakes it;
         // Garrow and Maren wait too.
-        until_waiting(&mut owner, 3);
+        until_sessions_wait(&mut owner, 3);
         if beat == 3 {
             // Ilse holds her roll: every other seat waits, and nothing wakes one.
             holding = wakes.lock().unwrap().len();
             std::thread::sleep(Duration::from_millis(500));
-            until_waiting(&mut owner, 3);
+            until_sessions_wait(&mut owner, 3);
             held = wakes.lock().unwrap().len();
         }
         owner.types("/roll");
         owner.sees("You rolled ");
     }
     owner.sees(&format!("{NEEDS}Your say in beat 4"));
-    until_waiting(&mut owner, 3);
+    until_sessions_wait(&mut owner, 3);
     owner.types("/stop");
     owner.sees(ENDED);
     for seat in [garrow, maren, gm] {

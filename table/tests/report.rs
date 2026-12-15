@@ -9,38 +9,11 @@
 
 mod support;
 
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use support::free::{MILL, acts, args, refused, waits};
 use support::play::{Agent, Owner, PATIENCE};
-
-/// The table's command line `line`, split into its arguments.
-fn args(line: &str) -> Vec<&str> {
-    line.split(' ').collect()
-}
-
-/// Call `tool`, which must not fail: what it answered.
-fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(!failed, "{tool}: {answer}");
-    answer
-}
-
-/// Call `tool`, which the table must refuse: what it answered.
-fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
-    let (answer, failed) = agent.calls(tool, arguments);
-    assert!(failed, "{tool} was not refused: {answer}");
-    answer
-}
-
-/// `agent` waits for the table on a thread of its own: the agent back, and what its wait
-/// answered.
-fn waits(mut agent: Agent) -> std::thread::JoinHandle<(Agent, String)> {
-    std::thread::spawn(move || {
-        let answer = acts(&mut agent, "wait_for_event", json!({}));
-        (agent, answer)
-    })
-}
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
 /// for the table.
@@ -117,7 +90,6 @@ fn dice(rolled: &str) -> [u32; 2] {
     [first, second]
 }
 
-const MILL: &str = "Rain drums on the yard of Sallow Mill.";
 const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
 const CONFIDED: &str = "I saw a lamp move in the loft.";
 const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";

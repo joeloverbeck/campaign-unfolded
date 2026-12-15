@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod free;
 pub mod pause;
 pub mod play;
 
