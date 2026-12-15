@@ -10,9 +10,8 @@
 mod support;
 
 use serde_json::json;
-use std::path::Path;
 use std::time::{Duration, Instant};
-use support::free::{MILL, acts, args, refused, waits};
+use support::free::{MILL, acts, args, ends, refused, reports, waits};
 use support::play::{Agent, Owner, PATIENCE};
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
@@ -35,21 +34,6 @@ fn until_waiting(owner: &mut Owner, names: &[&str]) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// The owner's report of the table of free play kept in `data`.
-fn report(data: &Path) -> String {
-    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-        .args(["--free-play", "--beats"])
-        .env("XDG_DATA_HOME", data)
-        .output()
-        .expect("The table reports");
-    assert!(
-        report.status.success(),
-        "{}",
-        String::from_utf8_lossy(&report.stderr)
-    );
-    String::from_utf8(report.stdout).unwrap()
 }
 
 /// The part of `report` from the line that starts with `heading` to the next line that
@@ -210,7 +194,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         std::fs::read(&store).unwrap(),
         std::fs::read(&kept).unwrap(),
     );
-    let during = report(data.path());
+    let during = reports(data.path(), "--beats");
     std::thread::sleep(Duration::from_millis(300));
     until_waiting(&mut owner, &["The GM", "Garrow Teague", "Maren Esk"]);
     let (store_after, kept_after) = (
@@ -301,7 +285,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     let (gm, _) = gm_waits.join().unwrap();
     drop((gm, garrow_woken, maren_woken));
     owner.leaves();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     // Running the report changed nothing at the table and woke nobody.
     assert!(store_before == store_after, "The report changed the store");
@@ -463,7 +447,7 @@ fn a_report_without_the_seats_diagnostics_says_they_are_absent_and_counts_nothin
     let kept = data.path().join("campaign-unfolded/free-play.waits.jsonl");
     assert!(kept.exists(), "The table kept no diagnostics to take away");
     std::fs::remove_file(&kept).unwrap();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     let first = part(&report, "Beat 1, opened with narration:");
     assert_eq!(line(&first, "Wakes, waits and refusals:"), ABSENT);
@@ -510,7 +494,7 @@ fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read()
     unread.insert("unread".to_owned(), json!(true));
     let lines: Vec<String> = calls.iter().map(ToString::to_string).collect();
     std::fs::write(&kept, lines.join("\n") + "\n").unwrap();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     let sitting = part(&report, "The sitting:");
     assert_eq!(
@@ -521,20 +505,6 @@ fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read()
         "Answers whose beat the diagnostics could not read: 1, so whose say was owed when they \
          were answered is not known."
     );
-}
-
-/// Close `agent`'s input, as its client does when it ends, and wait until its bridge has
-/// gone.
-fn ends(mut agent: Agent) {
-    agent.requests = None;
-    let started = Instant::now();
-    while agent.bridge.try_wait().unwrap().is_none() {
-        assert!(
-            started.elapsed() < PATIENCE,
-            "The bridge outlived its input"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 #[test]
@@ -565,7 +535,7 @@ fn a_client_that_ends_is_no_refusal_and_is_counted_apart_after_the_scene_ended_a
     ends(garrow);
     owner.sees("Only you see this: Garrow Teague's session");
     owner.leaves();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     let first = part(&report, "Beat 1, opened with narration:");
     assert_eq!(line(&first, "Refusals:"), "Refusals: 1.", "{first}");

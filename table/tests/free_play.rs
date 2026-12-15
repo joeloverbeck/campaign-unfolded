@@ -10,8 +10,8 @@ mod support;
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, Wakes, acts, after, args, at, number_in, refused, seated, stands_in,
-    until_sessions_wait, waits, woke_for, work,
+    ENDED, MILL, Wakes, acts, after, args, at, ends, number_in, refused, reports, seated,
+    stands_in, until_sessions_wait, waits, woke_for, work,
 };
 use support::play::{Agent, Owner, PATIENCE};
 
@@ -617,12 +617,7 @@ fn a_pc_that_waits_while_it_owes_its_say_is_answered_at_once_with_its_say() {
     waiting.join().unwrap();
     drop(maren);
     owner.leaves();
-    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-        .args(["--free-play", "--waits"])
-        .env("XDG_DATA_HOME", data.path())
-        .output()
-        .expect("The table reports");
-    let report = String::from_utf8(report.stdout).unwrap();
+    let report = reports(data.path(), "--waits");
 
     assert!(!failed, "{answer}");
     assert!(
@@ -946,12 +941,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
     let gm_saw = acts(&mut gm, "get_context", json!({}));
     let garrow_saw = acts(&mut garrow, "get_context", json!({}));
     owner.leaves();
-    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-        .args(["--free-play", "--beats"])
-        .env("XDG_DATA_HOME", data.path())
-        .output()
-        .expect("The table reports");
-    let report = String::from_utf8(report.stdout).unwrap();
+    let report = reports(data.path(), "--beats");
 
     let garrow_line = format!("Garrow Teague: {garrow_words}");
     let ilse_line = format!("Ilse Varrow: {ilse_words}");
@@ -1009,13 +999,13 @@ fn a_session_that_ends_after_the_scene_ended_is_told_to_the_owner_plainly_and_wi
     acts(&mut maren, "get_context", json!({}));
 
     // Maren's client ends while the scene goes on: the owner is told how to bring her back.
-    maren.requests = None;
+    ends(maren);
     owner.sees("Only you see this: Maren Esk's session has ended.");
     let during = owner.sees("> ");
     owner.types("/stop");
     owner.sees(ENDED);
     // Garrow's client ends after the scene has ended, as its window is closed.
-    garrow.requests = None;
+    ends(garrow);
     owner.sees("Only you see this: Garrow Teague's session");
     let after = owner.sees("> ");
     owner.leaves();

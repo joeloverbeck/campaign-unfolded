@@ -45,6 +45,36 @@ pub fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
     answer
 }
 
+/// Close `agent`'s input, as its client does when it ends, and wait until its bridge has
+/// gone.
+pub fn ends(mut agent: Agent) {
+    agent.requests = None;
+    let started = Instant::now();
+    while agent.bridge.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "The bridge outlived its input"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The owner's report `flag`, `--beats` or `--waits`, of the table of free play kept in
+/// `data`, which must run to its end.
+pub fn reports(data: &Path, flag: &str) -> String {
+    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .args(["--free-play", flag])
+        .env("XDG_DATA_HOME", data)
+        .output()
+        .expect("The table reports");
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    String::from_utf8(report.stdout).unwrap()
+}
+
 /// `agent` waits for the table on a thread of its own: the agent back, and what its wait
 /// answered.
 pub fn waits(mut agent: Agent) -> JoinHandle<(Agent, String)> {
@@ -194,9 +224,13 @@ pub fn until_sessions_wait(owner: &mut Owner, count: usize) {
     }
 }
 
-/// What woke `name`, in order: the work each wake gave it, to its first stop or colon; the
-/// end of the scene; the table closing; the GM's answer to the seat's own question; or
-/// nothing of its own.
+/// What [`woke_for`] names a wake by that the GM's answer to the seat's own question gave.
+pub const ITS_ANSWER: &str = "its answer";
+
+/// What woke `name`, in order: the end of the scene; the GM's answer to the seat's own
+/// question, [`ITS_ANSWER`], whether or not the say it still owes came with it; the work
+/// each other wake gave it, to its first stop or colon; the table closing; or nothing of
+/// its own.
 pub fn woke_for(wakes: &Wakes, name: &str) -> Vec<String> {
     let wakes = wakes.lock().unwrap();
     let theirs = wakes.iter().filter(|(whose, _)| *whose == name);
@@ -204,12 +238,12 @@ pub fn woke_for(wakes: &Wakes, name: &str) -> Vec<String> {
         .map(|(_, answer)| {
             if answer.contains(ENDED) {
                 ENDED.to_owned()
+            } else if answer.contains(&format!("The GM answers {name} ")) {
+                ITS_ANSWER.to_owned()
             } else if let Some(work) = work(answer) {
                 work[..work.find([':', '.']).unwrap_or(work.len())].to_owned()
             } else if answer.contains(CLOSED) {
                 CLOSED.to_owned()
-            } else if answer.contains(&format!("The GM answers {name} ")) {
-                "its answer".to_owned()
             } else {
                 format!("nothing of its own: {answer}")
             }
