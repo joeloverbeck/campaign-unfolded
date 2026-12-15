@@ -1791,8 +1791,10 @@ impl Table {
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
                 if let Some(seat) = seat {
-                    // The seats' windows close after free play ends. The prepared scene's
-                    // owner keeps the way to start a session again.
+                    // In free play the seats' windows are closed once the scene has ended,
+                    // so a client that ends then does what is expected of it, and the owner
+                    // is told so plainly. Before the end, or in a prepared scene, the owner
+                    // is told how to bring the seat's session back.
                     let lapse = if self.play.in_beats() && self.play.ended() {
                         Lapse::EndedAfterTheScene
                     } else {

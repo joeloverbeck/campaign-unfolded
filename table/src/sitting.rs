@@ -28,7 +28,7 @@ use crate::check::Check;
 use crate::render::list;
 use crate::scene::{GM, Scene};
 use crate::table::{Entry, Kind, Table};
-use crate::waits::{self, Call, Cause, Op};
+use crate::waits::{self, Call, Cause};
 use std::path::Path;
 
 /// One attempt of a beat, and what became of it.
@@ -504,7 +504,7 @@ impl<'a> Diagnostics<'a> {
             .map(|(_, later)| later);
         match next {
             None => Recovery::NoLaterCall,
-            Some(next) if next.op == Op::Leave => Recovery::Ended,
+            Some(next) if next.client_ended() => Recovery::Ended,
             Some(next) if next.refusal().is_some() => Recovery::RefusedAgain(next),
             Some(next) => Recovery::Recovered(next),
         }
@@ -549,7 +549,7 @@ impl<'a> Diagnostics<'a> {
         ));
         // A client's ending is no refusal. After the scene's end it is expected, as when
         // the seats' windows are closed; before it, it is when the scene lost the seat.
-        let leaves = || calls.iter().filter(|call| call.op == Op::Leave);
+        let leaves = || calls.iter().filter(|call| call.client_ended());
         let during: Vec<String> = leaves()
             .filter(|call| !call.ended)
             .map(|call| format!("{} at {}", self.name(&call.seat), waits::date(call.asked)))

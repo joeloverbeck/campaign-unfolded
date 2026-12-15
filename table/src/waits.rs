@@ -116,10 +116,16 @@ impl Call {
         self.op == Op::Wait && self.outcome == outcome::YOURS
     }
 
-    /// Whether the table refused the call, with why in the owner's words. A leave is the
-    /// client ending, which the table answers `left`: it refuses nothing.
+    /// Whether the call is the seat's client ending: its MCP server left the seat. That is
+    /// no request of a model's, so it is never refused and never idle, though the table
+    /// answers it `left`.
+    pub fn client_ended(&self) -> bool {
+        self.op == Op::Leave
+    }
+
+    /// Whether the table refused the call, with why in the owner's words.
     pub fn refusal(&self) -> Option<&'static str> {
-        if self.op == Op::Leave {
+        if self.client_ended() {
             return None;
         }
         match self.outcome.as_str() {
@@ -135,9 +141,9 @@ impl Call {
     /// accepted, a PC's in character or the GM's narration, are play, never idle. A refused
     /// call is idle like any other, such as a choice on a stale decision. Words not said
     /// because the seat had had its say are always idle: the call did nothing, and what
-    /// the seat had not seen was not its to answer yet. A leave is the client ending, not
-    /// a model's call, and is never idle. A call after the scene ended is counted apart, by
-    /// [`Call::after_end`].
+    /// the seat had not seen was not its to answer yet. A client's ending
+    /// ([`Call::client_ended`]) is never idle. A call after the scene ended is counted
+    /// apart, by [`Call::after_end`].
     pub fn idle(&self) -> bool {
         !self.ended && (self.not_said() || self.nothing_to_act_on())
     }
@@ -157,7 +163,7 @@ impl Call {
 
     fn nothing_to_act_on(&self) -> bool {
         let play = matches!(self.op, Op::Speak | Op::Confide) && self.outcome == "accepted";
-        self.op != Op::Leave && !play && self.looked && !self.owed && self.unseen == 0
+        !self.client_ended() && !play && self.looked && !self.owed && self.unseen == 0
     }
 
     /// How long the table took to answer, in milliseconds.
