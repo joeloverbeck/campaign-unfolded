@@ -461,3 +461,92 @@ fn the_scene_of_free_play_gives_one_pc_a_fact_alone_and_the_gm_what_its_people_w
         "{gm_context}"
     );
 }
+
+/// A seat's view as a session's tools give it, without the count of lines it has heard,
+/// which the owner's console does not show.
+fn fiction(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with("You have heard "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn a_pcs_view_of_a_beat_waiting_for_another_seat_is_the_same_whether_the_owner_or_a_session_holds_it()
+ {
+    // The owner plays Ilse at one table; at another, in the same state, a session plays
+    // her and the owner plays Maren.
+    let owners_data = tempfile::tempdir().unwrap();
+    let sessions_data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(owners_data.path());
+    let line = "--free-play --seat maren --hand-over gm --hand-over garrow --hand-over ilse";
+    let mut maren_owner = Owner::launch(sessions_data.path(), &args(line));
+    let garrow_at_sessions = maren_owner.seat_file("Garrow Teague");
+    let gm_at_sessions = maren_owner.seat_file("The GM");
+    let ilse = maren_owner.seat_file("Ilse Varrow");
+    let (mut ilse, mut garrow_at_sessions, mut gm_at_sessions) = (
+        Agent::launch(&ilse),
+        Agent::launch(&garrow_at_sessions),
+        Agent::launch(&gm_at_sessions),
+    );
+    let garrows_say =
+        json!({"beat": 1, "words": "I know those cloaks.", "attempt": "Lean on the barred door."});
+
+    for (gm, garrow) in [
+        (&mut gm, &mut garrow),
+        (&mut gm_at_sessions, &mut garrow_at_sessions),
+    ] {
+        opens(gm, 1, MILL);
+        acts(garrow, "say", garrows_say.clone());
+    }
+    owner.sees("Garrow Teague attempts: Lean on the barred door.");
+    owner.types("I'll keep watch. /pass");
+    owner.sees("Said in beat 1.");
+    acts(
+        &mut ilse,
+        "say",
+        json!({"beat": 1, "words": "I'll keep watch.", "pass": true}),
+    );
+    owner.types("/sit ilse");
+    owner.sees("You now play Ilse Varrow at this console.");
+    // Everything the console shows, to its prompt.
+    let shown = owner.sees("\n> ");
+    let owner_sees = &shown[at(&shown, "The Night at Sallow Mill")..shown.len() - "> ".len()];
+    let session_sees = acts(&mut ilse, "get_context", json!({}));
+    let maren_context = acts(&mut maren, "get_context", json!({}));
+    let gm_context = acts(&mut gm, "get_context", json!({}));
+    owner.leaves();
+    maren_owner.leaves();
+
+    assert_eq!(owner_sees, fiction(&session_sees));
+    for (whose, context) in [
+        ("Ilse", owner_sees),
+        ("Maren", &maren_context),
+        ("GM", &gm_context),
+    ] {
+        assert!(
+            context.contains("Beat 1 is open: each PC present has one say"),
+            "{whose}: {context}"
+        );
+        assert!(
+            context.contains("Had their say: Garrow Teague and Ilse Varrow."),
+            "{whose}: {context}"
+        );
+        assert!(
+            context.contains("Say owed: Maren Esk."),
+            "{whose}: {context}"
+        );
+    }
+    assert!(
+        owner_sees.contains("Nothing needs your response now."),
+        "{owner_sees}"
+    );
+    assert!(
+        maren_context.contains("Needs your response: Your say in beat 1"),
+        "{maren_context}"
+    );
+    assert!(
+        gm_context.contains("Nothing needs your response now."),
+        "{gm_context}"
+    );
+}
