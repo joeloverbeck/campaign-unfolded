@@ -20,7 +20,7 @@ In Antigravity, follow its global subagent policy and the owner's standing choic
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). Read `docs/agents/issue-tracker.md` before `gh` reads, writing an issue or another multiline body, or issue closures.
+Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). Read `docs/agents/issue-tracker.md` before `gh` reads, writing an issue and its done-when or another multiline body, or issue closures.
 
 ### Triage labels
 
