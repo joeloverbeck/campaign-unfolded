@@ -22,7 +22,7 @@ Every board shows the same moment, at the same size, from the public scene *The 
 
 Each board therefore shows GM narration, speech by a non-player character, player-character speech, private words, attempts, a pass, a check, an outcome, the unread marker, whose say the table is waiting for, who you are, who will hear you, the kept draft, and a text-size control.
 
-D, E, F and G add one thing that A, B and C did not have. Before her say in beat 3, Ilse asks the GM a question and the GM answers it. The owner has decided that this spec includes communication with the GM; its rule is not yet settled, and the boards draw one form of it so that it can be judged. F has room for more of the conversation, so it also shows beat 2.
+D, E, F and G add one thing that A, B and C did not have. Before her say in beat 3, Ilse asks the GM a question and the GM answers it. The owner has since settled how a player and the GM speak out of character, in [PACE-14 to PACE-17](../../../docs/foundation/time-and-recovery.md#free-play). G's further states, below, draw the rest of it.
 
 ## G. The script table, selected
 
@@ -43,6 +43,22 @@ G is one layout in two themes.
 - **The roll is D's.** The conversation moves up and the tray opens under the last say, wider than the column, with the dice thrown onto its felt. It settles into the record with what happens under it. Nothing covers what was said.
 
 G keeps E's two costs. Both sides of the display stay empty, and one column shows less of the conversation than F did. The owner weighed these against reading time in columns, and chose the column.
+
+## G's further states
+
+The owner settled three exchanges between a player and the GM on 15 December 2026, after G was selected, and asked for them to be drawn. Each is one design in the selected direction, in both themes. They have no alternatives and no clips.
+
+| State | Light | Dark |
+|---|---|---|
+| Asking the GM | [g-asking-the-gm-light.png](g-asking-the-gm-light.png) | [g-asking-the-gm-dark.png](g-asking-the-gm-dark.png) |
+| The GM asks you | [g-the-gm-asks-you-light.png](g-the-gm-asks-you-light.png) | [g-the-gm-asks-you-dark.png](g-the-gm-asks-you-dark.png) |
+| The tray waits | [g-the-tray-waits-light.png](g-the-tray-waits-light.png) | [g-the-tray-waits-dark.png](g-the-tray-waits-dark.png) |
+
+![The tray waiting for the player's choice, in the dark theme](g-the-tray-waits-dark.png)
+
+- **Asking the GM.** The composer turns to a question. A switch sets who will see it: everyone here, or the GM alone. It says how many of the beat's three questions have been asked, and a button goes back to the say. Above it, a question that Ilse asked for the GM alone stands in the conversation with a broken outline and the words "only you and the GM see this", as private words do.
+- **The GM asks you.** Before resolving Ilse's attempt, the GM asks for a clarification. It stands in the conversation under her say, with "asks Ilse about her attempt" in the margin. The composer takes her answer, and beside it is "Withdraw the attempt".
+- **The tray waits.** The GM has called a check. The tray opens under the last say as it does in the roll, with the difficulty and what is at risk, and the dice lie on the felt. Nothing is rolled until Ilse presses "Roll the dice". "Withdraw" is beside it. The roll clips begin from that press.
 
 ## What the second look taught
 
@@ -167,6 +183,7 @@ These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The 
 - **The check is the stand-in.** Two six-sided dice against a number the GM names are this spec's stand-in, which the rules adapter replaces. No Forbidden Lands die or rule appears.
 - **The player's window only.** The GM's seat is not played in the window in this spec, and no GM view is drawn.
 - **The clips are built from the stills.** Each clip moves pieces of its own board over that board as it stood before the roll. In D, E and G the earlier says move up to make room; in F nothing else moves.
+- **The tray waiting is a still.** No clip shows the wait or the press that starts the roll, and no board shows a companion's check waiting for a companion.
 - **The switch is drawn, not shown working.** G's two themes are two boards. No clip shows the change from one to the other.
 
 ## Sources and exports
@@ -177,8 +194,8 @@ These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The 
 | `elements/merge-elements.vectorcraft` | The elements the merges add: the seat tokens for paper, the marks for a question and its answer, the marks for "said" and "waiting" on paper, and the flash behind the stamp. Exported as `elements/m-*.png`. | VectorCraft CLI 0.25.3 |
 | `elements/dice-tumble.vectorcraft` | 67 artboards: a die turning to rest on 5 in 28 poses, a die turning to rest on 4 in 36 poses, both dice at rest with a shadow, and the shadow alone. A script worked out each pose of the cube and VectorCraft drew it. Exported as `elements/dice/`. | VectorCraft CLI 0.25.3 |
 | `elements/*.png`, `elements/dice/*.png` | Each artboard exported at four times its size. FigCraft and EffectCraft place these files. | VectorCraft CLI 0.25.3 |
-| `conversation.figcraft` | Every board, each a 3072×1728 frame with live text. From the top: A, B and C; D, E and F; D, E and F as they stand before the roll; the three trays, the total and the stamp of the roll; G in light and dark; G in light and dark before the roll. | FigCraft CLI 0.20.0 |
-| `a-playscript.png`, `b-around-the-table.png`, `c-chronicle-and-now.png`, `d-table-tightened.png`, `e-paper-table.png`, `f-beats-across.png`, `g-script-table-light.png`, `g-script-table-dark.png` | The boards exported at their own size. | FigCraft CLI 0.20.0 |
+| `conversation.figcraft` | Every board, each a 3072×1728 frame with live text. From the top: A, B and C; D, E and F; D, E and F as they stand before the roll; the three trays, the total and the stamp of the roll; G in light and dark; G in light and dark before the roll; G's three further states in light, and under them in dark. | FigCraft CLI 0.20.0 |
+| `a-playscript.png`, `b-around-the-table.png`, `c-chronicle-and-now.png`, `d-table-tightened.png`, `e-paper-table.png`, `f-beats-across.png`, `g-script-table-light.png`, `g-script-table-dark.png`, and `g-asking-the-gm`, `g-the-gm-asks-you` and `g-the-tray-waits`, each with `-light.png` and `-dark.png` | The boards exported at their own size. | FigCraft CLI 0.20.0 |
 | `roll-motion.ecproj` | Three compositions of 1920×1080 at 30 frames a second, for A, B and C. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
 | `roll-motion-merged.ecproj` | Three compositions of 3072×1728 at 30 frames a second, for D, E and F. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
 | `roll-motion-script-table.ecproj` | Two compositions of 3072×1728 at 30 frames a second, for G in light and in dark. It uses D's tray, total and stamp. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
