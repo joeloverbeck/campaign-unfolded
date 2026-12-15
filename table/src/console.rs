@@ -291,7 +291,7 @@ impl Console {
         } else {
             String::new()
         };
-        format!("{play}\n{SEATS_HELP}{window}")
+        format!("{play}{window}\n{SEATS_HELP}")
     }
 
     /// What the owner sees before typing: anything new at the table, whom they play, who
