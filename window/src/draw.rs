@@ -1,57 +1,49 @@
 //! The window as it is drawn: the rail across the top, and under it one stream that reads
-//! from top to bottom, in the dark theme of the selected direction, G, the script table
+//! from top to bottom, in the selected direction, G, the script table
 //! (`art/rounds/01-conversation`). Each entry has its speaker's shape, name and kind in
 //! the left margin and what was said to the right; a rule marks where each beat opens.
 //! What the table waits for, and the notice of a scene that has ended or a seat the
 //! window no longer plays, stand at the stream's end. The stream keeps one measure and
 //! stands in the middle, so a narrower window gives up the empty sides first. It follows
 //! the newest entry.
+//!
+//! The rail ends with the text size and the theme switch. Both themes have one layout:
+//! only colours and drawn marks change between them. The text size scales the stream,
+//! its measure with it, so a line holds as many words at every size; the rail keeps its
+//! size, so its controls stay whole in the smallest window.
 
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
+use crate::look::{self, Control, Look};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
 use crate::table::Table;
+use crate::theme::{Palette, Theme, tray};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::sprite::{BorderRect, SliceScaleMode, TextureSlicer};
 use bevy::text::{LetterSpacing, LineHeight};
 use campaign_table::Kind;
 
-/// The stream's measure, in logical pixels: the left margin, the token and the content.
+/// The stream's measure at the selected direction's text size, in logical pixels: the left
+/// margin, the token and the content.
 pub const MEASURE: f32 = 720.0;
 /// The rail's height.
 pub const RAIL: f32 = 60.0;
 /// The smallest window the window supports.
 pub const SMALLEST: UVec2 = UVec2::new(1280, 720);
 
-/// The dark theme's colours (`art/rounds/01-conversation/build/boards.py`).
-mod colour {
-    use bevy::prelude::Color;
-
-    pub const BACKGROUND: Color = Color::srgb_u8(0x17, 0x13, 0x0F);
-    pub const RAIL: Color = Color::srgb_u8(0x1D, 0x18, 0x13);
-    pub const CARD: Color = Color::srgb_u8(0x23, 0x1D, 0x17);
-    pub const STRIP: Color = Color::srgb_u8(0x2D, 0x25, 0x1D);
-    pub const LINE: Color = Color::srgb_u8(0x3A, 0x30, 0x27);
-    pub const INK: Color = Color::srgb_u8(0xF1, 0xE7, 0xD3);
-    pub const SOFT: Color = Color::srgb_u8(0xA8, 0x9A, 0x82);
-    pub const ACCENT: Color = Color::srgb_u8(0xE8, 0xA3, 0x3D);
-    pub const QUESTION: Color = Color::srgb_u8(0x9D, 0xB4, 0xC0);
-    pub const QUESTION_FILL: Color = Color::srgb_u8(0x19, 0x21, 0x26);
-    pub const TRAY: Color = Color::srgb_u8(0x12, 0x30, 0x2F);
-    pub const TRAY_EDGE: Color = Color::srgb_u8(0x1F, 0x4B, 0x48);
-    pub const TRAY_LABEL: Color = Color::srgb_u8(0x8F, 0xD0, 0xC6);
-    pub const TRAY_TEXT: Color = Color::srgb_u8(0xB9, 0xD6, 0xD0);
-    pub const SUCCESS: Color = Color::srgb_u8(0x9C, 0xC0, 0x8A);
-    pub const SECOND: Color = Color::srgb_u8(0x8F, 0xB4, 0xD6);
-    pub const THIRD: Color = Color::srgb_u8(0xA6, 0xCA, 0x94);
-    pub const FOURTH: Color = Color::srgb_u8(0xC4, 0x9B, 0xD6);
-    pub const NPC: Color = Color::srgb_u8(0xCD, 0xBF, 0xA6);
-}
-
-/// The window's drawn marks, built into the program (`window/art`).
+/// The window's drawn marks, built into the program (`window/art`): each theme's own, and
+/// the dice, which stand on the tray that is the same in both.
 #[derive(Resource)]
 pub struct Marks {
+    dark: Drawn,
+    light: Drawn,
+    dice: [Handle<Image>; 6],
+}
+
+/// One theme's marks.
+pub struct Drawn {
     tokens: [Handle<Image>; 6],
     attempt: Handle<Image>,
     pass: Handle<Image>,
@@ -65,16 +57,43 @@ pub struct Marks {
     ended: Handle<Image>,
     not_yours: Handle<Image>,
     broken: Handle<Image>,
-    dice: [Handle<Image>; 6],
 }
 
 macro_rules! art {
-    ($images:expr, $name:literal) => {
+    ($images:expr, $folder:literal, $name:literal) => {
         add(
             $images,
-            include_bytes!(concat!("../art/", $name, ".png")),
-            $name,
+            include_bytes!(concat!("../art/", $folder, $name, ".png")),
+            concat!($folder, $name),
         )
+    };
+}
+
+/// The marks of the theme whose marks are in `$folder` of `window/art`.
+macro_rules! drawn {
+    ($images:expr, $folder:literal) => {
+        Drawn {
+            tokens: [
+                art!($images, $folder, "token-gm"),
+                art!($images, $folder, "token-npc"),
+                art!($images, $folder, "token-you"),
+                art!($images, $folder, "token-second"),
+                art!($images, $folder, "token-third"),
+                art!($images, $folder, "token-fourth"),
+            ],
+            attempt: art!($images, $folder, "attempt"),
+            pass: art!($images, $folder, "pass"),
+            withdrawal: art!($images, $folder, "withdrawal"),
+            private: art!($images, $folder, "private"),
+            said: art!($images, $folder, "said"),
+            waiting: art!($images, $folder, "waiting"),
+            question: art!($images, $folder, "question"),
+            answer: art!($images, $folder, "answer"),
+            outcome: art!($images, $folder, "outcome"),
+            ended: art!($images, $folder, "ended"),
+            not_yours: art!($images, $folder, "not-yours"),
+            broken: art!($images, $folder, "broken-outline"),
+        }
     };
 }
 
@@ -96,38 +115,33 @@ impl Marks {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let images = &mut *images;
         let marks = Self {
-            tokens: [
-                art!(images, "token-gm"),
-                art!(images, "token-npc"),
-                art!(images, "token-you"),
-                art!(images, "token-second"),
-                art!(images, "token-third"),
-                art!(images, "token-fourth"),
-            ],
-            attempt: art!(images, "attempt"),
-            pass: art!(images, "pass"),
-            withdrawal: art!(images, "withdrawal"),
-            private: art!(images, "private"),
-            said: art!(images, "said"),
-            waiting: art!(images, "waiting"),
-            question: art!(images, "question"),
-            answer: art!(images, "answer"),
-            outcome: art!(images, "outcome"),
-            ended: art!(images, "ended"),
-            not_yours: art!(images, "not-yours"),
-            broken: art!(images, "broken-outline"),
+            dark: drawn!(images, ""),
+            light: drawn!(images, "light/"),
             dice: [
-                art!(images, "die-1"),
-                art!(images, "die-2"),
-                art!(images, "die-3"),
-                art!(images, "die-4"),
-                art!(images, "die-5"),
-                art!(images, "die-6"),
+                art!(images, "", "die-1"),
+                art!(images, "", "die-2"),
+                art!(images, "", "die-3"),
+                art!(images, "", "die-4"),
+                art!(images, "", "die-5"),
+                art!(images, "", "die-6"),
             ],
         };
         app.insert_resource(marks);
     }
 
+    fn of(&self, theme: Theme) -> &Drawn {
+        match theme {
+            Theme::Dark => &self.dark,
+            Theme::Light => &self.light,
+        }
+    }
+
+    fn die(&self, face: u8) -> Handle<Image> {
+        self.dice[usize::from(face.clamp(1, 6) - 1)].clone()
+    }
+}
+
+impl Drawn {
     fn token(&self, who: Who) -> Handle<Image> {
         self.tokens[match who {
             Who::Gm => 0,
@@ -136,23 +150,20 @@ impl Marks {
         }]
         .clone()
     }
-
-    fn die(&self, face: u8) -> Handle<Image> {
-        self.dice[usize::from(face.clamp(1, 6) - 1)].clone()
-    }
 }
 
 /// The colour of a speaker's name.
-fn named(who: Who) -> Color {
+fn named(palette: &Palette, who: Who) -> Color {
     match who {
-        Who::Gm => colour::INK,
-        Who::Npc => colour::NPC,
-        Who::Pc(0) => colour::ACCENT,
-        Who::Pc(1) => colour::SECOND,
-        Who::Pc(2) => colour::THIRD,
-        Who::Pc(_) => colour::FOURTH,
+        Who::Gm => palette.ink,
+        Who::Npc => palette.npc,
+        Who::Pc(index) => palette.pcs[index.min(3)],
     }
 }
+
+/// The window's frame, behind the rail and the stream.
+#[derive(Component)]
+pub struct Frame;
 
 /// The rail across the top.
 #[derive(Component)]
@@ -171,13 +182,13 @@ pub fn frame(mut commands: Commands) {
     commands.spawn((Camera2d, IsDefaultUiCamera));
     commands
         .spawn((
+            Frame,
             Node {
                 width: percent(100),
                 height: percent(100),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            BackgroundColor(colour::BACKGROUND),
         ))
         .with_children(|frame| {
             frame.spawn((
@@ -192,8 +203,6 @@ pub fn frame(mut commands: Commands) {
                     border: UiRect::bottom(px(1)),
                     ..default()
                 },
-                BackgroundColor(colour::RAIL),
-                BorderColor::all(colour::LINE),
             ));
             frame
                 .spawn((
@@ -210,24 +219,48 @@ pub fn frame(mut commands: Commands) {
                     ScrollPosition::default(),
                 ))
                 .with_children(|viewport| {
-                    viewport.spawn((
-                        Stream,
-                        Node {
-                            width: percent(100),
-                            max_width: px(MEASURE),
-                            flex_shrink: 0.0,
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(14),
-                            padding: UiRect {
-                                top: px(20),
-                                bottom: px(28),
-                                ..default()
-                            },
-                            ..default()
-                        },
-                    ));
+                    viewport.spawn((Stream, stream(1.0)));
                 });
         });
+}
+
+/// The stream's column at the text size of `scale`: one measure wide, and narrower only in
+/// a window narrower than that.
+fn stream(scale: f32) -> Node {
+    Node {
+        width: percent(100),
+        max_width: px(MEASURE * scale),
+        flex_shrink: 0.0,
+        flex_direction: FlexDirection::Column,
+        row_gap: px(14.0 * scale),
+        padding: UiRect {
+            top: px(20.0 * scale),
+            bottom: px(28.0 * scale),
+            ..default()
+        },
+        ..default()
+    }
+}
+
+/// Paint the frame, the rail and the stream's column in the window's look whenever it
+/// changes.
+pub fn paint(
+    look: Res<Look>,
+    mut clear: ResMut<ClearColor>,
+    mut frame: Single<&mut BackgroundColor, (With<Frame>, Without<Rail>)>,
+    mut rail: Single<&mut BackgroundColor, (With<Rail>, Without<Frame>)>,
+    mut edge: Single<&mut BorderColor, With<Rail>>,
+    mut column: Single<&mut Node, With<Stream>>,
+) {
+    if !look.is_changed() {
+        return;
+    }
+    let palette = look.theme.palette();
+    clear.0 = palette.background;
+    frame.0 = palette.background;
+    rail.0 = palette.rail;
+    **edge = BorderColor::all(palette.line);
+    **column = stream(look.scale());
 }
 
 /// Take what the table told the window.
@@ -237,23 +270,35 @@ pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>) {
     }
 }
 
-/// Draw the rail and the stream again whenever what is shown changes.
+/// Draw the rail and the stream again whenever what is shown or the window's look changes.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 pub fn draw(
     mut commands: Commands,
     shown: Res<Shown>,
+    look: Res<Look>,
     faces: Res<Faces>,
     marks: Res<Marks>,
     rail: Single<Entity, With<Rail>>,
     stream: Single<Entity, With<Stream>>,
     mut windows: Query<&mut Window>,
 ) {
-    if !shown.is_changed() {
+    if !shown.is_changed() && !look.is_changed() {
         return;
     }
     let shown = &*shown;
-    let draw = Drawing {
+    let look = *look;
+    // The rail keeps its size; the stream is drawn at the text size.
+    let rail_drawing = Drawing {
         faces: &faces,
-        marks: &marks,
+        marks: marks.of(look.theme),
+        dice: &marks,
+        palette: look.theme.palette(),
+        look,
+        scale: 1.0,
+    };
+    let draw = Drawing {
+        scale: look.scale(),
+        ..rail_drawing
     };
     if !shown.plays().is_empty() {
         for mut window in &mut windows {
@@ -266,7 +311,7 @@ pub fn draw(
     commands.entity(*rail).despawn_related::<Children>();
     commands
         .entity(*rail)
-        .with_children(|rail| draw.rail(rail, shown));
+        .with_children(|rail| rail_drawing.rail(rail, shown));
     commands.entity(*stream).despawn_related::<Children>();
     commands
         .entity(*stream)
@@ -282,12 +327,20 @@ pub fn follow(mut viewport: Query<&mut ScrollPosition, With<Viewport>>) {
     }
 }
 
+/// What the window is drawn with: its faces, the theme's marks and colours, and the scale
+/// of the text size.
+#[derive(Clone, Copy)]
 struct Drawing<'a> {
     faces: &'a Faces,
-    marks: &'a Marks,
+    marks: &'a Drawn,
+    /// For the dice, the same in both themes.
+    dice: &'a Marks,
+    palette: &'static Palette,
+    look: Look,
+    scale: f32,
 }
 
-/// The faces' sizes and weights.
+/// The faces' sizes and weights, at the selected direction's text size.
 const TITLE: Set = Set::new(NAMES, 17.0, 600);
 const CARD_NAME: Set = Set::new(NAMES, 13.5, 600);
 const NAME: Set = Set::new(NAMES, 14.5, 600);
@@ -297,31 +350,43 @@ const SAID: Set = Set::new(SPOKEN, 17.5, 400);
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
 const NOTICE: Set = Set::new(NAMES, 16.0, 600);
 const TOTAL: Set = Set::new(NAMES, 26.0, 600);
+/// The rail's controls of the look.
+const KEY: Set = Set::new(TABLE, 11.0, 700);
+
+/// Each option of the theme switch has one width, so the switch stands still whichever is
+/// chosen and both themes have one layout.
+const OPTION: f32 = 46.0;
 
 impl Drawing<'_> {
+    /// `size` logical pixels at the text size.
+    fn px(&self, size: f32) -> Val {
+        px(size * self.scale)
+    }
+
     fn text(&self, parent: &mut ChildSpawnerCommands, set: Set, colour: Color, words: &str) {
         self.text_with(parent, set, colour, words, Justify::Left, 1.4);
     }
 
-    fn text_with(
+    fn text_with<'p>(
         &self,
-        parent: &mut ChildSpawnerCommands,
+        parent: &'p mut ChildSpawnerCommands,
         set: Set,
         colour: Color,
         words: &str,
         justify: Justify,
         height: f32,
-    ) {
+    ) -> EntityCommands<'p> {
         let mut text = parent.spawn((
             Text::new(self.faces.shown(words)),
-            set.font(),
+            set.scaled(self.scale).font(),
             TextColor(colour),
             TextLayout::justify(justify),
             LineHeight::RelativeToFont(height),
         ));
         if set.weight == CAPS.weight && set.family == TABLE {
-            text.insert(LetterSpacing::Px(0.8));
+            text.insert(LetterSpacing::Px(0.8 * self.scale));
         }
+        text
     }
 
     fn caps(&self, parent: &mut ChildSpawnerCommands, colour: Color, words: &str) {
@@ -332,8 +397,8 @@ impl Drawing<'_> {
         parent.spawn((
             ImageNode::new(image),
             Node {
-                width: px(size),
-                height: px(size),
+                width: self.px(size),
+                height: self.px(size),
                 flex_shrink: 0.0,
                 ..default()
             },
@@ -351,7 +416,7 @@ impl Drawing<'_> {
         parent
             .spawn(Node {
                 align_items: AlignItems::Center,
-                column_gap: px(6),
+                column_gap: self.px(6.0),
                 ..default()
             })
             .with_children(|row| {
@@ -361,8 +426,9 @@ impl Drawing<'_> {
     }
 
     fn rail(&self, rail: &mut ChildSpawnerCommands, shown: &Shown) {
-        // The scene and its beat, at the left; the seats in the middle; the right balances
-        // the left so the seats stand in the middle.
+        let palette = self.palette;
+        // The scene and its beat, at the left; the seats in the middle; the look's controls
+        // at the right, which balances the left so the seats stand in the middle.
         rail.spawn(Node {
             flex_grow: 1.0,
             flex_basis: px(0),
@@ -372,7 +438,7 @@ impl Drawing<'_> {
             ..default()
         })
         .with_children(|left| {
-            self.text(left, TITLE, colour::INK, shown.scene());
+            self.text(left, TITLE, palette.ink, shown.scene());
             if let Some(beat) = shown.beat() {
                 left.spawn((
                     Node {
@@ -382,9 +448,9 @@ impl Drawing<'_> {
                         flex_shrink: 0.0,
                         ..default()
                     },
-                    BorderColor::all(colour::LINE),
+                    BorderColor::all(palette.line),
                 ))
-                .with_children(|chip| self.caps(chip, colour::SOFT, &format!("Beat {beat}")));
+                .with_children(|chip| self.caps(chip, palette.soft, &format!("Beat {beat}")));
             }
         });
         rail.spawn(Node {
@@ -400,16 +466,110 @@ impl Drawing<'_> {
         rail.spawn(Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            justify_content: JustifyContent::FlexEnd,
+            align_items: AlignItems::Center,
+            column_gap: px(14),
             ..default()
-        });
+        })
+        .with_children(|right| self.look(right));
+    }
+
+    /// The text size, with a key each way, and the theme switch.
+    fn look(&self, right: &mut ChildSpawnerCommands) {
+        let palette = self.palette;
+        right
+            .spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(5),
+                flex_shrink: 0.0,
+                ..default()
+            })
+            .with_children(|size| {
+                self.text(size, SMALL, palette.soft, "Text size");
+                for (control, at_its_end) in [
+                    (Control::Smaller, self.look.smallest()),
+                    (Control::Larger, self.look.largest()),
+                ] {
+                    // A key that can go no further is written soft.
+                    let ink = if at_its_end {
+                        palette.soft
+                    } else {
+                        palette.ink
+                    };
+                    size.spawn((
+                        control,
+                        Node {
+                            padding: UiRect::axes(px(7), px(2)),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(5)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BorderColor::all(palette.line),
+                    ))
+                    .observe(look::press)
+                    .with_children(|key| self.control_label(key, KEY, ink, control));
+                }
+            });
+        right
+            .spawn((
+                Node {
+                    padding: UiRect::all(px(2)),
+                    column_gap: px(1),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(7)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(palette.field),
+                BorderColor::all(palette.line),
+            ))
+            .with_children(|switch| {
+                for (control, theme) in
+                    [(Control::Light, Theme::Light), (Control::Dark, Theme::Dark)]
+                {
+                    let chosen = self.look.theme == theme;
+                    let (fill, ink, weight) = if chosen {
+                        (palette.accent, palette.on_accent, 700)
+                    } else {
+                        (Color::NONE, palette.soft, 400)
+                    };
+                    switch
+                        .spawn((
+                            control,
+                            Node {
+                                width: px(OPTION),
+                                padding: UiRect::vertical(px(3)),
+                                border_radius: BorderRadius::all(px(5)),
+                                justify_content: JustifyContent::Center,
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(fill),
+                        ))
+                        .observe(look::press)
+                        .with_children(|option| {
+                            self.control_label(option, KEY.weighing(weight), ink, control);
+                        });
+                }
+            });
+    }
+
+    /// A control's words, which the pointer passes through to the control.
+    fn control_label(
+        &self,
+        control: &mut ChildSpawnerCommands,
+        set: Set,
+        ink: Color,
+        which: Control,
+    ) {
+        self.text_with(control, set, ink, which.label(), Justify::Center, 1.4)
+            .insert(Pickable::IGNORE);
     }
 
     fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card) {
-        let edge = if card.you {
-            colour::ACCENT
-        } else {
-            colour::LINE
-        };
+        let palette = self.palette;
+        let edge = if card.you { palette.open } else { palette.line };
         cards
             .spawn((
                 Node {
@@ -420,7 +580,7 @@ impl Drawing<'_> {
                     border_radius: BorderRadius::all(px(6)),
                     ..default()
                 },
-                BackgroundColor(colour::CARD),
+                BackgroundColor(palette.card),
                 BorderColor::all(edge),
             ))
             .with_children(|inside| {
@@ -436,7 +596,7 @@ impl Drawing<'_> {
                         } else {
                             card.name.clone()
                         };
-                        self.text(words, CARD_NAME, named(card.who), &name);
+                        self.text(words, CARD_NAME, named(palette, card.who), &name);
                         words
                             .spawn(Node {
                                 align_items: AlignItems::Center,
@@ -452,11 +612,7 @@ impl Drawing<'_> {
                                     }
                                     Mark::None => {}
                                 }
-                                let tone = if card.you {
-                                    colour::ACCENT
-                                } else {
-                                    colour::SOFT
-                                };
+                                let tone = if card.you { palette.open } else { palette.soft };
                                 self.text(status, SMALL, tone, &card.status);
                             });
                     });
@@ -464,6 +620,7 @@ impl Drawing<'_> {
     }
 
     fn stream(&self, stream: &mut ChildSpawnerCommands, shown: &Shown) {
+        let palette = self.palette;
         for item in shown.stream() {
             match item {
                 Item::Beat(number) => self.rule(stream, number),
@@ -471,10 +628,10 @@ impl Drawing<'_> {
             }
         }
         if let Some(asked) = shown.asked() {
-            self.waits(stream, &asked, colour::ACCENT, colour::INK);
+            self.waits(stream, &asked, palette.open, palette.ink);
         }
         for waiting in shown.waiting() {
-            self.waits(stream, &waiting, colour::LINE, colour::SOFT);
+            self.waits(stream, &waiting, palette.line, palette.soft);
         }
         if let Some(notice) = shown.notice() {
             self.notice(stream, &notice);
@@ -483,11 +640,12 @@ impl Drawing<'_> {
 
     /// The rule across the stream where a beat opens.
     fn rule(&self, stream: &mut ChildSpawnerCommands, number: u64) {
+        let palette = self.palette;
         stream
             .spawn(Node {
                 align_items: AlignItems::Center,
-                column_gap: px(12),
-                margin: UiRect::top(px(6)),
+                column_gap: self.px(12.0),
+                margin: UiRect::top(self.px(6.0)),
                 ..default()
             })
             .with_children(|rule| {
@@ -498,16 +656,17 @@ impl Drawing<'_> {
                             height: px(1),
                             ..default()
                         },
-                        BackgroundColor(colour::LINE),
+                        BackgroundColor(palette.line),
                     )
                 };
                 rule.spawn(line());
-                self.caps(rule, colour::SOFT, &format!("Beat {number}"));
+                self.caps(rule, palette.soft, &format!("Beat {number}"));
                 rule.spawn(line());
             });
     }
 
     fn line(&self, stream: &mut ChildSpawnerCommands, line: &Line) {
+        let palette = self.palette;
         stream
             .spawn(Node {
                 width: percent(100),
@@ -515,11 +674,11 @@ impl Drawing<'_> {
             })
             .with_children(|row| {
                 row.spawn(Node {
-                    width: px(150),
+                    width: self.px(150.0),
                     flex_shrink: 0.0,
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::FlexEnd,
-                    padding: UiRect::top(px(2)),
+                    padding: UiRect::top(self.px(2.0)),
                     ..default()
                 })
                 .with_children(|margin| {
@@ -528,24 +687,25 @@ impl Drawing<'_> {
                     } else {
                         line.speaker.clone()
                     };
-                    self.text_with(margin, NAME, named(line.who), &name, Justify::Right, 1.3);
+                    let ink = named(palette, line.who);
+                    self.text_with(margin, NAME, ink, &name, Justify::Right, 1.3);
                     let words = if line.sees.is_some() {
                         format!("{}, privately", line.words)
                     } else {
                         line.words.clone()
                     };
-                    self.text_with(margin, SMALL, colour::SOFT, &words, Justify::Right, 1.3);
+                    self.text_with(margin, SMALL, palette.soft, &words, Justify::Right, 1.3);
                 });
                 row.spawn((
                     ImageNode::new(self.marks.token(line.who)),
                     Node {
-                        width: px(22),
-                        height: px(22),
+                        width: self.px(22.0),
+                        height: self.px(22.0),
                         flex_shrink: 0.0,
                         margin: UiRect {
-                            left: px(10),
-                            right: px(14),
-                            top: px(2),
+                            left: self.px(10.0),
+                            right: self.px(14.0),
+                            top: self.px(2.0),
                             ..default()
                         },
                         ..default()
@@ -563,8 +723,8 @@ impl Drawing<'_> {
                         content
                             .spawn(Node {
                                 flex_direction: FlexDirection::Column,
-                                row_gap: px(4),
-                                padding: UiRect::axes(px(14), px(10)),
+                                row_gap: self.px(4.0),
+                                padding: UiRect::axes(self.px(14.0), self.px(10.0)),
                                 ..default()
                             })
                             .with_children(|private| {
@@ -595,7 +755,7 @@ impl Drawing<'_> {
                                 self.label(
                                     private,
                                     self.marks.private.clone(),
-                                    colour::SOFT,
+                                    palette.soft,
                                     &format!("Only {names} see this"),
                                 );
                                 self.content(private, line);
@@ -608,34 +768,35 @@ impl Drawing<'_> {
 
     /// What an entry says, as its kind shows it.
     fn content(&self, content: &mut ChildSpawnerCommands, line: &Line) {
+        let palette = self.palette;
         let label = line.label.as_deref().unwrap_or_default();
         match line.kind {
             Kind::Attempt | Kind::Withdrawal => {
                 let (mark, edge) = if line.kind == Kind::Attempt {
-                    (self.marks.attempt.clone(), colour::ACCENT)
+                    (self.marks.attempt.clone(), palette.accent)
                 } else {
-                    (self.marks.withdrawal.clone(), colour::SOFT)
+                    (self.marks.withdrawal.clone(), palette.soft)
                 };
                 content
                     .spawn((
                         Node {
                             flex_direction: FlexDirection::Column,
-                            row_gap: px(3),
-                            padding: UiRect::axes(px(12), px(8)),
+                            row_gap: self.px(3.0),
+                            padding: UiRect::axes(self.px(12.0), self.px(8.0)),
                             border: UiRect::left(px(3)),
                             border_radius: BorderRadius::all(px(4)),
                             ..default()
                         },
-                        BackgroundColor(colour::STRIP),
+                        BackgroundColor(palette.strip),
                         BorderColor::all(edge),
                     ))
                     .with_children(|strip| {
                         self.label(strip, mark, edge, label);
-                        self.text(strip, SAID.italic(), colour::INK, &line.text);
+                        self.text(strip, SAID.italic(), palette.ink, &line.text);
                     });
             }
             Kind::Pass => {
-                self.label(content, self.marks.pass.clone(), colour::SOFT, label);
+                self.label(content, self.marks.pass.clone(), palette.soft, label);
             }
             Kind::Question | Kind::Clarification | Kind::Answer | Kind::Clarified => {
                 let asks = matches!(line.kind, Kind::Question | Kind::Clarification);
@@ -648,19 +809,19 @@ impl Drawing<'_> {
                     .spawn((
                         Node {
                             flex_direction: FlexDirection::Column,
-                            row_gap: px(3),
-                            padding: UiRect::axes(px(12), px(8)),
+                            row_gap: self.px(3.0),
+                            padding: UiRect::axes(self.px(12.0), self.px(8.0)),
                             border: UiRect::all(px(1)),
                             border_radius: BorderRadius::all(px(6)),
                             ..default()
                         },
-                        BackgroundColor(colour::QUESTION_FILL),
-                        BorderColor::all(colour::QUESTION),
+                        BackgroundColor(palette.question_fill),
+                        BorderColor::all(palette.question),
                     ))
                     .with_children(|box_| {
-                        self.label(box_, mark, colour::QUESTION, label);
+                        self.label(box_, mark, palette.question, label);
                         let set = if asks { SAID } else { SAID.italic() };
-                        self.text(box_, set, colour::INK, &line.text);
+                        self.text(box_, set, palette.ink, &line.text);
                     });
             }
             Kind::Check | Kind::Roll => {
@@ -668,65 +829,65 @@ impl Drawing<'_> {
                     .spawn((
                         Node {
                             flex_direction: FlexDirection::Column,
-                            row_gap: px(6),
-                            padding: UiRect::axes(px(14), px(10)),
+                            row_gap: self.px(6.0),
+                            padding: UiRect::axes(self.px(14.0), self.px(10.0)),
                             border: UiRect::all(px(1)),
                             border_radius: BorderRadius::all(px(8)),
                             ..default()
                         },
-                        BackgroundColor(colour::TRAY),
-                        BorderColor::all(colour::TRAY_EDGE),
+                        BackgroundColor(tray::FILL),
+                        BorderColor::all(tray::EDGE),
                     ))
-                    .with_children(|tray| {
-                        self.caps(tray, colour::TRAY_LABEL, label);
+                    .with_children(|felt| {
+                        self.caps(felt, tray::LABEL, label);
                         match line.roll {
-                            Some(roll) => self.roll(tray, roll, &line.text),
-                            None => self.text(tray, TOLD, colour::TRAY_TEXT, &line.text),
+                            Some(roll) => self.roll(felt, roll, &line.text),
+                            None => self.text(felt, TOLD, tray::TEXT, &line.text),
                         }
                     });
             }
             Kind::Outcome => {
-                self.label(content, self.marks.outcome.clone(), colour::SOFT, label);
+                self.label(content, self.marks.outcome.clone(), palette.soft, label);
             }
             Kind::Said | Kind::Opening | Kind::Narration | Kind::Speech | Kind::Words => {
-                self.text(content, SAID, colour::INK, &line.text);
+                self.text(content, SAID, palette.ink, &line.text);
             }
         }
     }
 
-    fn roll(&self, tray: &mut ChildSpawnerCommands, roll: crate::shown::Rolled, words: &str) {
-        tray.spawn(Node {
+    fn roll(&self, felt: &mut ChildSpawnerCommands, roll: crate::shown::Rolled, words: &str) {
+        felt.spawn(Node {
             align_items: AlignItems::Center,
-            column_gap: px(10),
+            column_gap: self.px(10.0),
             ..default()
         })
         .with_children(|row| {
             for face in roll.dice {
-                self.image(row, self.marks.die(face), 36.0);
+                self.image(row, self.dice.die(face), 36.0);
             }
-            self.text(row, TOTAL, colour::INK, &roll.total.to_string());
+            self.text(row, TOTAL, tray::INK, &roll.total.to_string());
             let (fill, words_of) = if roll.success {
-                (colour::SUCCESS, "Success")
+                (tray::SUCCESS, "Success")
             } else {
-                (colour::SOFT, "Failure")
+                (tray::FAILURE, "Failure")
             };
             row.spawn((
                 Node {
-                    padding: UiRect::axes(px(8), px(3)),
-                    border_radius: BorderRadius::all(px(10)),
+                    padding: UiRect::axes(self.px(8.0), self.px(3.0)),
+                    border_radius: BorderRadius::all(self.px(10.0)),
                     ..default()
                 },
                 BackgroundColor(fill),
             ))
-            .with_children(|chip| self.caps(chip, colour::TRAY, words_of));
+            .with_children(|chip| self.caps(chip, tray::FILL, words_of));
             self.text(
                 row,
                 TOLD,
-                colour::TRAY_TEXT,
+                tray::TEXT,
                 &format!("needed {} or more", roll.needs),
             );
         });
-        self.text(tray, SMALL, colour::TRAY_TEXT, words);
+        self.text(felt, SMALL, tray::TEXT, words);
     }
 
     /// What the table waits for, at the stream's end.
@@ -735,14 +896,15 @@ impl Drawing<'_> {
             .spawn((
                 Node {
                     align_items: AlignItems::Center,
-                    column_gap: px(10),
-                    padding: UiRect::axes(px(14), px(9)),
+                    column_gap: self.px(10.0),
+                    padding: UiRect::axes(self.px(14.0), self.px(9.0)),
                     border: UiRect::all(px(1)),
                     border_radius: BorderRadius::all(px(8)),
-                    margin: UiRect::left(px(196)),
+                    // Under the content: past the margin, the token and their gaps.
+                    margin: UiRect::left(self.px(196.0)),
                     ..default()
                 },
-                BackgroundColor(colour::CARD),
+                BackgroundColor(self.palette.card),
                 BorderColor::all(edge),
             ))
             .with_children(|row| {
@@ -752,37 +914,38 @@ impl Drawing<'_> {
     }
 
     fn notice(&self, stream: &mut ChildSpawnerCommands, notice: &Notice) {
+        let palette = self.palette;
         let (mark, edge) = if notice.ended {
-            (self.marks.ended.clone(), colour::SOFT)
+            (self.marks.ended.clone(), palette.soft)
         } else {
-            (self.marks.not_yours.clone(), colour::ACCENT)
+            (self.marks.not_yours.clone(), palette.accent)
         };
         stream
             .spawn((
                 Node {
                     align_items: AlignItems::Center,
-                    column_gap: px(14),
-                    padding: UiRect::axes(px(18), px(14)),
+                    column_gap: self.px(14.0),
+                    padding: UiRect::axes(self.px(18.0), self.px(14.0)),
                     border: UiRect::all(px(1.5)),
                     border_radius: BorderRadius::all(px(8)),
-                    margin: UiRect::top(px(6)),
+                    margin: UiRect::top(self.px(6.0)),
                     ..default()
                 },
-                BackgroundColor(colour::CARD),
+                BackgroundColor(palette.card),
                 BorderColor::all(edge),
             ))
             .with_children(|card| {
                 self.image(card, mark, 28.0);
                 card.spawn(Node {
                     flex_direction: FlexDirection::Column,
-                    row_gap: px(4),
+                    row_gap: self.px(4.0),
                     flex_grow: 1.0,
                     flex_basis: px(0),
                     ..default()
                 })
                 .with_children(|words| {
-                    self.text(words, NOTICE, colour::INK, &notice.title);
-                    self.text(words, TOLD, colour::SOFT, &notice.body);
+                    self.text(words, NOTICE, palette.ink, &notice.title);
+                    self.text(words, TOLD, palette.soft, &notice.body);
                 });
             });
     }

@@ -1,25 +1,31 @@
 //! The window at the shared agent seat (`unfolded_tabletop::seat`), without a display: an
 //! agent reads what the window shows, in the words it draws, lets it settle and captures
-//! its picture. The window reports what it shows; it names nothing to press, as it takes
-//! no input yet.
+//! its picture. It presses the rail's controls of the theme and the text size by their
+//! choices; the window takes no other input yet. The layout says where each control stands
+//! and whether it is whole, inside the window and unclipped.
 
 use crate::draw::{MEASURE, Stream, Viewport};
 use crate::faces::Faces;
+use crate::look::{Control, Look};
 use crate::shown::Shown;
 use crate::table::Table;
 use bevy::prelude::*;
+use bevy::ui::CalculatedClip;
 use serde_json::{Value, json};
-use unfolded_tabletop::seat::{Admission, Game, Hit, Name, Observed};
+use unfolded_tabletop::seat::{Admission, Game, Hit, Name, Observed, ui_target};
 
 /// The window, as the seat reaches it.
 pub struct Seated;
 
 impl Game for Seated {
     fn observe(&self, world: &mut World) -> Observed {
-        let report = {
+        let mut report = {
             let faces = world.resource::<Faces>();
             world.resource::<Shown>().report(|text| faces.shown(text))
         };
+        let look = *world.resource::<Look>();
+        report["theme"] = json!(look.theme.name());
+        report["text_size"] = json!(look.scale());
         Observed {
             observation: report,
             table: layout(world),
@@ -30,13 +36,44 @@ impl Game for Seated {
         world.resource::<Shown>().revision()
     }
 
-    fn resolve(&self, _world: &mut World, name: &Name) -> Result<Vec<Vec2>, String> {
-        Err(format!(
-            "Nothing in the window is named {name:?}: it shows the table and takes no input."
-        ))
+    fn resolve(&self, world: &mut World, name: &Name) -> Result<Vec<Vec2>, String> {
+        let Name::Choice(wanted) = name else {
+            return Err(format!(
+                "The window names its controls by choice, not {name:?}: {}.",
+                choices()
+            ));
+        };
+        let viewport = viewport(world);
+        let found: Vec<Entity> = world
+            .query::<(Entity, &Control)>()
+            .iter(world)
+            .filter(|(_, control)| control.choice() == wanted)
+            .map(|(entity, _)| entity)
+            .collect();
+        let [entity] = found[..] else {
+            return Err(format!(
+                "The window shows {} controls with the choice {wanted:?}: {}.",
+                found.len(),
+                choices()
+            ));
+        };
+        match ui_target(world, entity, viewport) {
+            Some(target) if target.on_screen => Ok(vec![target.position]),
+            _ => Err(format!("The control {wanted:?} is not in view.")),
+        }
     }
 
-    fn identify(&self, _world: &mut World, _entity: Entity) -> Hit {
+    fn identify(&self, world: &mut World, entity: Entity) -> Hit {
+        let mut current = Some(entity);
+        while let Some(at) = current {
+            if let Some(control) = world.get::<Control>(at) {
+                return Hit {
+                    name: Some(Name::Choice(control.choice().to_owned())),
+                    description: json!({"control": control.label()}),
+                };
+            }
+            current = world.get::<ChildOf>(at).map(ChildOf::parent);
+        }
         Hit {
             name: None,
             description: json!("the conversation"),
@@ -63,23 +100,84 @@ impl Game for Seated {
     }
 }
 
-/// Where the stream stands in the window, in logical pixels, and whether its newest entry
-/// is in view.
-fn layout(world: &mut World) -> Value {
-    let viewport = world
+/// The choices of the controls the window has.
+fn choices() -> String {
+    let choices: Vec<&str> = Control::ALL
+        .iter()
+        .map(|control| control.choice())
+        .collect();
+    format!("its controls are {}", choices.join(", "))
+}
+
+/// The window's size in logical pixels.
+fn viewport(world: &mut World) -> Option<Vec2> {
+    world
         .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
         .iter(world)
         .next()
-        .map(|window| [window.width(), window.height()]);
+        .map(|window| Vec2::new(window.width(), window.height()))
+}
+
+/// Where a node stands, in logical pixels: its least and greatest corners.
+fn area(world: &World, entity: Entity) -> Option<Rect> {
+    let node = world.get::<ComputedNode>(entity)?;
+    let transform = world.get::<UiGlobalTransform>(entity)?;
+    let scale = node.inverse_scale_factor();
+    Some(Rect::from_center_size(
+        transform.translation * scale,
+        node.size() * scale,
+    ))
+}
+
+/// Whether `entity` and everything in it stand inside `bounds`, in logical pixels, and
+/// inside whatever clips them, with half a pixel for rounding.
+fn whole(world: &World, entity: Entity, bounds: Rect) -> bool {
+    let (Some(node), Some(transform)) = (
+        world.get::<ComputedNode>(entity),
+        world.get::<UiGlobalTransform>(entity),
+    ) else {
+        return false;
+    };
+    let children_whole = world
+        .get::<Children>(entity)
+        .is_none_or(|children| children.iter().all(|child| whole(world, child, bounds)));
+    if node.is_empty() {
+        return children_whole;
+    }
+    // Its corners, in the physical pixels clips are kept in, and in logical pixels.
+    let physical = Rect::from_center_size(transform.translation, node.size()).inflate(-0.5);
+    let corners = [
+        physical.min,
+        physical.max,
+        Vec2::new(physical.min.x, physical.max.y),
+        Vec2::new(physical.max.x, physical.min.y),
+    ];
+    let scale = node.inverse_scale_factor();
+    corners
+        .iter()
+        .all(|corner| bounds.contains(*corner * scale))
+        && world
+            .get::<CalculatedClip>(entity)
+            .is_none_or(|clip| corners.iter().all(|corner| clip.contains_point(*corner)))
+        && children_whole
+}
+
+/// Where the stream stands in the window, in logical pixels, how tall what it holds is, and
+/// whether its newest entry is in view; and where each control stands and whether it is
+/// whole.
+fn layout(world: &mut World) -> Value {
+    let viewport = viewport(world);
+    let scale = world.resource::<Look>().scale();
     let stream = world
         .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<Stream>>()
         .iter(world)
         .next()
         .map(|(node, transform)| {
-            let scale = node.inverse_scale_factor();
-            let width = node.size().x * scale;
-            let middle = transform.to_scale_angle_translation().2.x * scale;
-            json!({"left": middle - width / 2.0, "width": width, "measure": MEASURE})
+            let inverse = node.inverse_scale_factor();
+            let width = node.size().x * inverse;
+            let middle = transform.to_scale_angle_translation().2.x * inverse;
+            json!({"left": middle - width / 2.0, "width": width, "height": node.size().y * inverse,
+                   "measure": MEASURE * scale})
         });
     let follows = world
         .query_filtered::<(&ComputedNode, &ScrollPosition), With<Viewport>>()
@@ -90,5 +188,21 @@ fn layout(world: &mut World) -> Value {
             let hidden = (node.content_size.y - node.size.y).max(0.0);
             node.scroll_position.y >= hidden - 0.5
         });
-    json!({"viewport": viewport, "stream": stream, "follows_newest": follows})
+    let mut controls: Vec<(Entity, Control)> = world
+        .query::<(Entity, &Control)>()
+        .iter(world)
+        .map(|(entity, control)| (entity, *control))
+        .collect();
+    controls.sort_by_key(|(_, control)| Control::ALL.iter().position(|each| each == control));
+    let bounds = Rect::from_corners(Vec2::ZERO, viewport.unwrap_or_default());
+    let controls: Vec<Value> = controls
+        .into_iter()
+        .map(|(entity, control)| {
+            let at = area(world, entity).map(|at| [at.min.x, at.min.y, at.width(), at.height()]);
+            json!({"choice": control.choice(), "label": control.label(), "at": at,
+                   "whole": whole(world, entity, bounds)})
+        })
+        .collect();
+    json!({"viewport": viewport.map(|size| [size.x, size.y]), "stream": stream,
+           "follows_newest": follows, "controls": controls})
 }
