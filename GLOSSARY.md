@@ -26,7 +26,7 @@ The character's game values and choices under the selected rules, including abil
 
 **Beat**
 
-One exchange of free play: the GM speaks or lets the talk go on, each player character present has one **say**, and the GM takes the next turn.
+One exchange of free play: the GM speaks or lets the talk go on, each player character present has one **say**, and the GM resolves what they attempted.
 _Avoid_: round, turn
 
 **Say**
@@ -51,7 +51,7 @@ _Avoid_: test, save
 
 **Question**
 
-What a player asks the GM out of character while a **beat** is open: what their character can see or would know, whether something can be done, or how a rule works. It attempts nothing and is not a **say**.
+What a player asks the GM out of character while a **beat** is open. It attempts nothing and is not a **say**.
 _Avoid_: aside, table talk
 
 **Clarification**
@@ -59,7 +59,7 @@ _Avoid_: aside, table talk
 What the GM asks a player about their **attempt** before resolving it, together with the player's answer.
 _Avoid_: question, which is the player's
 
-**Withdraw**
+**Withdrawal**
 
-To give up an **attempt** before the GM resolves it. A withdrawn attempt is not made, and the character's words stand.
+A player's giving up of their **attempt**, at a **clarification** or when a **check** is called for it. A withdrawn attempt is not made.
 _Avoid_: cancel, take back

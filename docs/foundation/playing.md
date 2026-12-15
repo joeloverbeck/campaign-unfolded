@@ -69,9 +69,13 @@ Until the first rules adapter exists, a stand-in check settles an attempt whose 
 Some of what a table does out of character stays out of this spec, each by the owner's decision of 15 December 2026.
 
 - **Talk out of character among the players** waits for a later spec.
+- **Taking back a say** is not possible. What is said is said, and a player withdraws an attempt only at a clarification or at a check ([PACE-16 and PACE-17](time-and-recovery.md#free-play)).
+- **A kind of exchange for the GM's corrections** is not added. The GM corrects itself in an answer or in its next narration (PACE-16).
 - **A roll that settles a question,** such as a roll to know or to notice, belongs to the first rules adapter. Until then the GM answers that the character would have to try.
 - **Hidden rolls, and help declared before another character's roll,** belong to the rules adapter too.
 - **A safety signal of its own** is not built. The owner can stop the scene, close the window, which pauses and saves, or ask the GM to pass over something.
 - **The GM asking a player to invent part of the world** is not a kind of exchange here. The sources dispute it ([S32–S43](sources.md)).
+
+The owner raised no objection to these assumptions when they were put on 15 December 2026, and the spec starts from them. The whole party is in one scene. The state of a beat survives a restart and a handover. The spec decides the stand-in check's dice and numbers, and where the check runs.
 
 Prove this in two steps, as G1 did. First play a new, original scene of free play with stand-in characters and both clients, and prove the pacing there without the window before building the window. Then rehearse privately with the owner's four PCs in a new situation, with the owner at the window. Leave the expedition's authored opening unused and keep rehearsal events out of campaign history. The owner's ceiling for that rehearsal is one live session of about three hours. A rerun after a repair is a new activation.

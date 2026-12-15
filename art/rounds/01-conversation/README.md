@@ -8,7 +8,7 @@ This round is the [visual direction review](../../../docs/foundation/engineering
 2. **D, E and F,** the merges. The owner set a direction: E's layout, D's roll, and both the light and the dark theme behind a switch.
 3. **G** drew that direction, and the owner selected it as drawn.
 
-The owner also decided that the first window has both themes. The switch is in the window, the window starts in the dark theme, and it remembers the choice on this machine.
+The owner also decided that the first window has both themes behind a switch, which [the first window](../../../docs/foundation/playing.md#the-first-window) records. And the owner decided that every study of this round stays in the repository, the declined alternatives with their clips included.
 
 ## The moment shown
 
@@ -42,7 +42,7 @@ G is one layout in two themes.
 - **The switch is in the rail,** beside the text size, and reads "Light" and "Dark".
 - **The roll is D's.** The conversation moves up and the tray opens under the last say, wider than the column, with the dice thrown onto its felt. It settles into the record with what happens under it. Nothing covers what was said.
 
-G keeps E's two costs. Both sides of the display stay empty, and one column shows less of the conversation than F did. The owner weighed these against reading time in columns, and chose the column.
+G keeps E's two costs. Both sides of the display stay empty, and one column shows less of the conversation than F did. F avoided both by setting each beat out in columns, and the owner rejected that: what happens in order should be read from top to bottom.
 
 ## G's further states
 
@@ -56,7 +56,7 @@ The owner settled three exchanges between a player and the GM on 15 December 202
 
 ![The tray waiting for the player's choice, in the dark theme](g-the-tray-waits-dark.png)
 
-- **Asking the GM.** The composer turns to a question. A switch sets who will see it: everyone here, or the GM alone. It says how many of the beat's three questions have been asked, and a button goes back to the say. Above it, a question that Ilse asked for the GM alone stands in the conversation with a broken outline and the words "only you and the GM see this", as private words do.
+- **Asking the GM.** The composer turns to a question. A switch sets who will see it: everyone here, or the GM alone. It says how many of Ilse's three questions in this beat she has asked, and a button goes back to the say. Above it, a question that Ilse asked for the GM alone stands in the conversation with a broken outline and the words "only you and the GM see this", as private words do.
 - **The GM asks you.** Before resolving Ilse's attempt, the GM asks for a clarification. It stands in the conversation under her say, with "asks Ilse about her attempt" in the margin. The composer takes her answer, and beside it is "Withdraw the attempt".
 - **The tray waits.** The GM has called a check. The tray opens under the last say as it does in the roll, with the difficulty and what is at risk, and the dice lie on the felt. Nothing is rolled until Ilse presses "Roll the dice". "Withdraw" is beside it. The roll clips begin from that press.
 
@@ -180,7 +180,7 @@ These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The 
 
 - **They are drawings, not the application.** Bevy will draw type and edges differently from FigCraft, and the window will be judged again when it runs.
 - **One moment only.** The boards show the conversation at its newest line. Reading further back, the marker for unread lines below the view, and a narrow window are left to the spec and are not drawn here.
-- **The check is the stand-in.** Two six-sided dice against a number the GM names are this spec's stand-in, which the rules adapter replaces. No Forbidden Lands die or rule appears.
+- **The check is the stand-in.** The studies assume two six-sided dice against a number the GM names. The spec decides the stand-in's dice and numbers, and the rules adapter replaces it. No Forbidden Lands die or rule appears.
 - **The player's window only.** The GM's seat is not played in the window in this spec, and no GM view is drawn.
 - **The clips are built from the stills.** Each clip moves pieces of its own board over that board as it stood before the roll. In D, E and G the earlier says move up to make room; in F nothing else moves.
 - **The tray waiting is a still.** No clip shows the wait or the press that starts the roll, and no board shows a companion's check waiting for a companion.
