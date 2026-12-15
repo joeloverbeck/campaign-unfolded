@@ -456,17 +456,20 @@ fn the_stand_ins_seat_server_serves_no_agent_session() {
     let shown = owner.sees("You are playing Maren Esk.");
     let file = command_with(&shown, "--seat").unwrap_or_else(|| panic!("{shown}"));
 
-    // A Claude Code session that runs the stand-in's server gives its session's
+    // A Claude Code or Codex session that runs the stand-in's server gives its session's
     // identifier to it, as the client gives it to every command it runs.
-    let (served, refusal) = bare_server(&file, &[("CLAUDE_CODE_SESSION_ID", "a-session")]);
+    let with_session = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+        .map(|variable| (variable, bare_server(&file, &[(variable, "a-session")])));
     let (by_hand, said) = bare_server(&file, &[]);
     owner.leaves();
 
-    assert!(!served, "{refusal}");
-    assert!(
-        refusal.contains("hand it over with =claude or =codex"),
-        "{refusal}"
-    );
+    for (variable, (served, refusal)) in with_session {
+        assert!(!served, "{variable}: {refusal}");
+        assert!(
+            refusal.contains("hand it over with =claude or =codex"),
+            "{variable}: {refusal}"
+        );
+    }
     assert!(by_hand, "{said}");
     assert!(said.contains("You are playing Garrow Teague."), "{said}");
 }

@@ -1357,17 +1357,14 @@ pub fn admission_path(folder: &Path) -> PathBuf {
     folder.with_extension("admitted")
 }
 
-/// Whether the seat server may serve the seat `launch` names, the launch file `file`, in
-/// an environment whose variables `var` reads. A seat handed to a client is served only
-/// to the session its launcher started after the client passed its checks. A seat handed
-/// to the stand-in is served to the owner driving it by hand, never to a client's session.
+/// Whether the seat server, this process, may serve the seat `launch` names, the launch
+/// file `file`. A seat handed to a client is served only to the session its launcher
+/// started after the client passed its checks: the admission that launcher gave is in
+/// this process's environment. A seat handed to the stand-in is served to the owner
+/// driving it by hand, never to a client's session: a session's identifiers are in this
+/// process's environment too, as [`unfolded_agent_players::client::session`] reads them.
 /// `bridge` is this program, for the owner's message.
-pub fn may_serve(
-    launch: &crate::bridge::Launch,
-    file: &Path,
-    bridge: &Path,
-    var: impl Fn(&str) -> Option<String>,
-) -> Result<(), String> {
+pub fn may_serve(launch: &crate::bridge::Launch, file: &Path, bridge: &Path) -> Result<(), String> {
     let seat = crate::table::capitalized(&launch.seat);
     match launch.client {
         Some(client) => {
@@ -1377,7 +1374,7 @@ pub fn may_serve(
                     .ok()
                     .and_then(|text| serde_json::from_str::<Admitted>(&text).ok())
             });
-            let given = var(ADMISSION);
+            let given = std::env::var(ADMISSION).ok();
             if recorded.is_some_and(|recorded| {
                 recorded.client == client && Some(&recorded.token) == given.as_ref()
             }) {
@@ -1391,7 +1388,7 @@ pub fn may_serve(
                 shell_word(file.display())
             ))
         }
-        None if unfolded_agent_players::client::session_in(&var).is_some() => Err(format!(
+        None if unfolded_agent_players::client::session().is_some() => Err(format!(
             "{seat}'s seat is handed to a stand-in you drive by hand, not to an agent \
              session. To have Claude Code or Codex play it, hand it over with =claude or \
              =codex and start its session with campaign-seat --launch."
