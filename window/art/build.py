@@ -11,8 +11,8 @@ dark theme's are D's (`b-*`) and the light theme's E's paper (`m-*-paper`, `a-*`
 studies' boards pair them. They are reduced from 480 pixels to twice the size the window
 draws them at. The rest are drawn here in each theme's colours, for what the studies do not
 draw: a fourth PC's token, the marks of a withdrawal and of an outcome, the marks of a scene
-that has ended and of a seat the window no longer plays, and the broken outline of words only
-some seats see, as a nine-slice image.
+that has ended and of a seat the window no longer plays, the mark of the entries that arrived
+below the reader, and the broken outline of words only some seats see, as a nine-slice image.
 """
 
 import math
@@ -38,6 +38,7 @@ DARK = dict(
     ink=(0xF1, 0xE7, 0xD3),
     soft=(0xA8, 0x9A, 0x82),
     accent=(0xE8, 0xA3, 0x3D),
+    open=(0xE8, 0xA3, 0x3D),
     fourth=(0xC4, 0x9B, 0xD6),
     elements={
         "token-gm": "b-token-gm",
@@ -59,6 +60,7 @@ LIGHT = dict(
     ink=(0x2B, 0x21, 0x18),
     soft=(0x6B, 0x5D, 0x4B),
     accent=(0x7B, 0x2D, 0x22),
+    open=(0xA0, 0x4A, 0x17),
     # Lighter than the fourth PC's name, as the paper's other tokens are lighter than
     # theirs.
     fourth=(0x8E, 0x5E, 0xA8),
@@ -150,6 +152,18 @@ def not_yours(theme):
     return draw
 
 
+def below(theme):
+    def draw(pen) -> None:
+        # Entries arrived below the reader: an arrow down onto a rule, the newest entry's end,
+        # in the colour of what asks for the owner, as the unread mark is drawn.
+        open_ = theme["open"]
+        pen.line((256, 60, 256, 330), fill=open_, width=46)
+        pen.polygon([(120, 250), (392, 250), (256, 400)], fill=open_)
+        pen.line((80, 452, 432, 452), fill=open_, width=40)
+
+    return draw
+
+
 def broken_outline(theme) -> None:
     # Words only some seats see: a dashed outline 1.5 wide, with dashes of 10 and gaps of 8
     # and corners of radius 10, as the studies draw it. It is a nine-slice image of 60
@@ -183,6 +197,7 @@ def main() -> None:
         drawn(folder / "outcome.png", outcome(theme), MARK)
         drawn(folder / "ended.png", ended(theme), NOTICE)
         drawn(folder / "not-yours.png", not_yours(theme), NOTICE)
+        drawn(folder / "below.png", below(theme), MARK)
         broken_outline(theme)
     for face in range(1, 7):
         reduce(HERE / f"die-{face}.png", f"b-die-{face}", DIE)
