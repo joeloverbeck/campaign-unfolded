@@ -1934,8 +1934,10 @@ dependencies = [
  "skrifa 0.44.0",
  "tempfile",
  "unfolded-agent-players",
+ "unfolded-dev-tools",
  "unfolded-seat-client",
  "unfolded-tabletop",
+ "x11rb",
 ]
 
 [[package]]
