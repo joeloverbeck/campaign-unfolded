@@ -1925,9 +1925,7 @@ impl Table {
             // told, for a seat that waits while it owes its work may be stuck.
             Waiting::Refused(reply) => {
                 if let Flow::Beats(beat) = &self.play.flow {
-                    let say = beat
-                        .owes(self.play.scene, seat)
-                        .then_some(beat.number);
+                    let say = beat.owes(self.play.scene, seat).then_some(beat.number);
                     self.lapses.push((seat, Lapse::WaitedOwing { say }));
                 }
                 let _ = self.seats.read(identity, None);

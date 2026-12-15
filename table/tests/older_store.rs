@@ -86,8 +86,7 @@ fn schema(path: &Path) -> String {
 }
 
 #[test]
-fn a_store_from_before_free_play_is_brought_up_to_the_new_schema_and_its_prepared_scene_plays_on()
- {
+fn a_store_from_before_free_play_is_brought_up_to_the_new_schema_and_its_prepared_scene_plays_on() {
     let data = tempfile::tempdir().unwrap();
     let kept = data.path().join("campaign-unfolded");
     std::fs::create_dir_all(&kept).unwrap();
@@ -121,8 +120,14 @@ fn a_store_from_before_free_play_is_brought_up_to_the_new_schema_and_its_prepare
             "Needs your response (decision 2): The raft is drifting toward the weir.",
         ),
         (&before, "Hold the lantern high, Garrow."),
-        (&before, "Ilse Varrow acts: Pay the ferryman and cross tonight."),
-        (&chose, "Ilse Varrow acts: Drive the pole into the riverbed and steer for the far bank."),
+        (
+            &before,
+            "Ilse Varrow acts: Pay the ferryman and cross tonight.",
+        ),
+        (
+            &chose,
+            "Ilse Varrow acts: Drive the pole into the riverbed and steer for the far bank.",
+        ),
         (&chose, "The pole bites."),
         (&after, "The pole bites."),
         (&reopened, "The pole bites."),

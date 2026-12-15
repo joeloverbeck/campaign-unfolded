@@ -251,7 +251,10 @@ impl Party {
 /// GM's answers to them is in `told`, what Garrow's or Maren's seat was told.
 fn nothing_alone(told: &str, asked: usize) {
     for words in &ALONE[..asked] {
-        assert!(!holds(told, words), "{words:?} reached a companion:\n{told}");
+        assert!(
+            !holds(told, words),
+            "{words:?} reached a companion:\n{told}"
+        );
     }
 }
 
@@ -294,7 +297,10 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
     let seats = ["the GM", "Garrow", "Maren", "Ilse"];
     for (stage, before, after) in &restarts {
         for ((seat, before), after) in seats.iter().zip(before).zip(after) {
-            assert_eq!(after, before, "{seat}'s context at {stage:?} after a restart");
+            assert_eq!(
+                after, before,
+                "{seat}'s context at {stage:?} after a restart"
+            );
         }
         // The recap after a restart carries nothing of Ilse's questions for the GM alone,
         // which the search finds in the GM's.
@@ -362,7 +368,10 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
         (Stage::Opening, 0, "Needs your response: Open beat 2."),
     ] {
         let context = work(stage, seat);
-        assert!(context.contains(needs), "{stage:?}: {needs:?} in:\n{context}");
+        assert!(
+            context.contains(needs),
+            "{stage:?}: {needs:?} in:\n{context}"
+        );
     }
     // Each PC's count of questions, kept through every restart while the beat is open.
     for (seat, count) in [(1, "1 of 3"), (2, "1 of 3"), (3, "2 of 3")] {
@@ -567,9 +576,7 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
             // them too.
             Stage::Question => {
                 party.owner.types("/take-back maren");
-                party
-                    .owner
-                    .sees("You now play Maren Esk at this console.");
+                party.owner.sees("You now play Maren Esk at this console.");
                 let console = party.owner.sees("\n> ");
                 let console = console[at(&console, TITLE)..].to_owned();
                 let mut outgoing = party.hands_over("maren", "Maren Esk");
@@ -633,7 +640,10 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                 outgoing_refused(
                     &mut outgoing,
                     &[
-                        ("answer_gm", json!({"beat": 1, "words": "Lifting the wheel."})),
+                        (
+                            "answer_gm",
+                            json!({"beat": 1, "words": "Lifting the wheel."}),
+                        ),
                         ("withdraw_attempt", json!({"beat": 1})),
                     ],
                 );
@@ -680,7 +690,10 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                 outgoing_refused(&mut outgoing, &[("withdraw_attempt", json!({"beat": 1}))]);
                 let incoming = acts(&mut party.garrow, "get_context", json!({}));
                 let withdrawn = refused(&mut party.garrow, "withdraw_attempt", json!({"beat": 1}));
-                assert_eq!(incoming, before, "Garrow's seat changed with its controller");
+                assert_eq!(
+                    incoming, before,
+                    "Garrow's seat changed with its controller"
+                );
                 states(
                     &incoming,
                     &["Garrow Teague rolls ", "Nothing needs your response now."],
@@ -763,7 +776,9 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
                 vec![
                     resolving.to_owned(),
                     in_hand.clone(),
-                    format!("Needs your response: Resolve Garrow Teague's attempt in beat 1: {LEVER}"),
+                    format!(
+                        "Needs your response: Resolve Garrow Teague's attempt in beat 1: {LEVER}"
+                    ),
                 ],
             ),
             Stage::Clarification => (
@@ -786,7 +801,9 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
                 vec![
                     resolving.to_owned(),
                     in_hand.clone(),
-                    format!("The GM called a check: uncertain, 8 or more on two dice. At risk: {RISK}"),
+                    format!(
+                        "The GM called a check: uncertain, 8 or more on two dice. At risk: {RISK}"
+                    ),
                     "The table waits for Garrow Teague to roll or withdraw it.".to_owned(),
                     "Nothing needs your response now.".to_owned(),
                 ],
@@ -821,11 +838,17 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
         states(&incoming, &told);
         // The GM's own: Ilse's questions for the GM alone, as far as she has asked them.
         for words in &ALONE[..alone_by(stage)] {
-            assert!(holds(&incoming, words), "{stage:?}: {words:?} in:\n{incoming}");
+            assert!(
+                holds(&incoming, words),
+                "{stage:?}: {words:?} in:\n{incoming}"
+            );
         }
         // The outgoing session's refused requests left the GM's work where it was.
         let after = acts(&mut party.gm, "get_context", json!({}));
-        assert_eq!(after, incoming, "{stage:?}: a refused request changed the GM's seat");
+        assert_eq!(
+            after, incoming,
+            "{stage:?}: a refused request changed the GM's seat"
+        );
     });
     party.owner.leaves();
 
