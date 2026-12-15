@@ -107,7 +107,7 @@ impl Machine {
             bin,
             home,
         };
-        machine.set("claude-version", "2.1.347 (Claude Code)");
+        machine.set("claude-version", "2.1.348 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
         machine.set("codex-version", "codex-cli 0.177.4");
@@ -180,7 +180,7 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 
     let home = machine.host.data.join("clients/claude");
     assert!(ready.ready, "{}", ready.report());
-    assert_eq!(ready.version.as_deref(), Some("2.1.347"));
+    assert_eq!(ready.version.as_deref(), Some("2.1.348"));
     let args: Vec<String> = session
         .args
         .iter()
@@ -198,8 +198,9 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
             "{wanted:?} in {args:?}"
         );
     }
-    // Claude Code 2.1.347 lists each folder above a file its command line names by a full
-    // path, the owner's home included: the session names its files from its own folder.
+    // Claude Code 2.1.347 listed each folder above a file its command line names by a full
+    // path, the owner's home included, under `strace` on 2026-12-15: the session names its
+    // files from its own folder.
     assert_eq!(session.folder, folder);
     for (flag, file) in [
         ("--mcp-config", "mcp.json"),
@@ -1641,7 +1642,7 @@ fn a_client_whose_check_matches_its_version_and_launch_profile_plays() {
         &machine.host,
     );
 
-    assert!(said.contains("Claude Code 2.1.347"), "{said}");
+    assert!(said.contains("Claude Code 2.1.348"), "{said}");
     assert!(claude.ready, "{}", claude.report());
     assert!(
         claude
@@ -1722,7 +1723,7 @@ fn a_check_recorded_for_another_version_of_the_client_is_refused() {
             .refused
             .iter()
             .any(|why| why.contains("scripts/check-clients")
-                && why.contains("2.1.347")
+                && why.contains("2.1.348")
                 && why.contains("2.2.0 is installed")),
         "{}",
         claude.report()
