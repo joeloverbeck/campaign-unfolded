@@ -12,7 +12,7 @@ When handing a local document to the owner, include a clickable link, its absolu
 
 In Codex, follow the global subagent policy. Recommend `gpt-6.2-sol` unless the work warrants `gpt-6.3-astra`. Get the owner's model and reasoning effort for each agent, and get the separate named batch confirmation for Astra. Apply both settings explicitly and continue inline if the client cannot do so.
 
-In Claude Code, follow its global subagent policy and the owner's standing choices from 2026-12-12. Use Opus 5.5 at default effort for implementers and live-run drivers, and at high effort for code reviewers.
+In Claude Code, follow its global subagent policy and the owner's standing choices. From 2026-12-12, use Opus 5.5 at default effort for implementers and live-run drivers, and at high effort for code reviewers. From 2026-12-15, use Opus 5.5 at default effort for read-only sweeps, and at high effort for research agents.
 
 In Antigravity, follow its global subagent policy and the owner's standing choices from 2026-12-13. Use `inherit` for implementers, live-run drivers and code reviewers, and `flash` for read-only lookups.
 
@@ -78,4 +78,4 @@ If required text cannot be located or read, substantive work is unauthorized. Pr
 
 ## Constitution rules
 
-Run `rule <ID>...` from this checkout to read constitution rules by ID (for example `rule PURP-3 WORK-1 EVID-5`).
+Run `rule <ID>...` from this checkout to read constitution rules by ID (for example `rule PURP-3 WORK-1 EVID-5`). Take three or four IDs a call, and print the output whole or write it to a file and read the file. A reading is whole when its last line is `End of rules`.

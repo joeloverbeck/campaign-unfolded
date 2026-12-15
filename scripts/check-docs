@@ -1,8 +1,39 @@
 #!/usr/bin/env bash
-# Check the repository's own Markdown. The adopted constitution is kept verbatim.
+# Check the repository's own Markdown, its glossary and its art sources. The adopted constitution is kept verbatim.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+
+# A glossary entry uses the glossary's own words. A word an _Avoid_ line lists may appear only where it
+# names a term of its own, as "question" does.
+awk '
+    FNR == NR {
+        if ($0 ~ /^\*\*.+\*\*$/) term[tolower(substr($0, 3, length($0) - 4))] = 1
+        if (sub(/^_Avoid_: */, "")) {
+            n = split(tolower($0), items, / *, */)
+            for (i = 1; i <= n; i++) avoid[items[i]] = 1
+        }
+        next
+    }
+    /^_Avoid_:/ || /^#/ { next }
+    {
+        line = tolower($0)
+        for (word in avoid)
+            if (!(word in term) && line ~ ("(^|[^a-z])" word "s?([^a-z]|$)")) {
+                printf "GLOSSARY.md:%d: \"%s\" is a word the glossary avoids\n", FNR, word > "/dev/stderr"
+                bad = 1
+            }
+    }
+    END { exit bad }
+' GLOSSARY.md GLOSSARY.md
+
+# A study opens from any checkout. An editor's project file can save absolute paths, so no file under
+# art/ may name a home directory.
+if git grep --untracked -l -a -E '/(home|Users)/[A-Za-z0-9._-]+/' -- art >&2; then
+    echo "check-docs: the files above name a home directory; write those paths relative to the file's folder" >&2
+    exit 1
+fi
+
 # CI pins Lychee 0.24.2 in .github/workflows/check.yml; install the same one locally.
 command -v lychee >/dev/null || {
     echo "check-docs needs Lychee: cargo install lychee --locked --version 0.24.2" >&2

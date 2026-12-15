@@ -1,2 +1,4 @@
 /target/
 /.claude/worktrees/
+/art/rounds/*/tmp/
+__pycache__/

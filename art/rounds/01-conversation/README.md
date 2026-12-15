@@ -202,8 +202,32 @@ These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The 
 | `motion/` | The footage of the compositions. For A, B and C, a `-plate` file is a piece of a board exported with the result of the check hidden, and the other files are pieces cut from the finished board. For D, E, F and G, the files are layers and boards exported from `conversation.figcraft`; a `-top.png` file is the top 128 rows of the `-bg.png` file of the same name, cut with a script. G's files begin `gl-` for light and `gd-` for dark. | FigCraft CLI 0.20.0 |
 | `*-roll.mp4` | The compositions rendered as H.264. | EffectCraft CLI 0.26.0 |
 | `*-roll-frames.png` | Six frames of each composition on one sheet. | EffectCraft CLI 0.26.0 |
+| `build/` | The scripts that built D, E, F and G, G's further states, the tumbling dice and the rolls of D to G. A, B and C were drawn call by call and have no script. | Python 3 with Pillow and NumPy |
 
 The versions are what each editor reported on 2026-12-15. The source revision of each installed editor was not recorded.
+
+### Build scripts
+
+The scripts in [build](build/) drive the project's three editors over stdio, started as [.mcp.json](../../../.mcp.json) starts them. Run one from this round's `tmp/` folder, which Git ignores and which receives the working files and previews:
+
+```sh
+mkdir -p tmp && cd tmp
+python3 ../build/build_boards.py nosave D   # rebuilds D as tmp/D.png and leaves the study file as it is
+```
+
+| Run, in this order | What it builds |
+|---|---|
+| `build_boards.py save D E F D0 E0 F0` | D, E and F, and each as it stands before the roll, in `conversation.figcraft` and as stills |
+| `gen_dice.py dice-calls.json`, then `mcp_client.py vectorcraft dice-calls.json` | The tumbling dice in `elements/` |
+| `build_roll_parts.py` | The trays and every plate the clips need. It writes `roll-geo.json`, which the next three scripts read |
+| `build_motion.py final`, then `finish_project.py roll-motion-merged.ecproj 1 2 3` | The rolls of D, E and F |
+| `build_g.py` | G in light and dark |
+| `build_motion_g.py final`, then `finish_project.py roll-motion-script-table.ecproj 1 2` | G's rolls |
+| `build_states.py` | G's three further states |
+
+`artmcp.py` is the editor session and `dsl.py` the layout vocabulary over FigCraft's `node.create`. `content.py` holds the moment every board shows, and `boards.py` and `states.py` the boards. `finish_project.py` empties a motion project's render queue and writes its footage paths relative to this folder.
+
+On 2026-12-15, `build_boards.py nosave D` rebuilt D with pixels identical to [d-table-tightened.png](d-table-tightened.png), and `gen_dice.py` wrote the same calls that drew the committed dice.
 
 Alternative A is set in Alegreya and Alegreya Sans. Alternatives E and G are set in Alegreya, with Kreon and Atkinson Hyperlegible Next in their rails, names, labels and composers. Alternatives B, D and F are set in Kreon and Atkinson Hyperlegible Next, with Alegreya for the GM's narration in D and F. Their files and licences are in [`art/fonts`](../../fonts/README.md), and FigCraft must load them before it can redraw those boards. Alternative C is set in Lato and Noto Serif as installed on the owner's machine.
 
