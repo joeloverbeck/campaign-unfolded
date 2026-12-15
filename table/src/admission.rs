@@ -76,7 +76,56 @@
 //! versioned, describe each as before. The check against a fake model server
 //! (`tests/pinned_claude.rs`) then found 2.1.347 listing each folder above the seat's,
 //! the owner's home among them, and the profile names its files from the seat's folder
-//! since: see `MCP_CONFIG_FILE`. The next live run confirms the subscription route.
+//! since: see `MCP_CONFIG_FILE`.
+//!
+//! The Claude Code pin moved from 2.1.347 to 2.1.348 on 2026-12-15, with no live run
+//! between. Checked with `scripts/compare-claude-versions 2.1.347 2.1.348`: `claude --help`
+//! differs only in the wording of `--allow-account-switch`, which the profile does not
+//! use, and no name the table relies on is gone from 2.1.348. Ten of those names are on a
+//! different number of the lines that `strings -n 6` prints from the program, which is
+//! what the script counts: `--resume`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`,
+//! `HTTP_PROXY`, `XDG_CONFIG_HOME`, `apiKeyHelper`, `enabledPlugins`, `forceLoginMethod`,
+//! `forceLoginOrgUUID` and `mcpServers`. For each, the 60 characters on either side of
+//! every place it occurs in those lines were compared between the two releases. Where they
+//! differ, either other strings are stored next to the name, or 2.1.348 has the name in
+//! one place more. `HTTP_PROXY`, `enabledPlugins`, `forceLoginMethod` and `mcpServers`
+//! occur as often in both, so only the strings next to them changed. Each of the other six
+//! is in one place more: a new message for `CLAUDE_CODE_OAUTH_TOKEN` (a revoked token),
+//! `CLAUDE_CONFIG_DIR` (`~/.claude` instructions no longer loading), `XDG_CONFIG_HOME`
+//! (`gh`'s settings folder in a cloud session) and `forceLoginOrgUUID` (a sign-in to an
+//! organization the settings do not allow); `apiKeyHelper` stored after `Bearer`; and
+//! `--resume` on a line of its own, among the program's machine code.
+//!
+//! Of the environment variables the script lists as new or gone, two are names found in
+//! both releases, cut one letter late, into the string stored after them:
+//! `CLAUDE_CODE_REMOTE_TOOLS_SERVEM` is `CLAUDE_CODE_REMOTE_TOOLS_SERVE`, and
+//! `CLAUDE_CODE_MEMORY_API_TOKENA` is `CLAUDE_CODE_MEMORY_API_TOKEN`. The other gone ones,
+//! the four `CLAUDE_HOOK_GATE_` names and Python's `ENABLE_USER_SITE`, belong to a Python
+//! hook gate that 2.1.347 embeds and 2.1.348 does not. The profile sets
+//! none of the new or gone variables, and a session inherits only `INHERITED`.
+//!
+//! Claude Code's changelog entry for 2.1.348, read at
+//! https://github.com/anthropics/claude-code/blob/074abf576a58922e3430bad3def0553dec5e4ae6/CHANGELOG.md,
+//! changes nothing the profile's flags, settings or environment variables do for a seat.
+//! Its change to resuming on another account names VS Code and `claude -p`, where a Claude
+//! plan's chat would go on with a Console API key; a seat resumes interactively, with
+//! `--continue`, on the one sign-in. Its new `CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP` acts
+//! in `claude -p`. Its change to `dontAsk` mode is for a program that a permission rule
+//! allows, run through `xargs`, and a seat has no Bash tool. The documentation, read the
+//! same day and not versioned, at https://code.claude.com/docs/en/env-vars,
+//! https://code.claude.com/docs/en/settings,
+//! https://code.claude.com/docs/en/settings-reference,
+//! https://code.claude.com/docs/en/sessions, https://code.claude.com/docs/en/cli-reference,
+//! https://code.claude.com/docs/en/mcp and https://code.claude.com/docs/en/authentication,
+//! names none of the variables new in 2.1.348, `CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP`
+//! among them. It describes each of the profile's flags and settings, its tool server's
+//! entry and each Claude Code variable the profile sets as the profile uses them, but for
+//! `ANTHROPIC_CONFIG_DIR`, which none of those pages names.
+//!
+//! The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.348 as
+//! `scripts/check-clients claude --no-record` on 2026-12-15, passed, its full-paths
+//! control again listing folders of the owner's home. The next live run confirms the
+//! subscription route.
 //!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
@@ -184,7 +233,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.347",
+        version: "2.1.348",
         model: "opus",
         effort: "high",
     },

@@ -1,0 +1,50 @@
+{
+  "id": "kessel-lock",
+  "title": "The Salt Barge at Kessel Lock",
+  "archive": "party.zip",
+  "framing": "Dusk at Kessel Lock. A salt barge lies wedged across the lower gates with its tow rope cut, and the lock-keeper's lamp is out. On the towpath the bargewoman, Sabe Rook, is calling for anyone who will help her free the barge before the water drops.",
+  "common": ["how-we-met.md"],
+  "pcs": [
+    {
+      "seat": "ilse",
+      "name": "Ilse Varrow",
+      "dossier": "ilse-varrow.md",
+      "quick_guide": "Quick guide",
+      "sheet": "Character sheet",
+      "relationships": "Relationships",
+      "voice": "Voice direction",
+      "samples": ["Bargaining"]
+    },
+    {
+      "seat": "garrow",
+      "name": "Garrow Teague",
+      "dossier": "garrow-teague.md",
+      "quick_guide": "Quick guide",
+      "sheet": "Character sheet",
+      "relationships": "Relationships",
+      "voice": "Voice direction",
+      "samples": ["Calming a beast"]
+    },
+    {
+      "seat": "maren",
+      "name": "Maren Esk",
+      "dossier": "maren-esk.md",
+      "quick_guide": "Quick guide",
+      "sheet": "Character sheet",
+      "relationships": "Relationships",
+      "voice": "Voice direction",
+      "samples": ["Restating a bargain"]
+    }
+  ],
+  "preparation": [
+    "What Sabe Rook wants: her barge off the gates before the night's water drops and grounds it, for a grounded barge is forfeit to the lock's owner. She offers a share of the salt to whoever helps, and she will not say who cut the rope.",
+    "What happened at noon: the lock-keeper cut the tow rope on the lock owner's word. He is hiding in the gatehouse with the windlass handle that opens the gates.",
+    "Uncertain and worth attempting: wading out to the barge through the cold race, forcing the gatehouse door, working the gates by hand without the windlass, and talking the lock-keeper out."
+  ],
+  "secrets": [
+    {
+      "holder": "gm",
+      "fact": "The lock's owner means to sell the forfeit salt in Marlow, and paid the lock-keeper a silver mark to cut the rope."
+    }
+  ]
+}

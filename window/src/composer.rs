@@ -12,10 +12,12 @@
 //! drawn again: arriving entries redraw the stream, never the fields typed into.
 
 use crate::drafts::{Choice, Drafts, Say};
-use crate::draw::{MEASURE, Marks, colour};
+use crate::draw::{Drawn, MEASURE, Marks};
 use crate::faces::{NAMES, Set, TABLE};
+use crate::look::Look;
 use crate::shown::{Shown, State, Who, is_gm, listed};
 use crate::table::Table;
+use crate::theme::Palette;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
@@ -240,7 +242,10 @@ impl Composer {
                 Update,
                 (sends_on_ctrl_enter, compose, refresh)
                     .chain()
-                    .after(crate::draw::hear),
+                    // After what the table told the window and the owner's keys of the look,
+                    // so the composer is drawn in the frame that changes them.
+                    .after(crate::draw::hear)
+                    .after(crate::look::keys),
             )
             .add_systems(Last, collect);
     }
@@ -579,36 +584,40 @@ fn collect(fields: Query<(&Named, &EditableText)>, mut composer: ResMut<Composer
     composer.keep();
 }
 
-/// What the composer was last drawn for: its form, and what of the draft changes its
-/// shape. The text typed does not.
+/// What the composer was last drawn for: its form, what of the draft changes its shape,
+/// and the window's look. The text typed does not: it stays in its fields, and a form
+/// drawn again takes it from the draft.
 #[derive(PartialEq)]
-struct Drawn {
+struct Shape {
     form: Form,
     private: bool,
     to: Option<String>,
     choice: Option<Choice>,
+    look: Look,
 }
 
-/// Draw the composer again when its form or its shape changes, keeping focus on the
-/// control that had it.
-#[allow(clippy::too_many_arguments)]
+/// Draw the composer again when its form, its shape or the window's look changes, keeping
+/// focus on the control that had it.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn compose(
     mut commands: Commands,
     shown: Res<Shown>,
+    look: Res<Look>,
     mut composer: ResMut<Composer>,
     marks: Res<Marks>,
     dock: Single<(Entity, &mut Node), With<Dock>>,
     named: Query<&Named>,
     mut focus: ResMut<InputFocus>,
-    mut drawn: Local<Option<Drawn>>,
+    mut drawn: Local<Option<Shape>>,
 ) {
     let form = Form::of(&shown);
     composer.settle(&form);
-    let now = Drawn {
+    let now = Shape {
         form: form.clone(),
         private: composer.draft.private,
         to: composer.draft.to.clone(),
         choice: composer.draft.choice,
+        look: *look,
     };
     if drawn.as_ref() == Some(&now) {
         return;
@@ -620,8 +629,16 @@ fn compose(
     } else {
         Display::Flex
     };
-    if node.display != display {
+    let scale = look.scale();
+    let padding = UiRect {
+        left: Val::Px(24.0 * scale),
+        right: Val::Px(24.0 * scale),
+        top: Val::Px(6.0 * scale),
+        bottom: Val::Px(14.0 * scale),
+    };
+    if node.display != display || node.padding != padding {
         node.display = display;
+        node.padding = padding;
     }
     let focused = composer.focus_next.take().or_else(|| {
         focus
@@ -632,7 +649,9 @@ fn compose(
     commands.entity(dock).despawn_related::<Children>();
     let mut controls = Vec::new();
     let drawing = Drawing {
-        marks: &marks,
+        marks: marks.of(look.theme),
+        palette: look.theme.palette(),
+        scale,
         composer: &composer,
     };
     commands.entity(dock).with_children(|dock| match &form {
@@ -652,28 +671,35 @@ fn compose(
     }
 }
 
+/// The words of the composer marked `Of`, and their colour, which it changes in place.
+type Words<'w, 's, Of, Not> =
+    Query<'w, 's, (&'static mut Text, &'static mut TextColor), (With<Of>, Without<Not>)>;
+
 /// Change in place what follows the draft as it is typed: whether the say can be sent, the
 /// line under the form and which field has focus.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn refresh(
     composer: Res<Composer>,
     shown: Res<Shown>,
+    look: Res<Look>,
     focus: Res<InputFocus>,
     named: Query<&Named>,
     mut commands: Commands,
     mut send: Query<(Entity, &mut BackgroundColor, Has<InteractionDisabled>), With<SendButton>>,
-    mut label: Query<(&mut Text, &mut TextColor), (With<SendLabel>, Without<Status>)>,
-    mut status: Query<(&mut Text, &mut TextColor), (With<Status>, Without<SendLabel>)>,
+    mut label: Words<SendLabel, Status>,
+    mut status: Words<Status, SendLabel>,
     mut boxes: Query<(&FieldBox, &mut BorderColor)>,
 ) {
     let Form::Say(form) = Form::of(&shown) else {
         return;
     };
+    let palette = look.theme.palette();
     let unready = composer.unready(&form);
     for (entity, mut fill, disabled) in &mut send {
         let colour = if unready.is_none() {
-            colour::ACCENT
+            palette.accent
         } else {
-            colour::LINE
+            palette.line
         };
         if fill.0 != colour {
             fill.0 = colour;
@@ -694,9 +720,9 @@ fn refresh(
         "Have your say"
     };
     let ink = if unready.is_none() {
-        colour::BACKGROUND
+        palette.on_accent
     } else {
-        colour::SOFT
+        palette.soft
     };
     for (mut text, mut colour) in &mut label {
         if text.0 != words {
@@ -708,9 +734,9 @@ fn refresh(
     }
     let line = composer.status(&form);
     let tone = if composer.refusal.is_some() || composer.trouble.is_some() {
-        colour::ACCENT
+        palette.accent
     } else {
-        colour::SOFT
+        palette.soft
     };
     for (mut text, mut colour) in &mut status {
         if text.0 != line {
@@ -726,9 +752,9 @@ fn refresh(
         .map(|named| named.0.as_str());
     for (field, mut border) in &mut boxes {
         let edge = if focused == Some(field.0) {
-            colour::ACCENT
+            palette.accent
         } else {
-            colour::LINE
+            palette.line
         };
         if border.top != edge {
             *border = BorderColor::all(edge);
@@ -746,16 +772,25 @@ const TYPED: Set = Set::new(TABLE, 14.0, 400);
 const NOTE: Set = Set::new(TABLE, 11.5, 400);
 const BUTTON: Set = Set::new(TABLE, 13.0, 700);
 
+/// What the composer is drawn with: the theme's marks and colours, the scale of the text
+/// size, and the draft.
 struct Drawing<'a> {
-    marks: &'a Marks,
+    marks: &'a Drawn,
+    palette: &'static Palette,
+    scale: f32,
     composer: &'a Composer,
 }
 
 impl Drawing<'_> {
+    /// `size` logical pixels at the text size.
+    fn px(&self, size: impl Into<f64>) -> Val {
+        Val::Px((size.into() as f32) * self.scale)
+    }
+
     fn text(&self, parent: &mut ChildSpawnerCommands, set: Set, colour: Color, words: &str) {
         parent.spawn((
             Text::new(words),
-            set.font(),
+            set.scaled(self.scale).font(),
             TextColor(colour),
             LineHeight::RelativeToFont(1.35),
             Pickable::IGNORE,
@@ -765,9 +800,9 @@ impl Drawing<'_> {
     fn caps(&self, parent: &mut ChildSpawnerCommands, words: &str) {
         parent.spawn((
             Text::new(words.to_uppercase()),
-            CAPS.font(),
-            TextColor(colour::SOFT),
-            bevy::text::LetterSpacing::Px(0.8),
+            CAPS.scaled(self.scale).font(),
+            TextColor(self.palette.soft),
+            bevy::text::LetterSpacing::Px(0.8 * self.scale),
             Pickable::IGNORE,
         ));
     }
@@ -776,8 +811,8 @@ impl Drawing<'_> {
         parent.spawn((
             ImageNode::new(image),
             Node {
-                width: px(size),
-                height: px(size),
+                width: self.px(size),
+                height: self.px(size),
                 flex_shrink: 0.0,
                 ..default()
             },
@@ -787,18 +822,19 @@ impl Drawing<'_> {
 
     /// The card the composer's form stands on, edged in `edge`.
     fn card<'a>(&self, dock: &'a mut ChildSpawnerCommands, edge: Color) -> EntityCommands<'a> {
+        let palette = self.palette;
         dock.spawn((
             Node {
                 width: percent(100),
-                max_width: px(MEASURE),
+                max_width: self.px(MEASURE),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(8),
-                padding: UiRect::axes(px(16), px(12)),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(10)),
+                row_gap: self.px(8),
+                padding: UiRect::axes(self.px(16), self.px(12)),
+                border: UiRect::all(self.px(1.5)),
+                border_radius: BorderRadius::all(self.px(10)),
                 ..default()
             },
-            BackgroundColor(colour::CARD),
+            BackgroundColor(palette.card),
             BorderColor::all(edge),
             TabGroup::default(),
         ))
@@ -813,19 +849,20 @@ impl Drawing<'_> {
         beat: Option<u64>,
         right: impl FnOnce(&mut ChildSpawnerCommands),
     ) {
+        let palette = self.palette;
         card.spawn(Node {
             align_items: AlignItems::Center,
-            column_gap: px(10),
+            column_gap: self.px(10),
             ..default()
         })
         .with_children(|head| {
             self.image(head, self.marks.token(Who::Pc(0)), 20.0);
-            self.text(head, HEAD, colour::INK, title);
+            self.text(head, HEAD, palette.ink, title);
             let meta = match beat {
                 Some(beat) => format!("{pc} \u{b7} beat {beat}"),
                 None => pc.to_owned(),
             };
-            self.text(head, META, colour::SOFT, &meta);
+            self.text(head, META, palette.soft, &meta);
             head.spawn(Node {
                 flex_grow: 1.0,
                 ..default()
@@ -842,25 +879,26 @@ impl Drawing<'_> {
         tab: i32,
         controls: &mut Vec<(String, Entity)>,
     ) {
+        let palette = self.palette;
         parent
             .spawn((
                 Node {
-                    column_gap: px(2),
-                    padding: UiRect::all(px(2)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(8)),
+                    column_gap: self.px(2),
+                    padding: UiRect::all(self.px(2)),
+                    border: UiRect::all(self.px(1)),
+                    border_radius: BorderRadius::all(self.px(8)),
                     flex_shrink: 0.0,
                     ..default()
                 },
-                BackgroundColor(colour::FIELD),
-                BorderColor::all(colour::LINE),
+                BackgroundColor(palette.field),
+                BorderColor::all(palette.line),
             ))
             .with_children(|row| {
                 for (index, (name, words, press, chosen)) in options.iter().enumerate() {
                     let (fill, set, ink) = if *chosen {
-                        (colour::ACCENT, CHOSEN, colour::BACKGROUND)
+                        (palette.accent, CHOSEN, palette.on_accent)
                     } else {
-                        (Color::NONE, OPTION, colour::SOFT)
+                        (Color::NONE, OPTION, palette.soft)
                     };
                     let id = row
                         .spawn((
@@ -869,8 +907,8 @@ impl Drawing<'_> {
                             Pressable,
                             TabIndex(tab + index as i32),
                             Node {
-                                padding: UiRect::axes(px(10), px(4)),
-                                border_radius: BorderRadius::all(px(6)),
+                                padding: UiRect::axes(self.px(10), self.px(4)),
+                                border_radius: BorderRadius::all(self.px(6)),
                                 ..default()
                             },
                             BackgroundColor(fill),
@@ -894,22 +932,23 @@ impl Drawing<'_> {
         tab: i32,
         controls: &mut Vec<(String, Entity)>,
     ) {
+        let palette = self.palette;
         parent
             .spawn((
                 FieldBox(name),
                 Node {
                     flex_grow: 1.0,
-                    flex_basis: px(0),
-                    min_width: px(0),
+                    flex_basis: self.px(0),
+                    min_width: self.px(0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: px(3),
-                    padding: UiRect::axes(px(10), px(6)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(7)),
+                    row_gap: self.px(3),
+                    padding: UiRect::axes(self.px(10), self.px(6)),
+                    border: UiRect::all(self.px(1)),
+                    border_radius: BorderRadius::all(self.px(7)),
                     ..default()
                 },
-                BackgroundColor(colour::FIELD),
-                BorderColor::all(colour::LINE),
+                BackgroundColor(palette.field),
+                BorderColor::all(palette.line),
             ))
             .with_children(|field| {
                 self.caps(field, label);
@@ -926,11 +965,11 @@ impl Drawing<'_> {
                             cursor_blink_period: Duration::MAX,
                             ..EditableText::new(typed)
                         },
-                        TYPED.font(),
-                        TextColor(colour::INK),
+                        TYPED.scaled(self.scale).font(),
+                        TextColor(palette.ink),
                         TextCursorStyle {
-                            color: colour::ACCENT,
-                            selection_color: colour::LINE,
+                            color: palette.accent,
+                            selection_color: palette.line,
                             ..default()
                         },
                         LineHeight::RelativeToFont(1.35),
@@ -946,15 +985,16 @@ impl Drawing<'_> {
 
     /// A line of the composer's own words, with a mark before it.
     fn note(&self, parent: &mut ChildSpawnerCommands, mark: Handle<Image>, words: &str) {
+        let palette = self.palette;
         parent
             .spawn(Node {
                 align_items: AlignItems::Center,
-                column_gap: px(6),
+                column_gap: self.px(6),
                 ..default()
             })
             .with_children(|row| {
                 self.image(row, mark, 11.0);
-                self.text(row, NOTE, colour::SOFT, words);
+                self.text(row, NOTE, palette.soft, words);
             });
     }
 
@@ -964,9 +1004,11 @@ impl Drawing<'_> {
         form: &SayForm,
         controls: &mut Vec<(String, Entity)>,
     ) {
+        let palette = self.palette;
         let draft = &self.composer.draft;
         let first = first_name(&form.pc);
-        self.card(dock, colour::ACCENT).with_children(|card| {
+        // Edged as what asks for the owner, while the say is theirs to have.
+        self.card(dock, palette.open).with_children(|card| {
             self.head(card, "Your say", &form.pc, Some(form.beat), |head| {
                 let options = [
                     (ALOUD.to_owned(), "Aloud", Press::Aloud, !draft.private),
@@ -982,7 +1024,7 @@ impl Drawing<'_> {
             if draft.private {
                 card.spawn(Node {
                     align_items: AlignItems::Center,
-                    column_gap: px(10),
+                    column_gap: self.px(10),
                     ..default()
                 })
                 .with_children(|row| {
@@ -1004,7 +1046,7 @@ impl Drawing<'_> {
             }
             card.spawn(Node {
                 flex_direction: FlexDirection::Column,
-                row_gap: px(4),
+                row_gap: self.px(4),
                 ..default()
             })
             .with_children(|words| {
@@ -1026,13 +1068,13 @@ impl Drawing<'_> {
             });
             card.spawn(Node {
                 flex_direction: FlexDirection::Column,
-                row_gap: px(4),
+                row_gap: self.px(4),
                 ..default()
             })
             .with_children(|attempts| {
                 attempts
                     .spawn(Node {
-                        column_gap: px(10),
+                        column_gap: self.px(10),
                         align_items: AlignItems::FlexStart,
                         ..default()
                     })
@@ -1065,13 +1107,13 @@ impl Drawing<'_> {
                             Some(Choice::Pass) => self.text(
                                 row,
                                 OPTION,
-                                colour::INK,
+                                palette.ink,
                                 &format!("{first} attempts nothing this beat."),
                             ),
                             None => self.text(
                                 row,
                                 OPTION,
-                                colour::SOFT,
+                                palette.soft,
                                 "A say ends with an attempt or a pass.",
                             ),
                         }
@@ -1085,19 +1127,19 @@ impl Drawing<'_> {
             });
             card.spawn(Node {
                 align_items: AlignItems::Center,
-                column_gap: px(12),
+                column_gap: self.px(12),
                 ..default()
             })
             .with_children(|foot| {
                 foot.spawn((
                     Status,
                     Text::new(self.composer.status(form)),
-                    NOTE.font(),
-                    TextColor(colour::SOFT),
+                    NOTE.scaled(self.scale).font(),
+                    TextColor(palette.soft),
                     LineHeight::RelativeToFont(1.35),
                     Node {
                         flex_grow: 1.0,
-                        flex_basis: px(0),
+                        flex_basis: self.px(0),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -1110,12 +1152,12 @@ impl Drawing<'_> {
                         Pressable,
                         InteractionDisabled,
                         Node {
-                            padding: UiRect::axes(px(14), px(7)),
-                            border_radius: BorderRadius::all(px(7)),
+                            padding: UiRect::axes(self.px(14), self.px(7)),
+                            border_radius: BorderRadius::all(self.px(7)),
                             flex_shrink: 0.0,
                             ..default()
                         },
-                        BackgroundColor(colour::LINE),
+                        BackgroundColor(palette.line),
                     ))
                     // Pressing it sends; it leaves focus where it was, so the owner types
                     // on after a refusal.
@@ -1124,8 +1166,8 @@ impl Drawing<'_> {
                         button.spawn((
                             SendLabel,
                             Text::new("Have your say"),
-                            BUTTON.font(),
-                            TextColor(colour::SOFT),
+                            BUTTON.scaled(self.scale).font(),
+                            TextColor(palette.soft),
                             Pickable::IGNORE,
                         ));
                     })
@@ -1136,10 +1178,11 @@ impl Drawing<'_> {
     }
 
     fn had(&self, dock: &mut ChildSpawnerCommands, had: &Had) {
-        self.card(dock, colour::LINE).with_children(|card| {
+        let palette = self.palette;
+        self.card(dock, palette.line).with_children(|card| {
             self.head(card, &had.title, &had.pc, had.beat, |_| {});
             if let Some(line) = &had.line {
-                self.text(card, NOTE, colour::SOFT, line);
+                self.text(card, NOTE, palette.soft, line);
             }
             for wait in &had.waits {
                 self.note(card, self.marks.waiting.clone(), wait);
@@ -1147,8 +1190,8 @@ impl Drawing<'_> {
             if !had.queue.is_empty() {
                 card.spawn(Node {
                     flex_wrap: FlexWrap::Wrap,
-                    column_gap: px(8),
-                    row_gap: px(6),
+                    column_gap: self.px(8),
+                    row_gap: self.px(6),
                     ..default()
                 })
                 .with_children(|queue| {
@@ -1158,17 +1201,17 @@ impl Drawing<'_> {
                             .spawn((
                                 Node {
                                     align_items: AlignItems::Center,
-                                    column_gap: px(8),
-                                    padding: UiRect::axes(px(10), px(4)),
-                                    border: UiRect::all(px(1)),
-                                    border_radius: BorderRadius::all(px(6)),
+                                    column_gap: self.px(8),
+                                    padding: UiRect::axes(self.px(10), self.px(4)),
+                                    border: UiRect::all(self.px(1)),
+                                    border_radius: BorderRadius::all(self.px(6)),
                                     ..default()
                                 },
-                                BorderColor::all(if now { colour::ACCENT } else { colour::LINE }),
+                                BorderColor::all(if now { palette.accent } else { palette.line }),
                             ))
                             .with_children(|item| {
-                                self.text(item, CHOSEN, colour::SOFT, &(index + 1).to_string());
-                                let ink = if now { colour::INK } else { colour::SOFT };
+                                self.text(item, CHOSEN, palette.soft, &(index + 1).to_string());
+                                let ink = if now { palette.ink } else { palette.soft };
                                 self.text(
                                     item,
                                     OPTION,
@@ -1180,7 +1223,7 @@ impl Drawing<'_> {
                                     ),
                                 );
                                 if let Some(state) = queued.state {
-                                    let tone = if now { colour::ACCENT } else { colour::SOFT };
+                                    let tone = if now { palette.accent } else { palette.soft };
                                     self.text(item, CHOSEN, tone, state);
                                 }
                             });
@@ -1191,9 +1234,10 @@ impl Drawing<'_> {
     }
 
     fn asked(&self, dock: &mut ChildSpawnerCommands, asked: &Asked) {
-        self.card(dock, colour::ACCENT).with_children(|card| {
+        let palette = self.palette;
+        self.card(dock, palette.open).with_children(|card| {
             self.head(card, "Asked of you", &asked.pc, Some(asked.beat), |_| {});
-            self.text(card, NOTE, colour::INK, &asked.text);
+            self.text(card, NOTE, palette.ink, &asked.text);
         });
     }
 }

@@ -11,7 +11,9 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
+use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{ATTEMPT, ATTEMPT_WORDS, PASS, PRIVATELY, SEND, WORDS};
+use campaign_window::theme::Theme;
 use image::RgbImage;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -146,8 +148,9 @@ impl Seat {
         self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
     }
 
-    /// Press the control `name`, which must be pressed, and let the window settle.
-    fn presses(&self, name: &str) -> Value {
+    /// Press the composer's control `name`, which must be pressed, and let the window
+    /// settle.
+    fn presses_in_composer(&self, name: &str) -> Value {
         let response = self.activates(name);
         assert_eq!(response["status"], "activated", "{response:#}");
         self.settled()
@@ -197,6 +200,17 @@ impl Seat {
         let response = self.settled();
         assert_eq!(response["status"], "settled", "{response:#}");
         response["observation"]["composer"].clone()
+    }
+
+    /// Press the rail's control named by `choice`, at the window's revision: the window's
+    /// response once it has settled.
+    fn presses(&self, choice: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let response = self.ask(&json!({"op": "activate", "revision": revision, "choice": choice}));
+        assert_eq!(response["status"], "activated", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
     }
 
     /// The window's picture, written to `path`.
@@ -859,6 +873,19 @@ fn composer_picture(response: &Value, path: &Path) -> RgbImage {
     image::imageops::crop_imm(&picture, at("left"), at("top"), at("width"), at("height")).to_image()
 }
 
+/// The colour the composer's card is filled with, in the window's picture at `path`: the
+/// middle of the card's top padding, where nothing is written.
+fn card_colour(response: &Value, path: &Path) -> [u8; 3] {
+    let composer = composer_picture(response, path);
+    composer.get_pixel(composer.width() / 2, 12).0
+}
+
+/// `colour` as the picture holds it.
+fn rgb(colour: Color) -> [u8; 3] {
+    let [red, green, blue, _] = colour.to_srgba().to_u8_array();
+    [red, green, blue]
+}
+
 /// What `agent`'s seat is told of the scene.
 fn context(agent: &mut Agent) -> String {
     acts(agent, "get_context", json!({}))
@@ -923,20 +950,21 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     );
 
     // Privately to Garrow, with an attempt.
-    let composer = seat.presses(PRIVATELY)["observation"]["composer"].clone();
+    let composer = seat.presses_in_composer(PRIVATELY)["observation"]["composer"].clone();
     assert_eq!(composer["for"], "privately");
     assert_eq!(
         composer["companions"],
         json!(["Garrow Teague", "Maren Esk"])
     );
     assert_eq!(composer["hears"], "Choose who hears your words privately.");
-    let composer = seat.presses("composer:to:Garrow Teague")["observation"]["composer"].clone();
+    let composer =
+        seat.presses_in_composer("composer:to:Garrow Teague")["observation"]["composer"].clone();
     assert_eq!(composer["to"], "Garrow Teague");
     assert_eq!(
         composer["hears"],
         "Heard by Garrow Teague and the GM alone."
     );
-    let composer = seat.presses(ATTEMPT)["observation"]["composer"].clone();
+    let composer = seat.presses_in_composer(ATTEMPT)["observation"]["composer"].clone();
     assert_eq!(composer["choice"], "attempt");
     assert_eq!(composer["focus"], ATTEMPT_WORDS, "The attempt takes focus");
     assert_eq!(composer["status"], "Say what Ilse attempts.");
@@ -1013,9 +1041,9 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
     });
     let draft = "Who else hears the wheel at night";
     moment.seat.types(WORDS, draft);
-    moment.seat.presses(PRIVATELY);
-    moment.seat.presses("composer:to:Maren Esk");
-    moment.seat.presses(ATTEMPT);
+    moment.seat.presses_in_composer(PRIVATELY);
+    moment.seat.presses_in_composer("composer:to:Maren Esk");
+    moment.seat.presses_in_composer(ATTEMPT);
     let drafted = moment.seat.types(ATTEMPT_WORDS, "Climbs to the loft.");
     let composer = drafted["observation"]["composer"].clone();
     assert_eq!(composer["words"], draft);
@@ -1069,6 +1097,48 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         composer_picture(&arrived, &arrived_path) == drafted_picture,
         "Arriving entries leave the composer's picture as it was"
     );
+
+    // The owner switches the theme, then the text size: the composer is drawn again, in the
+    // light theme and then larger, and the draft stays as it was.
+    let unchanged = |response: &Value, switch: &str| {
+        let mut now = response["observation"]["composer"].clone();
+        now["focus"] = composer["focus"].clone();
+        assert_eq!(now, composer, "{switch} leaves the draft as it was");
+    };
+    assert_eq!(
+        card_colour(&arrived, &arrived_path),
+        rgb(Theme::Dark.palette().card),
+        "The composer stands on the dark theme's card"
+    );
+    let light = moment.seat.presses("theme-light");
+    unchanged(&light, "A switch of theme");
+    let light_path = moment.picture("a-draft-light-1280x720.png");
+    moment.seat.captures(&light_path);
+    assert_eq!(
+        card_colour(&light, &light_path),
+        rgb(Theme::Light.palette().card),
+        "The composer is drawn again in the light theme"
+    );
+    assert_eq!(
+        light["table"]["composer"], arrived["table"]["composer"],
+        "Both themes have one layout"
+    );
+    let switched = moment.seat.presses("text-larger");
+    assert_eq!(look_of(&switched), ("light".to_owned(), 1.125));
+    unchanged(&switched, "A switch of text size");
+    let height = |response: &Value| response["table"]["composer"]["height"].as_f64().unwrap();
+    assert!(
+        height(&switched) > height(&arrived),
+        "The composer is drawn at the larger text size"
+    );
+    assert_eq!(
+        switched["table"]["composer"]["whole"], true,
+        "The composer is whole"
+    );
+    let switched_path = moment.picture("a-draft-light-larger-text-1280x720.png");
+    moment.seat.captures(&switched_path);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&drafts).unwrap()).unwrap();
+    assert_eq!(kept["Ilse Varrow"]["say"]["words"], draft);
 
     // Closed and opened again, the window offers the same draft.
     let Moment {
@@ -1134,7 +1204,7 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     });
     let draft = "Hold the lamp higher";
     seat.types(WORDS, draft);
-    let composer = seat.presses(PASS)["observation"]["composer"].clone();
+    let composer = seat.presses_in_composer(PASS)["observation"]["composer"].clone();
     assert_eq!(composer["ready"], true);
 
     // The owner hands the seat over: the window says so, and its say is not sent.
@@ -1208,4 +1278,137 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     });
     assert_eq!(ilses["observation"]["composer"]["words"], draft);
     assert_eq!(ilses["observation"]["composer"]["plays"], "Ilse Varrow");
+}
+
+/// The look a response shows: its theme and its text size.
+fn look_of(response: &Value) -> (String, f64) {
+    let report = &response["observation"];
+    (
+        report["theme"].as_str().unwrap().to_owned(),
+        report["text_size"].as_f64().unwrap(),
+    )
+}
+
+/// The rail's controls a response lays out, which are all whole: inside the window and
+/// unclipped.
+fn assert_controls_whole(response: &Value) {
+    let controls = response["table"]["controls"].as_array().unwrap();
+    let choices: Vec<&str> = controls
+        .iter()
+        .map(|control| control["choice"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        choices,
+        ["text-smaller", "text-larger", "theme-light", "theme-dark"],
+        "The rail ends with the text size and the theme switch"
+    );
+    for control in controls {
+        assert_eq!(control["whole"], true, "No control is clipped: {control:#}");
+    }
+}
+
+#[test]
+fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_window_has_them() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        seat,
+        pictures,
+        gm,
+        garrow,
+        maren,
+        garrow_file,
+        gm_file,
+        _folder,
+    } = Moment::rebuilt("1280x720");
+    let size = "1280x720";
+    // Each look's picture, named for its theme, its text size and the window's size.
+    let picture = |response: &Value| {
+        let (theme, text) = look_of(response);
+        assert_controls_whole(response);
+        std::fs::create_dir_all(&pictures).unwrap();
+        seat.captures(&pictures.join(format!("{theme}-text-{text}x-{size}.png")))
+    };
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(
+        look_of(&first),
+        ("dark".to_owned(), 1.0),
+        "The window starts dark, at the studies' text size"
+    );
+    picture(&first);
+
+    // The text size moves a step at a time, from the rail.
+    let dark_smallest = seat.presses("text-smaller");
+    assert_eq!(look_of(&dark_smallest), ("dark".to_owned(), 0.875));
+    assert_eq!(
+        look_of(&seat.presses("text-smaller")),
+        ("dark".to_owned(), 0.875),
+        "The smallest text size is the last"
+    );
+    let dark_smallest_pictured = picture(&dark_smallest);
+
+    // The light theme has the same layout, in its own colours and marks.
+    let light_smallest = seat.presses("theme-light");
+    assert_eq!(look_of(&light_smallest), ("light".to_owned(), 0.875));
+    assert_eq!(
+        light_smallest["table"], dark_smallest["table"],
+        "Both themes have one layout"
+    );
+    assert!(
+        picture(&light_smallest) != dark_smallest_pictured,
+        "The themes differ in what is drawn"
+    );
+
+    let light_first = seat.presses("text-larger");
+    assert_eq!(look_of(&light_first), ("light".to_owned(), 1.0));
+    picture(&light_first);
+    // Four presses reach the largest size, and a fifth goes no further.
+    let mut light_largest = seat.presses("text-larger");
+    for _ in 1..5 {
+        light_largest = seat.presses("text-larger");
+    }
+    assert_eq!(
+        look_of(&light_largest),
+        ("light".to_owned(), 1.5),
+        "The largest text size is the last"
+    );
+    // A larger text size makes the stream's measure grow with it, and what it holds taller.
+    let stream = |response: &Value, what: &str| response["table"]["stream"][what].as_f64().unwrap();
+    assert_eq!(stream(&light_largest, "measure"), 1080.0);
+    assert_eq!(stream(&light_largest, "width"), 1080.0);
+    assert!(stream(&light_largest, "height") > stream(&light_first, "height"));
+    assert!(stream(&light_first, "height") > stream(&light_smallest, "height"));
+    picture(&light_largest);
+    let dark_largest = seat.presses("theme-dark");
+    assert_eq!(dark_largest["table"], light_largest["table"]);
+    picture(&dark_largest);
+
+    // The look is kept in the table's private data folder, readable by the owner alone.
+    let light_kept = seat.presses("theme-light");
+    let folder = data.join("campaign-unfolded");
+    let kept = folder.join("window-look.json");
+    let mode = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&folder), 0o700);
+    assert_eq!(mode(&kept), 0o600);
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+    assert_eq!(held, json!({"theme": "light", "text_size": 1.5}));
+
+    // Closed and opened again, the window has the look it was left in.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
+    assert_eq!(reopened["table"], light_kept["table"]);
+    let _ = (gm, garrow, maren, garrow_file, gm_file);
 }

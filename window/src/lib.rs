@@ -1,18 +1,21 @@
 //! Campaign's window: the owner's own seat at the running table, shown as the selected
 //! direction draws it. The console's `/window` starts it with the launch file it wrote;
 //! the window joins the table with that file's credential and plays the owner's seat, so
-//! the console does not, until the window closes. It shows the conversation, and its
-//! composer has the seat's say. On a display it sleeps between frames, and its input and
-//! the table's answers wake it. With `--agent-seat` it sits an agent at the same window
-//! without a display, through the shared agent seat.
+//! the console does not, until the window closes. It shows the conversation, in the theme
+//! and at the text size the owner chooses from its rail and keyboard, and its composer has
+//! the seat's say. On a display it sleeps between frames, and its input and the table's
+//! answers wake it. With `--agent-seat` it sits an agent at the same window without a
+//! display, through the shared agent seat.
 
 pub mod composer;
 pub mod drafts;
 pub mod draw;
 pub mod faces;
+pub mod look;
 pub mod seat;
 pub mod shown;
 pub mod table;
+pub mod theme;
 
 use bevy::prelude::*;
 use bevy::window::WindowResizeConstraints;
@@ -170,19 +173,37 @@ fn seated(launch: table::Launch, size: UVec2) -> App {
     app
 }
 
-/// What the window is wherever it runs: its faces and marks, its connection to the table,
-/// which `waker` wakes it for, what it draws and its composer.
+/// What the window is wherever it runs: its faces and marks, its look as it was kept, its
+/// connection to the table, which `waker` wakes it for, what it draws and its composer.
 fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
     faces::Faces::add(app);
     draw::Marks::add(app);
     // Tab moves focus between the composer's fields and choices.
     app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
     composer::Composer::add(app, drafts::Drafts::new(&launch.drafts, &launch.seat));
-    app.insert_resource(ClearColor(Color::srgb_u8(0x17, 0x13, 0x0F)))
+    let kept = look::Kept::in_folder(&launch.folder);
+    let look = kept.read().unwrap_or_else(|error| {
+        eprintln!("The window starts in its first look: {error}");
+        look::Look::default()
+    });
+    app.insert_resource(ClearColor(look.theme.palette().background))
+        .insert_resource(look)
+        .insert_resource(kept)
         .insert_resource(shown::Shown::default())
         .insert_resource(table::Table::join(launch, waker))
         .add_systems(Startup, draw::frame)
-        .add_systems(Update, (draw::hear, draw::draw, draw::follow).chain());
+        .add_systems(
+            Update,
+            (
+                draw::hear,
+                look::keys,
+                draw::paint,
+                draw::draw,
+                draw::follow,
+                look::keep,
+            )
+                .chain(),
+        );
 }
 
 #[cfg(test)]

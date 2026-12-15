@@ -44,7 +44,8 @@ $XDG_DATA_HOME/campaign-unfolded/free-play.sqlite.
 
 --prepare-rehearsal reads the private situation file SITUATION and the party archive it
 names, checks them, and records the archive's SHA-256 privately beside the rehearsal's
-store. --rehearsal plays that situation with the party's PCs, from the archive it was
+store. --rehearsal plays that situation with the party's PCs, by its decisions or, when
+it gives the GM's preparation instead, in beats of free play, from the archive it was
 prepared from, at a table of its own: by default
 $XDG_DATA_HOME/campaign-unfolded/rehearsal.sqlite. Without its archive the rehearsal does
 not start; the original scene still plays. Keep the situation, the archive and the store

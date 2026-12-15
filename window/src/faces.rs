@@ -122,6 +122,19 @@ impl Set {
         }
     }
 
+    /// The same, at `scale` times its size.
+    pub const fn scaled(self, scale: f32) -> Self {
+        Self {
+            size: self.size * scale,
+            ..self
+        }
+    }
+
+    /// The same, at `weight`.
+    pub const fn weighing(self, weight: u16) -> Self {
+        Self { weight, ..self }
+    }
+
     /// The font, with the other shipped faces after it for a character it lacks.
     pub fn font(self) -> TextFont {
         let others: Vec<FontSource> = [SPOKEN, TABLE, NAMES]

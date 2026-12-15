@@ -28,7 +28,9 @@ pub struct Launch {
     pub credential: String,
     /// The PC the window plays.
     pub seat: String,
-    /// The file in the table's private data folder that keeps each seat's drafts.
+    /// The table's private data folder, where the window keeps what it remembers.
+    pub folder: PathBuf,
+    /// The file in that folder that keeps this table's drafts, each with its seat.
     pub drafts: PathBuf,
 }
 

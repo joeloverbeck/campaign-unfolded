@@ -186,9 +186,9 @@ impl Shown {
     /// Whether the open beat waits for the say of the PC the window plays.
     pub fn owes_say(&self) -> bool {
         self.view.as_ref().is_some_and(|view| {
-            view.beat.as_ref().is_some_and(|beat| {
-                beat.stage == Stage::Open && beat.owed.iter().any(|pc| *pc == view.pc)
-            })
+            view.beat
+                .as_ref()
+                .is_some_and(|beat| beat.stage == Stage::Open && beat.owed.contains(&view.pc))
         })
     }
 
