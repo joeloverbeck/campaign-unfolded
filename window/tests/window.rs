@@ -101,6 +101,17 @@ impl Seat {
         owner.sees("The window no longer plays Ilse Varrow: you play Ilse Varrow here again.");
     }
 
+    /// Press the rail's control named by `choice`, at the window's revision: the window's
+    /// response once it has settled.
+    fn presses(&self, choice: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let response = self.ask(&json!({"op": "activate", "revision": revision, "choice": choice}));
+        assert_eq!(response["status"], "activated", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+
     /// The window's picture, written to `path`.
     fn captures(&self, path: &Path) -> Vec<u8> {
         let response = self.ask(&json!({"op": "capture", "path": path}));
@@ -728,4 +739,137 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
         .seat
         .captures(&moment.picture("no-longer-yours-1280x720.png"));
     let _ = (&mut moment.gm, &mut moment.garrow);
+}
+
+/// The look a response shows: its theme and its text size.
+fn look_of(response: &Value) -> (String, f64) {
+    let report = &response["observation"];
+    (
+        report["theme"].as_str().unwrap().to_owned(),
+        report["text_size"].as_f64().unwrap(),
+    )
+}
+
+/// The rail's controls a response lays out, which are all whole: inside the window and
+/// unclipped.
+fn assert_controls_whole(response: &Value) {
+    let controls = response["table"]["controls"].as_array().unwrap();
+    let choices: Vec<&str> = controls
+        .iter()
+        .map(|control| control["choice"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        choices,
+        ["text-smaller", "text-larger", "theme-light", "theme-dark"],
+        "The rail ends with the text size and the theme switch"
+    );
+    for control in controls {
+        assert_eq!(control["whole"], true, "No control is clipped: {control:#}");
+    }
+}
+
+#[test]
+fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_window_has_them() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        seat,
+        pictures,
+        gm,
+        garrow,
+        maren,
+        garrow_file,
+        gm_file,
+        _folder,
+    } = Moment::rebuilt("1280x720");
+    let size = "1280x720";
+    // Each look's picture, named for its theme, its text size and the window's size.
+    let picture = |response: &Value| {
+        let (theme, text) = look_of(response);
+        assert_controls_whole(response);
+        std::fs::create_dir_all(&pictures).unwrap();
+        seat.captures(&pictures.join(format!("{theme}-text-{text}x-{size}.png")))
+    };
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(
+        look_of(&first),
+        ("dark".to_owned(), 1.0),
+        "The window starts dark, at the studies' text size"
+    );
+    picture(&first);
+
+    // The text size moves a step at a time, from the rail.
+    let dark_smallest = seat.presses("text-smaller");
+    assert_eq!(look_of(&dark_smallest), ("dark".to_owned(), 0.875));
+    assert_eq!(
+        look_of(&seat.presses("text-smaller")),
+        ("dark".to_owned(), 0.875),
+        "The smallest text size is the last"
+    );
+    let dark_smallest_pictured = picture(&dark_smallest);
+
+    // The light theme has the same layout, in its own colours and marks.
+    let light_smallest = seat.presses("theme-light");
+    assert_eq!(look_of(&light_smallest), ("light".to_owned(), 0.875));
+    assert_eq!(
+        light_smallest["table"], dark_smallest["table"],
+        "Both themes have one layout"
+    );
+    assert!(
+        picture(&light_smallest) != dark_smallest_pictured,
+        "The themes differ in what is drawn"
+    );
+
+    let light_first = seat.presses("text-larger");
+    assert_eq!(look_of(&light_first), ("light".to_owned(), 1.0));
+    picture(&light_first);
+    // Four presses reach the largest size, and a fifth goes no further.
+    let mut light_largest = seat.presses("text-larger");
+    for _ in 1..5 {
+        light_largest = seat.presses("text-larger");
+    }
+    assert_eq!(
+        look_of(&light_largest),
+        ("light".to_owned(), 1.5),
+        "The largest text size is the last"
+    );
+    // A larger text size makes the stream's measure grow with it, and what it holds taller.
+    let stream = |response: &Value, what: &str| response["table"]["stream"][what].as_f64().unwrap();
+    assert_eq!(stream(&light_largest, "measure"), 1080.0);
+    assert_eq!(stream(&light_largest, "width"), 1080.0);
+    assert!(stream(&light_largest, "height") > stream(&light_first, "height"));
+    assert!(stream(&light_first, "height") > stream(&light_smallest, "height"));
+    picture(&light_largest);
+    let dark_largest = seat.presses("theme-dark");
+    assert_eq!(dark_largest["table"], light_largest["table"]);
+    picture(&dark_largest);
+
+    // The look is kept in the table's private data folder, readable by the owner alone.
+    let light_kept = seat.presses("theme-light");
+    let folder = data.join("campaign-unfolded");
+    let kept = folder.join("window-look.json");
+    let mode = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&folder), 0o700);
+    assert_eq!(mode(&kept), 0o600);
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+    assert_eq!(held, json!({"theme": "light", "text_size": 1.5}));
+
+    // Closed and opened again, the window has the look it was left in.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
+    assert_eq!(reopened["table"], light_kept["table"]);
+    let _ = (gm, garrow, maren, garrow_file, gm_file);
 }
