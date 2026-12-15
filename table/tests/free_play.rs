@@ -906,3 +906,85 @@ fn the_console_plays_no_gm_in_free_play_and_tells_the_owner_alone_that_the_scene
     );
     assert!(!opened.contains("waits for a GM"), "{opened}");
 }
+
+#[test]
+fn words_that_carry_their_own_quotation_marks_print_without_the_tables_pair_and_plain_words_keep_it()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    // Garrow quotes his words with straight marks, Maren hers with curly ones, privately to
+    // Garrow, and Ilse quotes a part of hers. Odile's plea carries none.
+    let garrow_words = "\"I've got a back.\" (to Odile, crouching by the wheel) \"Sunk deep. You load her heavy?\"";
+    let maren_words = "\u{201c}Lamp in the loft,\u{201d} she breathes.";
+    let ilse_words = "Ilse points at the wheel: \"Up there.\"";
+    let plea = "Help me with this cart.";
+
+    acts(
+        &mut gm,
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": plea}]}),
+    );
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "words": garrow_words, "pass": true}),
+    );
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "words": maren_words, "to": "Garrow", "pass": true}),
+    );
+    let mut ilse_saw = owner.sees("Maren Esk passes.");
+    owner.types(&format!("{ilse_words} /pass"));
+    ilse_saw += &owner.sees("Ilse Varrow passes.");
+    let gm_saw = acts(&mut gm, "get_context", json!({}));
+    let garrow_saw = acts(&mut garrow, "get_context", json!({}));
+    owner.leaves();
+    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .args(["--free-play", "--beats"])
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .expect("The table reports");
+    let report = String::from_utf8(report.stdout).unwrap();
+
+    let garrow_line = format!("Garrow Teague: {garrow_words}");
+    let ilse_line = format!("Ilse Varrow: {ilse_words}");
+    let plea_line = format!("Odile Fenn: \"{plea}\"");
+    for (whose, text) in [("The GM's context", &gm_saw), ("The report", &report)] {
+        for line in [
+            &garrow_line,
+            &ilse_line,
+            &plea_line,
+            &format!("Maren Esk, privately to Garrow Teague: {maren_words}"),
+        ] {
+            assert!(text.contains(line), "{whose} lacks {line:?}:\n{text}");
+        }
+    }
+    for line in [&garrow_line, &ilse_line, &plea_line] {
+        assert!(ilse_saw.contains(line), "Ilse lacks {line:?}:\n{ilse_saw}");
+    }
+    for line in [&ilse_line, &plea_line] {
+        assert!(
+            garrow_saw.contains(line),
+            "Garrow lacks {line:?}:\n{garrow_saw}"
+        );
+    }
+    assert!(
+        garrow_saw.contains(maren_words),
+        "Garrow lacks Maren's words:\n{garrow_saw}"
+    );
+    // No pair of the table's stands beside a mark of the words' own.
+    for (whose, text) in [
+        ("The GM's context", &gm_saw),
+        ("Garrow's context", &garrow_saw),
+        ("Ilse's console", &ilse_saw),
+        ("The report", &report),
+    ] {
+        for doubled in [": \"\"", "\"\"\n", ": \"\u{201c}", "\u{201d}\"\n"] {
+            assert!(
+                !text.contains(doubled),
+                "{whose} holds {doubled:?}:\n{text}"
+            );
+        }
+    }
+}

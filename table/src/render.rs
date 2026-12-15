@@ -56,13 +56,23 @@ pub fn entry(entry: &Entry) -> String {
         Kind::Said | Kind::Narration | Kind::Speech | Kind::Words => {
             match (&entry.speaker, &entry.to) {
                 (Some(speaker), Some(to)) => {
-                    format!("{speaker}, privately to {to}: \"{}\"", entry.text)
+                    format!("{speaker}, privately to {to}: {}", quoted(&entry.text))
                 }
-                (Some(speaker), None) => format!("{speaker}: \"{}\"", entry.text),
+                (Some(speaker), None) => format!("{speaker}: {}", quoted(&entry.text)),
                 (None, Some(to)) => format!("To {to} alone: {}", entry.text),
                 (None, None) => entry.text.clone(),
             }
         }
+    }
+}
+
+/// A speaker's `words` as they are printed: in the table's quotation marks, unless they
+/// carry quotation marks of their own, straight or curly, and mark their speech themselves.
+fn quoted(words: &str) -> String {
+    if words.contains(['"', '\u{201c}', '\u{201d}']) {
+        words.to_owned()
+    } else {
+        format!("\"{words}\"")
     }
 }
 
