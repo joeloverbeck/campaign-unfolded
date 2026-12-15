@@ -186,6 +186,19 @@ pub fn stand_in_root() -> tempfile::TempDir {
     root
 }
 
+/// Whether `text` holds `quoted`, word for word and in any case, with neither end inside
+/// a longer word: what a leak of `quoted` would look like.
+pub fn holds(text: &str, quoted: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let (text, quoted) = (words(text), words(quoted));
+    !quoted.is_empty() && text.windows(quoted.len()).any(|window| window == quoted)
+}
+
 /// The line each stand-in client starts with: it adds the runtime folder it was given to
 /// `runtime-folders` beside it.
 const RECORD_RUNTIME: &str = "if [ -n \"$XDG_RUNTIME_DIR\" ]; then \

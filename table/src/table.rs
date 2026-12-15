@@ -359,14 +359,18 @@ pub enum Act {
     Narrate(String),
 }
 
-/// How a seat's session stopped listening to the table, for the owner's eyes only. Its
-/// seat and open work stay as they are.
+/// How a seat's session stopped listening to the table, or stalled its seat, for the
+/// owner's eyes only. Its seat and open work stay as they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lapse {
     /// Its client broke its held wait, so nothing will wake it.
     StoppedWaiting,
     /// Its client ended, and its MCP server left the seat.
     Ended,
+    /// In free play, it waited for the table while it owed a response it had been told
+    /// of: its say in the beat `say`, or other work of its own when `say` is `None`. The
+    /// table answered the wait at once with that work.
+    WaitedOwing { say: Option<u64> },
 }
 
 /// Who controls a seat, for the owner's eyes only.
@@ -1917,8 +1921,15 @@ impl Table {
                     );
                 }
             }
-            // It would wait for nothing but the response it owes.
+            // It would wait for nothing but the response it owes. In free play the owner is
+            // told, for a seat that waits while it owes its work may be stuck.
             Waiting::Refused(reply) => {
+                if let Flow::Beats(beat) = &self.play.flow {
+                    let say = beat
+                        .owes(self.play.scene, seat)
+                        .then_some(beat.number);
+                    self.lapses.push((seat, Lapse::WaitedOwing { say }));
+                }
                 let _ = self.seats.read(identity, None);
                 self.shown.insert(identity.to_owned(), view.history.len());
                 reply.send(json!({"status": "yours", "view": view}).to_string());
@@ -2201,6 +2212,15 @@ impl Table {
     /// in, and the GM's seat is not handed over. For the owner's eyes only.
     pub fn waits_for_gm(&self) -> bool {
         self.play.scene.free() && self.seats.holder(&GM) == Holder::Human
+    }
+
+    /// In free play, where the beat stands and which seats hold it, in words for the
+    /// owner's eyes only.
+    pub fn held_beat(&self) -> Option<String> {
+        match &self.play.flow {
+            Flow::Beats(beat) => Some(beat.held(self.play.scene)),
+            Flow::Prepared(_) => None,
+        }
     }
 
     /// `caller`'s PC has its say, `say`, in beat `beat`. The table accepts it while that

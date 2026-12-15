@@ -1,0 +1,333 @@
+//! Restarting the table and changing a seat's controller in the middle of a beat of free
+//! play, at the running table as the owner and the seats' tools reach it: the
+//! `campaign-table` process on the public scene of free play, with the owner typing at its
+//! console as Ilse, and the real `campaign-seat` bridge driven by scripted MCP clients for
+//! the GM, Garrow and Maren. A restart or a change of controller changes nothing in the
+//! fiction: the table starts again where the beat was, and a seat's incoming controller
+//! finds its open work while the outgoing one can do nothing more (spec #40, "Restart and
+//! handover"). The owner alone sees who holds the beat, and at what stage.
+
+mod support;
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use support::holds;
+use support::play::{Agent, Owner};
+
+/// The table's command line `line`, split into its arguments.
+fn args(line: &str) -> Vec<&str> {
+    line.split(' ').collect()
+}
+
+/// Call `tool`, which must not fail: what it answered.
+fn acts(agent: &mut Agent, tool: &str, arguments: Value) -> String {
+    let (answer, failed) = agent.calls(tool, arguments);
+    assert!(!failed, "{tool}: {answer}");
+    answer
+}
+
+/// Call `tool`, which the table must refuse: what it answered.
+fn refused(agent: &mut Agent, tool: &str, arguments: Value) -> String {
+    let (answer, failed) = agent.calls(tool, arguments);
+    assert!(failed, "{tool} was not refused: {answer}");
+    answer
+}
+
+const SEATED: &str = "--free-play --seat ilse --hand-over gm --hand-over garrow --hand-over maren";
+const TITLE: &str = "The Night at Sallow Mill";
+const MILL: &str = "Rain drums on the yard of Sallow Mill.";
+const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
+const GARROW_ASKS: &str = "How deep is the millrace by the cart?";
+const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";
+const MAREN_ASKS: &str = "Does the wheel turn freely?";
+const STEADY: &str = "Steady the great wheel for Ilse.";
+const CLIMB: &str = "Climb the wet mill wheel to the loft door.";
+const ASKED: &str = "Are you lifting the wheel, or freeing the cart for Odile?";
+const RISK: &str = "The post may snap and drop the cart on Garrow's foot.";
+/// Ilse's questions for the GM alone, and the GM's answers: nothing of them reaches
+/// Garrow's or Maren's seat.
+const ALONE: [&str; 4] = [
+    "Is the loft door barred from inside?",
+    "Barred, and the bar is new oak.",
+    "Can I hear voices in the loft?",
+    "Two men, arguing about money.",
+];
+
+/// What the table tells a session whose seat has a new controller.
+const SUPERSEDED: &str = "This session no longer controls its seat.";
+
+/// Words that would tell a seat who or what controls a seat.
+const CONTROL_WORDS: &str = "claude codex owner console human person controller agent \
+                             stand-in model handed taken";
+
+/// The words of `CONTROL_WORDS` that `text` holds.
+fn control_words(text: &str) -> Vec<&'static str> {
+    let text = text.to_lowercase();
+    let words = CONTROL_WORDS.split_whitespace();
+    words.filter(|word| text.contains(word)).collect()
+}
+
+/// The stages of a beat at which the walk stops for the test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Beat 1 is open: Garrow has had his say, after a question answered; Ilse and Maren
+    /// owe theirs. Ilse has asked the GM alone, and it answered.
+    Says,
+    /// Beat 1 is still open, and Maren's question and Ilse's second for the GM alone wait
+    /// for the GM's answer.
+    Question,
+    /// Every PC has had their say, and the GM is to resolve Garrow's attempt, the first.
+    Resolving,
+    /// The GM's clarification of Garrow's attempt waits for Garrow.
+    Clarification,
+    /// The GM's check on Garrow's attempt waits for Garrow to roll.
+    Check,
+    /// Garrow has rolled: the dice are recorded, and the GM's narration is owed.
+    Rolled,
+    /// Every attempt of beat 1 is resolved, and beat 2 waits for the GM to open it.
+    Opening,
+}
+
+/// The public scene of free play with the owner as Ilse at the console, and the GM,
+/// Garrow and Maren handed to stand-ins driven by scripted clients.
+struct Party {
+    data: PathBuf,
+    owner: Owner,
+    gm: Agent,
+    garrow: Agent,
+    maren: Agent,
+}
+
+impl Party {
+    fn seated(data: &Path) -> Self {
+        let mut owner = Owner::launch(data, &args(SEATED));
+        let garrow = owner.seat_file("Garrow Teague");
+        let gm = owner.seat_file("The GM");
+        let maren = owner.seat_file("Maren Esk");
+        owner.sees("Nothing needs your response now.");
+        Self {
+            data: data.to_owned(),
+            owner,
+            gm: Agent::launch(&gm),
+            garrow: Agent::launch(&garrow),
+            maren: Agent::launch(&maren),
+        }
+    }
+
+    /// The owner, as Ilse, types `line` and sees `answer`.
+    fn ilse(&mut self, line: &str, answer: &str) {
+        self.owner.types(line);
+        self.owner.sees(answer);
+    }
+
+    /// The GM answers question `number` with what the character can tell.
+    fn answers(&mut self, number: u64, words: &str) {
+        acts(
+            &mut self.gm,
+            "answer_question",
+            json!({"question": number, "kind": "can_tell", "words": words}),
+        );
+    }
+
+    /// The GM tells what follows the attempt of `pc` in beat 1.
+    fn resolves(&mut self, pc: &str) {
+        let parts = json!([{"words": format!("What follows {pc}'s attempt, follows.")}]);
+        acts(
+            &mut self.gm,
+            "narrate_outcome",
+            json!({"beat": 1, "pc": pc, "parts": parts}),
+        );
+    }
+
+    /// Play beat 1 from its opening to the opening of beat 2, stopping at each of its
+    /// stages for `at`, which may restart the table or give a seat a new controller.
+    fn walk(&mut self, mut at: impl FnMut(&mut Self, Stage)) {
+        acts(
+            &mut self.gm,
+            "open_beat",
+            json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": ODILE}]}),
+        );
+        acts(
+            &mut self.garrow,
+            "ask_gm",
+            json!({"beat": 1, "words": GARROW_ASKS}),
+        );
+        self.answers(1, "Waist deep and fast.");
+        self.ilse(&format!("/ask-alone {}", ALONE[0]), "Asked the GM alone.");
+        self.answers(2, ALONE[1]);
+        acts(
+            &mut self.garrow,
+            "say",
+            json!({"beat": 1, "words": "Hold the mule, Odile.", "attempt": LEVER}),
+        );
+        at(self, Stage::Says);
+        acts(
+            &mut self.maren,
+            "ask_gm",
+            json!({"beat": 1, "words": MAREN_ASKS}),
+        );
+        self.ilse(&format!("/ask-alone {}", ALONE[2]), "Asked the GM alone.");
+        at(self, Stage::Question);
+        self.answers(3, "Only with the brake freed.");
+        self.answers(4, ALONE[3]);
+        acts(
+            &mut self.maren,
+            "say",
+            json!({"beat": 1, "attempt": STEADY}),
+        );
+        self.ilse(&format!("/attempt {CLIMB}"), "Said in beat 1.");
+        at(self, Stage::Resolving);
+        acts(
+            &mut self.gm,
+            "ask_about_attempt",
+            json!({"beat": 1, "pc": "Garrow", "words": ASKED}),
+        );
+        at(self, Stage::Clarification);
+        acts(
+            &mut self.garrow,
+            "answer_gm",
+            json!({"beat": 1, "words": "Freeing the cart for Odile."}),
+        );
+        acts(
+            &mut self.gm,
+            "call_check",
+            json!({"beat": 1, "pc": "Garrow", "difficulty": "uncertain", "risk": RISK}),
+        );
+        at(self, Stage::Check);
+        acts(&mut self.garrow, "roll_dice", json!({"beat": 1}));
+        at(self, Stage::Rolled);
+        for pc in ["Garrow Teague", "Maren Esk", "Ilse Varrow"] {
+            self.resolves(pc);
+        }
+        at(self, Stage::Opening);
+        acts(
+            &mut self.gm,
+            "open_beat",
+            json!({"beat": 2, "parts": [{"words": "A shutter bangs open above the wheel."}]}),
+        );
+        self.owner.sees("Needs your response: Your say in beat 2");
+    }
+}
+
+/// Where `text` first stands in `within`, which must hold it.
+fn at(within: &str, text: &str) -> usize {
+    within
+        .find(text)
+        .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
+}
+
+#[test]
+fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_that_waits_while_it_owes_its_say()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let mut party = Party::seated(data.path());
+    let mut beats = Vec::new();
+    let mut notices = Vec::new();
+    let mut seats_saw = Vec::new();
+
+    party.walk(|party, stage| {
+        beats.push((stage, party.owner.seats()));
+        match stage {
+            // Maren reads her seat and then waits, though her say is owed.
+            Stage::Says => {
+                seats_saw.push(acts(&mut party.maren, "get_context", json!({})));
+                seats_saw.push(acts(&mut party.maren, "wait_for_event", json!({})));
+                notices.push(party.owner.sees(".\n> "));
+            }
+            // Garrow waits, though the GM's clarification of his attempt waits for him.
+            Stage::Clarification => {
+                seats_saw.push(acts(&mut party.garrow, "get_context", json!({})));
+                seats_saw.push(acts(&mut party.garrow, "wait_for_event", json!({})));
+                notices.push(party.owner.sees(".\n> "));
+            }
+            _ => {}
+        }
+        for agent in [&mut party.gm, &mut party.garrow, &mut party.maren] {
+            seats_saw.push(acts(agent, "get_context", json!({})));
+        }
+    });
+    beats.push((Stage::Opening, party.owner.seats()));
+    party.owner.types("/stop");
+    party.owner.sees("The scene has ended.");
+    let ended = party.owner.seats();
+    for agent in [&mut party.gm, &mut party.garrow, &mut party.maren] {
+        seats_saw.push(acts(agent, "get_context", json!({})));
+    }
+    party.owner.leaves();
+
+    let held = [
+        (
+            Stage::Says,
+            "Beat 1 is open. Held by Ilse Varrow and Maren Esk, whose say is owed.",
+        ),
+        (
+            Stage::Question,
+            "Beat 1 is open. Held by Ilse Varrow and Maren Esk, whose say is owed.",
+        ),
+        (
+            Stage::Resolving,
+            "Beat 1 is being resolved. Held by the GM, who resolves Garrow Teague's attempt.",
+        ),
+        (
+            Stage::Clarification,
+            "Beat 1 is being resolved. Held by Garrow Teague, who answers the GM's \
+             clarification of the attempt or withdraws it.",
+        ),
+        (
+            Stage::Check,
+            "Beat 1 is being resolved. Held by Garrow Teague, who rolls for the GM's check on \
+             the attempt or withdraws it.",
+        ),
+        (
+            Stage::Rolled,
+            "Beat 1 is being resolved. Held by the GM, who tells what follows Garrow Teague's \
+             attempt from its roll.",
+        ),
+        (
+            Stage::Opening,
+            "Beat 2 waits to open. Held by the GM, who opens it.",
+        ),
+        (
+            Stage::Opening,
+            "Beat 2 is open. Held by Ilse Varrow, Garrow Teague and Maren Esk, whose say is \
+             owed.",
+        ),
+    ];
+    assert_eq!(beats.len(), held.len());
+    for ((stage, seats), (expected, line)) in beats.iter().zip(held) {
+        assert_eq!(*stage, expected);
+        assert!(
+            seats.contains(&format!("\n  {line}\n")),
+            "{stage:?}: {line:?} in:\n{seats}"
+        );
+    }
+    assert!(ended.contains("\n  The scene has ended.\n"), "{ended}");
+    let told = [
+        "Only you see this: Maren Esk's session waited for the table while its say in beat 1 \
+         is owed. The table answered it at once with that say.",
+        "Only you see this: Garrow Teague's session waited for the table while a response of \
+         its own is owed. The table answered it at once with that response.",
+    ];
+    for (notice, told) in notices.iter().zip(told) {
+        assert!(notice.contains(told), "{told:?} in:\n{notice}");
+    }
+    // None of it reaches a seat: not a line of the owner's diagnostics, nor a word that
+    // names who controls a seat.
+    let owners: Vec<&str> = held
+        .iter()
+        .map(|(_, line)| *line)
+        .chain(told)
+        .chain(["Only you see this", "Held by "])
+        .collect();
+    for seen in &seats_saw {
+        for line in &owners {
+            assert!(!seen.contains(line), "{line:?} reached a seat:\n{seen}");
+        }
+        assert_eq!(control_words(seen), Vec::<&str>::new(), "{seen}");
+    }
+    assert!(
+        seats_saw[1].contains("The table is waiting for your response."),
+        "Maren's wait was answered at once: {}",
+        seats_saw[1]
+    );
+}
