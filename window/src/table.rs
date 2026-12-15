@@ -1,0 +1,159 @@
+//! The window's connection to the running table: it joins with the credential the console
+//! offered, reads its seat's view, and then follows the table on a thread of its own, one
+//! held request at a time, as the table's socket answers it. What the table tells it is
+//! posted to a channel that the app drains. The window keeps no state of play: what it shows
+//! is the last view the table sent. When the window closes, its process ends and its held
+//! request with it, and the table takes that as the window leaving: the console plays the
+//! seat again.
+
+use bevy::prelude::*;
+use campaign_table::View;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use unfolded_agent_players::client::{self, Unanswered};
+
+/// What the console wrote for the window: where the table listens, what the window joins
+/// with and whom it plays. Only the owner can read it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Launch {
+    pub socket: PathBuf,
+    pub credential: String,
+    /// The PC the window plays.
+    pub seat: String,
+}
+
+impl Launch {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        serde_json::from_str(&text)
+            .map_err(|error| format!("{} is no window launch file: {error}", path.display()))
+    }
+}
+
+/// What the table told the window.
+pub enum Heard {
+    /// The seat's view as it stands.
+    Seat(Box<View>),
+    /// The window no longer plays its seat, or cannot reach the table: the table's words.
+    Gone(String),
+}
+
+/// The table, as the window reaches it.
+#[derive(Resource)]
+pub struct Table {
+    heard: Mutex<Receiver<Heard>>,
+    /// How many answers the connection has posted, and how many the app has taken.
+    posted: Arc<AtomicU64>,
+    taken: u64,
+}
+
+impl Table {
+    /// Join the table that `launch` names and follow it on a thread of its own.
+    pub fn join(launch: Launch) -> Self {
+        let (post, heard) = channel();
+        let posted = Arc::new(AtomicU64::new(0));
+        let table = Self {
+            heard: Mutex::new(heard),
+            posted: posted.clone(),
+            taken: 0,
+        };
+        std::thread::spawn(move || follow(&launch, &Posting { post, posted }));
+        table
+    }
+
+    /// What the table told the window since the app last took it.
+    pub fn take(&mut self) -> Vec<Heard> {
+        let heard: Vec<Heard> = self.heard.lock().unwrap().try_iter().collect();
+        self.taken += heard.len() as u64;
+        heard
+    }
+
+    /// Whether the table has told the window something the app has not taken.
+    pub fn untaken(&self) -> bool {
+        self.posted.load(Ordering::SeqCst) > self.taken
+    }
+}
+
+struct Posting {
+    post: Sender<Heard>,
+    posted: Arc<AtomicU64>,
+}
+
+impl Posting {
+    fn post(&self, heard: Heard) {
+        if self.post.send(heard).is_ok() {
+            self.posted.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Join, read the seat, and follow the table until the window no longer plays its seat.
+fn follow(launch: &Launch, posting: &Posting) {
+    let joined = json!({"op": "join", "credential": launch.credential, "session": null});
+    let joined = match ask(&launch.socket, &joined) {
+        Ok(answer) if answer["status"] == "joined" => {
+            answer["identity"].as_str().map(str::to_owned)
+        }
+        Ok(answer) => return posting.post(Heard::Gone(reason(&answer))),
+        Err(error) => return posting.post(Heard::Gone(error)),
+    };
+    let Some(joined) = joined else {
+        return posting.post(Heard::Gone(
+            "The table gave the window no identity.".to_owned(),
+        ));
+    };
+    let mut request = json!({"op": "context", "identity": joined});
+    loop {
+        let answer = match ask(&launch.socket, &request) {
+            Ok(answer) => answer,
+            Err(error) => return posting.post(Heard::Gone(error)),
+        };
+        match answer["status"].as_str() {
+            Some("context" | "woken") => {
+                match serde_json::from_value::<View>(answer["view"].clone()) {
+                    Ok(view) => posting.post(Heard::Seat(Box::new(view))),
+                    Err(error) => {
+                        return posting.post(Heard::Gone(format!(
+                            "The window could not read its seat: {error}"
+                        )));
+                    }
+                }
+            }
+            Some("replaced") => {}
+            _ => return posting.post(Heard::Gone(reason(&answer))),
+        }
+        request = json!({"op": "follow", "identity": joined});
+    }
+}
+
+/// The table's words for why it did not do what the window asked.
+fn reason(answer: &Value) -> String {
+    answer["reason"]
+        .as_str()
+        .map_or_else(|| format!("The table answered {answer}."), str::to_owned)
+}
+
+/// One request line to the table on `socket`, and its answer, however long the table holds
+/// it.
+fn ask(socket: &Path, request: &Value) -> Result<Value, String> {
+    let answer = client::request(socket, &request.to_string(), || Ok::<(), Infallible>(()))
+        .map_err(|unanswered| match unanswered {
+            Unanswered::NotListening(_) | Unanswered::Closed => CLOSED.to_owned(),
+            other => format!("The window cannot reach the table: {other}"),
+        })?;
+    let mut line = Vec::new();
+    answer
+        .write_to(&mut line)
+        .map_err(|error| format!("The window cannot read the table's answer: {error}"))?;
+    serde_json::from_slice(&line)
+        .map_err(|error| format!("The window cannot read the table's answer: {error}"))
+}
+
+/// What the window says when the table is gone, in the table's own words.
+const CLOSED: &str = "The table has closed.";

@@ -71,6 +71,14 @@ pub(crate) const LEFT: &str = "This session left its seat.";
 pub(crate) const CLOSED: &str = "The table has closed.";
 /// The status of the table's answer to words a seat sent after it had had its say.
 pub(crate) const LATER: &str = "later";
+/// What an agent session is told when it asks to follow every entry: only the owner's
+/// window does, and every seat's wake rules stay their own.
+const ONLY_THE_WINDOW_FOLLOWS: &str =
+    "Only the owner's window follows every entry. Wait for the table instead.";
+/// What the owner's window is told when it asks to wait as an agent seat does.
+const THE_WINDOW_FOLLOWS: &str = "The window follows every entry; it does not wait.";
+/// What a window that closed is told if it asks anything after.
+const WINDOW_CLOSED: &str = "This window has closed.";
 
 /// What gives a seat that has had its say its line back, by who holds the floor. What it
 /// is told is the same for every seat in that phase and names no controller.
@@ -175,6 +183,9 @@ pub enum Caller<'a> {
     Owner { seat: &'a str },
     /// The agent session the shared seat registry knows by `identity`.
     Session { identity: &'a str },
+    /// The owner, in the window that joined as `identity` to play the seat the console
+    /// plays.
+    Window { identity: &'a str },
 }
 
 /// Why the table did nothing, in words its caller may see.
@@ -389,6 +400,8 @@ pub struct SeatControl {
 pub enum Controller {
     /// The owner, at the console.
     Console,
+    /// The owner, in the window the console opened.
+    Window,
     /// The scene's authored words, for a GM nobody holds.
     StandIn,
     /// The owner, though not at this console now.
@@ -1187,6 +1200,10 @@ enum Request {
     Wait {
         identity: String,
     },
+    /// The owner's window asks to be told of every change to its seat's view.
+    Follow {
+        identity: String,
+    },
     Leave {
         identity: String,
     },
@@ -1305,6 +1322,7 @@ impl Request {
             Self::Context { identity }
             | Self::Dossier { identity, .. }
             | Self::Wait { identity }
+            | Self::Follow { identity }
             | Self::Leave { identity }
             | Self::Speak { identity, .. }
             | Self::Confide { identity, .. }
@@ -1327,7 +1345,8 @@ impl Request {
     /// The request, as the owner's diagnostics name it, once its session has joined.
     fn op(&self) -> Option<Op> {
         Some(match self {
-            Self::Join { .. } => return None,
+            // Only the owner's window follows, and the owner's diagnostics are of the seats.
+            Self::Join { .. } | Self::Follow { .. } => return None,
             Self::Context { .. } => Op::Context,
             Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
@@ -1374,6 +1393,28 @@ pub struct Table {
     /// In free play, the response each seat was last told to the owner to owe while its
     /// session waited: the owner hears once of each, however often the session waits.
     told_owing: HashMap<&'static str, Owed>,
+    /// The window the owner opened for the seat they play, while it is offered or holds it.
+    window: Option<Window>,
+    /// Why each window that held a seat no longer does, by the identity it joined with: what
+    /// its later requests are told.
+    closed_windows: HashMap<String, String>,
+}
+
+/// The owner's seat played in a window: a client of the table that joins with a credential
+/// the console offered, as the owner. It is no handover: nothing is stored, no controller
+/// epoch begins, and nothing another seat receives changes. While a window holds the seat,
+/// the console does not play it.
+struct Window {
+    seat: &'static str,
+    /// What the window joins with. The running table alone knows it.
+    credential: String,
+    /// The identity the window joined with: `None` until it joins, and while it has not
+    /// the console plays the seat.
+    identity: Option<String>,
+    /// The window's held request to be told of what changes.
+    follow: Option<Box<dyn Answer>>,
+    /// The seat's view as the window was last told it.
+    told: Option<View>,
 }
 
 /// A response a seat owes in free play, as the owner is told of it.
@@ -1447,6 +1488,8 @@ impl Table {
             log: Log::default(),
             lapses: Vec::new(),
             told_owing: HashMap::new(),
+            window: None,
+            closed_windows: HashMap::new(),
         })
     }
 
@@ -1461,7 +1504,137 @@ impl Table {
     /// is not the GM and nobody holds the GM's seat, the scene's words stand in for it.
     pub fn sit(&mut self, seat: &str) {
         self.console = self.owners(seat).ok();
+        if let Some(window) = &self.window {
+            let reason = format!(
+                "You sat at the console: this window no longer plays {}.",
+                self.play.name(window.seat)
+            );
+            self.end_window(Some(refused(&reason)));
+        }
         self.tend();
+    }
+
+    /// The owner asks for a window to play `seat`, the seat they play at the console: the
+    /// credential it joins with. Nothing is stored and no controller epoch begins; until the
+    /// window joins, the console plays the seat. A window opened before no longer plays it.
+    pub fn offer_window(&mut self, seat: &str) -> Result<String, Refused> {
+        let seat = self.owners(seat)?;
+        if !self.play.in_beats() {
+            return Err(Refused(format!(
+                "The window shows free play. {BY_DECISIONS}"
+            )));
+        }
+        if self.window.is_some() {
+            let reason = format!(
+                "Another window was opened: this one no longer plays {}.",
+                self.play.name(seat)
+            );
+            self.end_window(Some(refused(&reason)));
+        }
+        let credential = crate::key::fresh(32);
+        self.window = Some(Window {
+            seat,
+            credential: credential.clone(),
+            identity: None,
+            follow: None,
+            told: None,
+        });
+        Ok(credential)
+    }
+
+    /// The seat a window plays now: one that joined and still holds it.
+    pub fn in_window(&self) -> Option<&'static str> {
+        self.window
+            .as_ref()
+            .filter(|window| window.identity.is_some())
+            .map(|window| window.seat)
+    }
+
+    /// The identity of the window that holds its seat now.
+    fn window_identity(&self) -> Option<&str> {
+        self.window.as_ref()?.identity.as_deref()
+    }
+
+    /// Who sent a request as the session `identity`: the owner's window, or an agent session.
+    fn caller<'a>(&self, identity: &'a str) -> Caller<'a> {
+        if self.window_identity() == Some(identity) {
+            Caller::Window { identity }
+        } else {
+            Caller::Session { identity }
+        }
+    }
+
+    /// The window no longer plays its seat: its held follow is answered `ended`, and its
+    /// later requests are refused as `ended` says. Without `ended` the window has closed,
+    /// and nobody is told. The console plays the seat again.
+    fn end_window(&mut self, ended: Option<serde_json::Value>) {
+        let Some(window) = self.window.take() else {
+            return;
+        };
+        let Some(identity) = window.identity else {
+            return;
+        };
+        self.shown.remove(&identity);
+        let reason = match ended {
+            Some(ended) => {
+                let reason = ended["reason"].as_str().unwrap_or(CLOSED).to_owned();
+                if let Some(follow) = window.follow {
+                    follow.send(ended.to_string());
+                }
+                reason
+            }
+            None => WINDOW_CLOSED.to_owned(),
+        };
+        self.closed_windows.insert(identity, reason);
+    }
+
+    /// The window asks to be told of every change to its seat's view: what changed since it
+    /// was last told, at once, or when something does. Only the owner's window may ask: every
+    /// other seat's wake rules stay its own. A newer follow replaces an older one.
+    fn follow(&mut self, identity: &str, reply: Box<dyn Answer>) {
+        let Some(window) = self
+            .window
+            .as_mut()
+            .filter(|window| window.identity.as_deref() == Some(identity))
+        else {
+            return reply.send(refused(ONLY_THE_WINDOW_FOLLOWS).to_string());
+        };
+        if let Some(older) = window.follow.replace(reply) {
+            older.send(
+                json!({"status": "replaced", "reason": "A newer follow replaced this one."})
+                    .to_string(),
+            );
+        }
+        self.tell_window();
+    }
+
+    /// Answer the window's held follow when its seat's view has changed since the window
+    /// was last told it: with the entries it has not been told and the view as it stands.
+    /// A window that went without leaving has closed.
+    fn tell_window(&mut self) {
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        let Some(follow) = &window.follow else {
+            return;
+        };
+        if follow.hung_up() {
+            self.end_window(None);
+            return;
+        }
+        let Ok(view) = self.play.view(window.seat) else {
+            return;
+        };
+        if window.told.as_ref() == Some(&view) {
+            return;
+        }
+        let shown = window.told.as_ref().map_or(0, |told| told.history.len());
+        let new = view.history[shown.min(view.history.len())..].to_vec();
+        let follow = window.follow.take().expect("Held");
+        let shown = view.history.len();
+        window.told = Some(view.clone());
+        follow
+            .send(json!({"status": "woken", "new": new, "view": view, "shown": shown}).to_string());
     }
 
     /// The owner hands `seat` over: a new controller epoch begins, and its credential is
@@ -1480,6 +1653,17 @@ impl Table {
             .store
             .hand_over(seat, &credential, client)
             .map_err(unavailable)?;
+        if self
+            .window
+            .as_ref()
+            .is_some_and(|window| window.seat == seat)
+        {
+            let reason = format!(
+                "{}'s seat was handed over: this window no longer plays it.",
+                capitalized(self.play.name(seat))
+            );
+            self.end_window(Some(refused(&reason)));
+        }
         // The registry frees the seat for the incoming session to claim.
         self.release(seat);
         self.seats.hand_over(&seat);
@@ -1534,6 +1718,7 @@ impl Table {
             .map(|seat| {
                 let client = self.clients.get(seat).copied().flatten();
                 let controller = match self.seats.holder(&seat) {
+                    Holder::Human if self.in_window() == Some(seat) => Controller::Window,
                     Holder::Human if self.console == Some(seat) => Controller::Console,
                     Holder::Human if seat == GM && self.play.stands_in() => Controller::StandIn,
                     Holder::Human => Controller::Owner,
@@ -1633,6 +1818,7 @@ impl Table {
                     .send(self.woken(&woken.identity, view, shown).to_string());
             }
         }
+        self.tell_window();
     }
 
     /// The answer to a wait: what is new to the session since it last looked, and its
@@ -1662,6 +1848,15 @@ impl Table {
             return;
         };
         let seat = match request.identity() {
+            // A window that no longer plays its seat is told why, whatever it asks.
+            Some(identity) if self.closed_windows.contains_key(identity) => {
+                reply.send(refused(&self.closed_windows[identity]).to_string());
+                return;
+            }
+            // The owner's window plays the seat the console plays, as the owner.
+            Some(identity) if self.window_identity() == Some(identity) => {
+                self.window.as_ref().map(|window| window.seat)
+            }
             Some(identity) => {
                 if self.grant(identity).is_none() {
                     // Sessions are the running table's alone: after a restart it knows none,
@@ -1681,7 +1876,11 @@ impl Table {
             _ => reply,
         };
         match request {
+            Request::Wait { identity } if self.window_identity() == Some(identity.as_str()) => {
+                reply.send(refused(THE_WINDOW_FOLLOWS).to_string());
+            }
             Request::Wait { identity } => self.wait(&identity, reply),
+            Request::Follow { identity } => self.follow(&identity, reply),
             request => {
                 let acting = request.identity().map(str::to_owned);
                 let before = acting
@@ -1732,6 +1931,7 @@ impl Table {
                 wait.send(json!({"status": "closed", "reason": CLOSED}).to_string());
             }
         }
+        self.end_window(Some(json!({"status": "closed", "reason": CLOSED})));
     }
 
     /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
@@ -1779,10 +1979,16 @@ impl Table {
                 shown,
             } => self.join(&credential, session.as_deref(), shown),
             Request::Context { identity } => {
-                match self.view(Caller::Session {
-                    identity: &identity,
-                }) {
+                match self.view(self.caller(&identity)) {
                     Ok(view) => {
+                        // What the owner's window has read, it is not told of again.
+                        if let Some(window) = self
+                            .window
+                            .as_mut()
+                            .filter(|window| window.identity.as_deref() == Some(&identity))
+                        {
+                            window.told = Some(view.clone());
+                        }
                         let shown = self.shows(&identity, view.history.len());
                         let _ = self.seats.read(
                             &identity,
@@ -1794,12 +2000,17 @@ impl Table {
                 }
             }
             Request::Dossier { identity, section } => {
-                match self.dossier(session(&identity), section.as_deref()) {
+                match self.dossier(self.caller(&identity), section.as_deref()) {
                     Ok(text) => json!({"status": "dossier", "text": text}),
                     Err(Refused(reason)) => refused(&reason),
                 }
             }
-            Request::Wait { .. } => unreachable!("A wait is held"),
+            Request::Wait { .. } | Request::Follow { .. } => unreachable!("A wait is held"),
+            // The owner closes the window: the console plays the seat again.
+            Request::Leave { identity } if self.window_identity() == Some(identity.as_str()) => {
+                self.end_window(None);
+                json!({"status": "left"})
+            }
             Request::Leave { identity } => {
                 if let Some(seat) = seat {
                     // In free play the seats' windows are closed once the scene has ended,
@@ -1827,32 +2038,32 @@ impl Table {
                 key,
                 heard,
                 words,
-            } => accepted(self.speak(session(&identity), &key, heard, &words)),
+            } => accepted(self.speak(self.caller(&identity), &key, heard, &words)),
             Request::Confide {
                 identity,
                 key,
                 heard,
                 to,
                 words,
-            } => accepted(self.confide(session(&identity), &key, heard, &to, &words)),
+            } => accepted(self.confide(self.caller(&identity), &key, heard, &to, &words)),
             Request::Choose {
                 identity,
                 key,
                 decision,
                 option,
-            } => accepted(self.choose(session(&identity), &key, decision, option)),
+            } => accepted(self.choose(self.caller(&identity), &key, decision, option)),
             Request::Pose {
                 identity,
                 key,
                 decision,
                 question,
-            } => accepted(self.pose(session(&identity), &key, decision, &question)),
+            } => accepted(self.pose(self.caller(&identity), &key, decision, &question)),
             Request::Outcome {
                 identity,
                 key,
                 decision,
                 words,
-            } => accepted(self.narrate_outcome(session(&identity), &key, decision, &words)),
+            } => accepted(self.narrate_outcome(self.caller(&identity), &key, decision, &words)),
             Request::Say {
                 identity,
                 key,
@@ -1868,53 +2079,55 @@ impl Table {
                     attempt,
                     pass,
                 };
-                accepted(self.have_say(session(&identity), &key, beat, &say))
+                accepted(self.have_say(self.caller(&identity), &key, beat, &say))
             }
             Request::OpenBeat {
                 identity,
                 key,
                 beat,
                 parts,
-            } => accepted(self.open_beat(session(&identity), &key, beat, &parts)),
+            } => accepted(self.open_beat(self.caller(&identity), &key, beat, &parts)),
             Request::Resolve {
                 identity,
                 key,
                 beat,
                 pc,
                 parts,
-            } => accepted(self.resolve(session(&identity), &key, beat, &pc, &parts)),
+            } => accepted(self.resolve(self.caller(&identity), &key, beat, &pc, &parts)),
             Request::Ask {
                 identity,
                 key,
                 beat,
                 words,
                 alone,
-            } => accepted(self.ask_gm(session(&identity), &key, beat, &words, alone)),
+            } => accepted(self.ask_gm(self.caller(&identity), &key, beat, &words, alone)),
             Request::AnswerQuestion {
                 identity,
                 key,
                 question,
                 kind,
                 words,
-            } => accepted(self.answer_question(session(&identity), &key, question, kind, &words)),
+            } => {
+                accepted(self.answer_question(self.caller(&identity), &key, question, kind, &words))
+            }
             Request::AskAboutAttempt {
                 identity,
                 key,
                 beat,
                 pc,
                 words,
-            } => accepted(self.ask_about_attempt(session(&identity), &key, beat, &pc, &words)),
+            } => accepted(self.ask_about_attempt(self.caller(&identity), &key, beat, &pc, &words)),
             Request::AnswerGm {
                 identity,
                 key,
                 beat,
                 words,
-            } => accepted(self.answer_gm(session(&identity), &key, beat, &words)),
+            } => accepted(self.answer_gm(self.caller(&identity), &key, beat, &words)),
             Request::WithdrawAttempt {
                 identity,
                 key,
                 beat,
-            } => accepted(self.withdraw_attempt(session(&identity), &key, beat)),
+            } => accepted(self.withdraw_attempt(self.caller(&identity), &key, beat)),
             Request::CallCheck {
                 identity,
                 key,
@@ -1923,7 +2136,7 @@ impl Table {
                 difficulty,
                 risk,
             } => accepted(self.call_check(
-                session(&identity),
+                self.caller(&identity),
                 &key,
                 beat,
                 &pc,
@@ -1934,7 +2147,7 @@ impl Table {
                 identity,
                 key,
                 beat,
-            } => accepted(self.roll_dice(session(&identity), &key, beat)),
+            } => accepted(self.roll_dice(self.caller(&identity), &key, beat)),
         }
     }
 
@@ -2010,6 +2223,27 @@ impl Table {
         session: Option<&str>,
         shown: Option<usize>,
     ) -> serde_json::Value {
+        // The owner's window joins with the credential the console offered it. One that
+        // joins again replaces the identity it joined with before.
+        if let Some(window) = self
+            .window
+            .as_mut()
+            .filter(|window| window.credential == credential)
+        {
+            let identity = format!("window-{}", crate::key::fresh(16));
+            let earlier = window.identity.replace(identity.clone());
+            let older = window.follow.take();
+            window.told = None;
+            if let Some(earlier) = earlier {
+                let reason = "The window joined the table again.".to_owned();
+                if let Some(older) = older {
+                    older.send(refused(&reason).to_string());
+                }
+                self.shown.remove(&earlier);
+                self.closed_windows.insert(earlier, reason);
+            }
+            return json!({"status": "joined", "identity": identity});
+        }
         let control = match self.play.store.control(credential) {
             Ok(Some(control)) => control,
             Ok(None) => return refused("That credential holds no seat at this table."),
@@ -2056,7 +2290,29 @@ impl Table {
     /// was granted, seat, role, client and epoch, is the seat's current one.
     fn seat_of(&self, caller: Caller) -> Result<&'static str, Refused> {
         match caller {
-            Caller::Owner { seat } => self.owners(seat),
+            // While a window plays the owner's seat, the console does not.
+            Caller::Owner { seat } => {
+                let seat = self.owners(seat)?;
+                if self.in_window() == Some(seat) {
+                    return Err(Refused(format!(
+                        "You play {} in the window now. Close the window to play here, or \
+                         /sit SEAT to play here at once.",
+                        self.play.name(seat)
+                    )));
+                }
+                Ok(seat)
+            }
+            Caller::Window { identity } => match &self.window {
+                Some(window) if window.identity.as_deref() == Some(identity) => {
+                    self.owners(window.seat)
+                }
+                _ => Err(Refused(
+                    self.closed_windows
+                        .get(identity)
+                        .cloned()
+                        .unwrap_or_else(|| UNSEATED.to_owned()),
+                )),
+            },
             Caller::Session { identity } => {
                 let granted = self
                     .grant(identity)
@@ -2076,7 +2332,11 @@ impl Table {
 
     /// What `caller`'s seat may see now.
     pub fn view(&self, caller: Caller) -> Result<View, Refused> {
-        let seat = self.seat_of(caller)?;
+        // The owner sees their seat at the console while a window plays it.
+        let seat = match caller {
+            Caller::Owner { seat } => self.owners(seat)?,
+            caller => self.seat_of(caller)?,
+        };
         self.play.view(seat).map_err(unavailable)
     }
 
@@ -2145,7 +2405,7 @@ impl Table {
                 act,
             };
             match caller {
-                Caller::Owner { .. } => {
+                Caller::Owner { .. } | Caller::Window { .. } => {
                     if revision != table.play.revision() {
                         return Err(stale());
                     }
@@ -2489,7 +2749,12 @@ impl Table {
     /// The party elects to stop: the scene ends with its open work unanswered. Only the
     /// owner, for the party, ends the scene.
     pub fn stop(&mut self, caller: Caller, key: &str) -> Result<String, Refused> {
-        self.once(caller, key, |table, seat| {
+        // The owner stops the scene from the console while a window plays their seat too.
+        let seat = match caller {
+            Caller::Owner { seat } => self.owners(seat),
+            caller => self.seat_of(caller),
+        };
+        self.once_as(seat, caller, key, |table, seat| {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()));
             }
@@ -2506,8 +2771,20 @@ impl Table {
         key: &str,
         act: impl FnOnce(&mut Self, &'static str) -> Result<(), E>,
     ) -> Result<String, E> {
-        let seat = self.seat_of(caller)?;
-        if let Caller::Owner { .. } = caller {
+        let seat = self.seat_of(caller);
+        self.once_as(seat, caller, key, act)
+    }
+
+    /// [`Table::once`], for `caller` acting for `seat`.
+    fn once_as<E: From<Refused>>(
+        &mut self,
+        seat: Result<&'static str, Refused>,
+        caller: Caller,
+        key: &str,
+        act: impl FnOnce(&mut Self, &'static str) -> Result<(), E>,
+    ) -> Result<String, E> {
+        let seat = seat?;
+        if let Caller::Owner { .. } | Caller::Window { .. } = caller {
             self.log.cause(Cause::of(seat, "owner", None));
         }
         if let Some(answer) = self.play.store.recorded(seat, key).map_err(unavailable)? {

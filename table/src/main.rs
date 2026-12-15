@@ -4,7 +4,9 @@
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
 use campaign_table::scene::{FREE_PLAY, ORIGINAL, Scene};
-use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, sitting, waits};
+use campaign_table::{
+    Caller, Clock, Console, Running, Table, Windowing, rehearsal, sitting, waits,
+};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -316,7 +318,14 @@ fn play() -> Result<(), String> {
         print!("{notice}");
         console.resume_with(control.seat, handing.resume(&control));
     }
-    let mut console = console.handing(handing);
+    // The console's window: the window program beside this one, unless the environment
+    // names another, as a test does.
+    let window = std::env::var_os("CAMPAIGN_WINDOW_PROGRAM")
+        .filter(|program| !program.is_empty())
+        .map_or_else(|| bridge.with_file_name("campaign-window"), PathBuf::from);
+    let mut console = console
+        .handing(handing)
+        .windowing(Windowing::new(&store, &socket, &window));
     running
         .play(
             &mut table,

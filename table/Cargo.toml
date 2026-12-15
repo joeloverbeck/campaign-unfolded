@@ -20,13 +20,15 @@ sha2 = "0.10"
 # the archive's layout, and its dossiers' sections.
 pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e1f4c46af5ebaf03498c28d712ed006640b8a0c" }
-unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e1f4c46af5ebaf03498c28d712ed006640b8a0c" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
 # The stand-in check's dice: a fresh seed from the operating system, and the generator.
-unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e1f4c46af5ebaf03498c28d712ed006640b8a0c" }
+unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
 
 [dev-dependencies]
 tempfile = "3"
+# Every manifest's unfolded-tabletop packages and its `wgpu-hal` patch at one full commit.
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
 
 # The live check of the Codex seat's profile: opt-in, and its own stand-in seat server.
 [[test]]

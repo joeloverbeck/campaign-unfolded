@@ -1,0 +1,32 @@
+[package]
+name = "campaign-window"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+
+[dependencies]
+# What a seat sees, as the table sends it: the window reads it and keeps no state of play.
+campaign-table = { path = "../table" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The window reaches the table as a seat's bridge does, one request a connection.
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+# The agent seat that drives the window without a display, and its windowless capture.
+unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9", features = ["seat"] }
+bevy = { version = "=0.20.0", default-features = false, features = [
+  "std", "bevy_asset", "bevy_log", "3d_bevy_render", "ui_bevy_render", "bevy_ui_widgets",
+  "bevy_picking", "ui_picking", "bevy_winit", "x11", "png",
+] }
+# Which characters the shipped faces hold, so one they lack shows as a replacement. The
+# version Bevy's text layout reads the faces with.
+skrifa = "=0.44.0"
+
+[dev-dependencies]
+# The window's pictures, compared pixel for pixel.
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+sha2 = "0.10"
+tempfile = "3"
+# The window's tests drive its held seat as an agent does.
+unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }

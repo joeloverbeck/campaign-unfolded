@@ -13,4 +13,4 @@ Every file is an unmodified copy under the SIL Open Font License 1.1, which perm
 
 Alternative C is set in Lato and Noto Serif as installed on the owner's machine (Ubuntu packages `fonts-lato` 2.015 and `fonts-noto-core` 20201225). Both are under the SIL Open Font License 1.1. They are not copied here.
 
-The application does not use any of these typefaces yet. The spec that builds the window names the typefaces it ships and where their files and licences live.
+The window ships its own copies of Alegreya, Kreon and Atkinson Hyperlegible Next, with their licence texts and digests, in [`window/fonts`](../../window/fonts/README.md). Those copies are these files, unchanged. Nothing else in the application uses these typefaces.
