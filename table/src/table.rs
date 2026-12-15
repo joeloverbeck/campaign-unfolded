@@ -1359,6 +1359,18 @@ pub struct Table {
     log: Log,
     /// Sessions that stopped listening since the owner was last told.
     lapses: Vec<(&'static str, Lapse)>,
+    /// In free play, the response each seat was last told to the owner to owe while its
+    /// session waited: the owner hears once of each, however often the session waits.
+    told_owing: HashMap<&'static str, Owed>,
+}
+
+/// A response a seat owes in free play, as the owner is told of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owed {
+    /// Its say in the beat of this number.
+    Say(u64),
+    /// Other work of its own, at this revision of the beat.
+    Work(u64),
 }
 
 impl Table {
@@ -1422,6 +1434,7 @@ impl Table {
             clock,
             log: Log::default(),
             lapses: Vec::new(),
+            told_owing: HashMap::new(),
         })
     }
 
@@ -1942,11 +1955,15 @@ impl Table {
                 }
             }
             // It would wait for nothing but the response it owes. In free play the owner is
-            // told, for a seat that waits while it owes its work may be stuck.
+            // told, once for each response, for a seat that waits while it owes its work may
+            // be stuck; the diagnostics count every such wait.
             Waiting::Refused(reply) => {
                 if let Flow::Beats(beat) = &self.play.flow {
                     let say = beat.owes(self.play.scene, seat).then_some(beat.number);
-                    self.lapses.push((seat, Lapse::WaitedOwing { say }));
+                    let owed = say.map_or(Owed::Work(beat.revision), Owed::Say);
+                    if self.told_owing.insert(seat, owed) != Some(owed) {
+                        self.lapses.push((seat, Lapse::WaitedOwing { say }));
+                    }
                 }
                 let _ = self.seats.read(identity, None);
                 let shown = self.shows(identity, view.history.len());
