@@ -12,11 +12,12 @@
 //! It names the beat it belongs to, and the table accepts it while that beat is open and
 //! the PC has not had their say, whatever arrived since its seat last looked.
 //!
-//! **Waking.** A PC is woken when a beat opens; the GM when a question is asked, when the
-//! last say arrives and while it has work: nobody is woken only because another seat
-//! spoke. A seat's open work
-//! carries the number its wake is told by ([`Beat::pending`]), which other seats' says do
-//! not move.
+//! **Waking.** A PC is woken when a beat opens, and when the GM answers its question: one
+//! that asked before its say waits for that answer, not for the say it knows it owes
+//! ([`Beat::asks_before_its_say`]). The GM is woken when a question is asked, when the last
+//! say arrives and while it has work. Nobody is woken only because another seat spoke. A
+//! seat's open work carries the number its wake is told by ([`Beat::pending`]), which other
+//! seats' says do not move.
 //!
 //! **Questions.** While the beat is open, a PC may ask the GM a question out of
 //! character, for everyone present or for the GM alone, up to three in the beat
@@ -288,6 +289,12 @@ impl Beat {
     /// Whether the PC `seat` owes its say now.
     pub fn owes(&self, scene: &Scene, seat: &str) -> bool {
         self.stage == Stage::Open && scene.pc(seat).is_some() && self.said(seat).is_none()
+    }
+
+    /// Whether the PC `seat` owes its say and waits for the GM's answer to a question of
+    /// its own: its wait is for that answer, not for the say it already knows it owes.
+    pub fn asks_before_its_say(&self, scene: &Scene, seat: &str) -> bool {
+        self.owes(scene, seat) && self.waiting().any(|question| question.seat == seat)
     }
 
     /// The attempt the GM resolves next: the first unresolved one, in declared order.

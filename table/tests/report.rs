@@ -10,9 +10,8 @@
 mod support;
 
 use serde_json::json;
-use std::path::Path;
 use std::time::{Duration, Instant};
-use support::free::{MILL, acts, args, refused, waits};
+use support::free::{MILL, acts, args, ends, line, part, refused, reports, waits};
 use support::play::{Agent, Owner, PATIENCE};
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
@@ -35,41 +34,6 @@ fn until_waiting(owner: &mut Owner, names: &[&str]) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// The owner's report of the table of free play kept in `data`.
-fn report(data: &Path) -> String {
-    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-        .args(["--free-play", "--beats"])
-        .env("XDG_DATA_HOME", data)
-        .output()
-        .expect("The table reports");
-    assert!(
-        report.status.success(),
-        "{}",
-        String::from_utf8_lossy(&report.stderr)
-    );
-    String::from_utf8(report.stdout).unwrap()
-}
-
-/// The part of `report` from the line that starts with `heading` to the next line that
-/// starts with no space.
-fn part(report: &str, heading: &str) -> String {
-    let mut lines = report.lines().skip_while(|line| !line.starts_with(heading));
-    let first = lines
-        .next()
-        .unwrap_or_else(|| panic!("No {heading:?} in:\n{report}"));
-    let mut part = vec![first];
-    part.extend(lines.take_while(|line| line.starts_with(' ')));
-    part.join("\n")
-}
-
-/// The line of `text` that starts with `label`, after any spaces.
-fn line<'a>(text: &'a str, label: &str) -> &'a str {
-    text.lines()
-        .find(|line| line.trim_start().starts_with(label))
-        .unwrap_or_else(|| panic!("No {label:?} line in:\n{text}"))
-        .trim()
 }
 
 /// The dice Maren was told she rolled: the two numbers before their total, which comes
@@ -210,7 +174,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         std::fs::read(&store).unwrap(),
         std::fs::read(&kept).unwrap(),
     );
-    let during = report(data.path());
+    let during = reports(data.path(), "--beats");
     std::thread::sleep(Duration::from_millis(300));
     until_waiting(&mut owner, &["The GM", "Garrow Teague", "Maren Esk"]);
     let (store_after, kept_after) = (
@@ -301,7 +265,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     let (gm, _) = gm_waits.join().unwrap();
     drop((gm, garrow_woken, maren_woken));
     owner.leaves();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     // Running the report changed nothing at the table and woke nobody.
     assert!(store_before == store_after, "The report changed the store");
@@ -387,6 +351,15 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         line(first, "Waits while the seat owed a response:").ends_with(", owing its say."),
         "{first}"
     );
+    // Maren waited for her answer only after her say, so no wait was held for an answer
+    // while a say was owed.
+    assert_eq!(
+        line(
+            first,
+            "Waits for the answer to its own question while its say was owed:"
+        ),
+        "Waits for the answer to its own question while its say was owed: none."
+    );
     assert_eq!(line(first, "Refusals:"), "Refusals: 2.");
     for refusal in [
         "Garrow Teague's ask_gm, refused; recovered: its next call, say, was accepted.",
@@ -441,6 +414,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         "Wakes: the GM 8, Garrow Teague 3, Maren Esk 6.",
         "Wakes while one PC alone owed its say: 2.",
         "Waits while the seat owed a response: 1.",
+        "Waits for the answer to its own question while its say was owed: 0.",
         "Refusals: 2; recovered: 2.",
     ] {
         assert!(
@@ -463,7 +437,7 @@ fn a_report_without_the_seats_diagnostics_says_they_are_absent_and_counts_nothin
     let kept = data.path().join("campaign-unfolded/free-play.waits.jsonl");
     assert!(kept.exists(), "The table kept no diagnostics to take away");
     std::fs::remove_file(&kept).unwrap();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     let first = part(&report, "Beat 1, opened with narration:");
     assert_eq!(line(&first, "Wakes, waits and refusals:"), ABSENT);
@@ -473,6 +447,7 @@ fn a_report_without_the_seats_diagnostics_says_they_are_absent_and_counts_nothin
         "Wakes:",
         "Wakes while one PC alone owed its say:",
         "Waits while the seat owed a response:",
+        "Waits for the answer to its own question while its say was owed:",
         "Refusals:",
         "The seats' calls ran from",
         "No seat's session called the table.",
@@ -510,7 +485,7 @@ fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read()
     unread.insert("unread".to_owned(), json!(true));
     let lines: Vec<String> = calls.iter().map(ToString::to_string).collect();
     std::fs::write(&kept, lines.join("\n") + "\n").unwrap();
-    let report = report(data.path());
+    let report = reports(data.path(), "--beats");
 
     let sitting = part(&report, "The sitting:");
     assert_eq!(
@@ -520,5 +495,59 @@ fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read()
         ),
         "Answers whose beat the diagnostics could not read: 1, so whose say was owed when they \
          were answered is not known."
+    );
+}
+
+#[test]
+fn a_client_that_ends_is_no_refusal_and_is_counted_apart_after_the_scene_ended_and_before() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = support::free::seated(data.path());
+    support::free::opens(&mut gm, 1, MILL);
+    // Garrow's second say is refused, and his next call recovers.
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "words": "Not tonight.", "pass": true}),
+    );
+    refused(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    acts(&mut garrow, "get_context", json!({}));
+    // Maren has her say and waits, and her client ends while the scene goes on.
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    maren.sends(json!({"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "wait_for_event", "arguments": {}}}));
+    until_waiting(&mut owner, &["Maren Esk"]);
+    ends(maren);
+    owner.sees("Only you see this: Maren Esk's session has ended.");
+    // The owner ends the scene, and the GM's and Garrow's clients end after it.
+    owner.types("/stop");
+    owner.sees("The scene has ended.");
+    ends(gm);
+    owner.sees("Only you see this: The GM's session");
+    ends(garrow);
+    owner.sees("Only you see this: Garrow Teague's session");
+    owner.leaves();
+    let report = reports(data.path(), "--beats");
+
+    let first = part(&report, "Beat 1, opened with narration:");
+    assert_eq!(line(&first, "Refusals:"), "Refusals: 1.", "{first}");
+    assert!(
+        first.contains("Garrow Teague's say, refused; recovered: its next call, get_context"),
+        "{first}"
+    );
+    let sitting = part(&report, "The sitting:");
+    assert_eq!(
+        line(&sitting, "Refusals:"),
+        "Refusals: 1; recovered: 1.",
+        "{sitting}"
+    );
+    assert!(
+        line(&sitting, "Clients that ended while the scene went on:")
+            .starts_with("Clients that ended while the scene went on: Maren Esk at "),
+        "{sitting}"
+    );
+    assert_eq!(
+        line(&sitting, "Clients that ended after the scene ended:"),
+        "Clients that ended after the scene ended: the GM and Garrow Teague.",
+        "{sitting}"
     );
 }

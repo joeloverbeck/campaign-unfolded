@@ -11,7 +11,8 @@
 //! call is counted, and so are words not said because the seat had had its say.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts, and in free
-//! play the beat the answer showed and the PCs whose say it still waited for. It holds no
+//! play the beat the answer showed, the PCs whose say it still waited for, and whether a
+//! PC's wait was for the answer to its own question while its say was owed. It holds no
 //! words of the fiction, no credential and no session identity: sessions are numbered in
 //! the order they first called. A request's name, and the wait it woke, can show that
 //! one PC told another something privately, never what.
@@ -86,6 +87,11 @@ pub struct Call {
     /// beat nor whose say it waited for is known, and the owner's report says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// In free play, whether this was a wait of a PC that owed its say and had asked the GM
+    /// a question still unanswered: the table holds such a wait for that answer, where it
+    /// answers a wait for nothing but the say at once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_its_answer: bool,
 }
 
 /// The outcomes a call is kept with that the table's own statuses do not name.
@@ -116,8 +122,18 @@ impl Call {
         self.op == Op::Wait && self.outcome == outcome::YOURS
     }
 
+    /// Whether the call is the seat's client ending: its MCP server left the seat. That is
+    /// no request of a model's, so it is never refused and never idle, though the table
+    /// answers it `left`.
+    pub fn client_ended(&self) -> bool {
+        self.op == Op::Leave
+    }
+
     /// Whether the table refused the call, with why in the owner's words.
     pub fn refusal(&self) -> Option<&'static str> {
+        if self.client_ended() {
+            return None;
+        }
         match self.outcome.as_str() {
             outcome::REFUSED => Some("refused"),
             outcome::SUPERSEDED => Some("refused, as the seat had a new controller"),
@@ -131,9 +147,9 @@ impl Call {
     /// accepted, a PC's in character or the GM's narration, are play, never idle. A refused
     /// call is idle like any other, such as a choice on a stale decision. Words not said
     /// because the seat had had its say are always idle: the call did nothing, and what
-    /// the seat had not seen was not its to answer yet. A leave is the client ending, not
-    /// a model's call, and is never idle. A call after the scene ended is counted apart, by
-    /// [`Call::after_end`].
+    /// the seat had not seen was not its to answer yet. A client's ending
+    /// ([`Call::client_ended`]) is never idle. A call after the scene ended is counted
+    /// apart, by [`Call::after_end`].
     pub fn idle(&self) -> bool {
         !self.ended && (self.not_said() || self.nothing_to_act_on())
     }
@@ -153,7 +169,7 @@ impl Call {
 
     fn nothing_to_act_on(&self) -> bool {
         let play = matches!(self.op, Op::Speak | Op::Confide) && self.outcome == "accepted";
-        self.op != Op::Leave && !play && self.looked && !self.owed && self.unseen == 0
+        !self.client_ended() && !play && self.looked && !self.owed && self.unseen == 0
     }
 
     /// How long the table took to answer, in milliseconds.
@@ -284,6 +300,9 @@ pub(crate) struct Asked {
     pub op: Op,
     pub looked: bool,
     pub owed: bool,
+    /// For a wait: whether its PC owed its say and waited for the answer to a question of
+    /// its own, in free play.
+    pub for_its_answer: bool,
     pub unseen: usize,
     pub ended: bool,
 }
@@ -381,6 +400,7 @@ impl Log {
                 beat: None,
                 says_owed: Vec::new(),
                 unread: false,
+                for_its_answer: asked.for_its_answer,
             },
             arrived,
             book: book.clone(),
@@ -753,6 +773,7 @@ mod tests {
             op: Op::Wait,
             looked: true,
             owed: false,
+            for_its_answer: false,
             unseen: 0,
             ended: false,
         };

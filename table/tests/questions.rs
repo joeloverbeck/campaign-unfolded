@@ -9,9 +9,13 @@
 mod support;
 
 use serde_json::{Value, json};
+use std::sync::mpsc::Receiver;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use support::free::{
-    CLOSED, ENDED, MILL, SEATED, Wakes, acts, after, args, number_in, opens, refused, seated,
-    stands_in, stands_in_through_a_restart, until_sessions_wait, waits, woke_for, work,
+    CLOSED, ENDED, ITS_ANSWER, MILL, SEATED, Wakes, acts, after, args, line, number_in, opens,
+    part, refused, reports, seated, stands_in, stands_in_through_a_restart, until_sessions_wait,
+    waits, woke_for, work,
 };
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
@@ -657,42 +661,56 @@ fn each_pc_has_three_questions_a_beat_the_fourth_is_refused_and_its_count_is_its
     );
 }
 
-/// `agent` waits for the table on a thread of its own, as [`waits`] does, and the receiver
-/// of its answer, which a test can look at without waiting for it.
-fn holds_a_wait(
-    agent: Agent,
-) -> (
-    std::thread::JoinHandle<(Agent, String)>,
-    std::sync::mpsc::Receiver<()>,
-) {
-    let (done, answered) = std::sync::mpsc::channel();
+/// A wait an agent holds on a thread of its own: the agent back once it is answered, and
+/// the receiver of whatever answered it, which a test can look at without waiting for it.
+type Held = (JoinHandle<Agent>, Receiver<String>);
+
+/// `agent` waits for the table on a thread of its own, whatever its wait answers.
+fn holds_a_wait(mut agent: Agent) -> Held {
+    let (sent, answered) = std::sync::mpsc::channel();
     let waiting = std::thread::spawn(move || {
-        let woken = waits(agent).join().unwrap();
-        let _ = done.send(());
-        woken
+        let (answer, _) = agent.calls("wait_for_event", json!({}));
+        let _ = sent.send(answer);
+        agent
     });
     (waiting, answered)
 }
 
 /// The agent whose wait [`holds_a_wait`] holds, and what answered it, which must come within
 /// the owner's patience.
-fn woken(
-    (waiting, answered): (
-        std::thread::JoinHandle<(Agent, String)>,
-        std::sync::mpsc::Receiver<()>,
-    ),
-) -> (Agent, String) {
-    answered
-        .recv_timeout(support::play::PATIENCE)
+fn woken((waiting, answered): Held) -> (Agent, String) {
+    let answer = answered
+        .recv_timeout(PATIENCE)
         .expect("The wait was never answered");
-    waiting.join().unwrap()
+    (waiting.join().unwrap(), answer)
 }
 
-/// Wait until the owner's diagnostics show `seat`'s session waiting for the table.
-fn until_waiting(owner: &mut Owner, pc: &str) {
-    owner.until_seats(&format!(
-        "{pc}: handed over, held by a session: waiting for the table"
-    ));
+/// How the owner's diagnostics show a session that waits for the table.
+const WAITING: &str = "waiting for the table";
+
+/// How they show a PC's session that waits for the GM's answer to its own question while
+/// its say is owed.
+const FOR_ITS_ANSWER: &str = "waiting for the answer to its question; its say is owed";
+
+/// Wait until the owner's diagnostics show `pc`'s session holding its wait, as `state`
+/// says. That wait, whose answer `answered` receives, must not be answered first.
+fn until_held(owner: &mut Owner, pc: &str, state: &str, answered: &Receiver<String>) {
+    let held = format!("{pc}: handed over, held by a session: {state}");
+    let started = Instant::now();
+    loop {
+        if let Ok(answer) = answered.try_recv() {
+            panic!("{pc}'s wait was answered before the owner saw it held: {answer}");
+        }
+        let seats = owner.seats();
+        if seats.contains(&held) {
+            return;
+        }
+        assert!(
+            started.elapsed() < PATIENCE,
+            "The owner never saw {held:?} in:\n{seats}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -704,7 +722,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
 
     opens(&mut gm, 1, MILL);
     let gm_waits = holds_a_wait(gm);
-    until_waiting(&mut owner, "The GM");
+    until_held(&mut owner, "The GM", WAITING, &gm_waits.1);
     acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
     acts(&mut maren, "ask_gm", json!({"beat": 1, "words": mule}));
     let maren_waits = holds_a_wait(maren);
@@ -716,7 +734,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
         json!({"beat": 1, "words": teodric, "alone": true}),
     );
     let garrow_waits = holds_a_wait(garrow);
-    until_waiting(&mut owner, "Garrow Teague");
+    until_held(&mut owner, "Garrow Teague", WAITING, &garrow_waits.1);
     acts(
         &mut gm,
         "answer_question",
@@ -725,7 +743,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
     let (maren, maren_woken) = woken(maren_waits);
     // Maren's answer, which Garrow saw too, did not wake him.
     let garrow_slept = garrow_waits.1.try_recv().is_err();
-    until_waiting(&mut owner, "Garrow Teague");
+    until_held(&mut owner, "Garrow Teague", WAITING, &garrow_waits.1);
     acts(
         &mut gm,
         "answer_question",
@@ -735,8 +753,8 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
     // Ilse asks the GM alone at the console while Maren and the GM wait.
     let maren_waits = holds_a_wait(maren);
     let gm_waits = holds_a_wait(gm);
-    until_waiting(&mut owner, "Maren Esk");
-    until_waiting(&mut owner, "The GM");
+    until_held(&mut owner, "Maren Esk", WAITING, &maren_waits.1);
+    until_held(&mut owner, "The GM", WAITING, &gm_waits.1);
     owner.types("/ask-alone Can I reach the loft door from the wheel's top paddle?");
     owner.sees("Asked the GM alone.");
     let (mut gm, gm_woken_again) = woken(gm_waits);
@@ -747,7 +765,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
     );
     owner.sees("With a long reach.");
     let maren_slept = maren_waits.1.try_recv().is_err();
-    until_waiting(&mut owner, "Maren Esk");
+    until_held(&mut owner, "Maren Esk", WAITING, &maren_waits.1);
     owner.types("/pass");
     owner.sees("Said in beat 1.");
     opens(&mut gm, 2, "The rain eases.");
@@ -878,7 +896,7 @@ fn stand_ins_that_answer_every_wake_ask_and_answer_questions_and_fall_quiet_whil
     assert_eq!(held, holding, "Nothing woke a seat while Ilse held her say");
     for pc in ["Garrow", "Maren"] {
         let woke = woke_for(&wakes, pc);
-        let work: Vec<&String> = woke.iter().filter(|wake| *wake != "its answer").collect();
+        let work: Vec<&String> = woke.iter().filter(|wake| *wake != ITS_ANSWER).collect();
         assert_eq!(
             work,
             [
@@ -1063,4 +1081,277 @@ fn the_gm_answers_every_waiting_question_before_asking_about_an_attempt() {
         resolved.contains("Garrow Teague's attempt is resolved"),
         "{resolved}"
     );
+}
+
+/// The part of the owner's diagnostics `report` for the seat `seat`, up to the next seat.
+fn seat_calls<'a>(report: &'a str, seat: &str) -> &'a str {
+    let heading = format!("seat {seat}:");
+    let start = report
+        .find(&heading)
+        .unwrap_or_else(|| panic!("No {heading} in:\n{report}"));
+    report[start..].split("\n\n").next().unwrap()
+}
+
+#[test]
+fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_by_it() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let mule = "Is the mule calm enough to pull?";
+    let teodric = "Is Teodric among the men in grey?";
+
+    // Beat 1: Maren asks before everyone present and Garrow asks the GM alone. Garrow, who
+    // still owes his say, waits for his answer, and the owner sees what he waits for.
+    opens(&mut gm, 1, MILL);
+    acts(&mut maren, "ask_gm", json!({"beat": 1, "words": mule}));
+    acts(&mut garrow, "get_context", json!({}));
+    acts(
+        &mut garrow,
+        "ask_gm",
+        json!({"beat": 1, "words": teodric, "alone": true}),
+    );
+    let (garrow_waits, garrow_woke) = holds_a_wait(garrow);
+    until_held(&mut owner, "Garrow Teague", FOR_ITS_ANSWER, &garrow_woke);
+    // Maren's say, Ilse's, and the answer to Maren's question, which Garrow sees, leave him
+    // waiting.
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    owner.types("/pass");
+    owner.sees("Said in beat 1.");
+    acts(
+        &mut gm,
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "Calm, and hungry."}),
+    );
+    let seats_then = owner.seats();
+    acts(
+        &mut gm,
+        "answer_question",
+        json!({"question": 2, "kind": "can_tell", "words": "He is, at the loft door."}),
+    );
+    let (mut garrow, woke) = woken((garrow_waits, garrow_woke));
+    acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+
+    // Beat 2: each asks, and each waits for the answer while owing the say. The owner takes
+    // Maren's seat back, which ends her wait, and then ends the scene, which ends Garrow's.
+    opens(&mut gm, 2, "The rain eases.");
+    acts(&mut maren, "get_context", json!({}));
+    acts(
+        &mut maren,
+        "ask_gm",
+        json!({"beat": 2, "words": "Does the mule stand still?"}),
+    );
+    acts(
+        &mut garrow,
+        "ask_gm",
+        json!({"beat": 2, "words": "Is the bolt drawn?", "alone": true}),
+    );
+    let maren_waits = holds_a_wait(maren);
+    let garrow_waits = holds_a_wait(garrow);
+    until_held(&mut owner, "Maren Esk", FOR_ITS_ANSWER, &maren_waits.1);
+    until_held(&mut owner, "Garrow Teague", FOR_ITS_ANSWER, &garrow_waits.1);
+    owner.types("/take-back maren");
+    let (maren, taken) = woken(maren_waits);
+    owner.types("/stop");
+    owner.sees(ENDED);
+    let (garrow, ended) = woken(garrow_waits);
+    drop((maren, garrow, gm));
+    owner.leaves();
+    let report = reports(data.path(), "--waits");
+    let beats = reports(data.path(), "--beats");
+
+    assert!(
+        seats_then.contains(&format!(
+            "Garrow Teague: handed over, held by a session: {FOR_ITS_ANSWER}"
+        )),
+        "Others' says or Maren's answer woke Garrow:\n{seats_then}"
+    );
+    assert!(
+        woke.contains(
+            "The GM answers Garrow Teague alone. What Garrow Teague can tell: He is, at the \
+             loft door."
+        ),
+        "{woke}"
+    );
+    assert!(
+        woke.contains("Needs your response: Your say in beat 1"),
+        "{woke}"
+    );
+    assert!(
+        taken.contains("This session no longer controls its seat."),
+        "{taken}"
+    );
+    assert!(ended.contains(ENDED), "{ended}");
+    // Neither seat polled: each wait was held, and Garrow's first was woken by his answer.
+    for seat in ["garrow", "maren"] {
+        let calls = seat_calls(&report, seat);
+        assert!(
+            !calls.contains("wait_for_event, answered at once"),
+            "{calls}"
+        );
+    }
+    let garrow_calls = seat_calls(&report, "garrow");
+    assert_eq!(
+        garrow_calls.matches("wait_for_event held ").count(),
+        2,
+        "{garrow_calls}"
+    );
+    assert_eq!(
+        garrow_calls
+            .matches("woken by gm's session (answer_question)")
+            .count(),
+        1,
+        "{garrow_calls}"
+    );
+    // The owner's report names each such wait, apart from the waits answered at once:
+    // Garrow's in beat 1, and Maren's and Garrow's in beat 2.
+    let held = "Waits for the answer to its own question while its say was owed:";
+    let first = part(&beats, "Beat 1, opened with narration:");
+    let second = part(&beats, "Beat 2, opened with narration:");
+    let sitting = part(&beats, "The sitting:");
+    let first_held = line(&first, held);
+    assert!(
+        first_held.starts_with(&format!("{held} Garrow Teague at ")),
+        "{first}"
+    );
+    assert_eq!(first_held.matches(" at ").count(), 1, "{first}");
+    let second_held = line(&second, held);
+    for pc in ["Maren Esk", "Garrow Teague"] {
+        assert!(second_held.contains(&format!("{pc} at ")), "{second}");
+    }
+    assert_eq!(second_held.matches(" at ").count(), 2, "{second}");
+    for beat in [&first, &second] {
+        assert_eq!(
+            line(beat, "Waits while the seat owed a response:"),
+            "Waits while the seat owed a response: none.",
+            "{beat}"
+        );
+    }
+    assert_eq!(line(&sitting, held), format!("{held} 3."), "{sitting}");
+    assert_eq!(
+        line(&sitting, "Waits while the seat owed a response:"),
+        "Waits while the seat owed a response: 0.",
+        "{sitting}"
+    );
+}
+
+/// What the stand-in seat `name` does with what it reads of its seat, `seen`, when each PC
+/// asks before its say and waits for the answer: the GM takes a moment over each question
+/// it is asked, so that its asker is waiting when the answer comes, then answers it; it
+/// opens each beat with narration and resolves each attempt. In each beat Garrow asks the
+/// GM alone and Maren asks before everyone present; each waits for the answer, and then
+/// Garrow attempts something and Maren passes. Whether it did anything.
+fn asks_and_waits(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 'static {
+    move |agent, seen| {
+        match work(seen) {
+            Some(work) if work.starts_with("Answer question ") => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let question = number_in(&work["Answer question ".len()..]);
+                let answer = json!({"question": question, "kind": "can_tell", "words": "Nothing more than you see."});
+                acts(agent, "answer_question", answer);
+            }
+            Some(work) if work.starts_with("Open beat ") => {
+                let beat = number_in(&work["Open beat ".len()..]);
+                let parts = json!([{"words": format!("Beat {beat}: the rain does not let up.")}]);
+                acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+            }
+            Some(work) if work.starts_with("Resolve ") => {
+                let pc = &work["Resolve ".len()..work.find("'s attempt in beat ").unwrap()];
+                let beat = number_in(after(work, "'s attempt in beat "));
+                let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
+                let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
+                acts(agent, "narrate_outcome", resolved);
+            }
+            Some(work) if work.starts_with("Your say in beat ") => {
+                let beat = number_in(&work["Your say in beat ".len()..]);
+                if seen.contains(": 0 of 3.") {
+                    let alone = name == "Garrow";
+                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?", "alone": alone});
+                    acts(agent, "ask_gm", question);
+                } else if seen.contains("Your question ") {
+                    // Its question waits for the GM's answer: it waits for the answer.
+                    return false;
+                } else if name == "Garrow" {
+                    let say = json!({"beat": beat, "attempt": "Try the barred door again."});
+                    acts(agent, "say", say);
+                } else {
+                    acts(agent, "say", json!({"beat": beat, "pass": true}));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[test]
+fn stand_ins_that_ask_before_their_say_and_wait_for_the_answer_are_woken_once_by_it_and_fall_quiet()
+{
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &args(SEATED));
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    let wakes = Wakes::default();
+    let garrow = stands_in(&garrow, "Garrow", &wakes, asks_and_waits("Garrow"));
+    let maren = stands_in(&maren, "Maren", &wakes, asks_and_waits("Maren"));
+    until_sessions_wait(&mut owner, 2);
+    let gm = stands_in(&gm, "GM", &wakes, asks_and_waits("GM"));
+    for beat in 1..=3 {
+        owner.sees(&format!("Needs your response: Your say in beat {beat}"));
+        owner.types("/attempt Look for another way up.");
+        owner.sees(&format!("Said in beat {beat}."));
+    }
+    // Ilse holds her say in beat 4: the others ask, wait for their answers and have their
+    // say, and every seat falls quiet.
+    owner.sees("Needs your response: Your say in beat 4");
+    until_sessions_wait(&mut owner, 3);
+    let holding = wakes.lock().unwrap().len();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    until_sessions_wait(&mut owner, 3);
+    let held = wakes.lock().unwrap().len();
+    owner.types("/stop");
+    owner.sees(ENDED);
+    for seat in [garrow, maren, gm] {
+        seat.join().expect("Each seat played to the end");
+    }
+    owner.leaves();
+
+    assert_eq!(held, holding, "Nothing woke a seat while Ilse held her say");
+    for pc in ["Garrow", "Maren"] {
+        // Each wake, named by what woke it: the answer to the seat's own question, which
+        // comes while its say is still owed, or other work of its own.
+        let woke = woke_for(&wakes, pc);
+        let work: Vec<&String> = woke.iter().filter(|wake| *wake != ITS_ANSWER).collect();
+        assert_eq!(
+            work,
+            [
+                "Your say in beat 1",
+                "Your say in beat 2",
+                "Your say in beat 3",
+                "Your say in beat 4",
+                ENDED,
+            ],
+            "{pc} was woken by a beat opening, the answer to its own question and the end \
+             alone, never at once while its question waited: {woke:?}"
+        );
+        assert!(
+            woke.iter().any(|wake| wake == ITS_ANSWER),
+            "{pc} waited for its answer and was woken by it: {woke:?}"
+        );
+        assert!(
+            !woke.windows(2).any(|pair| pair == [ITS_ANSWER, ITS_ANSWER]),
+            "{pc} was woken once by each answer: {woke:?}"
+        );
+    }
+    let gm_woke = woke_for(&wakes, "GM");
+    assert_eq!(
+        gm_woke.last().map(String::as_str),
+        Some(ENDED),
+        "{gm_woke:?}"
+    );
+    for work in &gm_woke[..gm_woke.len() - 1] {
+        assert!(
+            work.starts_with("Answer question ") || work.starts_with("Resolve "),
+            "The GM was woken by a question or a beat's last say alone: {gm_woke:?}"
+        );
+    }
 }

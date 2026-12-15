@@ -31,11 +31,11 @@ Run every command below from one shell, and start the table and `scripts/seat-wi
    pin=$(mktemp -d)
    ln -s ~/.local/share/claude/versions/2.1.346 "$pin/claude"
    export PATH="$pin:$PATH"
-   claude --version   # 2.1.346 (Claude Code)
-   codex --version    # codex-cli 0.177.4
+   command claude --version   # 2.1.346 (Claude Code)
+   command codex --version    # codex-cli 0.177.4
    ```
 
-   If either prints another version, or the 2.1.346 file is gone, that client is not ready: stop. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
+   `command` runs the client first on `PATH`, as the table, the checks and the launcher do, where an interactive shell's function or alias of the same name could run another version. If either prints another version, or the 2.1.346 file is gone, that client is not ready: stop. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
 3. `scripts/check-clients claude`, then `scripts/check-clients codex`. Each checks the client on `PATH` with the table's launch profile against a stand-in model, spending no quota, and records it only when it passes. A change to the seats' tools or instructions changes the profile, so a record from before it no longer counts.
 4. `target/debug/campaign-table --readiness`. Fix what it reports.
 5. **The owner** checks each account: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then `target/debug/campaign-table --confirm-no-extra-usage claude` and `--confirm-no-extra-usage codex`. The driver cannot see the accounts, so this step is the owner's.
@@ -91,7 +91,7 @@ target/debug/campaign-table --free-play --beats --store "$S" > "${S%.sqlite}.bea
 target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 ```
 
-`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it. Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, and each refusal with whether the seat's next call was refused too. `The sitting:` then totals them, with the must-be-seen items. `--waits` adds each wait's length and every idle call by client. Without the diagnostics beside the store, `--beats` says that wakes, waits and refusals are not known in place of counting them: report those items as not known, not as none. A line `Answers whose beat the diagnostics could not read` means the same for whose say was owed: report it with the count.
+`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it. Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, apart from a PC that waited for the answer to its own question while its say was owed, and each refusal with whether the seat's next call was refused too. `The sitting:` then totals them, with the must-be-seen items. A client's ending is not a refusal: `The sitting:` lists the clients that ended while the scene went on, and apart from them those that ended after it, as the closed windows do. `--waits` adds each wait's length and every idle call by client. Without the diagnostics beside the store, `--beats` says that wakes, waits and refusals are not known in place of counting them: report those items as not known, not as none. A line `Answers whose beat the diagnostics could not read` means the same for whose say was owed: report it with the count.
 
 Post on #47, one comment for each sitting:
 
@@ -101,8 +101,9 @@ Post on #47, one comment for each sitting:
 - The wakes during the ten-minute wait: the wake lines of that beat between the two times you noted, which read `only Ilse Varrow's say was owed`. The expected value is none.
 - Any question for the GM alone, clarification, withdrawal and beat without narration, from `The sitting:` and the record.
 - Every attempt that touched another character and what the GM did, and any outcome whose prose disagrees with the recorded result, judged as below.
+- Any client that ended while the scene went on, from `Clients that ended while the scene went on`.
 - Every refusal a model met and whether it recovered, from the beats' `Refusals:` lines. For the reason, read the refused call's answer in the client's own session record: Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `clients/codex/sessions/`. Post the table's reason, not the conversation.
-- The wakes for each seat in each beat, from the beats' `Wakes:` lines, and any seat that waited while it owed its say, from `Waits while the seat owed a response`.
+- The wakes for each seat in each beat, from the beats' `Wakes:` lines, and any seat that waited while it owed its say, from `Waits while the seat owed a response` and `Waits for the answer to its own question while its say was owed`.
 - From `--waits`, each seat's idle calls and calls after the scene ended.
 - Any stop, warning, interruption or update, and how far the sitting got: the beats resolved and the minutes played.
 

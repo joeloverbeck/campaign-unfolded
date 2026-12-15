@@ -10,8 +10,8 @@ mod support;
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, Wakes, acts, after, args, at, number_in, refused, seated, stands_in,
-    until_sessions_wait, waits, woke_for, work,
+    ENDED, MILL, Wakes, acts, after, args, at, ends, number_in, refused, reports, seated,
+    stands_in, until_sessions_wait, waits, woke_for, work,
 };
 use support::play::{Agent, Owner, PATIENCE};
 
@@ -617,12 +617,7 @@ fn a_pc_that_waits_while_it_owes_its_say_is_answered_at_once_with_its_say() {
     waiting.join().unwrap();
     drop(maren);
     owner.leaves();
-    let report = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-        .args(["--free-play", "--waits"])
-        .env("XDG_DATA_HOME", data.path())
-        .output()
-        .expect("The table reports");
-    let report = String::from_utf8(report.stdout).unwrap();
+    let report = reports(data.path(), "--waits");
 
     assert!(!failed, "{answer}");
     assert!(
@@ -905,4 +900,132 @@ fn the_console_plays_no_gm_in_free_play_and_tells_the_owner_alone_that_the_scene
         "{garrow_context}"
     );
     assert!(!opened.contains("waits for a GM"), "{opened}");
+}
+
+#[test]
+fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tables_pair_and_others_keep_it()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    // Garrow's words open with straight marks, Maren's with curly ones, privately to Garrow,
+    // and Ilse's close with straight marks: each marks its speech itself. Odile's plea
+    // carries no marks, and her other lines quote a phrase inside them: speech the table
+    // marks.
+    let garrow_words = "\"I've got a back.\" (to Odile, crouching by the wheel) \"Sunk deep. You load her heavy?\"";
+    let maren_words = "\u{201c}Lamp in the loft,\u{201d} she breathes.";
+    let ilse_words = "Ilse points at the wheel: \"Up there.\"";
+    let plea = "Help me with this cart.";
+    let quoting = [
+        "Tell them \"Bram sent me\" and wait",
+        "I'd call it \"luck\".",
+    ];
+
+    let mut parts = vec![json!({"words": MILL})];
+    for words in std::iter::once(plea).chain(quoting) {
+        parts.push(json!({"speaker": "Odile Fenn", "words": words}));
+    }
+    acts(&mut gm, "open_beat", json!({"beat": 1, "parts": parts}));
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "words": garrow_words, "pass": true}),
+    );
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "words": maren_words, "to": "Garrow", "pass": true}),
+    );
+    let mut ilse_saw = owner.sees("Maren Esk passes.");
+    owner.types(&format!("{ilse_words} /pass"));
+    ilse_saw += &owner.sees("Ilse Varrow passes.");
+    let gm_saw = acts(&mut gm, "get_context", json!({}));
+    let garrow_saw = acts(&mut garrow, "get_context", json!({}));
+    owner.leaves();
+    let report = reports(data.path(), "--beats");
+
+    let garrow_line = format!("Garrow Teague: {garrow_words}");
+    let ilse_line = format!("Ilse Varrow: {ilse_words}");
+    let odile_lines: Vec<String> = std::iter::once(plea)
+        .chain(quoting)
+        .map(|words| format!("Odile Fenn: \"{words}\"\n"))
+        .collect();
+    for (whose, text) in [("The GM's context", &gm_saw), ("The report", &report)] {
+        for line in [
+            &garrow_line,
+            &ilse_line,
+            &format!("Maren Esk, privately to Garrow Teague: {maren_words}"),
+        ]
+        .into_iter()
+        .chain(&odile_lines)
+        {
+            assert!(text.contains(line), "{whose} lacks {line:?}:\n{text}");
+        }
+    }
+    for line in [&garrow_line, &ilse_line].into_iter().chain(&odile_lines) {
+        assert!(ilse_saw.contains(line), "Ilse lacks {line:?}:\n{ilse_saw}");
+    }
+    for line in std::iter::once(&ilse_line).chain(&odile_lines) {
+        assert!(
+            garrow_saw.contains(line),
+            "Garrow lacks {line:?}:\n{garrow_saw}"
+        );
+    }
+    assert!(
+        garrow_saw.contains(maren_words),
+        "Garrow lacks Maren's words:\n{garrow_saw}"
+    );
+    // No pair of the table's stands beside a mark of the words' own.
+    for (whose, text) in [
+        ("The GM's context", &gm_saw),
+        ("Garrow's context", &garrow_saw),
+        ("Ilse's console", &ilse_saw),
+        ("The report", &report),
+    ] {
+        for doubled in [": \"\"", "\"\"\n", ": \"\u{201c}", "\u{201d}\"\n"] {
+            assert!(
+                !text.contains(doubled),
+                "{whose} holds {doubled:?}:\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_session_that_ends_after_the_scene_ended_is_told_to_the_owner_plainly_and_without_advice() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    opens(&mut gm, 1, MILL);
+    acts(&mut garrow, "get_context", json!({}));
+    acts(&mut maren, "get_context", json!({}));
+
+    // Maren's client ends while the scene goes on: the owner is told how to bring her back.
+    ends(maren);
+    owner.sees("Only you see this: Maren Esk's session has ended.");
+    let during = owner.sees("> ");
+    owner.types("/stop");
+    owner.sees(ENDED);
+    // Garrow's client ends after the scene has ended, as its window is closed.
+    ends(garrow);
+    owner.sees("Only you see this: Garrow Teague's session");
+    let after = owner.sees("> ");
+    owner.leaves();
+
+    assert!(
+        during.contains("To stand in for it by hand again:"),
+        "{during}"
+    );
+    assert!(
+        after.starts_with(" has ended after the scene ended, as expected."),
+        "{after}"
+    );
+    for advice in [
+        "stay as they are",
+        "To stand in for it by hand again",
+        "To start a fresh one",
+        "To go on with the same session",
+        "usage limit",
+        "sign-in",
+    ] {
+        assert!(!after.contains(advice), "{advice:?} is in:\n{after}");
+    }
 }

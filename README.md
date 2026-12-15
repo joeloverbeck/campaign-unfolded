@@ -187,7 +187,7 @@ While it runs, the table keeps your diagnostics of the seats' waits and calls be
 
 ### Free play's report
 
-`target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, private words and questions for the GM alone among them, each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
+`target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, private words and questions for the GM alone among them, each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
 
 ## Rehearse with your own party
 
