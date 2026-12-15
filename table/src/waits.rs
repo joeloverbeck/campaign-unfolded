@@ -88,7 +88,44 @@ pub struct Call {
     pub unread: bool,
 }
 
+/// The outcomes a call is kept with that the table's own statuses do not name.
+mod outcome {
+    /// The table held a wait and answered it because something reached its seat.
+    pub const WOKEN: &str = "woken";
+    /// The table answered a wait at once, as its seat owed a response.
+    pub const YOURS: &str = "yours";
+    pub const REFUSED: &str = "refused";
+    /// Refused, as the seat had been handed to a new controller.
+    pub const SUPERSEDED: &str = "superseded";
+    /// Refused, as the session had left its seat.
+    pub const LEFT: &str = "left";
+    /// The client stopped waiting.
+    pub const HUNG_UP: &str = "hung up";
+    /// The table let the request go unanswered.
+    pub const DROPPED: &str = "dropped";
+}
+
 impl Call {
+    /// Whether the table held this wait and answered it because something reached its seat.
+    pub fn woken(&self) -> bool {
+        self.op == Op::Wait && self.held && self.outcome == outcome::WOKEN
+    }
+
+    /// Whether this was a wait the table answered at once, as its seat owed a response.
+    pub fn waited_owing(&self) -> bool {
+        self.op == Op::Wait && self.outcome == outcome::YOURS
+    }
+
+    /// Whether the table refused the call, with why in the owner's words.
+    pub fn refusal(&self) -> Option<&'static str> {
+        match self.outcome.as_str() {
+            outcome::REFUSED => Some("refused"),
+            outcome::SUPERSEDED => Some("refused, as the seat had a new controller"),
+            outcome::LEFT => Some("refused, as its session had left the seat"),
+            _ => None,
+        }
+    }
+
     /// Whether the session asked during play with nothing to act on: it had seen its
     /// seat, nothing new had reached it, and nothing needed its response. Words the table
     /// accepted, a PC's in character or the GM's narration, are play, never idle. A refused
@@ -381,8 +418,8 @@ impl Noted {
             Some(answer) => {
                 let status = answer["status"].as_str().unwrap_or("unknown");
                 call.outcome = match (status, answer["reason"].as_str()) {
-                    ("refused", Some(SUPERSEDED)) => "superseded",
-                    ("refused", Some(LEFT)) => "left",
+                    (outcome::REFUSED, Some(SUPERSEDED)) => outcome::SUPERSEDED,
+                    (outcome::REFUSED, Some(LEFT)) => outcome::LEFT,
                     (status, _) => status,
                 }
                 .to_owned();
@@ -399,15 +436,15 @@ impl Noted {
                     Ok(None) => {}
                     Err(_) => call.unread = true,
                 }
-                if status == "woken" {
+                if status == outcome::WOKEN {
                     call.new = answer["new"].as_array().map_or(0, Vec::len);
                     if call.held {
                         call.woken_by = book.cause.clone();
                     }
                 }
             }
-            None if hung_up => call.outcome = "hung up".to_owned(),
-            None => call.outcome = "dropped".to_owned(),
+            None if hung_up => call.outcome = outcome::HUNG_UP.to_owned(),
+            None => call.outcome = outcome::DROPPED.to_owned(),
         }
         if let Ok(line) = serde_json::to_string(call) {
             // Diagnostics never stop play: a line that cannot be written is lost.
@@ -486,7 +523,7 @@ fn line(call: &Call) -> String {
     let tool = tool(call);
     let what = if call.held {
         let ended = match call.outcome.as_str() {
-            "woken" => {
+            outcome::WOKEN => {
                 let mut told = vec![count(call.new, "new line")];
                 if let Some(decision) = call.decision {
                     told.push(format!("decision {decision}"));
@@ -497,12 +534,12 @@ fn line(call: &Call) -> String {
                     told.join(", ")
                 )
             }
-            "hung up" => "ended: the client stopped waiting".to_owned(),
-            "superseded" => "ended: the seat was handed to a new controller".to_owned(),
-            "left" => "ended: the session left its seat".to_owned(),
+            outcome::HUNG_UP => "ended: the client stopped waiting".to_owned(),
+            outcome::SUPERSEDED => "ended: the seat was handed to a new controller".to_owned(),
+            outcome::LEFT => "ended: the session left its seat".to_owned(),
             "replaced" => "ended: a newer wait replaced it".to_owned(),
             "closed" => "ended: the table closed".to_owned(),
-            "dropped" => "ended: the table let it go unanswered".to_owned(),
+            outcome::DROPPED => "ended: the table let it go unanswered".to_owned(),
             other => format!("ended: {other}"),
         };
         let mut what = format!("{tool} held {}, {ended}", duration(call.lasted()));
@@ -545,7 +582,7 @@ fn summary(group: &[&Call]) -> String {
         .iter()
         .filter(|call| call.op == Op::Wait && call.held)
         .collect();
-    let woken = held.iter().filter(|call| call.outcome == "woken");
+    let woken = held.iter().filter(|call| call.woken());
     let long = woken
         .clone()
         .filter(|call| call.lasted() >= LONG_WAIT)

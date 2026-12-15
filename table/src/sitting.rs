@@ -177,16 +177,8 @@ pub fn report(
         Table::open_scene(store, scene, Clock::system()).map_err(|error| error.to_string())?;
     let record = table.whole_scene().map_err(|refused| refused.0)?;
     let beats = beats(&record.history);
-    let kept = calls.is_some();
-    let calls = calls.unwrap_or_default();
-    let placed = placed(calls, &beats);
-    // The seats whose sessions called the table, in the scene's order.
-    let sessions: Vec<&'static str> = scene
-        .seats()
-        .map(|seat| seat.id)
-        .filter(|seat| calls.iter().any(|call| call.seat == *seat))
-        .collect();
-    let name = |seat: &str| scene.seat(seat).map_or(seat, |seat| seat.name).to_owned();
+    let diagnostics = calls.map(|calls| Diagnostics::new(calls, scene));
+    let placed = placed(calls.unwrap_or_default(), &beats);
 
     let mut out = format!(
         "The owner's report of {}, kept in {}. Only you see it: it holds every seat's private \
@@ -206,24 +198,23 @@ pub fn report(
         out.push_str(&questions(beat, scene));
         out.push_str(&attempts(beat));
         out.push_str(&format!("  Passes: {}.\n", or_none(&list(&beat.passes))));
-        if !kept {
+        let Some(diagnostics) = &diagnostics else {
             out.push_str(ABSENT);
             continue;
-        }
+        };
         let here: Vec<(usize, &Call)> = placed
             .iter()
             .filter(|(at, _, _)| *at == beat.number)
             .map(|(_, index, call)| (*index, *call))
             .collect();
-        out.push_str(&wakes(&here, &sessions, &name));
-        out.push_str(&owing(&here, &name));
-        out.push_str(&refusals(&here, calls, &name));
+        out.push_str(&diagnostics.wakes(&here));
+        out.push_str(&diagnostics.owing(&here));
+        out.push_str(&diagnostics.refusals(&here));
     }
     out.push_str(&sitting(&beats, scene));
-    out.push_str(&if kept {
-        seats(&placed, &sessions, &name, calls)
-    } else {
-        ABSENT.to_owned()
+    out.push_str(&match &diagnostics {
+        Some(diagnostics) => diagnostics.totals(&placed),
+        None => ABSENT.to_owned(),
     });
     out.push_str(
         "\nWhat this report cannot judge, for you to read in the record above: whom each \
@@ -333,23 +324,240 @@ fn attempts(beat: &Beat) -> String {
     out
 }
 
-/// A held wait the table answered because something reached its seat.
-fn woken(call: &Call) -> bool {
-    call.op == Op::Wait && call.held && call.outcome == "woken"
+/// The seats' calls the owner's diagnostics kept, as the report tells them: each seat by
+/// the scene's name for it.
+struct Diagnostics<'a> {
+    calls: &'a [Call],
+    scene: &'static Scene,
+    /// The seats whose sessions called the table, in the scene's order.
+    sessions: Vec<&'static str>,
 }
 
-/// How many of `woke` each of `sessions` had, in words.
-fn tally(woke: &[&Call], sessions: &[&str], name: &dyn Fn(&str) -> String) -> String {
-    let each: Vec<String> = sessions
-        .iter()
-        .map(
-            |seat| match woke.iter().filter(|call| call.seat == *seat).count() {
-                0 => format!("{} none", name(seat)),
-                times => format!("{} {times}", name(seat)),
+/// What the seat's next call met after a refusal.
+enum Recovery<'a> {
+    /// The seat called the table no more.
+    NoLaterCall,
+    /// The seat's client ended next.
+    Ended,
+    /// Its next call was refused too.
+    RefusedAgain(&'a Call),
+    /// Its next call was not refused.
+    Recovered(&'a Call),
+}
+
+impl Recovery<'_> {
+    fn words(&self) -> String {
+        match self {
+            Self::NoLaterCall => "no later call.".to_owned(),
+            Self::Ended => "not recovered: its client ended next.".to_owned(),
+            Self::RefusedAgain(next) => format!(
+                "not recovered: its next call, {}, was refused too.",
+                waits::tool(next)
+            ),
+            Self::Recovered(next) => format!(
+                "recovered: its next call, {}, was {}.",
+                waits::tool(next),
+                next.outcome
+            ),
+        }
+    }
+}
+
+impl<'a> Diagnostics<'a> {
+    fn new(calls: &'a [Call], scene: &'static Scene) -> Self {
+        let sessions = scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| calls.iter().any(|call| call.seat == *seat))
+            .collect();
+        Self {
+            calls,
+            scene,
+            sessions,
+        }
+    }
+
+    /// The scene's name for the seat `seat`.
+    fn name<'s>(&self, seat: &'s str) -> &'s str {
+        self.scene.seat(seat).map_or(seat, |seat| seat.name)
+    }
+
+    /// How many of `woke` each seat whose session called the table had, in words.
+    fn tally(&self, woke: &[&Call]) -> String {
+        let each: Vec<String> = self
+            .sessions
+            .iter()
+            .map(
+                |seat| match woke.iter().filter(|call| call.seat == *seat).count() {
+                    0 => format!("{} none", self.name(seat)),
+                    times => format!("{} {times}", self.name(seat)),
+                },
+            )
+            .collect();
+        or_none(&each.join(", ")).to_owned()
+    }
+
+    /// Whose move woke a seat, in words.
+    fn cause(&self, cause: Option<&Cause>) -> String {
+        match cause {
+            Some(Cause { seat, by, op }) => match by.as_str() {
+                "owner" => format!("the owner as {}", self.name(seat)),
+                "stand-in" => "the scene's prepared words for the GM".to_owned(),
+                _ => format!(
+                    "{}'s session{}",
+                    self.name(seat),
+                    op.map_or(String::new(), |op| format!(
+                        " ({})",
+                        waits::tool_of(op, seat == GM)
+                    ))
+                ),
             },
+            None => "something the table did not note".to_owned(),
+        }
+    }
+
+    /// Each session's wakes among `calls`, and the wakes while one PC alone owed its say.
+    fn wakes(&self, calls: &[(usize, &Call)]) -> String {
+        let mut woke: Vec<&Call> = calls
+            .iter()
+            .map(|(_, call)| *call)
+            .filter(|call| call.woken())
+            .collect();
+        woke.sort_by_key(|call| call.answered);
+        let mut out = format!("  Wakes: {}.\n", self.tally(&woke));
+        for call in &woke {
+            let alone =
+                alone_owed(call).map_or(String::new(), |pc| format!("; only {pc}'s say was owed"));
+            out.push_str(&format!(
+                "    {}  {}, by {}{alone}\n",
+                waits::date(call.answered),
+                self.name(&call.seat),
+                self.cause(call.woken_by.as_ref())
+            ));
+        }
+        let lone: Vec<&String> = woke.iter().filter_map(|call| alone_owed(call)).collect();
+        out.push_str(&format!(
+            "  Wakes while one PC alone owed its say: {}\n",
+            alone_owed_words(&lone)
+        ));
+        out
+    }
+
+    /// The waits among `calls` a seat made while it owed a response, which the table
+    /// answered at once.
+    fn owing(&self, calls: &[(usize, &Call)]) -> String {
+        let each: Vec<String> = calls
+            .iter()
+            .map(|(_, call)| *call)
+            .filter(|call| call.waited_owing())
+            .map(|call| {
+                let pc = self.name(&call.seat);
+                let what = if call.says_owed.iter().any(|owed| owed == pc) {
+                    "its say"
+                } else {
+                    "a response"
+                };
+                format!("{pc} at {}, owing {what}", waits::date(call.asked))
+            })
+            .collect();
+        format!(
+            "  Waits while the seat owed a response: {}.\n",
+            or_none(&each.join("; "))
         )
-        .collect();
-    or_none(&each.join(", ")).to_owned()
+    }
+
+    /// Each refusal among `calls`, and what the seat's next call met.
+    fn refusals(&self, calls: &[(usize, &Call)]) -> String {
+        let refused: Vec<(usize, &Call, &str)> = calls
+            .iter()
+            .filter_map(|(index, call)| call.refusal().map(|why| (*index, *call, why)))
+            .collect();
+        if refused.is_empty() {
+            return "  Refusals: none.\n".to_owned();
+        }
+        let mut out = format!("  Refusals: {}.\n", refused.len());
+        for (index, call, why) in refused {
+            out.push_str(&format!(
+                "    {}  {}'s {}, {why}; {}\n",
+                waits::date(call.asked),
+                self.name(&call.seat),
+                waits::tool(call),
+                self.recovery(index, call).words()
+            ));
+        }
+        out
+    }
+
+    /// What came of the refused `call`, at `index` among every call: what the seat's next
+    /// call met.
+    fn recovery(&self, index: usize, call: &Call) -> Recovery<'a> {
+        let next = self
+            .calls
+            .iter()
+            .enumerate()
+            .filter(|(at, later)| {
+                later.seat == call.seat && (later.asked, *at) > (call.asked, index)
+            })
+            .min_by_key(|(at, later)| (later.asked, *at))
+            .map(|(_, later)| later);
+        match next {
+            None => Recovery::NoLaterCall,
+            Some(next) if next.op == Op::Leave => Recovery::Ended,
+            Some(next) if next.refusal().is_some() => Recovery::RefusedAgain(next),
+            Some(next) => Recovery::Recovered(next),
+        }
+    }
+
+    /// What the whole sitting's calls counted, each counted in the beat `placed` gives it.
+    fn totals(&self, placed: &[(u64, usize, &Call)]) -> String {
+        let calls = self.calls;
+        let mut out = String::new();
+        let woke: Vec<&Call> = calls.iter().filter(|call| call.woken()).collect();
+        out.push_str(&format!("  Wakes: {}.\n", self.tally(&woke)));
+        let lone = woke
+            .iter()
+            .filter(|call| alone_owed(call).is_some())
+            .count();
+        out.push_str(&format!(
+            "  Wakes while one PC alone owed its say: {lone}.\n"
+        ));
+        let owing = calls.iter().filter(|call| call.waited_owing()).count();
+        out.push_str(&format!(
+            "  Waits while the seat owed a response: {owing}.\n"
+        ));
+        let unread = calls.iter().filter(|call| call.unread).count();
+        if unread > 0 {
+            out.push_str(&format!(
+                "  Answers whose beat the diagnostics could not read: {unread}, so whose say was \
+                 owed when they were answered is not known.\n"
+            ));
+        }
+        let refused: Vec<(usize, &Call)> = placed
+            .iter()
+            .filter(|(_, _, call)| call.refusal().is_some())
+            .map(|(_, index, call)| (*index, *call))
+            .collect();
+        let recovered = refused
+            .iter()
+            .filter(|(index, call)| matches!(self.recovery(*index, call), Recovery::Recovered(_)))
+            .count();
+        out.push_str(&format!(
+            "  Refusals: {}; recovered: {recovered}.\n",
+            refused.len()
+        ));
+        let first = calls.iter().map(|call| call.asked).min();
+        let last = calls.iter().map(|call| call.answered).max();
+        out.push_str(&match first.zip(last) {
+            Some((first, last)) => format!(
+                "  The seats' calls ran from {} to {}, {}.\n",
+                waits::date(first),
+                waits::date(last),
+                waits::duration(last.saturating_sub(first))
+            ),
+            None => "  No seat's session called the table.\n".to_owned(),
+        });
+        out
+    }
 }
 
 /// The one PC whose say was owed when `call` was answered, if one alone's was.
@@ -358,52 +566,6 @@ fn alone_owed(call: &Call) -> Option<&String> {
         [one] => Some(one),
         _ => None,
     }
-}
-
-/// Whose move woke a seat, in words.
-fn cause(cause: Option<&Cause>, name: &dyn Fn(&str) -> String) -> String {
-    match cause {
-        Some(Cause { seat, by, op }) => match by.as_str() {
-            "owner" => format!("the owner as {}", name(seat)),
-            "stand-in" => "the scene's prepared words for the GM".to_owned(),
-            _ => format!(
-                "{}'s session{}",
-                name(seat),
-                op.map_or(String::new(), |op| format!(
-                    " ({})",
-                    waits::tool_of(op, seat == GM)
-                ))
-            ),
-        },
-        None => "something the table did not note".to_owned(),
-    }
-}
-
-/// Each session's wakes among `calls`, and the wakes while one PC alone owed its say.
-fn wakes(calls: &[(usize, &Call)], sessions: &[&str], name: &dyn Fn(&str) -> String) -> String {
-    let mut woke: Vec<&Call> = calls
-        .iter()
-        .map(|(_, call)| *call)
-        .filter(|call| woken(call))
-        .collect();
-    woke.sort_by_key(|call| call.answered);
-    let mut out = format!("  Wakes: {}.\n", tally(&woke, sessions, name));
-    for call in &woke {
-        let alone =
-            alone_owed(call).map_or(String::new(), |pc| format!("; only {pc}'s say was owed"));
-        out.push_str(&format!(
-            "    {}  {}, by {}{alone}\n",
-            waits::date(call.answered),
-            name(&call.seat),
-            cause(call.woken_by.as_ref(), name)
-        ));
-    }
-    let lone: Vec<&String> = woke.iter().filter_map(|call| alone_owed(call)).collect();
-    out.push_str(&format!(
-        "  Wakes while one PC alone owed its say: {}\n",
-        alone_owed_words(&lone)
-    ));
-    out
 }
 
 /// How many wakes came while one PC alone owed its say, and whose, in words.
@@ -426,90 +588,6 @@ fn alone_owed_words(lone: &[&String]) -> String {
             format!("{}: {}.", lone.len(), list(&each))
         }
     }
-}
-
-/// The waits a seat made while it owed a response, which the table answered at once.
-fn owing(calls: &[(usize, &Call)], name: &dyn Fn(&str) -> String) -> String {
-    let each: Vec<String> = calls
-        .iter()
-        .map(|(_, call)| *call)
-        .filter(|call| call.op == Op::Wait && call.outcome == "yours")
-        .map(|call| {
-            let pc = name(&call.seat);
-            let what = if call.says_owed.contains(&pc) {
-                "its say"
-            } else {
-                "a response"
-            };
-            format!("{pc} at {}, owing {what}", waits::date(call.asked))
-        })
-        .collect();
-    format!(
-        "  Waits while the seat owed a response: {}.\n",
-        or_none(&each.join("; "))
-    )
-}
-
-/// Whether `call` was refused, in the table's words for why.
-fn refusal(call: &Call) -> Option<&'static str> {
-    match call.outcome.as_str() {
-        "refused" => Some("refused"),
-        "superseded" => Some("refused, as the seat had a new controller"),
-        "left" => Some("refused, as its session had left the seat"),
-        _ => None,
-    }
-}
-
-/// Each refusal among `calls`, and what the seat's next call in `every` met.
-fn refusals(calls: &[(usize, &Call)], every: &[Call], name: &dyn Fn(&str) -> String) -> String {
-    let refused: Vec<&(usize, &Call)> = calls
-        .iter()
-        .filter(|(_, call)| refusal(call).is_some())
-        .collect();
-    if refused.is_empty() {
-        return "  Refusals: none.\n".to_owned();
-    }
-    let mut out = format!("  Refusals: {}.\n", refused.len());
-    for (index, call) in refused {
-        let why = refusal(call).unwrap_or("refused");
-        out.push_str(&format!(
-            "    {}  {}'s {}, {why}; {}\n",
-            waits::date(call.asked),
-            name(&call.seat),
-            waits::tool(call),
-            recovery(*index, call, every)
-        ));
-    }
-    out
-}
-
-/// What came of the refused `call`, at `index` in `every`: whether the seat's next call
-/// was refused too.
-fn recovery(index: usize, call: &Call, every: &[Call]) -> String {
-    let next = every
-        .iter()
-        .enumerate()
-        .filter(|(at, later)| later.seat == call.seat && (later.asked, *at) > (call.asked, index))
-        .min_by_key(|(at, later)| (later.asked, *at))
-        .map(|(_, later)| later);
-    match next {
-        None => "no later call.".to_owned(),
-        Some(next) if next.op == Op::Leave => "not recovered: its client ended next.".to_owned(),
-        Some(next) if refusal(next).is_some() => format!(
-            "not recovered: its next call, {}, was refused too.",
-            waits::tool(next)
-        ),
-        Some(next) => format!(
-            "recovered: its next call, {}, was {}.",
-            waits::tool(next),
-            next.outcome
-        ),
-    }
-}
-
-/// Whether the seat's next call after the refusal at `index` was refused too.
-fn recovered(index: usize, call: &Call, every: &[Call]) -> bool {
-    recovery(index, call, every).starts_with("recovered")
 }
 
 /// `beats`' numbers in words, or `none`.
@@ -613,63 +691,5 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
         "  Beats without narration: {}.\n",
         numbered(&where_(&|beat| !beat.narrated))
     ));
-    out
-}
-
-/// What the whole sitting's diagnostics of the seats' calls counted.
-fn seats(
-    placed: &[(u64, usize, &Call)],
-    sessions: &[&str],
-    name: &dyn Fn(&str) -> String,
-    calls: &[Call],
-) -> String {
-    let mut out = String::new();
-    let woke: Vec<&Call> = calls.iter().filter(|call| woken(call)).collect();
-    out.push_str(&format!("  Wakes: {}.\n", tally(&woke, sessions, name)));
-    let lone = woke
-        .iter()
-        .filter(|call| alone_owed(call).is_some())
-        .count();
-    out.push_str(&format!(
-        "  Wakes while one PC alone owed its say: {lone}.\n"
-    ));
-    let owing = calls
-        .iter()
-        .filter(|call| call.op == Op::Wait && call.outcome == "yours")
-        .count();
-    out.push_str(&format!(
-        "  Waits while the seat owed a response: {owing}.\n"
-    ));
-    let unread = calls.iter().filter(|call| call.unread).count();
-    if unread > 0 {
-        out.push_str(&format!(
-            "  Answers whose beat the diagnostics could not read: {unread}, so whose say was \
-             owed when they were answered is not known.\n"
-        ));
-    }
-    let refused: Vec<(usize, &Call)> = placed
-        .iter()
-        .filter(|(_, _, call)| refusal(call).is_some())
-        .map(|(_, index, call)| (*index, *call))
-        .collect();
-    let recovered = refused
-        .iter()
-        .filter(|(index, call)| recovered(*index, call, calls))
-        .count();
-    out.push_str(&format!(
-        "  Refusals: {}; recovered: {recovered}.\n",
-        refused.len()
-    ));
-    let first = calls.iter().map(|call| call.asked).min();
-    let last = calls.iter().map(|call| call.answered).max();
-    out.push_str(&match first.zip(last) {
-        Some((first, last)) => format!(
-            "  The seats' calls ran from {} to {}, {}.\n",
-            waits::date(first),
-            waits::date(last),
-            waits::duration(last.saturating_sub(first))
-        ),
-        None => "  No seat's session called the table.\n".to_owned(),
-    });
     out
 }
