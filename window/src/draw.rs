@@ -561,25 +561,36 @@ impl Drawing<'_> {
                 .with_children(|content| match &line.sees {
                     Some(sees) => {
                         content
-                            .spawn((
-                                ImageNode::new(self.marks.broken.clone()).with_mode(
-                                    NodeImageMode::Sliced(TextureSlicer {
-                                        border: BorderRect::all(12.0),
-                                        center_scale_mode: SliceScaleMode::Stretch,
-                                        sides_scale_mode: SliceScaleMode::Tile {
-                                            stretch_value: 1.0,
-                                        },
-                                        max_corner_scale: 1.0,
-                                    }),
-                                ),
-                                Node {
-                                    flex_direction: FlexDirection::Column,
-                                    row_gap: px(4),
-                                    padding: UiRect::axes(px(14), px(10)),
-                                    ..default()
-                                },
-                            ))
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(4),
+                                padding: UiRect::axes(px(14), px(10)),
+                                ..default()
+                            })
                             .with_children(|private| {
+                                // The broken outline stands behind the words, the size of
+                                // the box they make: an image laid out by its own size
+                                // would size the box instead.
+                                private.spawn((
+                                    ImageNode::new(self.marks.broken.clone()).with_mode(
+                                        NodeImageMode::Sliced(TextureSlicer {
+                                            border: BorderRect::all(12.0),
+                                            center_scale_mode: SliceScaleMode::Stretch,
+                                            sides_scale_mode: SliceScaleMode::Tile {
+                                                stretch_value: 1.0,
+                                            },
+                                            max_corner_scale: 1.0,
+                                        }),
+                                    ),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: px(0),
+                                        right: px(0),
+                                        top: px(0),
+                                        bottom: px(0),
+                                        ..default()
+                                    },
+                                ));
                                 let names = crate::shown::listed(sees);
                                 self.label(
                                     private,
