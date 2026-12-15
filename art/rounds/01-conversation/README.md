@@ -46,7 +46,7 @@ G keeps E's two costs. Both sides of the display stay empty, and one column show
 
 ## G's further states
 
-The owner settled three exchanges between a player and the GM on 15 December 2026, after G was selected, and asked for them to be drawn. Each is one design in the selected direction, in both themes. They have no alternatives and no clips.
+The owner settled three exchanges between a player and the GM on 15 December 2026, after G was selected, and asked for them to be drawn. Each is one design in the selected direction, in both themes. They have no alternatives and no clips. They were recorded before the owner had looked at them, so they are a first drawing and not a selection.
 
 | State | Light | Dark |
 |---|---|---|
