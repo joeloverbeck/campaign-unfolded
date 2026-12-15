@@ -2,6 +2,7 @@
 //! and by agent sessions through seat-bound tools, at the same headless table.
 
 pub mod admission;
+pub mod beats;
 pub mod boundary;
 pub mod bridge;
 mod clock;
@@ -24,6 +25,6 @@ pub use running::Running;
 pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Again, Answer, Caller, Choice, Controller, Decision, Entry, Lapse, NotSaid, Refused,
+    Act, Again, Answer, Caller, Choice, Controller, Decision, Entry, Kind, Lapse, NotSaid, Refused,
     SeatControl, Table, View, capitalized,
 };
