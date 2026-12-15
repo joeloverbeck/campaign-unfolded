@@ -216,6 +216,160 @@ fn at(within: &str, text: &str) -> usize {
         .unwrap_or_else(|| panic!("No {text:?} in:\n{within}"))
 }
 
+impl Party {
+    /// What the console shows the owner of Ilse's seat, whole: the scene, what Ilse has
+    /// seen and heard, and what needs her response.
+    fn ilse_sees(&mut self) -> String {
+        self.owner.types("/sit ilse");
+        self.owner.sees("You now play Ilse Varrow at this console.");
+        let shown = self.owner.sees("\n> ");
+        shown[at(&shown, TITLE)..].to_owned()
+    }
+
+    /// Every seat's context, as each seat's tools or the console show it: the GM's,
+    /// Garrow's, Maren's and Ilse's.
+    fn contexts(&mut self) -> [String; 4] {
+        [
+            acts(&mut self.gm, "get_context", json!({})),
+            acts(&mut self.garrow, "get_context", json!({})),
+            acts(&mut self.maren, "get_context", json!({})),
+            self.ilse_sees(),
+        ]
+    }
+
+    /// The owner quits the table and runs it again on the same store, as Ilse.
+    fn restarts(&mut self) {
+        self.owner.types("/quit");
+        let ended = self.owner.table.wait().unwrap();
+        assert!(ended.success(), "{ended}");
+        self.owner = Owner::launch(&self.data, &args("--free-play --seat ilse"));
+        self.owner.sees("handed over here.\n> ");
+    }
+}
+
+/// Check that nothing of Ilse's questions for the GM alone, or of the GM's answers to
+/// them, is in what Garrow's or Maren's seat was told, `told`, and that the search finds
+/// them in what the GM's seat was told, `gm`, when it has been told them.
+fn nothing_alone(told: &str, gm: &str, asked: usize) {
+    for words in &ALONE[..asked] {
+        assert!(!holds(told, words), "{words:?} reached a companion:\n{told}");
+        assert!(holds(gm, words), "{words:?} is not in the GM's:\n{gm}");
+    }
+}
+
+/// How many of Ilse's questions for the GM alone, and answers, have been told at `stage`.
+fn alone_by(stage: Stage) -> usize {
+    match stage {
+        Stage::Says => 2,
+        Stage::Question => 3,
+        _ => 4,
+    }
+}
+
+#[test]
+fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_and_open_work() {
+    let data = tempfile::tempdir().unwrap();
+    let mut party = Party::seated(data.path());
+    let mut restarts = Vec::new();
+
+    party.walk(|party, stage| {
+        let before = party.contexts();
+        party.restarts();
+        let after = party.contexts();
+        restarts.push((stage, before, after));
+    });
+    party.owner.leaves();
+
+    let stages: Vec<Stage> = restarts.iter().map(|(stage, ..)| *stage).collect();
+    assert_eq!(
+        stages,
+        [
+            Stage::Says,
+            Stage::Question,
+            Stage::Resolving,
+            Stage::Clarification,
+            Stage::Check,
+            Stage::Rolled,
+            Stage::Opening
+        ]
+    );
+    let seats = ["the GM", "Garrow", "Maren", "Ilse"];
+    for (stage, before, after) in &restarts {
+        for ((seat, before), after) in seats.iter().zip(before).zip(after) {
+            assert_eq!(after, before, "{seat}'s context at {stage:?} after a restart");
+        }
+        // The recap after a restart carries nothing of Ilse's questions for the GM alone.
+        let [gm, garrow, maren, _] = after;
+        for companion in [garrow, maren] {
+            nothing_alone(companion, gm, alone_by(*stage));
+        }
+    }
+    // The open work each stage left, as the seat whose work it is finds it after the
+    // restart.
+    let work = |stage: Stage, seat: usize| {
+        let (.., after) = restarts.iter().find(|(at, ..)| *at == stage).unwrap();
+        after[seat].clone()
+    };
+    for (stage, seat, needs) in [
+        (Stage::Says, 2, "Needs your response: Your say in beat 1"),
+        (Stage::Says, 3, "Needs your response: Your say in beat 1"),
+        (Stage::Says, 1, "Nothing needs your response now."),
+        (
+            Stage::Question,
+            0,
+            "Needs your response: Answer question 3 from Maren Esk: Does the wheel turn freely?",
+        ),
+        (
+            Stage::Question,
+            0,
+            "Question 4 from Ilse Varrow, for you alone, waits for your answer: Can I hear \
+             voices in the loft?",
+        ),
+        (
+            Stage::Question,
+            2,
+            "Your question waits for the GM's answer: Does the wheel turn freely?",
+        ),
+        (
+            Stage::Question,
+            3,
+            "Your question for the GM alone waits for its answer: Can I hear voices in the \
+             loft?",
+        ),
+        (
+            Stage::Resolving,
+            0,
+            "Needs your response: Resolve Garrow Teague's attempt in beat 1",
+        ),
+        (
+            Stage::Clarification,
+            1,
+            "Needs your response: Answer the GM about your attempt in beat 1, or withdraw it. \
+             The GM asks: Are you lifting the wheel, or freeing the cart for Odile?",
+        ),
+        (
+            Stage::Check,
+            1,
+            "Needs your response: Roll the dice for your attempt in beat 1, or withdraw it.",
+        ),
+        (
+            Stage::Rolled,
+            0,
+            "Needs your response: Resolve Garrow Teague's attempt in beat 1 from its roll.",
+        ),
+        (Stage::Opening, 0, "Needs your response: Open beat 2."),
+    ] {
+        let context = work(stage, seat);
+        assert!(context.contains(needs), "{stage:?}: {needs:?} in:\n{context}");
+    }
+    // Each PC's count of questions, kept through every restart while the beat is open.
+    for (seat, count) in [(1, "1 of 3"), (2, "1 of 3"), (3, "2 of 3")] {
+        let count = format!("Questions you have asked the GM in beat 1: {count}.");
+        let context = work(Stage::Question, seat);
+        assert!(context.contains(&count), "{count:?} in:\n{context}");
+    }
+}
+
 #[test]
 fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_that_waits_while_it_owes_its_say()
  {
