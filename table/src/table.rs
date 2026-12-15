@@ -367,8 +367,8 @@ pub enum Lapse {
     StoppedWaiting,
     /// Its client ended, and its MCP server left the seat.
     Ended,
-    /// Its client ended after the scene had ended, as one is expected to: nothing at the
-    /// table waits for it.
+    /// In free play, its client ended after the scene had ended, as one is expected to:
+    /// nothing at the table waits for it.
     EndedAfterTheScene,
     /// In free play, it waited for the table while it owed a response it had been told
     /// of: its say in the beat `say`, or other work of its own when `say` is `None`. The
@@ -1791,7 +1791,9 @@ impl Table {
             Request::Wait { .. } => unreachable!("A wait is held"),
             Request::Leave { identity } => {
                 if let Some(seat) = seat {
-                    let lapse = if self.play.ended() {
+                    // The seats' windows close after free play ends. The prepared scene's
+                    // owner keeps the way to start a session again.
+                    let lapse = if self.play.in_beats() && self.play.ended() {
                         Lapse::EndedAfterTheScene
                     } else {
                         Lapse::Ended
