@@ -216,7 +216,7 @@ mod tests {
         let drawn = "\u{201c}Don\u{2019}t\u{201d} \u{2018}a\u{2019} \u{2013} \u{2014} \u{2026} é è ê ë à â ç ñ ö ü ß Æ œ";
         for character in drawn.chars().filter(|c| !c.is_whitespace()) {
             assert!(
-                FILES[0].1.len() > 0 && held_by(FILES[0].1, character),
+                held_by(FILES[0].1, character),
                 "Alegreya holds {character:?}"
             );
         }

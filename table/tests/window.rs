@@ -53,9 +53,7 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
 /// The beat whose say the seat seen as `view` owes, if it owes one.
 fn say_owed(view: &Value) -> Option<u64> {
     let question = view["pending"]["question"].as_str()?;
-    question
-        .strip_prefix("Your say in beat ")
-        .map(number_in)
+    question.strip_prefix("Your say in beat ").map(number_in)
 }
 
 fn entries(answer: &Value, field: &str) -> Vec<Value> {
@@ -105,7 +103,10 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
         }
         let woken = window.follows(&never).join().unwrap().unwrap();
         assert_eq!(woken["status"], "woken", "{woken}");
-        assert_ne!(woken["view"], view, "A follow answered with nothing changed");
+        assert_ne!(
+            woken["view"], view,
+            "A follow answered with nothing changed"
+        );
         told.extend(entries(&woken, "new"));
         view = woken["view"].clone();
         follows += 1;
@@ -125,7 +126,10 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
     // The owner stops the scene from the console while the window plays Ilse.
     owner.types("/stop");
     owner.sees("The party stops here.");
-    let ended = held.join().unwrap().expect("The end answers the window's follow");
+    let ended = held
+        .join()
+        .unwrap()
+        .expect("The end answers the window's follow");
     told.extend(entries(&ended, "new"));
     for seat in [garrow, maren, gm] {
         seat.join().expect("Each seat played to the end");
@@ -134,8 +138,14 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
     let last = window.context();
     owner.leaves();
 
-    assert_eq!(quiet, holding, "Nothing woke a seat while Ilse held her say");
-    assert!(!followed_on, "Nothing answered the window while Ilse held her say");
+    assert_eq!(
+        quiet, holding,
+        "Nothing woke a seat while Ilse held her say"
+    );
+    assert!(
+        !followed_on,
+        "Nothing answered the window while Ilse held her say"
+    );
     assert_eq!(ended["view"]["ended"], true, "{ended}");
     assert_eq!(
         told,
@@ -262,7 +272,10 @@ fn opening_and_closing_the_window_changes_nothing_at_the_table_and_the_console_p
         "Each handed-over seat's epoch has its launch file: {files_before:?}"
     );
     assert!(!gm_woken, "Opening and closing the window woke no seat");
-    assert!(ilse.is_some(), "The say Ilse had at the console reached the GM: {woke}");
+    assert!(
+        ilse.is_some(),
+        "The say Ilse had at the console reached the GM: {woke}"
+    );
     assert_eq!(
         after, before,
         "Garrow's and Maren's contexts, compared whole, are as they were before the window"

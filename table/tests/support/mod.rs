@@ -22,14 +22,12 @@ pub fn program(name: &str) -> PathBuf {
         "campaign-seat" => option_env!("CARGO_BIN_EXE_campaign-seat"),
         _ => None,
     };
-    let program = built.map_or_else(
-        || {
-            let window = option_env!("CARGO_BIN_EXE_campaign-window")
-                .expect("The table's tests or the window's run this");
-            Path::new(window).with_file_name(name)
-        },
-        PathBuf::from,
-    );
+    let beside_window = option_env!("CARGO_BIN_EXE_campaign-window")
+        .map(|window| Path::new(window).with_file_name(name));
+    let program = built
+        .map(PathBuf::from)
+        .or(beside_window)
+        .expect("The table's tests or the window's run this");
     assert!(
         program.exists(),
         "{} is not built: build it with `cargo build --locked -p campaign-table`",
