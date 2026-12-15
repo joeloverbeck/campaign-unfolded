@@ -27,9 +27,16 @@
 //! counts a question another PC asked the GM alone. The GM's work, which sees every
 //! question, is told by a number that counts them too ([`Beat::told`]).
 //!
+//! **Clarification and withdrawal.** Before resolving the attempt in hand, the GM may ask
+//! its player one clarification: what they are after, or how they go about it. The player
+//! answers, which stays with the attempt and adds none, or withdraws the attempt: it is not
+//! made, the say's words stand, and that PC attempts nothing else in the beat. A player
+//! withdraws only while what the GM asked of the attempt waits for them ([`Awaited`]); the
+//! clarification wakes its player, and the answer or withdrawal wakes the GM (PACE-16,
+//! PACE-17).
+//!
 //! Everything here is recorded in the table's store, so a table that starts again finds
-//! the beat where it was. Clarifications, withdrawals and checks have their own places in
-//! later work: a beat being resolved is where they will stand.
+//! the beat where it was. Checks have their own place in later work.
 
 use crate::render::list;
 use crate::scene::{GM, GM_NAME, Scene};
@@ -76,8 +83,55 @@ pub(crate) struct Said {
     pub declared: u64,
     /// What the PC attempts, or `None` for a pass.
     pub attempt: Option<String>,
-    /// Whether the GM has resolved its attempt.
-    pub resolved: bool,
+    /// Where its attempt stands.
+    pub standing: Standing,
+    /// The GM's one clarification of its attempt, with the player's answer once given.
+    pub clarification: Option<Clarification>,
+}
+
+/// Where a say's attempt stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// Declared, and not yet resolved.
+    Declared,
+    /// The GM has resolved it.
+    Resolved,
+    /// Its player withdrew it: it is not made.
+    Withdrawn,
+}
+
+/// What the GM asked of the attempt in hand that waits for its player, who may then
+/// withdraw the attempt instead (PACE-16, PACE-17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Awaited {
+    /// The GM's clarification, which the player answers.
+    Clarification,
+}
+
+impl Awaited {
+    /// What the table waits for the PC `pc` to do, as the GM is told it.
+    fn waits(self, pc: &str) -> String {
+        match self {
+            Self::Clarification => {
+                format!(
+                    "The table waits for {pc} to answer your clarification or withdraw the attempt."
+                )
+            }
+        }
+    }
+}
+
+impl Said {
+    /// What the GM asked of this attempt that waits for its player, if anything.
+    pub fn awaits(&self) -> Option<Awaited> {
+        if self.attempt.is_none() || self.standing != Standing::Declared {
+            return None;
+        }
+        match &self.clarification {
+            Some(Clarification { answer: None, .. }) => Some(Awaited::Clarification),
+            _ => None,
+        }
+    }
 }
 
 /// How many questions each PC may ask the GM in a beat (PACE-14).
@@ -210,18 +264,31 @@ impl Beat {
     pub fn in_hand(&self) -> Option<&Said> {
         self.says
             .iter()
-            .find(|said| said.attempt.is_some() && !said.resolved)
+            .find(|said| said.attempt.is_some() && said.standing == Standing::Declared)
     }
 
     /// The number the open work of `seat` is told by, if it has any. An owed say is told
     /// by the revision at which its beat opened, so another seat's say does not tell it
-    /// again; the GM's work by the revision that gave it.
+    /// again; what the GM asked of an attempt's player by the revision that gave it; a
+    /// question by the number it was told by when asked, and the GM's other work by
+    /// [`Beat::told`] as it stands.
     pub fn pending(&self, scene: &Scene, seat: &str) -> Option<u64> {
         match self.stage {
             Stage::Open if self.owes(scene, seat) => Some(self.opened),
             // While the beat is open, the GM's only work is to answer what it is asked.
             Stage::Open if seat == GM => self.waiting().next().map(|question| question.told),
-            Stage::Opening | Stage::Resolving if seat == GM => Some(self.told()),
+            Stage::Opening if seat == GM => Some(self.told()),
+            Stage::Resolving => {
+                let player = self.in_hand().filter(|said| said.awaits().is_some());
+                match player.map(|said| said.seat) {
+                    Some(player) if seat == player => Some(self.revision),
+                    // While its player has the attempt in hand, the GM's only work is a
+                    // question still waiting.
+                    Some(_) if seat == GM => self.waiting().next().map(|_| self.told()),
+                    None if seat == GM => Some(self.told()),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -432,7 +499,8 @@ impl Beat {
             seat,
             declared: self.says.len() as u64 + 1,
             attempt: attempt.map(str::to_owned),
-            resolved: false,
+            standing: Standing::Declared,
+            clarification: None,
         };
         let mut beat = self.moved();
         beat.says.push(said.clone());
@@ -584,7 +652,7 @@ impl Beat {
     }
 
     /// The GM answers question `number` with `reply` and `words`, to whoever saw it asked.
-    pub fn answer(
+    pub fn answer_question(
         &self,
         scene: &Scene,
         number: u64,
@@ -642,9 +710,10 @@ impl Beat {
                 waiting.number,
                 name(scene, waiting.seat)
             ),
-            (None, Stage::Resolving, Some(said)) => {
-                format!(" Resolve {}'s attempt next.", name(scene, said.seat))
-            }
+            (None, Stage::Resolving, Some(said)) => match said.awaits() {
+                Some(awaited) => format!(" {}", awaited.waits(name(scene, said.seat))),
+                None => format!(" Resolve {}'s attempt next.", name(scene, said.seat)),
+            },
             (None, Stage::Opening, _) => format!(" Open beat {} next.", beat.number),
             _ => String::new(),
         };
@@ -657,18 +726,15 @@ impl Beat {
         })
     }
 
-    /// The GM resolves the attempt of the PC named `pc` in beat `number`, telling what
-    /// follows in `parts`.
-    pub fn resolve(
+    /// The attempt in hand in beat `number`, which the GM names as the PC `pc`'s, and that
+    /// PC's name: what the GM acts on next, in the order the beat's attempts were declared,
+    /// or why it cannot.
+    fn at_hand(
         &self,
         scene: &Scene,
         number: u64,
         pc: &str,
-        parts: &[Part],
-    ) -> Result<Next, String> {
-        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
-            self.unanswered(scene, "resolve an attempt")?;
-        }
+    ) -> Result<(&Said, &'static str), String> {
         match self.stage {
             Stage::Ended => return Err(SCENE_ENDED.to_owned()),
             Stage::Open => {
@@ -684,7 +750,7 @@ impl Beat {
             }
             Stage::Opening => {
                 return Err(format!(
-                    "Every attempt of beat {} is resolved. Open beat {} next.",
+                    "Every attempt of beat {} is resolved or withdrawn. Open beat {} next.",
                     self.number - 1,
                     self.number
                 ));
@@ -711,7 +777,7 @@ impl Beat {
             .iter()
             .find(|candidate| names(candidate.name, pc))
             .map(|candidate| candidate.id)
-            .ok_or_else(|| format!("Name the PC whose attempt you resolve: {first}."))?;
+            .ok_or_else(|| format!("Name the PC whose attempt is in hand: {first}."))?;
         let named = name(scene, seat);
         match self.said(seat) {
             Some(Said { attempt: None, .. }) => {
@@ -720,9 +786,21 @@ impl Beat {
                     self.number
                 ));
             }
-            Some(Said { resolved: true, .. }) => {
+            Some(Said {
+                standing: Standing::Resolved,
+                ..
+            }) => {
                 return Err(format!(
                     "{named}'s attempt in beat {} is resolved already.",
+                    self.number
+                ));
+            }
+            Some(Said {
+                standing: Standing::Withdrawn,
+                ..
+            }) => {
+                return Err(format!(
+                    "{named} withdrew their attempt in beat {}: it is not made.",
                     self.number
                 ));
             }
@@ -734,6 +812,210 @@ impl Beat {
                  first: a beat's attempts are resolved in the order they were declared."
             ));
         }
+        Ok((in_hand, named))
+    }
+
+    /// The GM asks the player of the attempt in hand in beat `number`, the PC named `pc`,
+    /// its one clarification: `words`, on what they are after or how they go about it.
+    pub fn clarify(
+        &self,
+        scene: &Scene,
+        number: u64,
+        pc: &str,
+        words: &str,
+    ) -> Result<Next, String> {
+        let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        if in_hand.clarification.is_some() {
+            let now = match in_hand.awaits() {
+                Some(awaited) => awaited.waits(named),
+                None => format!("Resolve {named}'s attempt now."),
+            };
+            return Err(format!(
+                "You have asked about {named}'s attempt. Each attempt has one clarification. \
+                 {now}"
+            ));
+        }
+        let words = filled(Some(words))
+            .ok_or("Ask something: a clarification has words.")?
+            .to_owned();
+        let seat = in_hand.seat;
+        let events = vec![Event {
+            resolves: Some(seat.to_owned()),
+            ..event(scene, Kind::Clarification, self.number, None, &words)
+        }];
+        let asked = Said {
+            clarification: Some(Clarification {
+                asked: words,
+                answer: None,
+            }),
+            ..in_hand.clone()
+        };
+        Ok(Next {
+            beat: self.moved().with(&asked),
+            events,
+            says: vec![(self.number, asked)],
+            questions: Vec::new(),
+            answer: format!(
+                "You asked {named} about the attempt. The table waits for {named} to answer, or \
+                 to withdraw it."
+            ),
+        })
+    }
+
+    /// The PC `seat` answers, in `words`, the GM's clarification of its attempt in beat
+    /// `number`. The answer stays with the attempt, and adds none.
+    pub fn answer(
+        &self,
+        scene: &Scene,
+        seat: &'static str,
+        number: u64,
+        words: &str,
+    ) -> Result<Next, String> {
+        if scene.pc(seat).is_none() {
+            return Err("Only a PC answers the GM about its attempt.".to_owned());
+        }
+        let Some(said) = self
+            .awaited(seat, number)
+            .filter(|said| said.awaits() == Some(Awaited::Clarification))
+        else {
+            return Err(format!(
+                "{} You answer the GM only when it asks about your attempt.",
+                self.nothing_awaits(seat, number)
+            ));
+        };
+        let words = filled(Some(words))
+            .ok_or("Answer the GM in words, or withdraw the attempt.")?
+            .to_owned();
+        let events = vec![Event {
+            speaker: Some(seat.to_owned()),
+            ..event(scene, Kind::Clarified, self.number, None, &words)
+        }];
+        let answered = Said {
+            clarification: said
+                .clarification
+                .clone()
+                .map(|clarification| Clarification {
+                    answer: Some(words),
+                    ..clarification
+                }),
+            ..said.clone()
+        };
+        Ok(Next {
+            beat: self.moved().with(&answered),
+            events,
+            says: vec![(self.number, answered)],
+            questions: Vec::new(),
+            answer: format!(
+                "Your answer is recorded with your attempt in beat {}. Everyone present sees it, \
+                 and the GM resolves the attempt.",
+                self.number
+            ),
+        })
+    }
+
+    /// The PC `seat` withdraws its attempt in beat `number`, while what the GM asked of it
+    /// waits for them. The attempt is not made, the say's words stand, and the PC attempts
+    /// nothing else in the beat: the GM goes on to the next attempt.
+    pub fn withdraw(&self, scene: &Scene, seat: &'static str, number: u64) -> Result<Next, String> {
+        if scene.pc(seat).is_none() {
+            return Err("Only a PC withdraws its attempt: the GM resolves it.".to_owned());
+        }
+        let Some(said) = self.awaited(seat, number) else {
+            return Err(format!(
+                "{} A player withdraws an attempt only while the GM's clarification of it, or a \
+                 check called on it, waits for them.",
+                self.nothing_awaits(seat, number)
+            ));
+        };
+        let attempt = said.attempt.as_deref().unwrap_or_default();
+        let events = vec![Event {
+            speaker: Some(seat.to_owned()),
+            ..event(scene, Kind::Withdrawal, self.number, None, attempt)
+        }];
+        let withdrawn = Said {
+            standing: Standing::Withdrawn,
+            ..said.clone()
+        };
+        let mut beat = self.moved().with(&withdrawn);
+        if beat.in_hand().is_none() {
+            beat = beat.closed();
+        }
+        Ok(Next {
+            beat,
+            events,
+            says: vec![(self.number, withdrawn)],
+            questions: Vec::new(),
+            answer: format!(
+                "You withdrew your attempt in beat {}. It is not made, and your words stand.",
+                self.number
+            ),
+        })
+    }
+
+    /// The attempt of the PC `seat` in beat `number`, while what the GM asked of it waits
+    /// for them.
+    fn awaited(&self, seat: &str, number: u64) -> Option<&Said> {
+        self.in_hand()
+            .filter(|said| said.seat == seat && number == self.number && said.awaits().is_some())
+    }
+
+    /// Why nothing the GM asked of an attempt of the PC `seat` in beat `number` waits for
+    /// them now, in words.
+    fn nothing_awaits(&self, seat: &str, number: u64) -> String {
+        if self.stage == Stage::Ended {
+            return SCENE_ENDED.to_owned();
+        }
+        let opened = self.stage != Stage::Opening;
+        if number > self.number || (number == self.number && !opened) {
+            return format!("Beat {number} is not open yet.");
+        }
+        if number < self.number {
+            return format!("Beat {number} has closed.");
+        }
+        match self.said(seat) {
+            None => format!("You have no attempt in beat {number}."),
+            Some(Said { attempt: None, .. }) => {
+                format!("You passed in beat {number}: you have no attempt in it.")
+            }
+            Some(Said {
+                standing: Standing::Resolved,
+                ..
+            }) => format!("Your attempt in beat {number} is resolved."),
+            Some(Said {
+                standing: Standing::Withdrawn,
+                ..
+            }) => format!("You have withdrawn your attempt in beat {number}."),
+            Some(Said {
+                clarification:
+                    Some(Clarification {
+                        answer: Some(_), ..
+                    }),
+                ..
+            }) => format!(
+                "You have answered the GM about your attempt in beat {number}, and it stands until \
+                 the GM resolves it."
+            ),
+            Some(_) => format!("Your attempt in beat {number} stands until the GM resolves it."),
+        }
+    }
+
+    /// The GM resolves the attempt of the PC named `pc` in beat `number`, telling what
+    /// follows in `parts`.
+    pub fn resolve(
+        &self,
+        scene: &Scene,
+        number: u64,
+        pc: &str,
+        parts: &[Part],
+    ) -> Result<Next, String> {
+        if matches!(self.stage, Stage::Opening | Stage::Resolving) {
+            self.unanswered(scene, "resolve an attempt")?;
+        }
+        let (in_hand, named) = self.at_hand(scene, number, pc)?;
+        if let Some(awaited) = in_hand.awaits() {
+            return Err(format!("{} Resolve it after that.", awaited.waits(named)));
+        }
+        let seat = in_hand.seat;
         let parts = told(scene, parts)?;
         if parts.is_empty() {
             return Err(
@@ -749,16 +1031,11 @@ impl Beat {
                 .iter()
                 .map(|part| part.event(scene, self.number, Some(seat))),
         );
-        let mut beat = self.moved();
         let resolved = Said {
-            resolved: true,
+            standing: Standing::Resolved,
             ..in_hand.clone()
         };
-        for said in &mut beat.says {
-            if said.seat == seat {
-                said.resolved = true;
-            }
-        }
+        let mut beat = self.moved().with(&resolved);
         let answer = match beat.in_hand() {
             Some(next) => format!(
                 "{named}'s attempt is resolved. Resolve {}'s attempt next.",
@@ -768,8 +1045,8 @@ impl Beat {
                 let opening = self.number + 1;
                 beat = beat.closed();
                 format!(
-                    "{named}'s attempt is resolved, and so is every attempt of beat {}. Open \
-                     beat {opening} next.",
+                    "{named}'s attempt is resolved, and no attempt of beat {} is left to \
+                     resolve. Open beat {opening} next.",
                     self.number
                 )
             }
@@ -781,6 +1058,16 @@ impl Beat {
             questions: Vec::new(),
             answer,
         })
+    }
+
+    /// The beat with `said` in place of the say of its PC.
+    fn with(mut self, said: &Said) -> Self {
+        for given in &mut self.says {
+            if given.seat == said.seat {
+                given.clone_from(said);
+            }
+        }
+        self
     }
 }
 
@@ -916,6 +1203,22 @@ pub struct Attempted {
     pub by: String,
     pub attempt: String,
     pub resolved: bool,
+    /// Whether its player withdrew it: it is not made.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
+    /// The GM's clarification of it, with its player's answer once given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarification: Option<Clarification>,
+}
+
+/// The GM's one clarification of an attempt, and its player's answer once given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clarification {
+    /// What the GM asked: what the PC is after, or how they go about it.
+    pub asked: String,
+    /// The player's answer; `None` while the clarification waits for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
 }
 
 /// The questions to the GM as one seat may see them.

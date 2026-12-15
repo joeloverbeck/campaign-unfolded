@@ -1,7 +1,7 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
 use crate::admission::Client;
-use crate::beats::{Beat, Question, Reply, Said, Stage};
+use crate::beats::{Beat, Clarification, Question, Reply, Said, Stage, Standing};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -361,10 +361,12 @@ impl Store {
         )?)
     }
 
-    /// The says given in beat `beat`, in the order they were declared.
+    /// The says given in beat `beat`, in the order they were declared, each with the GM's
+    /// clarification of its attempt.
     fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT seat, declared, attempt, state FROM says WHERE beat = ?1 ORDER BY declared",
+            "SELECT seat, declared, attempt, state, asked, answer FROM says WHERE beat = ?1
+             ORDER BY declared",
         )?;
         let rows = statement.query_map([i64::try_from(beat).unwrap_or(i64::MAX)], |row| {
             Ok((
@@ -372,16 +374,29 @@ impl Store {
                 row.get::<_, i64>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         let mut says = Vec::new();
         for row in rows {
-            let (seat, declared, attempt, state) = row?;
+            let (seat, declared, attempt, state, asked, answer) = row?;
+            let standing = match state.as_str() {
+                PASSED | DECLARED => Standing::Declared,
+                RESOLVED => Standing::Resolved,
+                WITHDRAWN => Standing::Withdrawn,
+                state => {
+                    return Err(StoreError(format!(
+                        "the store's say state {state} is not one this table knows"
+                    )));
+                }
+            };
             says.push(Said {
                 seat: self.seat(&seat)?.id,
                 declared: declared.unsigned_abs(),
                 attempt,
-                resolved: state == RESOLVED,
+                standing,
+                clarification: asked.map(|asked| Clarification { asked, answer }),
             });
         }
         Ok(says)
@@ -542,20 +557,25 @@ impl Store {
                 ],
             )?;
             for (at, said) in &moved.says {
-                let state = match (&said.attempt, said.resolved) {
+                let state = match (&said.attempt, said.standing) {
                     (None, _) => PASSED,
-                    (Some(_), false) => DECLARED,
-                    (Some(_), true) => RESOLVED,
+                    (Some(_), Standing::Declared) => DECLARED,
+                    (Some(_), Standing::Resolved) => RESOLVED,
+                    (Some(_), Standing::Withdrawn) => WITHDRAWN,
                 };
+                let clarification = said.clarification.as_ref();
                 transaction.execute(
-                    "INSERT OR REPLACE INTO says (beat, seat, declared, attempt, state)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT OR REPLACE INTO says
+                         (beat, seat, declared, attempt, state, asked, answer)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         number(*at),
                         said.seat,
                         number(said.declared),
                         said.attempt,
-                        state
+                        state,
+                        clarification.map(|clarification| &clarification.asked),
+                        clarification.and_then(|clarification| clarification.answer.as_ref())
                     ],
                 )?;
             }
@@ -750,15 +770,17 @@ fn gained(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// How the store records a say: a pass, an attempt the GM has yet to resolve, or one it
-/// resolved.
+/// How the store records a say: a pass, an attempt the GM has yet to resolve, one it
+/// resolved, or one its player withdrew.
 const PASSED: &str = "passed";
 const DECLARED: &str = "declared";
 const RESOLVED: &str = "resolved";
+const WITHDRAWN: &str = "withdrawn";
 
 /// The tables a scene of free play keeps its beat, says and questions in: one row for the
-/// beat the table holds, one for each say in each beat, and one for each question asked,
-/// with the kind of its answer once the GM answers.
+/// beat the table holds; one for each say in each beat, with the GM's clarification of its
+/// attempt and the player's answer; and one for each question asked, with the kind of its
+/// answer once the GM answers.
 fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS beat (
@@ -774,6 +796,8 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
              declared INTEGER NOT NULL,
              attempt TEXT,
              state TEXT NOT NULL,
+             asked TEXT,
+             answer TEXT,
              PRIMARY KEY (beat, seat)
          );
          CREATE TABLE IF NOT EXISTS questions (

@@ -30,6 +30,13 @@ pub fn entry(entry: &Entry) -> String {
             };
             format!("The GM answers {asker}{alone}. {kind}: {}", entry.text)
         }
+        Kind::Clarification => format!(
+            "The GM asks about {}'s attempt: {}",
+            entry.resolves.as_deref().unwrap_or("someone"),
+            entry.text
+        ),
+        Kind::Clarified => format!("{speaker} clarifies: {}", entry.text),
+        Kind::Withdrawal => format!("{speaker} withdraws the attempt: {}", entry.text),
         Kind::Said | Kind::Narration | Kind::Speech | Kind::Words => {
             match (&entry.speaker, &entry.to) {
                 (Some(speaker), Some(to)) => {
@@ -222,6 +229,8 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
         for (number, attempted) in beat.attempts.iter().enumerate() {
             let state = if attempted.resolved {
                 " (resolved)"
+            } else if attempted.withdrawn {
+                " (withdrawn)"
             } else {
                 ""
             };
@@ -231,6 +240,18 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
                 attempted.by,
                 attempted.attempt
             ));
+            if let Some(clarification) = &attempted.clarification {
+                out.push_str(&format!("     The GM asked: {}\n", clarification.asked));
+                match &clarification.answer {
+                    Some(answer) => {
+                        out.push_str(&format!("     {} clarified: {answer}\n", attempted.by));
+                    }
+                    None => out.push_str(&format!(
+                        "     The table waits for {} to answer or withdraw it.\n",
+                        attempted.by
+                    )),
+                }
+            }
         }
     }
     match &view.pending {

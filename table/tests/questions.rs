@@ -1064,3 +1064,57 @@ fn stand_ins_that_answer_every_wake_ask_and_answer_questions_and_fall_quiet_whil
         "{gm_woke:?}"
     );
 }
+
+#[test]
+fn a_question_still_waiting_while_the_gms_clarification_waits_for_its_player_is_the_gms_work() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let mule = "Is the mule calm enough to pull?";
+
+    opens(&mut gm, 1, MILL);
+    acts(&mut maren, "ask_gm", json!({"beat": 1, "words": mule}));
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "attempt": "Force the loft door."}),
+    );
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    owner.types("/pass");
+    owner.sees("Said in beat 1.");
+    let clarify = json!({"beat": 1, "pc": "Garrow Teague", "words": "Break it, or ease it?"});
+    acts(&mut gm, "ask_about_attempt", clarify);
+    // The clarification waits for Garrow, and the question still waits for the GM, who is
+    // told so without waiting for Garrow.
+    let (mut gm, gm_woken) = woken(holds_a_wait(gm));
+    let answered = acts(
+        &mut gm,
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "Calm, and hungry."}),
+    );
+    acts(
+        &mut garrow,
+        "answer_gm",
+        json!({"beat": 1, "words": "Ease it, quietly."}),
+    );
+    let outcome = json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "It gives."}]});
+    let resolved = acts(&mut gm, "narrate_outcome", outcome);
+    owner.leaves();
+
+    assert!(
+        gm_woken.contains(&format!(
+            "Needs your response: Answer question 1 from Maren Esk: {mule}"
+        )),
+        "{gm_woken}"
+    );
+    assert!(
+        answered.ends_with(
+            "Everyone present sees the answer. The table waits for Garrow Teague to answer \
+             your clarification or withdraw the attempt."
+        ),
+        "{answered}"
+    );
+    assert!(
+        resolved.contains("Garrow Teague's attempt is resolved"),
+        "{resolved}"
+    );
+}

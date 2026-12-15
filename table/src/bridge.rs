@@ -10,9 +10,10 @@
 //!
 //! **Roles.** In a prepared scene, a PC's session gets the tools to speak and to choose;
 //! the GM's gets the tools to narrate, to pose a decision and to narrate what follows it.
-//! In a scene of free play, a PC's session gets the tools to have its say and to ask the
-//! GM a question; the GM's gets the tools to open a beat, to answer a question and to
-//! resolve an attempt. All can read their seat and wait.
+//! In a scene of free play, a PC's session gets the tools to have its say, to ask the GM
+//! a question, to answer the GM's clarification of its attempt and to withdraw the
+//! attempt; the GM's gets the tools to open a beat, to answer a question, to ask a
+//! clarification of an attempt and to resolve it. All can read their seat and wait.
 //! A seat is offered only the tools its role and scene can use; the table, not the list
 //! of tools, decides what a seat may do.
 //!
@@ -84,9 +85,14 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      question is not your say and attempts nothing. Everyone present sees it and its answer \
      unless you ask the GM alone. You have three questions in each beat. An attempt has not \
      happened until the GM resolves it; the GM answers every question, then resolves a \
-     beat's attempts in the order they were declared, then opens the next beat. Nothing \
-     times out. When nothing needs you, call wait_for_event: it returns when the next beat \
-     opens, when the GM answers your question, or when something else needs you.";
+     beat's attempts in the order they were declared, then opens the next beat. Before \
+     resolving your attempt, the GM may ask you one clarification: what your PC is after, \
+     or how they go about it. Answer it with answer_gm, which makes the attempt exact and \
+     adds no other, or withdraw the attempt with withdraw_attempt: a withdrawn attempt is \
+     not made, your words stand, and your PC attempts nothing else in that beat. Otherwise \
+     what is said is said. Nothing times out. When nothing needs you, call wait_for_event: \
+     it returns when the next beat opens, when the GM answers your question, or when \
+     something else needs you.";
 
 const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. Call \
      get_context to see the scene, your preparation, the beat and what needs your response. \
@@ -102,10 +108,14 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      question for you alone and its answer reach that PC alone. Answer every question before \
      you resolve an attempt or open a beat. After the last say, resolve the attempts one at \
      a time, in the order they were declared, with narrate_outcome, telling what follows \
-     each; then open the next beat. When an attempt would bring a consequence on another PC, \
-     stop there and ask that PC by name, and settle it after their next say. When nothing \
-     needs you, call wait_for_event: it returns when a question is asked, when the last say \
-     arrives or when something else needs you.";
+     each; then open the next beat. Before resolving an attempt, you may ask its player one \
+     clarification with ask_about_attempt: what they are after, or how they go about it. Do \
+     not settle an unclear attempt against the player without asking. The player answers, \
+     which makes the attempt exact and adds no other, or withdraws the attempt: a withdrawn \
+     attempt is not made, and you go on to the next. When an attempt would bring a \
+     consequence on another PC, stop there and ask that PC by name, and settle it after \
+     their next say. When nothing needs you, call wait_for_event: it returns when a question \
+     is asked, when the last say arrives or when something else needs you.";
 
 /// What a seat that has had its say is told to do instead of speaking.
 const MEANWHILE: &str = "Call wait_for_event: it returns when you may speak again and something \
@@ -685,6 +695,30 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
                 "parts": parts()?,
             }))
         }),
+        (Role::FreeGm, "ask_about_attempt") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "ask_about_attempt",
+                "key": format!("ask_about_attempt/{arguments}"),
+                "beat": beat,
+                "pc": text("pc")?,
+                "words": text("words")?,
+            }))
+        }),
+        (Role::FreePc, "answer_gm") => beat().and_then(|beat| {
+            Ok(json!({
+                "op": "answer_gm",
+                "key": format!("answer_gm/{arguments}"),
+                "beat": beat,
+                "words": text("words")?,
+            }))
+        }),
+        (Role::FreePc, "withdraw_attempt") => beat().map(|beat| {
+            json!({
+                "op": "withdraw_attempt",
+                "key": format!("withdraw_attempt/{arguments}"),
+                "beat": beat,
+            })
+        }),
         (Role::FreeGm, "narrate_outcome") => beat().and_then(|beat| {
             Ok(json!({
                 "op": "resolve",
@@ -898,13 +932,14 @@ fn free_tools(role: Role, get_context: Value) -> Value {
         "name": "wait_for_event",
         "description": match role {
             Role::FreeGm => "Wait until something needs you at the table: a question, the last \
-                             say of a beat, or the end of the scene. What others say meanwhile \
+                             say of a beat, the answer to your clarification or the attempt's \
+                             withdrawal, or the end of the scene. What others say meanwhile \
                              comes with its answer. It can take a long time; call it again \
                              after it returns.",
             _ => "Wait until something needs you at the table: the next beat opening, the GM's \
-                  answer to your question, or the end of the scene. What others say meanwhile \
-                  comes with its answer. It can take a long time; call it again after it \
-                  returns.",
+                  answer to your question, the GM asking about your attempt, or the end of the \
+                  scene. What others say meanwhile comes with its answer. It can take a long \
+                  time; call it again after it returns.",
         },
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
@@ -973,6 +1008,24 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "words": {"type": "string", "description": "Your answer, in your own words."},
                     },
                     "required": ["question", "kind", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "ask_about_attempt",
+                "description": "Before you resolve the attempt in hand, ask its player one \
+                                clarification: what they are after, or how they go about it. \
+                                Everyone present sees it. The player answers, which makes the \
+                                attempt exact and adds no other, or withdraws the attempt. Each \
+                                attempt has one clarification.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "pc": {"type": "string", "description": "The PC whose attempt is in hand, by name."},
+                        "words": {"type": "string", "description": "What you ask about the attempt."},
+                    },
+                    "required": ["beat", "pc", "words"],
                     "additionalProperties": false,
                 },
             },
@@ -1049,6 +1102,34 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "alone": {"type": "boolean", "description": "True to ask the GM alone: only you and the GM see the question and its answer."},
                     },
                     "required": ["beat", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "answer_gm",
+                "description": "Answer the GM's clarification of your attempt: what your PC is \
+                                after, or how they go about it. Everyone present sees it. It \
+                                makes the attempt exact and adds no other attempt.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "beat": beat,
+                        "words": {"type": "string", "description": "Your answer."},
+                    },
+                    "required": ["beat", "words"],
+                    "additionalProperties": false,
+                },
+            },
+            {
+                "name": "withdraw_attempt",
+                "description": "Withdraw your attempt while the GM's clarification of it \
+                                waits for you. It is not made: your words stand, everyone \
+                                present sees the withdrawal, and your PC attempts nothing else \
+                                in this beat.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"beat": beat},
+                    "required": ["beat"],
                     "additionalProperties": false,
                 },
             },

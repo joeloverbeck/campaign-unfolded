@@ -143,6 +143,12 @@ pub enum Op {
     Ask,
     /// The GM's `answer_question`.
     AnswerQuestion,
+    /// The GM's `ask_about_attempt`.
+    AskAboutAttempt,
+    /// A PC's `answer_gm`.
+    AnswerGm,
+    /// A PC's `withdraw_attempt`.
+    WithdrawAttempt,
 }
 
 impl Op {
@@ -163,6 +169,9 @@ impl Op {
             Self::Resolve => "resolve",
             Self::Ask => "ask_gm",
             Self::AnswerQuestion => "answer_question",
+            Self::AskAboutAttempt => "ask_about_attempt",
+            Self::AnswerGm => "answer_gm",
+            Self::WithdrawAttempt => "withdraw_attempt",
         }
     }
 }
@@ -577,6 +586,9 @@ fn tool(call: &Call) -> String {
         Op::OpenBeat => "open_beat",
         Op::Ask => "ask_gm",
         Op::AnswerQuestion => "answer_question",
+        Op::AskAboutAttempt => "ask_about_attempt",
+        Op::AnswerGm => "answer_gm",
+        Op::WithdrawAttempt => "withdraw_attempt",
         Op::Leave => "(its MCP server left: the client ended)",
     }
     .to_owned()

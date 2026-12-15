@@ -36,7 +36,9 @@
 //! again. Conversation while no decision is open belongs to a later spec (`EVID-5`).
 
 use crate::admission::Client;
-use crate::beats::{Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Unanswered};
+use crate::beats::{
+    Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Standing, Unanswered,
+};
 use crate::clock::Clock;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
@@ -229,7 +231,7 @@ pub struct Entry {
     /// In free play, the beat it belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat: Option<u64>,
-    /// For an outcome, the PC whose attempt it resolves.
+    /// For an outcome or a clarification, the PC whose attempt it concerns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolves: Option<String>,
     /// For an answer, the PC whose question it answers.
@@ -265,10 +267,16 @@ pub enum Kind {
     Question,
     /// The GM's answer to a question.
     Answer,
+    /// The GM's clarification of the attempt in hand.
+    Clarification,
+    /// A PC's answer to the GM's clarification of its attempt.
+    Clarified,
+    /// A PC withdraws its attempt: it is not made.
+    Withdrawal,
 }
 
 impl Kind {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 13] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
@@ -279,6 +287,9 @@ impl Kind {
         Self::Outcome,
         Self::Question,
         Self::Answer,
+        Self::Clarification,
+        Self::Clarified,
+        Self::Withdrawal,
     ];
 
     fn said(&self) -> bool {
@@ -298,6 +309,9 @@ impl Kind {
             Self::Outcome => "outcome",
             Self::Question => "question",
             Self::Answer => "answer",
+            Self::Clarification => "clarification",
+            Self::Clarified => "clarified",
+            Self::Withdrawal => "withdrawal",
         }
     }
 
@@ -931,7 +945,9 @@ impl Play {
                     Some(crate::beats::Attempted {
                         by: name(said.seat),
                         attempt: said.attempt.clone()?,
-                        resolved: said.resolved,
+                        resolved: said.standing == Standing::Resolved,
+                        withdrawn: said.standing == Standing::Withdrawn,
+                        clarification: said.clarification.clone(),
                     })
                 })
                 .collect(),
@@ -961,12 +977,19 @@ impl Play {
             ),
             Stage::Opening => format!("Open beat {}.", beat.number),
             Stage::Resolving => match beat.in_hand() {
-                Some(said) => format!(
-                    "Resolve {}'s attempt in beat {}: {}",
-                    self.name(said.seat),
-                    beat.number,
-                    said.attempt.as_deref().unwrap_or_default()
-                ),
+                Some(said) => match (said.awaits(), &said.clarification) {
+                    (Some(Awaited::Clarification), Some(clarification)) => format!(
+                        "Answer the GM about your attempt in beat {}, or withdraw it. The GM \
+                         asks: {}",
+                        beat.number, clarification.asked
+                    ),
+                    _ => format!(
+                        "Resolve {}'s attempt in beat {}: {}",
+                        self.name(said.seat),
+                        beat.number,
+                        said.attempt.as_deref().unwrap_or_default()
+                    ),
+                },
                 None => format!("Open beat {}.", beat.number + 1),
             },
             Stage::Ended => String::new(),
@@ -1164,6 +1187,24 @@ enum Request {
         kind: Reply,
         words: String,
     },
+    AskAboutAttempt {
+        identity: String,
+        key: String,
+        beat: u64,
+        pc: String,
+        words: String,
+    },
+    AnswerGm {
+        identity: String,
+        key: String,
+        beat: u64,
+        words: String,
+    },
+    WithdrawAttempt {
+        identity: String,
+        key: String,
+        beat: u64,
+    },
 }
 
 impl Request {
@@ -1185,6 +1226,9 @@ impl Request {
             | Self::Resolve { identity, .. }
             | Self::Ask { identity, .. }
             | Self::AnswerQuestion { identity, .. } => Some(identity),
+            Self::AskAboutAttempt { identity, .. }
+            | Self::AnswerGm { identity, .. }
+            | Self::WithdrawAttempt { identity, .. } => Some(identity),
         }
     }
 
@@ -1206,6 +1250,9 @@ impl Request {
             Self::Resolve { .. } => Op::Resolve,
             Self::Ask { .. } => Op::Ask,
             Self::AnswerQuestion { .. } => Op::AnswerQuestion,
+            Self::AskAboutAttempt { .. } => Op::AskAboutAttempt,
+            Self::AnswerGm { .. } => Op::AnswerGm,
+            Self::WithdrawAttempt { .. } => Op::WithdrawAttempt,
         })
     }
 }
@@ -1709,6 +1756,24 @@ impl Table {
                 kind,
                 words,
             } => accepted(self.answer_question(session(&identity), &key, question, kind, &words)),
+            Request::AskAboutAttempt {
+                identity,
+                key,
+                beat,
+                pc,
+                words,
+            } => accepted(self.ask_about_attempt(session(&identity), &key, beat, &pc, &words)),
+            Request::AnswerGm {
+                identity,
+                key,
+                beat,
+                words,
+            } => accepted(self.answer_gm(session(&identity), &key, beat, &words)),
+            Request::WithdrawAttempt {
+                identity,
+                key,
+                beat,
+            } => accepted(self.withdraw_attempt(session(&identity), &key, beat)),
         }
     }
 
@@ -2125,7 +2190,52 @@ impl Table {
             if seat != GM {
                 return Err("Only the GM answers a question.".to_owned());
             }
-            open.answer(play.scene, question, reply, words)
+            open.answer_question(play.scene, question, reply, words)
+        })
+    }
+
+    /// The GM asks the player of the attempt in hand in beat `beat`, the PC named `pc`, its
+    /// one clarification, `words`. The same `key` again asks nothing more.
+    pub fn ask_about_attempt(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        pc: &str,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            if seat != GM {
+                return Err("Only the GM asks about an attempt.".to_owned());
+            }
+            open.clarify(play.scene, beat, pc, words)
+        })
+    }
+
+    /// `caller`'s PC answers, in `words`, the GM's clarification of its attempt in beat
+    /// `beat`. The same `key` again answers nothing more.
+    pub fn answer_gm(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+        words: &str,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            open.answer(play.scene, seat, beat, words)
+        })
+    }
+
+    /// `caller`'s PC withdraws its attempt in beat `beat`, while what the GM asked of it
+    /// waits for them. The same `key` again withdraws nothing more.
+    pub fn withdraw_attempt(
+        &mut self,
+        caller: Caller,
+        key: &str,
+        beat: u64,
+    ) -> Result<String, Refused> {
+        self.in_beats(caller, key, |play, seat, open| {
+            open.withdraw(play.scene, seat, beat)
         })
     }
 
