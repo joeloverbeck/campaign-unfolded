@@ -74,61 +74,61 @@ const STOP: &str = "Your seat keeps its place. End your turn now, and do not cal
      again until you are asked to return to it.";
 
 const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in free play. \
-     Call get_context to see your PC, who hears you, what your PC knows, the beat and what \
-     needs your response, with whatever is written about your PC; read_dossier reads more of \
-     what is written. Free play moves in beats. The GM opens a beat, and each PC present then \
-     has one say in it, in any order. Give your say whole with say, naming the beat: your \
-     PC's words, if any, to everyone or privately to one companion, whom the GM hears too, \
-     and then an attempt or a pass, which everyone present sees. What your PC knows stays \
-     theirs unless they choose to tell it. While the beat is open, before or after your say, \
-     you may ask the GM a question out of character with ask_gm: what your PC perceives or \
-     knows, whether something can be done and how hard it looks, or how a rule works. A \
-     question is not your say and attempts nothing. Everyone present sees it and its answer \
-     unless you ask the GM alone. You have three questions in each beat. An attempt has not \
-     happened until the GM resolves it; the GM answers every question, then resolves a \
-     beat's attempts in the order they were declared, then opens the next beat. Before \
-     resolving your attempt, the GM may ask you one clarification: what your PC is after, \
-     or how they go about it. Answer it with answer_gm, which makes the attempt exact and \
-     adds no other, or withdraw the attempt with withdraw_attempt: a withdrawn attempt is \
-     not made, your words stand, and your PC attempts nothing else in that beat. When the \
-     outcome is uncertain, the GM may call a check on your attempt instead: it names how \
-     hard the attempt is and what your PC can tell is at risk. Then roll with roll_dice, or \
-     withdraw the attempt with withdraw_attempt. No dice are rolled before you choose: the \
-     table rolls two six-sided dice, records them and shows everyone present the dice, the \
-     number needed and the result, and the GM tells what follows. Nothing is withdrawn after \
-     the roll. Otherwise what is said is said. Nothing times out. When nothing needs you, \
-     call wait_for_event: it returns when the next beat opens, when the GM answers your \
-     question, or when \
-     something else needs you.";
+     `get_context` shows your PC, who hears you, what your PC knows, the beat and what needs \
+     your response; `read_dossier` reads more of what is written about your PC. What your PC \
+     knows stays theirs unless they choose to tell it.\n\n\
+     Free play goes in beats. The GM opens each beat, and each PC present then has one say in \
+     it, in any order. Give your say whole with `say`: your PC's words, if any, to everyone or \
+     privately to one companion, whom the GM hears too, and then an attempt or a pass, which \
+     everyone present sees. Nothing times out.\n\n\
+     An attempt has not happened until the GM resolves it, in the order the beat's attempts \
+     were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
+     after your say is yours to answer in the next beat. When the GM asks your PC by name how \
+     they meet what another's attempt brings on them, answer in your next say.\n\n\
+     While the beat is open, `ask_gm` asks the GM a question out of character: what your PC \
+     perceives or knows, whether something can be done and how hard it looks, or how a rule \
+     works. A question is not your say and attempts nothing. You have three in each beat; \
+     everyone present sees each one and its answer unless you ask the GM alone.\n\n\
+     Before resolving your attempt, the GM may ask you one clarification: answer it with \
+     `answer_gm`, which makes the attempt exact and adds no other. When the outcome is \
+     uncertain, the GM may call a check instead, naming how hard the attempt is and what your \
+     PC can tell is at risk: roll with `roll_dice`. At either, `withdraw_attempt` makes a \
+     withdrawal: the attempt is not made, your words stand, and your PC attempts nothing else \
+     in that beat. Nothing is withdrawn after the roll; otherwise what is said is said.\n\n\
+     When nothing needs you, call `wait_for_event`: it returns when the next beat opens, when \
+     the GM answers your question, asks about your attempt or calls a check on it, or when the \
+     scene ends.";
 
-const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. Call \
-     get_context to see the scene, your preparation, the beat and what needs your response. \
-     Free play moves in beats. Open each beat with open_beat: your narration, and what the \
-     world's people say, in order. The first beat needs narration, and so does a beat after \
-     one in which an attempt stood. Each PC present then has one say: their words, if any, \
-     and an attempt or a pass. The PCs' players decide what their PCs say and attempt. You \
-     hear what one PC tells another privately; the other PCs do not, and the world's people \
-     know it only if the fiction lets them. While a beat is open, a PC may ask you a question \
-     out of character, and your only act then is to answer it with answer_question: what the \
-     character can tell, that they would have to try it, or that it cannot be done, and your \
-     words. Whatever they would have to try is an attempt, which belongs in their say. A \
-     question for you alone and its answer reach that PC alone. Answer every question before \
-     you call a check, resolve an attempt or open a beat. After the last say, resolve the \
-     attempts one at a time, in the order they were declared, with narrate_outcome, telling \
-     what follows each; then open the next beat. Before resolving an attempt, you may ask \
-     its player one clarification with ask_about_attempt: what they are after, or how they \
-     go about it. Do not settle an unclear attempt against the player without asking. The \
-     player answers, which makes the attempt exact and adds no other, or withdraws the \
-     attempt: a withdrawn attempt is not made, and you go on to the next. When an attempt's \
-     outcome is uncertain, call a check on it with call_check instead of telling what \
-     follows: how hard it is, likely, uncertain or unlikely, and what the PC can tell is at \
-     risk. One attempt has at most one check, and a clarification comes before it. The \
-     player then rolls or withdraws the attempt. You do not roll, and you state no dice: the \
-     table rolls two six-sided dice, records them and shows everyone the dice, the number \
-     needed and the result. Tell what follows from that recorded result. When an attempt \
-     would bring a consequence on another PC, stop there and ask that PC by name, and settle \
-     it after their next say. When nothing needs you, call wait_for_event: it returns when a \
-     question is asked, when the last say arrives or when something else needs you.";
+const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. \
+     `get_context` shows the scene, your preparation, the beat and what needs your response. \
+     The PCs' players decide what their PCs say and attempt. You hear what one PC tells \
+     another privately; the other PCs do not, and the world's people know it only if the \
+     fiction lets them.\n\n\
+     Free play goes in beats. Open each beat with `open_beat`: your narration, and what the \
+     world's people say, in order. The first beat needs narration, and so does one after a \
+     beat in which an attempt stood; otherwise you may open it without narration, so that the \
+     PCs go on talking. Each PC present then has one say: their words, if any, and an attempt or a \
+     pass. Nothing times out.\n\n\
+     While a beat is open, your only act is to answer each question a PC asks you out of \
+     character, with `answer_question`: what the character can tell, that they would have to \
+     try it, or that it cannot be done, and your words. Whatever they would have to try is an \
+     attempt, which belongs in their say. A question for you alone and its answer reach that \
+     PC alone.\n\n\
+     After the last say, answer any question still waiting, then resolve the attempts one at \
+     a time, in the order they were declared; a later attempt that opposes an earlier one \
+     does not undo it. Before resolving an attempt you may ask its player one clarification \
+     with `ask_about_attempt`: what they are after, or how they go about it. Do not settle an \
+     unclear attempt against the player without asking. Then tell what follows with \
+     `narrate_outcome`; when the outcome is uncertain, first call a check with `call_check`: \
+     how hard it is and what the PC can tell is at risk. The player then rolls or withdraws. \
+     The table rolls the dice and shows everyone the result, and you tell what follows from \
+     it: you never roll or state dice. After a withdrawal the attempt is not made; go on to \
+     the next. Correct a mistake of yours in an answer or in your next narration.\n\n\
+     When an attempt would bring a consequence on another PC, stop where that PC is affected \
+     and ask them by name. Settle the consequence only after their next say.\n\n\
+     When every attempt is resolved or withdrawn, open the next beat. When nothing needs you, \
+     call `wait_for_event`: it returns when a question is asked, when the last say arrives, \
+     when a player answers your clarification, rolls or withdraws, or when the scene ends.";
 
 /// What a seat that has had its say is told to do instead of speaking.
 const MEANWHILE: &str = "Call wait_for_event: it returns when you may speak again and something \
@@ -976,7 +976,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
     let beat = json!({
         "type": "integer",
         "minimum": 1,
-        "description": "The beat's number, as get_context shows it.",
+        "description": "The beat's number, as `get_context` shows it.",
     });
     let parts = |what: &str| {
         json!({
@@ -1002,7 +1002,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             get_context,
             {
                 "name": "open_beat",
-                "description": "Open the beat get_context names, with your narration and \
+                "description": "Open the beat `get_context` names, with your narration and \
                                 what the world's people say, in order. The first beat needs \
                                 narration, and so does a beat after one in which an attempt \
                                 stood; otherwise no parts lets the PCs go on talking.",
@@ -1018,7 +1018,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             },
             {
                 "name": "answer_question",
-                "description": "Answer a question a PC asked you, which get_context shows with \
+                "description": "Answer a question a PC asked you, which `get_context` shows with \
                                 its number: what the character can tell, that they would have \
                                 to try it, or that it cannot be done, and your words. Whoever \
                                 saw the question sees the answer. Answer every question before \
@@ -1026,7 +1026,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "question": {"type": "integer", "minimum": 1, "description": "The question's number, as get_context shows it."},
+                        "question": {"type": "integer", "minimum": 1, "description": "The question's number, as `get_context` shows it."},
                         "kind": {
                             "type": "string",
                             "enum": ["can_tell", "would_have_to_try", "cannot_be_done"],
@@ -1113,7 +1113,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "section": {"type": "string", "description": "A section's title, as read_dossier lists them."},
+                        "section": {"type": "string", "description": "A section's title, as `read_dossier` lists them."},
                     },
                     "additionalProperties": false,
                 },
