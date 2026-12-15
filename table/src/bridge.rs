@@ -1022,7 +1022,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                 its number: what the character can tell, that they would have \
                                 to try it, or that it cannot be done, and your words. Whoever \
                                 saw the question sees the answer. Answer every question before \
-                                you call a check, resolve an attempt or open a beat.",
+                                you ask about an attempt, call a check, resolve an attempt or \
+                                open a beat.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

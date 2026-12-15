@@ -1054,7 +1054,7 @@ fn stand_ins_that_answer_every_wake_ask_and_answer_questions_and_fall_quiet_whil
 }
 
 #[test]
-fn a_question_still_waiting_while_the_gms_clarification_waits_for_its_player_is_the_gms_work() {
+fn the_gm_answers_every_waiting_question_before_asking_about_an_attempt() {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
     let mule = "Is the mule calm enough to pull?";
@@ -1070,15 +1070,17 @@ fn a_question_still_waiting_while_the_gms_clarification_waits_for_its_player_is_
     owner.types("/pass");
     owner.sees("Said in beat 1.");
     let clarify = json!({"beat": 1, "pc": "Garrow Teague", "words": "Break it, or ease it?"});
-    acts(&mut gm, "ask_about_attempt", clarify);
-    // The clarification waits for Garrow, and the question still waits for the GM, who is
-    // told so without waiting for Garrow.
-    let (mut gm, gm_woken) = woken(holds_a_wait(gm));
+    let garrow_before = acts(&mut garrow, "get_context", json!({}));
+    let gm_before = acts(&mut gm, "get_context", json!({}));
+    let early = refused(&mut gm, "ask_about_attempt", clarify.clone());
+    let garrow_after = acts(&mut garrow, "get_context", json!({}));
+    let gm_after = acts(&mut gm, "get_context", json!({}));
     let answered = acts(
         &mut gm,
         "answer_question",
         json!({"question": 1, "kind": "can_tell", "words": "Calm, and hungry."}),
     );
+    let asked = acts(&mut gm, "ask_about_attempt", clarify);
     acts(
         &mut garrow,
         "answer_gm",
@@ -1089,17 +1091,27 @@ fn a_question_still_waiting_while_the_gms_clarification_waits_for_its_player_is_
     owner.leaves();
 
     assert!(
-        gm_woken.contains(&format!(
+        gm_before.contains(&format!(
             "Needs your response: Answer question 1 from Maren Esk: {mule}"
         )),
-        "{gm_woken}"
+        "{gm_before}"
+    );
+    assert_eq!(
+        early,
+        "Question 1 from Maren Esk waits for your answer. Answer every question before you ask \
+         about an attempt."
+    );
+    // The refused clarification asked Garrow nothing, and left the GM's work as it was.
+    assert_eq!(garrow_after, garrow_before);
+    assert_eq!(gm_after, gm_before);
+    assert!(
+        answered
+            .ends_with("Everyone present sees the answer. Resolve Garrow Teague's attempt next."),
+        "{answered}"
     );
     assert!(
-        answered.ends_with(
-            "Everyone present sees the answer. The table waits for Garrow Teague to answer \
-             your clarification or withdraw the attempt."
-        ),
-        "{answered}"
+        asked.starts_with("You asked Garrow Teague about the attempt."),
+        "{asked}"
     );
     assert!(
         resolved.contains("Garrow Teague's attempt is resolved"),
