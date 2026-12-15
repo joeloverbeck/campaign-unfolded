@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Show that a check can fail: run it on FILE as it is, replace one whole line with a mutant,
+# run it again, and restore the file. It passes only when the check passes on the original and
+# goes red on the mutant, the evidence that "A check must be able to fail" in
+# CODING_STANDARDS.md asks for.
+#
+# usage: scripts/mutate FILE 'ORIGINAL LINE' 'MUTANT LINE' -- COMMAND [ARG...]
+#
+# ORIGINAL LINE is the whole line, indentation included, and must occur in FILE exactly once.
+# FILE gets its original bytes back however COMMAND ends, with a new modification time, so a
+# build that follows sees the change and does not reuse the mutant's.
+#
+# Red means only that COMMAND failed on the mutant: read its output to see that the check
+# failed, not the build.
+#
+# Exit 0: red on the mutant. Exit 1: green on it, so the check cannot see this change.
+# Exit 2: the check failed on the original, the mutant was not applied, or the file was not
+# restored.
+set -euo pipefail
+export LC_ALL=C
+
+fail() {
+  echo "mutate: $*" >&2
+  exit 2
+}
+
+(($# >= 5)) && [[ $4 == -- ]] \
+  || fail "usage: scripts/mutate FILE 'ORIGINAL LINE' 'MUTANT LINE' -- COMMAND [ARG...]"
+file=$1 original=$2 mutant=$3
+shift 4
+[[ -f $file && -w $file ]] || fail "no writable file $file."
+[[ $original != *$'\n'* && $mutant != *$'\n'* ]] || fail "the original and the mutant are one line each."
+[[ $original != "$mutant" ]] || fail "the mutant is the original line."
+
+count_of() { grep -cxF -- "$1" "$file" || true; }
+found=$(count_of "$original")
+[[ $found == 1 ]] || fail "the original line occurs $found times in $file, not once."
+
+status=0
+"$@" || status=$?
+((status == 0)) || fail "the check fails (exit $status) on the original $file, so its red would prove nothing."
+
+mutants_before=$(count_of "$mutant")
+backup=$(mktemp)
+cp -- "$file" "$backup"
+echo "mutate: the original of $file is kept in $backup until it is restored." >&2
+restore() {
+  cat -- "$backup" > "$file"
+  if cmp -s -- "$backup" "$file"; then
+    rm -f -- "$backup"
+  else
+    echo "mutate: $file was not restored; its original is in $backup." >&2
+    exit 2
+  fi
+}
+trap restore EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+ORIGINAL=$original MUTANT=$mutant awk '
+  $0 == ENVIRON["ORIGINAL"] { print ENVIRON["MUTANT"]; next }
+  { print }
+' "$backup" > "$file"
+[[ $(count_of "$original") == 0 && $(count_of "$mutant") == $((mutants_before + 1)) ]] \
+  || fail "the mutant did not land in $file."
+
+status=0
+"$@" || status=$?
+trap - EXIT
+restore
+if ((status != 0)); then
+  echo "mutate: red: the check failed (exit $status) on the mutant of $file; restored."
+else
+  echo "mutate: green: the check passed on the mutant of $file, so it cannot see the change; restored." >&2
+  exit 1
+fi
