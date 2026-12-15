@@ -160,6 +160,11 @@ impl Console {
                         out.push_str(&format!("  To stand in for it by hand again: {by_hand}\n"));
                     }
                 }
+                // Nothing is open after the end, so no advice on bringing it back applies.
+                Lapse::EndedAfterTheScene => out.push_str(&format!(
+                    "{who}'s session has ended after the scene ended, as expected. Nothing at \
+                     the table waits for it.\n"
+                )),
                 Lapse::WaitedOwing { say: Some(beat) } => out.push_str(&format!(
                     "{who}'s session waited for the table while its say in beat {beat} is \
                      owed. The table answered it at once with that say.\n"

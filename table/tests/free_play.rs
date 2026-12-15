@@ -988,3 +988,43 @@ fn words_that_carry_their_own_quotation_marks_print_without_the_tables_pair_and_
         }
     }
 }
+
+#[test]
+fn a_session_that_ends_after_the_scene_ended_is_told_to_the_owner_plainly_and_without_advice() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    opens(&mut gm, 1, MILL);
+    acts(&mut garrow, "get_context", json!({}));
+    acts(&mut maren, "get_context", json!({}));
+
+    // Maren's client ends while the scene goes on: the owner is told how to bring her back.
+    maren.requests = None;
+    owner.sees("Only you see this: Maren Esk's session has ended.");
+    let during = owner.sees("> ");
+    owner.types("/stop");
+    owner.sees(ENDED);
+    // Garrow's client ends after the scene has ended, as its window is closed.
+    garrow.requests = None;
+    owner.sees("Only you see this: Garrow Teague's session");
+    let after = owner.sees("> ");
+    owner.leaves();
+
+    assert!(
+        during.contains("To stand in for it by hand again:"),
+        "{during}"
+    );
+    assert!(
+        after.starts_with(" has ended after the scene ended, as expected."),
+        "{after}"
+    );
+    for advice in [
+        "stay as they are",
+        "To stand in for it by hand again",
+        "To start a fresh one",
+        "To go on with the same session",
+        "usage limit",
+        "sign-in",
+    ] {
+        assert!(!after.contains(advice), "{advice:?} is in:\n{after}");
+    }
+}
