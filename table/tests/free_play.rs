@@ -193,3 +193,149 @@ fn a_whole_beat_plays_from_its_opening_through_says_in_any_order_to_the_next_ope
         assert!(maren_woken.contains(told), "{told:?} in:\n{maren_woken}");
     }
 }
+
+/// Words that would tell a seat who or what controls a seat.
+const CONTROL_WORDS: &str = "claude codex owner console human person controller agent session \
+                             stand-in model";
+
+/// The words of `CONTROL_WORDS` that `text` holds.
+fn control_words(text: &str) -> Vec<&'static str> {
+    let text = text.to_lowercase();
+    let words = CONTROL_WORDS.split_whitespace();
+    words.filter(|word| text.contains(word)).collect()
+}
+
+#[test]
+fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_controller() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let speech_only = json!({"beat": 1, "parts": [{"speaker": "Odile Fenn", "words": ODILE}]});
+    let mut refusals = Vec::new();
+    let mut refuse = |agent: &mut Agent, tool: &str, arguments: Value| {
+        let answer = refused(agent, tool, arguments);
+        refusals.push(answer.clone());
+        answer
+    };
+
+    let first_unnarrated = refuse(&mut gm, "open_beat", speech_only);
+    let first_empty = refuse(&mut gm, "open_beat", json!({"beat": 1, "parts": []}));
+    opens(&mut gm, 1, MILL);
+    let while_owed = refuse(
+        &mut gm,
+        "open_beat",
+        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
+    );
+    let neither = refuse(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "words": "Hold the mule."}),
+    );
+    let both = refuse(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "attempt": "Calm the mule.", "pass": true}),
+    );
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "attempt": "Calm the mule."}),
+    );
+    let second = refuse(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    owner.types("/attempt Climb the wet mill wheel.");
+    owner.sees("Said in beat 1.");
+    owner.sees("> ");
+    owner.types("Wait, I'll pass instead. /pass");
+    let second_at_console = owner.sees("> ");
+    acts(
+        &mut garrow,
+        "say",
+        json!({"beat": 1, "attempt": "Lean on the barred door."}),
+    );
+    let unresolved = refuse(
+        &mut gm,
+        "open_beat",
+        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
+    );
+    let out_of_order = refuse(
+        &mut gm,
+        "narrate_outcome",
+        json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "The door gives."}]}),
+    );
+    for pc in ["Maren Esk", "Ilse Varrow", "Garrow Teague"] {
+        acts(
+            &mut gm,
+            "narrate_outcome",
+            json!({"beat": 1, "pc": pc, "parts": [{"words": "It goes as hoped."}]}),
+        );
+    }
+    let after_one_stood = refuse(&mut gm, "open_beat", json!({"beat": 2, "parts": []}));
+    let closed_before_opening = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    opens(&mut gm, 2, "The lamp in the loft goes out.");
+    let closed = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    acts(&mut garrow, "say", json!({"beat": 2, "pass": true}));
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 2, "words": "Quiet now.", "pass": true}),
+    );
+    owner.types("/pass");
+    owner.sees("Said in beat 2.");
+    let unnarrated = acts(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    owner.leaves();
+
+    assert!(
+        first_unnarrated.contains("The first beat opens with narration"),
+        "{first_unnarrated}"
+    );
+    assert!(
+        first_empty.contains("The first beat opens with narration"),
+        "{first_empty}"
+    );
+    assert!(
+        while_owed.contains("Beat 1 is open: the table waits for the say of Ilse Varrow, Garrow Teague and Maren Esk."),
+        "{while_owed}"
+    );
+    assert!(
+        neither.contains("A say ends with an attempt or a pass"),
+        "{neither}"
+    );
+    assert!(
+        both.contains("A say has an attempt or a pass, not both."),
+        "{both}"
+    );
+    assert!(
+        second.contains("You have had your say in beat 1."),
+        "{second}"
+    );
+    assert!(
+        second_at_console.contains("You have had your say in beat 1."),
+        "{second_at_console}"
+    );
+    assert!(
+        unresolved.contains("Maren Esk's attempt in beat 1 is unresolved"),
+        "{unresolved}"
+    );
+    assert!(
+        out_of_order.contains("Garrow Teague's attempt was declared after Maren Esk's."),
+        "{out_of_order}"
+    );
+    assert!(
+        after_one_stood.contains("An attempt stood in beat 1"),
+        "{after_one_stood}"
+    );
+    assert!(
+        closed_before_opening.contains("Beat 1 has closed. Wait for the GM to open beat 2."),
+        "{closed_before_opening}"
+    );
+    assert!(
+        closed.contains("Beat 1 has closed. Beat 2 is open: have your say in it."),
+        "{closed}"
+    );
+    // After a beat in which nobody attempted anything, the GM may open the next without
+    // narration.
+    assert!(unnarrated.contains("Beat 3 is open."), "{unnarrated}");
+    refusals.push(second_at_console);
+    for refusal in &refusals {
+        assert_eq!(control_words(refusal), Vec::<&str>::new(), "{refusal}");
+    }
+}
