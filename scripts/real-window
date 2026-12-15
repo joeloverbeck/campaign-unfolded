@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Show, in the real window on an X11 display, that an idle window shows a new entry by
+# itself: a scripted seat speaks at a running table while the window receives no input, and
+# the window's pixels, read through the shared window reader, show the say. Its control, the
+# same run with the window's waker turned off, must not show it. Opt-in and outside CI: the
+# test is `window/tests/real_window.rs`, which this builds and runs.
+#
+# usage: scripts/real-window
+#
+# It runs on an isolated X11 display that Xvfb serves, so no window opens on your screen,
+# and keeps the frames it compared in a new folder, which it names.
+set -euo pipefail
+
+if (($# > 0)); then
+  echo "usage: scripts/real-window" >&2
+  exit 2
+fi
+for tool in Xvfb xvfb-run xauth; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "No X11 display is available for the route: $tool is not installed, and the route runs on an isolated display that Xvfb serves. Install Xvfb, with xvfb-run and xauth." >&2
+    exit 1
+  fi
+done
+
+cd "$(git rev-parse --show-toplevel)"
+# The table's programs, which the test starts beside the window's, and the test itself, so
+# the deadline below measures only the run.
+cargo build --locked -p campaign-table --bins
+cargo test --locked -p campaign-window --test real_window --no-run
+
+pictures=$(mktemp -d "${TMPDIR:-/tmp}/real-window.XXXXXX")
+echo "real-window: the frames it compares are kept in $pictures"
+# Standard input closed, so that xvfb-run's `stty size` never stops a backgrounded run.
+CAMPAIGN_WINDOW_PICTURES=$pictures exec timeout -k 5 5m \
+  xvfb-run -a -e /dev/stderr -s "-screen 0 1920x1080x24 -dpi 96" \
+  cargo test --locked -p campaign-window --test real_window -- --ignored --nocapture </dev/null

@@ -1,10 +1,11 @@
 //! The window's connection to the running table: it joins with the credential the console
 //! offered, reads its seat's view, and then follows the table on a thread of its own, one
 //! held request at a time, as the table's socket answers it. What the table tells it is
-//! posted to a channel that the app drains. The window keeps no state of play: what it shows
-//! is the last view the table sent. When the window closes, its process ends and its held
-//! request with it, and the table takes that as the window leaving: the console plays the
-//! seat again.
+//! posted to a channel that the app drains, and wakes the window, which sleeps between
+//! frames on a display, through the shared window waker. The window keeps no state of play:
+//! what it shows is the last view the table sent. When the window closes, its process ends
+//! and its held request with it, and the table takes that as the window leaving: the
+//! console plays the seat again.
 
 use bevy::prelude::*;
 use campaign_table::View;
@@ -16,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use unfolded_agent_players::client::{self, Unanswered};
+use unfolded_tabletop::agent_transport::Waker;
 
 /// What the console wrote for the window: where the table listens, what the window joins
 /// with and whom it plays. Only the owner can read it.
@@ -56,8 +58,10 @@ pub struct Table {
 }
 
 impl Table {
-    /// Join the table that `launch` names and follow it on a thread of its own.
-    pub fn join(launch: Launch) -> Self {
+    /// Join the table that `launch` names and follow it on a thread of its own. Whenever
+    /// the table tells the window something, `waker` wakes the window to draw it; at the
+    /// agent seat, which runs the window's frames itself, there is none.
+    pub fn join(launch: Launch, waker: Option<Waker>) -> Self {
         let (post, heard) = channel();
         let posted = Arc::new(AtomicU64::new(0));
         let table = Self {
@@ -65,7 +69,12 @@ impl Table {
             posted: posted.clone(),
             taken: 0,
         };
-        std::thread::spawn(move || follow(&launch, &Posting { post, posted }));
+        let posting = Posting {
+            post,
+            posted,
+            waker,
+        };
+        std::thread::spawn(move || follow(&launch, &posting));
         table
     }
 
@@ -85,12 +94,17 @@ impl Table {
 struct Posting {
     post: Sender<Heard>,
     posted: Arc<AtomicU64>,
+    waker: Option<Waker>,
 }
 
 impl Posting {
+    /// Post what the table told the window, then wake the window to take it.
     fn post(&self, heard: Heard) {
         if self.post.send(heard).is_ok() {
             self.posted.fetch_add(1, Ordering::SeqCst);
+            if let Some(wake) = &self.waker {
+                wake();
+            }
         }
     }
 }

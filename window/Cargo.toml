@@ -30,3 +30,7 @@ sha2 = "0.10"
 tempfile = "3"
 # The window's tests drive its held seat as an agent does.
 unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+# The real-window route reads the window's pixels on an X11 display through the shared
+# window reader, over the X11 connection it takes.
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+x11rb = "0.13.2"
