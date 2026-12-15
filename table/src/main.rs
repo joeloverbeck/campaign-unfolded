@@ -225,11 +225,11 @@ fn play() -> Result<(), String> {
             return Ok(());
         }
         let calls = if kept.exists() {
-            waits::read(&kept)?
+            Some(waits::read(&kept)?)
         } else {
-            Vec::new()
+            None
         };
-        print!("{}", sitting::report(&store, &FREE_PLAY, &calls)?);
+        print!("{}", sitting::report(&store, &FREE_PLAY, calls.as_deref())?);
         return Ok(());
     }
     let scene: &'static Scene = match &asked {

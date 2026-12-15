@@ -449,3 +449,76 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         );
     }
 }
+
+/// What the report says in place of what only the seats' diagnostics can count.
+const ABSENT: &str = "Wakes, waits and refusals: not known, as the seats' diagnostics are absent.";
+
+#[test]
+fn a_report_without_the_seats_diagnostics_says_they_are_absent_and_counts_nothing_from_them() {
+    let data = tempfile::tempdir().unwrap();
+    let (owner, mut gm, garrow, maren) = support::free::seated(data.path());
+    support::free::opens(&mut gm, 1, MILL);
+    drop((gm, garrow, maren));
+    owner.leaves();
+    let kept = data.path().join("campaign-unfolded/free-play.waits.jsonl");
+    assert!(kept.exists(), "The table kept no diagnostics to take away");
+    std::fs::remove_file(&kept).unwrap();
+    let report = report(data.path());
+
+    let first = part(&report, "Beat 1, opened with narration:");
+    assert_eq!(line(&first, "Wakes, waits and refusals:"), ABSENT);
+    let sitting = part(&report, "The sitting:");
+    assert_eq!(line(&sitting, "Wakes, waits and refusals:"), ABSENT);
+    for counted in [
+        "Wakes:",
+        "Wakes while one PC alone owed its say:",
+        "Waits while the seat owed a response:",
+        "Refusals:",
+        "The seats' calls ran from",
+        "No seat's session called the table.",
+    ] {
+        assert!(
+            !report
+                .lines()
+                .any(|line| line.trim_start().starts_with(counted)),
+            "{counted:?} in:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn a_report_says_how_many_answers_showed_a_beat_the_diagnostics_could_not_read() {
+    let data = tempfile::tempdir().unwrap();
+    let (owner, mut gm, garrow, maren) = support::free::seated(data.path());
+    support::free::opens(&mut gm, 1, MILL);
+    acts(&mut gm, "get_context", json!({}));
+    drop((gm, garrow, maren));
+    owner.leaves();
+    // The diagnostics as a table that showed a beat they could not read would keep them:
+    // its last call marked so, with no beat and no say owed.
+    let kept = data.path().join("campaign-unfolded/free-play.waits.jsonl");
+    let mut calls: Vec<serde_json::Value> = std::fs::read_to_string(&kept)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let last = calls.last_mut().expect("The GM's calls were kept");
+    assert!(last.get("says_owed").is_some(), "{last}");
+    let unread = last.as_object_mut().unwrap();
+    unread.remove("beat");
+    unread.remove("says_owed");
+    unread.insert("unread".to_owned(), json!(true));
+    let lines: Vec<String> = calls.iter().map(ToString::to_string).collect();
+    std::fs::write(&kept, lines.join("\n") + "\n").unwrap();
+    let report = report(data.path());
+
+    let sitting = part(&report, "The sitting:");
+    assert_eq!(
+        line(
+            &sitting,
+            "Answers whose beat the diagnostics could not read:"
+        ),
+        "Answers whose beat the diagnostics could not read: 1, so whose say was owed when they \
+         were answered is not known."
+    );
+}

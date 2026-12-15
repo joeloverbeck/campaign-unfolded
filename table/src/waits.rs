@@ -22,6 +22,7 @@
 //! itself, as one missing an argument, never reaches the table either.
 
 use crate::admission::Client;
+use crate::beats::{BeatView, Stage};
 use crate::clock::Clock;
 use crate::render::count;
 use crate::table::{Answer, LATER, LEFT, SUPERSEDED};
@@ -81,6 +82,10 @@ pub struct Call {
     /// showed them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub says_owed: Vec<String>,
+    /// Whether the answer showed a beat these diagnostics could not read: then neither the
+    /// beat nor whose say it waited for is known, and the owner's report says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 impl Call {
@@ -338,6 +343,7 @@ impl Log {
                 withheld: 0,
                 beat: None,
                 says_owed: Vec::new(),
+                unread: false,
             },
             arrived,
             book: book.clone(),
@@ -381,18 +387,18 @@ impl Noted {
                 }
                 .to_owned();
                 call.decision = answer["view"]["pending"]["revision"].as_u64();
-                let beat = &answer["view"]["beat"];
-                let waits_to_open = beat["stage"].as_str() == Some("opening");
-                call.beat = beat["number"].as_u64().map(|number| match waits_to_open {
-                    true => number.saturating_sub(1).max(1),
-                    false => number,
-                });
-                call.says_owed = beat["owed"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|pc| pc.as_str().map(str::to_owned))
-                    .collect();
+                // The beat as the table shows it to every seat, read as the table wrote it.
+                match serde_json::from_value::<Option<BeatView>>(answer["view"]["beat"].clone()) {
+                    Ok(Some(beat)) => {
+                        call.beat = Some(match beat.stage {
+                            Stage::Opening => beat.number.saturating_sub(1).max(1),
+                            _ => beat.number,
+                        });
+                        call.says_owed = beat.owed;
+                    }
+                    Ok(None) => {}
+                    Err(_) => call.unread = true,
+                }
                 if status == "woken" {
                     call.new = answer["new"].as_array().map_or(0, Vec::len);
                     if call.held {
@@ -687,11 +693,60 @@ pub(crate) fn date(millis: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::minutes;
+    use super::{Asked, Log, Op, minutes, read};
+    use crate::clock::Clock;
+    use serde_json::{Value, json};
 
     #[test]
     fn a_whole_number_of_minutes_reads_as_words() {
         assert_eq!(minutes(60_000), "1 minute");
         assert_eq!(minutes(30 * 60_000), "30 minutes");
+    }
+
+    /// What the diagnostics keep of one wait the table answered with `answer`.
+    fn kept(answer: &Value) -> super::Call {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("waits.jsonl");
+        let log = Log::open(&path).unwrap();
+        let asked = Asked {
+            seat: "garrow",
+            client: None,
+            epoch: 1,
+            identity: "session".to_owned(),
+            op: Op::Wait,
+            looked: true,
+            owed: false,
+            unseen: 0,
+            ended: false,
+        };
+        let (sent, _answered) = std::sync::mpsc::channel();
+        log.note(asked, Box::new(sent), &Clock::system())
+            .send(answer.to_string());
+        read(&path).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_beat_the_diagnostics_cannot_read_is_marked_unread_rather_than_owing_no_one() {
+        let beat = json!({"number": 2, "stage": "open", "said": ["Ilse Varrow"],
+            "owed": ["Garrow Teague", "Maren Esk"], "attempts": []});
+        let mut renamed = beat.clone();
+        renamed["owing"] = renamed["owed"].take();
+        renamed.as_object_mut().unwrap().remove("owed");
+        let woken = |beat: Value| json!({"status": "woken", "new": [], "view": {"beat": beat}});
+
+        let read = kept(&woken(beat));
+        let unread = kept(&woken(renamed));
+        let no_beat = kept(&json!({"status": "woken", "new": [], "view": {}}));
+
+        assert_eq!(read.beat, Some(2));
+        assert_eq!(read.says_owed, ["Garrow Teague", "Maren Esk"]);
+        assert!(!read.unread);
+        assert_eq!(unread.beat, None);
+        assert!(unread.says_owed.is_empty());
+        assert!(
+            unread.unread,
+            "A beat with no `owed` was read as owing no one"
+        );
+        assert_eq!((no_beat.beat, no_beat.unread), (None, false));
     }
 }

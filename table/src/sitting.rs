@@ -160,13 +160,25 @@ fn beats(history: &[Entry]) -> Vec<Beat<'_>> {
     beats
 }
 
+/// What the report says in place of what only the seats' diagnostics can count, when they
+/// are absent.
+const ABSENT: &str =
+    "  Wakes, waits and refusals: not known, as the seats' diagnostics are absent.\n";
+
 /// The owner's report of the scene of free play `scene` kept in `store`, with the seats'
-/// calls the table kept beside it. It changes nothing the table keeps.
-pub fn report(store: &Path, scene: &'static Scene, calls: &[Call]) -> Result<String, String> {
+/// calls the table kept beside it, or `None` when those diagnostics are absent. It changes
+/// nothing the table keeps.
+pub fn report(
+    store: &Path,
+    scene: &'static Scene,
+    calls: Option<&[Call]>,
+) -> Result<String, String> {
     let table =
         Table::open_scene(store, scene, Clock::system()).map_err(|error| error.to_string())?;
     let record = table.whole_scene().map_err(|refused| refused.0)?;
     let beats = beats(&record.history);
+    let kept = calls.is_some();
+    let calls = calls.unwrap_or_default();
     let placed = placed(calls, &beats);
     // The seats whose sessions called the table, in the scene's order.
     let sessions: Vec<&'static str> = scene
@@ -194,6 +206,10 @@ pub fn report(store: &Path, scene: &'static Scene, calls: &[Call]) -> Result<Str
         out.push_str(&questions(beat, scene));
         out.push_str(&attempts(beat));
         out.push_str(&format!("  Passes: {}.\n", or_none(&list(&beat.passes))));
+        if !kept {
+            out.push_str(ABSENT);
+            continue;
+        }
         let here: Vec<(usize, &Call)> = placed
             .iter()
             .filter(|(at, _, _)| *at == beat.number)
@@ -203,7 +219,12 @@ pub fn report(store: &Path, scene: &'static Scene, calls: &[Call]) -> Result<Str
         out.push_str(&owing(&here, &name));
         out.push_str(&refusals(&here, calls, &name));
     }
-    out.push_str(&sitting(&beats, scene, &placed, &sessions, &name, calls));
+    out.push_str(&sitting(&beats, scene));
+    out.push_str(&if kept {
+        seats(&placed, &sessions, &name, calls)
+    } else {
+        ABSENT.to_owned()
+    });
     out.push_str(
         "\nWhat this report cannot judge, for you to read in the record above: whom each \
          attempt touched, and whether the GM stopped where another PC was affected and asked \
@@ -501,15 +522,8 @@ fn numbered(beats: &[u64]) -> String {
     }
 }
 
-/// What the whole sitting saw and counted.
-fn sitting(
-    beats: &[Beat],
-    scene: &Scene,
-    placed: &[(u64, usize, &Call)],
-    sessions: &[&str],
-    name: &dyn Fn(&str) -> String,
-    calls: &[Call],
-) -> String {
+/// What the whole sitting saw and counted in its record.
+fn sitting(beats: &[Beat], scene: &Scene) -> String {
     let mut out = String::from("\nThe sitting:\n");
     let resolved = beats.iter().filter(|beat| beat.resolved(scene)).count();
     out.push_str(&format!(
@@ -599,6 +613,17 @@ fn sitting(
         "  Beats without narration: {}.\n",
         numbered(&where_(&|beat| !beat.narrated))
     ));
+    out
+}
+
+/// What the whole sitting's diagnostics of the seats' calls counted.
+fn seats(
+    placed: &[(u64, usize, &Call)],
+    sessions: &[&str],
+    name: &dyn Fn(&str) -> String,
+    calls: &[Call],
+) -> String {
+    let mut out = String::new();
     let woke: Vec<&Call> = calls.iter().filter(|call| woken(call)).collect();
     out.push_str(&format!("  Wakes: {}.\n", tally(&woke, sessions, name)));
     let lone = woke
@@ -615,6 +640,13 @@ fn sitting(
     out.push_str(&format!(
         "  Waits while the seat owed a response: {owing}.\n"
     ));
+    let unread = calls.iter().filter(|call| call.unread).count();
+    if unread > 0 {
+        out.push_str(&format!(
+            "  Answers whose beat the diagnostics could not read: {unread}, so whose say was \
+             owed when they were answered is not known.\n"
+        ));
+    }
     let refused: Vec<(usize, &Call)> = placed
         .iter()
         .filter(|(_, _, call)| refusal(call).is_some())

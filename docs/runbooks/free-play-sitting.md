@@ -91,7 +91,7 @@ target/debug/campaign-table --free-play --beats --store "$S" > "${S%.sqlite}.bea
 target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 ```
 
-`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it. Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, and each refusal with whether the seat's next call was refused too. `The sitting:` then totals them, with the must-be-seen items. `--waits` adds each wait's length and every idle call by client.
+`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it. Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, and each refusal with whether the seat's next call was refused too. `The sitting:` then totals them, with the must-be-seen items. `--waits` adds each wait's length and every idle call by client. Without the diagnostics beside the store, `--beats` says that wakes, waits and refusals are not known in place of counting them: report those items as not known, not as none. A line `Answers whose beat the diagnostics could not read` means the same for whose say was owed: report it with the count.
 
 Post on #47, one comment for each sitting:
 
