@@ -9,6 +9,7 @@
 mod support;
 
 use serde_json::{Value, json};
+use support::holds;
 use support::play::{Agent, Owner};
 
 /// The table's command line `line`, split into its arguments.
@@ -117,19 +118,6 @@ const ALONE: &str = "Is the loft door barred from inside?";
 const ALONE_ANSWER: &str = "Barred, and the bar is new oak.";
 /// Maren's words, which resemble Ilse's question without being it.
 const LIKE_ALONE: &str = "Is the loft door barred, do you think?";
-
-/// Whether `text` holds `quoted`, word for word and in any case, with neither end inside
-/// a longer word: what a leak of `quoted` would look like.
-fn holds(text: &str, quoted: &str) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        text.split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let (text, quoted) = (words(text), words(quoted));
-    !quoted.is_empty() && text.windows(quoted.len()).any(|window| window == quoted)
-}
 
 /// What Garrow's and Maren's seats received through one beat in which Ilse asks the GM
 /// alone, or does not, in order, with the GM's view and the owner's console for the table

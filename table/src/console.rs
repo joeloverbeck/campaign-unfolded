@@ -104,7 +104,8 @@ impl Console {
     }
 
     /// The owner's notices of seats whose sessions stopped listening since the last, with
-    /// how to bring each back: nothing when none did.
+    /// how to bring each back, and of seats whose sessions waited in free play while they
+    /// owed a response: nothing when none did.
     pub fn lapses(&self, table: &mut Table) -> String {
         let lapses = table.lapses();
         let controls = table.controls();
@@ -159,6 +160,14 @@ impl Console {
                         out.push_str(&format!("  To stand in for it by hand again: {by_hand}\n"));
                     }
                 }
+                Lapse::WaitedOwing { say: Some(beat) } => out.push_str(&format!(
+                    "{who}'s session waited for the table while its say in beat {beat} is \
+                     owed. The table answered it at once with that say.\n"
+                )),
+                Lapse::WaitedOwing { say: None } => out.push_str(&format!(
+                    "{who}'s session waited for the table while a response of its own is owed. \
+                     The table answered it at once with that response.\n"
+                )),
             }
         }
         out
@@ -513,6 +522,11 @@ fn seats(table: &Table) -> String {
             "  {}: {who}\n",
             crate::table::capitalized(control.pc)
         ));
+    }
+    // In free play, which seats hold the beat: a seat that holds it and is silent may be
+    // thinking, or stuck.
+    if let Some(held) = table.held_beat() {
+        out.push_str(&format!("  {held}\n"));
     }
     out
 }

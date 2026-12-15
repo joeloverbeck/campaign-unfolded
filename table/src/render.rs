@@ -242,11 +242,18 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
     }
     if view.gm && beat.stage == Stage::Resolving {
         out.push_str("Attempts, in the order they were declared:\n");
+        // The attempt in hand is the first neither resolved nor withdrawn.
+        let in_hand = beat
+            .attempts
+            .iter()
+            .position(|attempted| !attempted.resolved && !attempted.withdrawn);
         for (number, attempted) in beat.attempts.iter().enumerate() {
             let state = if attempted.resolved {
                 " (resolved)"
             } else if attempted.withdrawn {
                 " (withdrawn)"
+            } else if in_hand == Some(number) {
+                " (in hand)"
             } else {
                 ""
             };
