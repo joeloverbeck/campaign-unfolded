@@ -80,6 +80,7 @@ Inspected on 15 December 2026 for the spec that follows G1 ([#34](https://github
 - **Typing and scrolling come from Bevy 0.20.0.** Its `EditableText` and `TextInput` widgets take typed text, and `Overflow::scroll_y` with `ScrollPosition` scrolls a panel. Cuba Libre uses both. The shared repository has no text field, scrolling panel, conversation view or typeface loading for Bevy UI.
 - **The conversation panel is Campaign's.** Arkham and Baseball Highlights each built a talk panel. Neither shows several speakers, private audiences or attempts, and two cases cannot meet `EVID-6` for a shared one.
 - **The pacing rule is Campaign's.** Each sibling's rule for talk depends on which seat the person holds, and [PACE-13](time-and-recovery.md#free-play) rules that out.
+- **The two themes are Campaign's.** A search of the Rust sources and manifests of every checkout below found no theme type, palette type, light or dark mode, or use of Bevy's Feathers widgets. Cuba Libre was searched at `38168ec49a58c223fb7c7faa491c7ac60d49f3bf`, to which it had moved, and the others at the commits in the table. Bevy 0.20.0's release notes describe theme tokens in Feathers. Nobody has tried them here, so the spec decides whether the window uses them.
 
 | Checkout and inspected commit | Behavior traced and decision for this spec |
 | --- | --- |
