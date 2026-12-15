@@ -2,7 +2,11 @@
 
 This round is the [visual direction review](../../../docs/foundation/engineering.md#visual-direction-before-a-spec) for the next spec, *free play at a table you can read* ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). It asks one question: how should the window show the conversation of free play, and whose say the table is waiting for?
 
-**Selection: not yet made.** The owner looked at alternatives A, B and C on 15 December 2026, chose none of them, and asked for stronger merges and a roll with more weight. Alternatives D, E and F are that revision. The owner chooses one layout and one way of showing the roll, asks for another revision, or declines them all.
+**Selection: not yet made.** The owner looked three times on 15 December 2026.
+
+1. **A, B and C.** The owner chose none of them, and asked for stronger merges and a roll with more weight.
+2. **D, E and F,** the merges. The owner set a direction: E's layout, D's roll, and both the light and the dark theme behind a switch.
+3. **G** draws that direction, so that the owner confirms something seen. The owner confirms G, asks for a change, or declines it.
 
 ## The moment shown
 
@@ -16,7 +20,37 @@ Every board shows the same moment, at the same size, from the public scene *The 
 
 Each board therefore shows GM narration, speech by a non-player character, player-character speech, private words, attempts, a pass, a check, an outcome, the unread marker, whose say the table is waiting for, who you are, who will hear you, the kept draft, and a text-size control.
 
-D, E and F add one thing that A, B and C did not have. Before her say in beat 3, Ilse asks the GM a question and the GM answers it. Whether a question is its own kind, apart from a say, is a decision the owner has not yet made; the boards draw it so that it can be judged. F has room for more of the conversation, so it also shows beat 2.
+D, E, F and G add one thing that A, B and C did not have. Before her say in beat 3, Ilse asks the GM a question and the GM answers it. The owner has decided that this spec includes communication with the GM; its rule is not yet settled, and the boards draw one form of it so that it can be judged. F has room for more of the conversation, so it also shows beat 2.
+
+## G. The script table, to confirm
+
+| Theme | Still | Roll in motion | Six frames of the roll |
+|---|---|---|---|
+| Light | [g-script-table-light.png](g-script-table-light.png) | [g-script-table-light-roll.mp4](g-script-table-light-roll.mp4) | [g-script-table-light-roll-frames.png](g-script-table-light-roll-frames.png) |
+| Dark | [g-script-table-dark.png](g-script-table-dark.png) | [g-script-table-dark-roll.mp4](g-script-table-dark-roll.mp4) | [g-script-table-dark-roll-frames.png](g-script-table-dark-roll-frames.png) |
+
+![Alternative G in its light theme](g-script-table-light.png)
+
+![Alternative G in its dark theme](g-script-table-dark.png)
+
+G is one layout in two themes.
+
+- **The layout is E's.** Who spoke and what kind of thing it was stand in the left margin: the seat's shape, the name in the seat's colour, and under it "you · said third", "played by the GM" or "a question, not her say". What was said stands to the right. The owner liked this separation most.
+- **The light theme is E's paper. The dark theme is D's table.** Only colours and the drawn marks change between them. Every row, size and place is the same, so a reader who switches does not lose their place.
+- **The switch is in the rail,** beside the text size, and reads "Light" and "Dark".
+- **The roll is D's.** The conversation moves up and the tray opens under the last say, wider than the column, with the dice thrown onto its felt. It settles into the record with what happens under it. Nothing covers what was said.
+
+G keeps E's two costs. Both sides of the display stay empty, and one column shows less of the conversation than F did. The owner weighed these against reading time in columns, and chose the column.
+
+## What the second look taught
+
+The owner's response to D, E and F:
+
+- **F** was the one the owner liked least. "Reading something that happens chronologically (one answers first, then the other, etc.) in columns is unnatural for humans." To learn who said or attempted something, the reader must also look up to the top of the lane. The owner called it "a wrong approach". This write-up had recommended F; that recommendation is withdrawn.
+- **D** had nothing the owner disliked, and the owner liked "a lot" how it presents the roll.
+- **E** the owner liked "a lot", above all for the way it separates who did something, and what kind of thing it was, from the content on the right.
+- **The roll** at centre stage, as E staged it, is "overkill". D does it better.
+- **The theme:** the owner likes both E's light page and D's dark table, and asked whether a switch could offer both.
 
 ## What the first look taught
 
@@ -110,14 +144,6 @@ The place of the roll is a separate choice from the layout. Centre stage works o
 
 Only a success is drawn. A failure would be stamped in another colour and without the flash.
 
-## Recommendation
-
-**F, with its own roll across the table.** It answers each thing the owner asked for: the sections differ, every seat has a shape and a place, nothing at the sides is empty, and who has had their say is the layout itself. It is also the only alternative that shows the rule this spec exists to prove.
-
-It carries two risks, and both would show in the first proof. The order of the says is written and not placed, and the owner's own party has four player characters, which makes the lanes 547 wide.
-
-**D with the centre-stage roll** is the second choice, for a table read as one conversation from top to bottom. It is the safest to build.
-
 ## The first look: A, B and C
 
 | Alternative | Still | Roll in motion | Six frames of the roll |
@@ -138,7 +164,8 @@ These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The 
 - **One moment only.** The boards show the conversation at its newest line. Reading further back, the marker for unread lines below the view, and a narrow window are left to the spec and are not drawn here.
 - **The check is the stand-in.** Two six-sided dice against a number the GM names are this spec's stand-in, which the rules adapter replaces. No Forbidden Lands die or rule appears.
 - **The player's window only.** The GM's seat is not played in the window in this spec, and no GM view is drawn.
-- **The clips are built from the stills.** Each clip moves pieces of its own board over that board as it stood before the roll. In D and E the earlier says move up to make room; in F nothing else moves.
+- **The clips are built from the stills.** Each clip moves pieces of its own board over that board as it stood before the roll. In D, E and G the earlier says move up to make room; in F nothing else moves.
+- **The switch is drawn, not shown working.** G's two themes are two boards. No clip shows the change from one to the other.
 
 ## Sources and exports
 
@@ -148,16 +175,17 @@ These clips are 1920×1080, show a part of each board, and run 5.5 seconds. The 
 | `elements/merge-elements.vectorcraft` | The elements the merges add: the seat tokens for paper, the marks for a question and its answer, the marks for "said" and "waiting" on paper, and the flash behind the stamp. Exported as `elements/m-*.png`. | VectorCraft CLI 0.25.3 |
 | `elements/dice-tumble.vectorcraft` | 67 artboards: a die turning to rest on 5 in 28 poses, a die turning to rest on 4 in 36 poses, both dice at rest with a shadow, and the shadow alone. A script worked out each pose of the cube and VectorCraft drew it. Exported as `elements/dice/`. | VectorCraft CLI 0.25.3 |
 | `elements/*.png`, `elements/dice/*.png` | Each artboard exported at four times its size. FigCraft and EffectCraft place these files. | VectorCraft CLI 0.25.3 |
-| `conversation.figcraft` | Every board, each a 3072×1728 frame with live text: A, B and C in the first row, D, E and F in the second, D, E and F as they stand before the roll in the third, and under them the three trays, the total and the stamp of the roll. | FigCraft CLI 0.20.0 |
-| `a-playscript.png`, `b-around-the-table.png`, `c-chronicle-and-now.png`, `d-table-tightened.png`, `e-paper-table.png`, `f-beats-across.png` | The boards exported at their own size. | FigCraft CLI 0.20.0 |
+| `conversation.figcraft` | Every board, each a 3072×1728 frame with live text. From the top: A, B and C; D, E and F; D, E and F as they stand before the roll; the three trays, the total and the stamp of the roll; G in light and dark; G in light and dark before the roll. | FigCraft CLI 0.20.0 |
+| `a-playscript.png`, `b-around-the-table.png`, `c-chronicle-and-now.png`, `d-table-tightened.png`, `e-paper-table.png`, `f-beats-across.png`, `g-script-table-light.png`, `g-script-table-dark.png` | The boards exported at their own size. | FigCraft CLI 0.20.0 |
 | `roll-motion.ecproj` | Three compositions of 1920×1080 at 30 frames a second, for A, B and C. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
 | `roll-motion-merged.ecproj` | Three compositions of 3072×1728 at 30 frames a second, for D, E and F. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
-| `motion/` | The footage of the compositions. For A, B and C, a `-plate` file is a piece of a board exported with the result of the check hidden, and the other files are pieces cut from the finished board. For D, E and F, the files are layers and boards exported from `conversation.figcraft`; `d-top.png` and `e-top.png` are the top 128 rows of `d-bg.png` and `e-bg.png`, cut with a script. | FigCraft CLI 0.20.0 |
+| `roll-motion-script-table.ecproj` | Two compositions of 3072×1728 at 30 frames a second, for G in light and in dark. It uses D's tray, total and stamp. Its footage paths are relative to this folder. | EffectCraft CLI 0.26.0 |
+| `motion/` | The footage of the compositions. For A, B and C, a `-plate` file is a piece of a board exported with the result of the check hidden, and the other files are pieces cut from the finished board. For D, E, F and G, the files are layers and boards exported from `conversation.figcraft`; a `-top.png` file is the top 128 rows of the `-bg.png` file of the same name, cut with a script. G's files begin `gl-` for light and `gd-` for dark. | FigCraft CLI 0.20.0 |
 | `*-roll.mp4` | The compositions rendered as H.264. | EffectCraft CLI 0.26.0 |
 | `*-roll-frames.png` | Six frames of each composition on one sheet. | EffectCraft CLI 0.26.0 |
 
 The versions are what each editor reported on 2026-12-15. The source revision of each installed editor was not recorded.
 
-Alternative A is set in Alegreya and Alegreya Sans. Alternative E is set in Alegreya, with Kreon and Atkinson Hyperlegible Next in its rail, names, labels and composer. Alternatives B, D and F are set in Kreon and Atkinson Hyperlegible Next, with Alegreya for the GM's narration in D and F. Their files and licences are in [`art/fonts`](../../fonts/README.md), and FigCraft must load them before it can redraw those boards. Alternative C is set in Lato and Noto Serif as installed on the owner's machine.
+Alternative A is set in Alegreya and Alegreya Sans. Alternatives E and G are set in Alegreya, with Kreon and Atkinson Hyperlegible Next in their rails, names, labels and composers. Alternatives B, D and F are set in Kreon and Atkinson Hyperlegible Next, with Alegreya for the GM's narration in D and F. Their files and licences are in [`art/fonts`](../../fonts/README.md), and FigCraft must load them before it can redraw those boards. Alternative C is set in Lato and Noto Serif as installed on the owner's machine.
 
 Every exported still, frame sheet and clip was opened and looked at after it was written.
