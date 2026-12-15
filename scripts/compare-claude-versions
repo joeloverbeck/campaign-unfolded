@@ -15,14 +15,19 @@ cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 
+fail() {
+  echo "compare-claude-versions: $*" >&2
+  exit 1
+}
+
 versions=${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}
-old=${1:-$(pin_of claude)}
-new=${2:-$(claude --version 2>/dev/null | awk 'NF { print $1; exit }')}
+old=${1:-$(pin_of claude || true)}
+new=${2:-$({ claude --version 2> /dev/null || true; } | awk 'NF { print $1; exit }')}
+[[ -n $old ]] || fail "no Claude Code pin found in PINNED in table/src/admission.rs."
+[[ -n $new ]] || fail "claude is not installed, or printed no version; name the new release."
 for version in "$old" "$new"; do
-  if [[ ! -x $versions/$version ]]; then
-    echo "compare-claude-versions: no Claude Code $version in $versions." >&2
-    exit 1
-  fi
+  [[ -f $versions/$version && -x $versions/$version ]] \
+    || fail "no Claude Code $version in $versions."
 done
 if [[ $old == "$new" ]]; then
   echo "compare-claude-versions: $old is both releases; nothing to compare."
@@ -35,7 +40,8 @@ for version in "$old" "$new"; do
   # --help starts no session; a home of its own keeps it from writing in the owner's.
   mkdir -p "$work/home-$version"
   env -i PATH=/usr/bin:/bin HOME="$work/home-$version" DISABLE_AUTOUPDATER=1 \
-    "$versions/$version" --help > "$work/help-$version" 2>&1 || true
+    "$versions/$version" --help > "$work/help-$version" 2>&1 \
+    || fail "claude $version --help failed: $(head -n 3 "$work/help-$version")"
   strings -n 6 "$versions/$version" > "$work/strings-$version"
 done
 
@@ -50,10 +56,10 @@ fi
 # The names the table relies on: the profile's flags, environment variables and settings
 # keys, the route variables and settings it refuses, all string literals in admission.rs;
 # and the feature flags the README names. An upper-case name needs an underscore and eight
-# letters, so that words such as HOME or JSON, found everywhere, are left out. A name in
-# neither release is someone else's.
+# letters, and a settings key two words, so that words such as HOME, JSON or theme, found
+# everywhere, are left out. A name in neither release is someone else's.
 {
-  grep -o -E '"(--[a-z][a-z-]+|[A-Z][A-Z0-9]*_[A-Z0-9_]+|[a-z]+[A-Z][A-Za-z]+)"' \
+  grep -o -E '"(--[a-z][a-zA-Z-]+|[A-Z][A-Z0-9]*_[A-Z0-9_]+|[a-z]+[A-Z][A-Za-z]+)"' \
     table/src/admission.rs | tr -d '"' | awk '!/^[A-Z]/ || length($0) >= 8'
   grep -o -E 'tengu_[a-z0-9_]+' README.md
 } | sort -u > "$work/names"
@@ -74,6 +80,9 @@ while read -r name; do
     changed+=("$name $before -> $after")
   fi
 done < "$work/names"
+# The profile's own flags are in every release the table has pinned: none found means the
+# program's strings were not read.
+[[ $total -gt 0 ]] || fail "found none of the table's names in either release."
 echo "$total names the table relies on are in these releases."
 echo "Gone from $new: ${gone[*]:-none}"
 if [[ ${#changed[@]} -gt 0 ]]; then
@@ -82,7 +91,10 @@ if [[ ${#changed[@]} -gt 0 ]]; then
 fi
 
 # Environment variable names that one release has and the other not. The program stores
-# names back to back, so each is cut at the next known prefix; longer runs are not names.
+# names back to back, so each is cut at the next known prefix, and a cut can keep a letter
+# or two of its neighbour. So a name still found anywhere in the other release's strings,
+# or one that differs only in its last three letters from a name on the other side, is a
+# cut, not a change.
 variables() {
   grep -o -E '[A-Z][A-Z0-9_]{6,}' "$1" \
     | perl -pe 's/(?<!_)(CLAUDE_|ANTHROPIC_|DISABLE_|ENABLE_|AWS_|OTEL_|MCP_|USE_|BASH_|MAX_|SETUP_|GIT_|VERTEX_|CLOUD_|IS_|FORCE_|SKIP_)/\n$1/g' \
@@ -91,9 +103,25 @@ variables() {
 }
 variables "$work/strings-$old" > "$work/variables-$old"
 variables "$work/strings-$new" > "$work/variables-$new"
-added=$(comm -13 "$work/variables-$old" "$work/variables-$new")
-removed=$(comm -23 "$work/variables-$old" "$work/variables-$new")
-echo "Environment variables only in $new: ${added:-none}" | tr '\n' ' '
-echo
-echo "Environment variables only in $old: ${removed:-none}" | tr '\n' ' '
-echo
+comm -13 "$work/variables-$old" "$work/variables-$new" > "$work/added"
+comm -23 "$work/variables-$old" "$work/variables-$new" > "$work/removed"
+perl -e '
+  my ($added, $removed, $old_strings, $new_strings, $new) = @ARGV;
+  sub lines { open my $f, "<", $_[0] or die "$_[0]: $!"; chomp(my @l = <$f>); @l }
+  sub slurp { local $/; open my $f, "<", $_[0] or die "$_[0]: $!"; <$f> }
+  sub common { my ($a, $b) = @_; my $n = 0; $n++ while $n < length($a) && $n < length($b) && substr($a, $n, 1) eq substr($b, $n, 1); $n }
+  my @added = lines($added);
+  my @removed = lines($removed);
+  my ($in_old, $in_new) = (slurp($old_strings), slurp($new_strings));
+  my %cut;
+  for my $a (@added) {
+    for my $r (@removed) {
+      my $shorter = length($a) < length($r) ? length($a) : length($r);
+      if (common($a, $r) >= $shorter - 3) { $cut{$a} = $cut{$r} = 1 }
+    }
+  }
+  my @only_new = grep { !$cut{$_} && index($in_old, $_) < 0 } @added;
+  my @only_old = grep { !$cut{$_} && index($in_new, $_) < 0 } @removed;
+  print "Environment variables only in $new: ", (@only_new ? join(" ", @only_new) : "none"), "\n";
+  print "Environment variables gone from $new: ", (@only_old ? join(" ", @only_old) : "none"), "\n";
+' "$work/added" "$work/removed" "$work/strings-$old" "$work/strings-$new" "$new"
