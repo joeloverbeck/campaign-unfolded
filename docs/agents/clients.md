@@ -2,11 +2,23 @@
 
 Check every flag, setting and environment variable in a seat's launch profile (`table/src/admission.rs`) against its client's authoritative sources before relying on it. Changelog mentions and strings in a binary show that a name exists, not what it does.
 
-| Client | Pin | Authoritative sources |
-| --- | --- | --- |
-| Claude Code | 2.1.346 | Claude Code's documentation: its environment-variable, settings and sessions pages. The `claude-code-guide` subagent reads them. Then the installed package and its changelog. |
-| Codex | 0.177.4 | The `openai/codex` source at tag `rust-v0.177.4`, then `codex --help`. |
+Each client's pin, the one version the table admits, is in `PINNED` (`table/src/admission.rs`).
+
+| Client | Authoritative sources |
+| --- | --- |
+| Claude Code | Claude Code's documentation: its environment-variable, settings and sessions pages. The `claude-code-guide` subagent reads them. Then the installed package and its changelog. |
+| Codex | The `openai/codex` source at the pinned version's tag, `rust-v<version>`, then `codex --help`. |
 
 A setting's documented side effects count as much as its purpose: in Claude Code 2.1.346, `CLAUDE_CODE_SKIP_PROMPT_HISTORY` also turns off session transcripts, and so breaks `--resume`.
 
 After a profile change, encode a negative control run in `pinned_claude.rs` or `codex_live.rs` that strips or reverts the new setting and fails unless the check goes red, then confirm what only the subscription route shows in a live run.
+
+## Moving a pin
+
+The owner keeps each client updated, so a pin falls behind the installed client. Move it before work that changes a launch profile, and before a live run:
+
+1. **Read what changed.** Between the pinned version and the installed one, check each flag, setting and environment variable in the client's launch profile (`table/src/admission.rs`) against the sources above.
+2. **Move it.** Change the version in `PINNED`, and in each statement and test that names the current pin (`command grep -rn -F -- '<old version>' README.md docs table`). A finding measured on the old version keeps its version and date.
+3. **Check it.** Run `scripts/check-clients <client> --no-record`. This is the live check the table's refusal asks for: the real client of the new version, with its launch profile, against a stand-in model, spending no quota. It must pass. A failure means the profile must change for the new version: change it as the rest of this page says.
+4. **Merge it** with a review and a publication record.
+5. **Before the next live run**, the owner checks that the account allows no charges past the plan, as the README's [readiness list](../../README.md#play-a-seat-with-claude-code-or-codex) says. The owner then records it for the new version: `campaign-table --confirm-no-extra-usage <client>`. Then `scripts/check-clients <client>` records the check. That run's report confirms the subscription route.

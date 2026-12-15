@@ -30,13 +30,9 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 
 2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 
-3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
+3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing each ticket it completes, and the spec when it completes the spec.
 
-4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
-   - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
-   - calls the Skill tool with `tdd` to build the ticket, showing each new check red before green, opt-in and stand-in checks included;
-   - merges the integration branch tip into its own branch before reporting done;
-   - waits out a build-hook refusal (the hook names the build it is waiting on), and stops to report on any other hook or permission refusal.
+4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Brief it with pointers to its ticket, the spec, any notes and [`docs/agents/implementers.md`](../../../docs/agents/implementers.md), which it follows. Before a ticket that changes a launch profile, move any client that is past its pin ([Moving a pin](../../../docs/agents/clients.md#moving-a-pin)).
 
 5. Once an **implementer subagent** completes, merge its branch into the integration branch yourself: a `--no-ff` merge, then the repository's check command at the merge commit, then a push only if it passes. This recipe is the one exception to delegating hands-on work: a merger subagent spends a fresh context on a few commands. Hand a merge that conflicts to a **merger subagent**.
 
@@ -44,6 +40,6 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 
 7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. When a ticket completes only through a live run that sends private material to a model, run this review before that run instead, and review the changes made since then before step 8. Fix all issues raised by each review in a single fresh **implementer subagent**.
 
-8. Merge: once the code review's fixes pass the check command, the code review is the review. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it, mark it ready and merge it yourself after the repository's merge rules (in this repository, read `AUTH-1`, `AUTH-2`, `AUTH-3`, `OPS-6`, `OPS-7` and `PUB-1`, then post a publication record naming the exact commits and each decision with who accepted it). Pull the default branch. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
+8. Merge: once the code review's fixes pass the check command, the code review is the review. If a draft PR exists, rewrite its body (keeping the closing references) and check that `gh pr view --json closingIssuesReferences` lists exactly what it completes: its tickets, and the spec when it completes the spec. Name a ticket resolved elsewhere, such as by a live run or in another repository, as `Part of #N`: a closing word before its number closes it on merge. Comment the code review's reports on it, mark it ready and merge it yourself after the repository's merge rules (in this repository, read `AUTH-1`, `AUTH-2`, `AUTH-3`, `OPS-6`, `OPS-7` and `PUB-1`, then post a publication record naming the exact commits and each decision with who accepted it). Pull the default branch. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 
 9. Clean up all **implementer subagent** worktrees.

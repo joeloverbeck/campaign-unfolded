@@ -22,4 +22,6 @@ Flag a text match with no minimum length or word boundary, and a test that only 
 
 A change to what wakes a seat or renews its turn to speak (events, lines, the floor, waits) is tested with stand-in seats that answer every wake, and the test shows the table falls quiet while the holder thinks. Stand-ins that answer once cannot show a feedback loop; spec #11's first mixed exchange flooded the owner's seat with 28 lines in about 70 seconds this way.
 
-Flag a wake or renewal rule whose tests use only stand-ins that answer once.
+The stand-ins also wait in each order a seat may: after their say, before it, and while a question of their own waits. Stand-ins that wait only after their say cannot show a seat polling a table that answers it at once. In spec #40's first sitting, PCs that asked before their say called `wait_for_event` 12 times while their questions waited, and no test had a seat do that.
+
+Flag a wake or renewal rule whose tests use only stand-ins that answer once, or that wait in one order only.

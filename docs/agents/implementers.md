@@ -1,0 +1,19 @@
+# Implementers
+
+An implementer builds one ticket in a worktree of its own, on its own branch, from the integration branch its brief names. The brief adds the ticket, the spec and any notes. This page is the rest.
+
+1. **Start on the integration branch.** Run `git fetch origin`, then `git merge-base --is-ancestor origin/<integration> HEAD`. When that fails, run `git reset --hard origin/<integration>`: a new worktree starts from the main checkout's branch and holds nothing yet.
+2. **Build test-first** with the `tdd` skill. Show each new check red before green, opt-in and stand-in checks included.
+3. **Edit files with the Edit tool**, with several calls in one message for several sites. A hook refuses in-place pattern edits.
+4. **Wait out a refused build** as the refusal says, because builds run one at a time in the session's memory scope. Stop and report any other hook or permission refusal.
+5. **Check clients without recording.** A change to a launch profile source, listed in `scripts/check-workspace`, makes it run `scripts/check-clients … --no-record`. Show each new negative control red. Recording a check is a live run's step. When a client is past its pin, report that: its pin moves first, as [Moving a pin](clients.md#moving-a-pin) says.
+6. **Finish on the integration tip.** Merge the tip of `origin/<integration>` into your branch, then run `scripts/check-workspace` at its head. It must pass.
+
+## Report
+
+Keep it under 30 lines:
+- the branch and its head SHA, from `git rev-parse`;
+- each acceptance criterion, with the test that shows it;
+- the discrepancies you resolved;
+- the `scripts/check-workspace` result;
+- anything left open.

@@ -38,6 +38,47 @@ for arg in "$@"; do
   esac
 done
 
+# The table admits one version of each client, its pin in table/src/admission.rs. A client
+# that has updated past its pin is refused here, before any build, with the way on.
+pin_of() {
+  local name
+  case $1 in
+    claude) name=ClaudeCode ;;
+    codex) name=Codex ;;
+    *) return 1 ;;
+  esac
+  # The version is read inside its own client's entry of PINNED, never the next one's.
+  awk -v want="client: Client::$name," '
+    /^pub const PINNED/ { pins = 1; next }
+    pins && /^\];/ { exit }
+    pins && index($0, want) { found = 1; next }
+    found && /^ *}/ { exit }
+    found && /version: "/ { sub(/.*version: "/, ""); sub(/".*/, ""); print; exit }
+  ' table/src/admission.rs
+}
+
+at_pin() {
+  local client=$1 pin installed
+  pin=$(pin_of "$client")
+  if [[ -z $pin ]]; then
+    echo "check-clients: no $client pin found in PINNED in table/src/admission.rs." >&2
+    return 1
+  fi
+  # Read as the table reads it (admission.rs): Claude Code's first word, Codex's last.
+  installed=$("$client" --version 2>/dev/null | awk -v last="$([[ $client == codex ]] && echo 1)" '
+    NF { if (!seen) { first = $1; seen = 1 } final = $NF }
+    END { print (last ? final : first) }') || installed=""
+  if [[ -z $installed ]]; then
+    echo "check-clients: $client is not installed, or printed no version." >&2
+    return 1
+  fi
+  if [[ $installed != "$pin" ]]; then
+    echo "check-clients: $client $installed is installed, and the table admits $pin alone." \
+      "Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
+    return 1
+  fi
+}
+
 logs=target/tmp/check-clients
 mkdir -p "$logs"
 cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
@@ -78,6 +119,10 @@ passes() {
 
 failed=()
 for client in "${clients[@]}"; do
+  if ! at_pin "$client"; then
+    failed+=("$client")
+    continue
+  fi
   key=""
   if key=$(cache_key "$client"); then :; else key=""; fi
   if [[ $record -eq 0 && $force -eq 0 && -n $key && -f "$cache_dir/$client.passed" ]] &&
