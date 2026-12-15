@@ -31,11 +31,11 @@ Run every command below from one shell, and start the table and `scripts/seat-wi
    pin=$(mktemp -d)
    ln -s ~/.local/share/claude/versions/2.1.346 "$pin/claude"
    export PATH="$pin:$PATH"
-   claude --version   # 2.1.346 (Claude Code)
-   codex --version    # codex-cli 0.177.4
+   command claude --version   # 2.1.346 (Claude Code)
+   command codex --version    # codex-cli 0.177.4
    ```
 
-   If either prints another version, or the 2.1.346 file is gone, that client is not ready: stop. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
+   `command` runs the client first on `PATH`, as the table, the checks and the launcher do, where an interactive shell's function or alias of the same name could run another version. If either prints another version, or the 2.1.346 file is gone, that client is not ready: stop. The client checks, `--readiness`, the table and the launcher each run the client they find on this `PATH`, and the seats' Claude Code sessions do not update themselves. `scripts/seat-windows` runs the launcher on a tmux server of the table's own, one for each store, which takes its environment from the shell that first opens it.
 3. `scripts/check-clients claude`, then `scripts/check-clients codex`. Each checks the client on `PATH` with the table's launch profile against a stand-in model, spending no quota, and records it only when it passes. A change to the seats' tools or instructions changes the profile, so a record from before it no longer counts.
 4. `target/debug/campaign-table --readiness`. Fix what it reports.
 5. **The owner** checks each account: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then `target/debug/campaign-table --confirm-no-extra-usage claude` and `--confirm-no-extra-usage codex`. The driver cannot see the accounts, so this step is the owner's.
