@@ -333,6 +333,45 @@ impl Beat {
             .collect()
     }
 
+    /// Where the beat stands and who holds it, in words for the owner alone: the seats
+    /// whose response it waits for, and what each is to do. A question the GM is to answer
+    /// is not named: one for the GM alone leaves no trace for anyone but its asker and the
+    /// GM.
+    pub fn held(&self, scene: &Scene) -> String {
+        let number = self.number;
+        match self.stage {
+            Stage::Opening => format!("Beat {number} waits to open. Held by the GM, who opens it."),
+            Stage::Open => format!(
+                "Beat {number} is open. Held by {}, whose say is owed.",
+                list(&self.owed(scene))
+            ),
+            Stage::Resolving => {
+                let held = match self.in_hand() {
+                    Some(said) => {
+                        let pc = name(scene, said.seat);
+                        match (said.awaits(), said.rolled()) {
+                            (Some(Awaited::Clarification), _) => format!(
+                                "{pc}, who answers the GM's clarification of the attempt or \
+                                 withdraws it"
+                            ),
+                            (Some(Awaited::Check), _) => format!(
+                                "{pc}, who rolls for the GM's check on the attempt or withdraws \
+                                 it"
+                            ),
+                            (None, Some(_)) => format!(
+                                "the GM, who tells what follows {pc}'s attempt from its roll"
+                            ),
+                            (None, None) => format!("the GM, who resolves {pc}'s attempt"),
+                        }
+                    }
+                    None => "the GM".to_owned(),
+                };
+                format!("Beat {number} is being resolved. Held by {held}.")
+            }
+            Stage::Ended => "The scene has ended.".to_owned(),
+        }
+    }
+
     /// The same beat, at the next revision.
     fn moved(&self) -> Self {
         Self {
