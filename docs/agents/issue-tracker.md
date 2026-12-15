@@ -18,6 +18,13 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Writing a done-when
+
+Run each check an issue's done-when names against today's code while writing the issue:
+
+- **A test named as the one that goes red.** Run the mutation with `scripts/mutate` and see that test go red. A test that matches the code's message by its words can be checking another path that prints the same words.
+- **A command whose result decides done**, such as a search that should come back empty. Run it, and check that it matches only what the change removes: `grep -w` for a name.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

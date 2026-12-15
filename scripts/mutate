@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Show that a check can fail: replace one whole line of a file with a mutant, run the check,
+# and restore the file. It passes only when the check goes red on the mutant, the evidence
+# that "A check must be able to fail" in CODING_STANDARDS.md asks for.
+#
+# usage: scripts/mutate FILE 'ORIGINAL LINE' 'MUTANT LINE' -- COMMAND [ARG...]
+#
+# ORIGINAL LINE is the whole line, indentation included, and must occur in FILE exactly once.
+# FILE gets its original bytes back however COMMAND ends, with a new modification time, so a
+# build that follows sees the change and does not reuse the mutant's.
+#
+# Exit 0: COMMAND failed on the mutant (red). Exit 1: COMMAND passed on it (green), so it
+# cannot see this change. Exit 2: the mutant was not applied, or the file was not restored.
+set -euo pipefail
+export LC_ALL=C
+
+fail() {
+  echo "mutate: $*" >&2
+  exit 2
+}
+
+(($# >= 5)) && [[ $4 == -- ]] \
+  || fail "usage: scripts/mutate FILE 'ORIGINAL LINE' 'MUTANT LINE' -- COMMAND [ARG...]"
+file=$1 original=$2 mutant=$3
+shift 4
+[[ -f $file && -w $file ]] || fail "no writable file $file."
+[[ $original != "$mutant" ]] || fail "the mutant is the original line."
+
+lines() { grep -cxF -- "$1" "$file" || true; }
+found=$(lines "$original")
+[[ $found == 1 ]] || fail "the original line occurs $found times in $file, not once."
+mutants=$(lines "$mutant")
+
+backup=$(mktemp)
+cp -- "$file" "$backup"
+restore() {
+  cat -- "$backup" > "$file"
+  if cmp -s -- "$backup" "$file"; then
+    rm -f -- "$backup"
+  else
+    echo "mutate: $file was not restored; its original is in $backup." >&2
+    exit 2
+  fi
+}
+trap restore EXIT
+trap 'exit 130' INT TERM HUP
+
+ORIGINAL=$original MUTANT=$mutant awk '
+  $0 == ENVIRON["ORIGINAL"] { print ENVIRON["MUTANT"]; next }
+  { print }
+' "$backup" > "$file"
+[[ $(lines "$original") == 0 && $(lines "$mutant") == $((mutants + 1)) ]] \
+  || fail "the mutant did not land in $file."
+
+status=0
+"$@" || status=$?
+trap - EXIT
+restore
+if ((status != 0)); then
+  echo "mutate: red: the check failed (exit $status) on the mutant of $file; restored."
+else
+  echo "mutate: green: the check passed on the mutant of $file, so it cannot see the change; restored." >&2
+  exit 1
+fi
