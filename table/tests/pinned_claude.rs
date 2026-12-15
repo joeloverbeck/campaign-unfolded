@@ -428,7 +428,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     // The control: the same session with its files named by their full paths, as the
     // profile named them until 2026-12-15, lists each folder above the seat's, the owner's
     // home among them, so the checks of what the session reads there can fail. Claude Code
-    // 2.1.347 lists them; 2.1.346 did not. Its trace is kept apart from the seat's.
+    // 2.1.347 listed them in this check on 2026-12-15; 2.1.346 did not. Its trace is kept
+    // apart from the seat's.
     let line = command_line(&session);
     let full_paths_line: Vec<OsString> = line
         .iter()
