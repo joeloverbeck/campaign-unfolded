@@ -653,9 +653,12 @@ fn a_table_program_built_before_one_of_its_own_sources_changed_is_named() {
     assert_eq!(support::built_before(&program), Some(source));
 }
 
-/// Without the dep-info Cargo writes beside a program, nothing says what it was built from.
+/// Without the dep-info Cargo writes beside a program, nothing says what it was built from:
+/// the build that writes it is named.
 #[test]
-#[should_panic(expected = "which Cargo writes beside")]
+#[should_panic(
+    expected = "when it builds it: build it with `cargo build --locked -p campaign-table`"
+)]
 fn a_table_program_without_cargo_s_dep_info_is_refused() {
     let folder = tempfile::tempdir().unwrap();
     let program = folder.path().join("campaign-table");
