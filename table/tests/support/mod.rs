@@ -24,6 +24,7 @@ pub fn program(name: &str) -> PathBuf {
     };
     let beside_window = option_env!("CARGO_BIN_EXE_campaign-window")
         .map(|window| Path::new(window).with_file_name(name));
+    let cargo_built = built.is_some();
     let program = built
         .map(PathBuf::from)
         .or(beside_window)
@@ -33,7 +34,42 @@ pub fn program(name: &str) -> PathBuf {
         "{} is not built: build it with `cargo build --locked -p campaign-table`",
         program.display()
     );
+    // Cargo builds its own programs for the table's tests, but the window's tests take the
+    // ones beside the window's program, which `cargo test -p campaign-window` leaves as
+    // they were: after an edit or a `scripts/mutate` of the table, they are stale.
+    if !cargo_built {
+        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../table");
+        if let Some(newer) = built_before(&program, &package) {
+            panic!(
+                "{} is older than {}: rebuild it with `cargo build --locked -p campaign-table`",
+                program.display(),
+                newer.display()
+            );
+        }
+    }
     program
+}
+
+/// The first source of the table's `package` (its manifest, or a file under `src`) that
+/// changed after `program` was built, if any.
+pub fn built_before(program: &Path, package: &Path) -> Option<PathBuf> {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let built = modified(program)?;
+    let mut sources = vec![package.join("Cargo.toml")];
+    let mut folders = vec![package.join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                sources.push(path);
+            }
+        }
+    }
+    sources
+        .into_iter()
+        .find(|source| modified(source).is_some_and(|changed| changed > built))
 }
 
 /// What one turn of a seat showed when judged as a role of free play: what kept it from
