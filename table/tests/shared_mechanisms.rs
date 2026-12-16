@@ -310,7 +310,7 @@ use unfolded_tabletop::seat::{
     self, Game, start::{self, Start},
 };
 use unfolded_seat_client;
-let my_unfolded_tabletop = 1;
+let my_unfolded_tabletop = 1; let near = my_unfolded_tabletop::module();
 let unfolded_view = 2; // unfolded_tabletop::trailing
 let waker = unfolded_tabletop::agent_transport::window_waker(world);
 let quoted = "unfolded_tabletop::in_a_string \" unfolded_tabletop::escaped";
