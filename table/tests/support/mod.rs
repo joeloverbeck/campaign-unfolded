@@ -53,7 +53,11 @@ pub fn program(name: &str) -> PathBuf {
 /// The first source of the table's `package` (its manifest, or a file under `src`) that
 /// changed after `program` was built, if any.
 pub fn built_before(program: &Path, package: &Path) -> Option<PathBuf> {
-    let modified = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
     let built = modified(program)?;
     let mut sources = vec![package.join("Cargo.toml")];
     let mut folders = vec![package.join("src")];

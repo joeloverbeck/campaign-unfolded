@@ -632,7 +632,10 @@ fn a_table_program_older_than_one_of_the_table_s_sources_is_named() {
     assert_eq!(support::built_before(&program, &package), None);
 
     at(&source, 3_000);
-    assert_eq!(support::built_before(&program, &package), Some(source.clone()));
+    assert_eq!(
+        support::built_before(&program, &package),
+        Some(source.clone())
+    );
 
     at(&source, 1_000);
     at(&manifest, 3_000);

@@ -15,13 +15,22 @@ const PLAYERS: &str = "`unfolded-agent-players`' `seats` and `client`";
 const COVERED: &[(&str, &str)] = &[
     ("unfolded_agent_players::client", PLAYERS),
     ("unfolded_agent_players::seats", PLAYERS),
-    ("unfolded_agent_transport", "the agent transport once split out of Bevy"),
+    (
+        "unfolded_agent_transport",
+        "the agent transport once split out of Bevy",
+    ),
     ("unfolded_dev_tools::bevy_version", DEV_TOOLS),
     ("unfolded_dev_tools::shared_pins", DEV_TOOLS),
     ("unfolded_dev_tools::window_capture", DEV_TOOLS),
-    ("unfolded_random", "`unfolded-random`'s fresh seed, generator and index"),
+    (
+        "unfolded_random",
+        "`unfolded-random`'s fresh seed, generator and index",
+    ),
     ("unfolded_seat_client", "the rest of `unfolded-seat-client`"),
-    ("unfolded_tabletop::agent_transport", "`agent_transport::window_waker`"),
+    (
+        "unfolded_tabletop::agent_transport",
+        "`agent_transport::window_waker`",
+    ),
     ("unfolded_tabletop::capture", "- `capture`;"),
     ("unfolded_tabletop::seat", "the agent seat as one mechanism"),
 ];
