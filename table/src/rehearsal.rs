@@ -233,7 +233,13 @@ pub(crate) fn prepared(store: &Path) -> bool {
 pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<String, String> {
     outside_checkout(store, "The rehearsal's store")?;
     let (read, sources) = read(situation)?;
-    if crate::store::recorded_scene(store).is_some_and(|held| held != read.id) {
+    let held = crate::store::recorded_scene(store).map_err(|error| {
+        format!(
+            "The rehearsal is not prepared: {error}. Prepare it at a fresh store with \
+             --store PATH, and rehearse with the same --store."
+        )
+    })?;
+    if held.is_some_and(|held| held != read.id) {
         return Err(format!(
             "The rehearsal's store, {}, holds the history of another preparation: of another \
              situation or archive, or of another scene. A rehearsal keeps a history of its own: \

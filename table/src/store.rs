@@ -153,16 +153,27 @@ fn stored(number: impl TryInto<i64>) -> i64 {
     number.try_into().unwrap_or(i64::MAX)
 }
 
-/// The id of the scene the store at `path` holds, when it can be read and holds one. The
-/// store is only read: nothing is created or changed.
-pub(crate) fn recorded_scene(path: &Path) -> Option<String> {
-    let connection =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    connection
-        .query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
-            row.get(0)
+/// The id of the scene the store at `path` holds, or none when no store is there yet. A
+/// store that is there but holds no scene that can be read is an error naming its path.
+/// The store is only read: nothing is created or changed.
+pub(crate) fn recorded_scene(path: &Path) -> Result<Option<String>, String> {
+    let unread = |error: &dyn std::fmt::Display| {
+        format!(
+            "the store {} holds no scene that can be read: {error}",
+            path.display()
+        )
+    };
+    if !path.try_exists().map_err(|error| unread(&error))? {
+        return Ok(None);
+    }
+    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| {
+            connection.query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
+                row.get(0)
+            })
         })
-        .ok()
+        .map(Some)
+        .map_err(|error| unread(&error))
 }
 
 impl Store {
