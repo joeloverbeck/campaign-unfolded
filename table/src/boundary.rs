@@ -18,6 +18,7 @@ use crate::bridge::Launch;
 use crate::scene::{GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -709,10 +710,11 @@ fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
 /// The lines of what the table's preparation gave the seat `id` to read: the common
 /// history and the whole of its own dossier, samples included, each trimmed. That text is
 /// the party's own and names nobody who controls a seat, though it may hold the controller
-/// words, as a party table holds a PC's kin, "Human". What other seats say is not among
-/// them, even in the same words: it reaches the seat on a line of its own, after the
-/// speaker's name.
-fn prepared_lines(scene: &Scene, id: &str) -> std::collections::HashSet<&'static str> {
+/// words, as a party table holds a PC's kin, "Human". The search skips only a whole line
+/// that repeats one of them word for word, so what other seats say is still searched: its
+/// first line follows the speaker's name. Narration with no speaker, or a later line of
+/// speech over several, is skipped only when it repeats a line of the party's own text.
+fn prepared_lines(scene: &Scene, id: &str) -> HashSet<&'static str> {
     let common: &'static [String] = scene.common;
     let own = scene.dossier(id).into_iter().flat_map(|dossier| {
         dossier

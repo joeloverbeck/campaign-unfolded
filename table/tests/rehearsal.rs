@@ -1382,7 +1382,9 @@ fn the_same_word_said_at_the_table_is_flagged_at_its_line_of_the_named_record() 
         "{shown}"
     );
     assert!(clean, "{report}");
-    // Bryn's line alone: the party's own kin is not among them.
+    // The record's line with Bryn's words alone: Alder's own dossier line is not among
+    // them. The kin row reaches Alder in the same tool result as Bryn's words, so the
+    // test above shows it skipped.
     assert!(
         report.contains(&format!(
             "  Lines it was told that may name who controls a seat; judge each:\n    at line \
