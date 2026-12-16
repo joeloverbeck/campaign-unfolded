@@ -547,13 +547,10 @@ fn a_situation_gives_decisions_or_the_gms_preparation_for_free_play_and_never_bo
     }
 }
 
-#[test]
-fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_the_store_alone() {
-    let rehearsal = Rehearsal::new();
-    rehearsal.prepares();
-    // Garrow's launch file and record, as the table would name them, though the table has
-    // never run, so its store holds no scene; the record holds a passage of Maren's
-    // dossier, which an inspection of the rehearsal finds.
+/// Garrow's launch file at the prepared `rehearsal`, written as the table would name it
+/// though the table has not run, and a record of one session told a passage of Maren's
+/// dossier, which an inspection of the rehearsal finds: the launch file and the passage.
+fn garrow_told_marens_dossier(rehearsal: &Rehearsal) -> (PathBuf, String) {
     let store = PathBuf::from(rehearsal.store());
     let seats = store.with_extension("seats");
     std::fs::create_dir_all(&seats).unwrap();
@@ -573,7 +570,7 @@ fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_t
     .unwrap();
     let pcs = SamplePc::all();
     let maren = pcs.iter().find(|pc| pc.seat == "maren").unwrap();
-    let passage = &section(&maren.dossier, "## Private history")[0];
+    let passage = section(&maren.dossier, "## Private history")[0].clone();
     std::fs::write(
         campaign_table::boundary::record_path(&folder),
         format!(
@@ -584,6 +581,15 @@ fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_t
         ),
     )
     .unwrap();
+    (seat, passage)
+}
+
+#[test]
+fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_the_store_alone() {
+    let rehearsal = Rehearsal::new();
+    rehearsal.prepares();
+    let store = PathBuf::from(rehearsal.store());
+    let (seat, passage) = garrow_told_marens_dossier(&rehearsal);
 
     let (passed, report) = inspect(&seat);
 
@@ -603,6 +609,37 @@ fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_t
         ),
         "{report}"
     );
+    assert!(!report.contains(passage.as_str()), "{report}");
+    assert!(!report.contains("Garrow"), "{report}");
+}
+
+#[test]
+fn a_seat_of_a_prepared_rehearsal_whose_store_cannot_be_read_fails_its_inspection_saying_so() {
+    let rehearsal = Rehearsal::new();
+    rehearsal.prepares();
+    let store = PathBuf::from(rehearsal.store());
+    let (seat, passage) = garrow_told_marens_dossier(&rehearsal);
+    std::fs::write(&store, "not a store").unwrap();
+
+    let (passed, report) = inspect(&seat);
+
+    assert!(!passed, "{report}");
+    assert!(
+        report.contains(&format!(
+            "The rehearsal's store, {}, holds no scene that can be read, so its seats cannot \
+             be inspected.",
+            store.display()
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "campaign-seat: the rehearsal's store holds no scene that can be read, so its \
+             seats cannot be inspected"
+        ),
+        "{report}"
+    );
+    assert!(!report.contains("not yet run"), "{report}");
     assert!(!report.contains(passage.as_str()), "{report}");
     assert!(!report.contains("Garrow"), "{report}");
 }

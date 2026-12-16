@@ -163,6 +163,8 @@ const NO_RECORD: &str = "no record of the seat's sessions could be read, so what
      cannot be checked";
 const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
 const NOT_RUN: &str = "the table has not yet run this rehearsal, so its seats cannot be inspected";
+const UNREAD_SCENE: &str =
+    "the rehearsal's store holds no scene that can be read, so its seats cannot be inspected";
 
 /// How the report names the seats and facts of `scene` and shows what a seat was told:
 /// in the original scene's own names and words, or, when they are `private` to the
@@ -219,17 +221,32 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     let rehearsal = match crate::store::recorded_scene(&store) {
         Some(held) if held != ORIGINAL.id => Some(crate::rehearsal::inspected(&store, &held)?),
         Some(_) => None,
-        // The rehearsal's scene enters its store on the table's first run. Before it, the
-        // scene, and so the seat's name and the passages to look for, are unknown: the
-        // report names neither, lest it give a word of the party's.
+        // The rehearsal's store is made, holding its scene, on the table's first run. Without
+        // the scene, the seat's name and the passages to look for are unknown: the report
+        // names neither, lest it give a word of the party's.
         None if crate::rehearsal::prepared(&store) => {
+            let (report, failure) = if store.exists() {
+                (
+                    format!(
+                        "The rehearsal's store, {}, holds no scene that can be read, so its \
+                         seats cannot be inspected.\n",
+                        store.display()
+                    ),
+                    UNREAD_SCENE,
+                )
+            } else {
+                (
+                    format!(
+                        "The table has not yet run the rehearsal prepared for its store, {}, \
+                         so its seats cannot be inspected.\n",
+                        store.display()
+                    ),
+                    NOT_RUN,
+                )
+            };
             return Ok(Inspection {
-                report: format!(
-                    "The table has not yet run the rehearsal prepared for its store, {}, so \
-                     its seats cannot be inspected.\n",
-                    store.display()
-                ),
-                failure: Some(NOT_RUN),
+                report,
+                failure: Some(failure),
             });
         }
         None => None,
