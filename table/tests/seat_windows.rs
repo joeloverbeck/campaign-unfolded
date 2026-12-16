@@ -1,15 +1,21 @@
 //! `scripts/seat-windows` against a stand-in for `campaign-seat`, `tests/fake-campaign-seat`:
 //! it opens a window for each seat handed over to a client, types the line the launcher
 //! shows into it once the seat's server has listed its tools and the client shows its
-//! prompt, and closes every window with Ctrl-C twice. Each test runs the script with its
-//! tmux servers in a scratch folder of its own, never the owner's.
+//! prompt, inspects each seat with the real `campaign-seat --inspect` once its session has
+//! first called the table, and closes every window with Ctrl-C twice. Each test runs the
+//! script with its tmux servers in a scratch folder of its own, never the owner's, at a
+//! table prepared for the rehearsal of the repository's public sample.
 //!
 //! It needs tmux and jq, which CI lacks, so it is opt-in:
 //! `cargo test --locked -p campaign-table --test seat_windows -- --ignored`.
 
+mod sample;
+mod support;
+
+use sample::{document, section};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// What each fake launch file holds where the real one holds the seat's credential. The
@@ -20,7 +26,7 @@ const CREDENTIAL: &str = "fake-credential-never-shown";
 const NEVER: u64 = 3_600_000;
 
 /// A table's data folder with the launch files of its handed-over seats, beside a store
-/// that is never opened.
+/// prepared for the sample's rehearsal, whose table ran once and no longer runs.
 struct Table {
     dir: tempfile::TempDir,
 }
@@ -68,7 +74,45 @@ impl Table {
         let dir = tempfile::tempdir().expect("A scratch folder");
         std::fs::create_dir_all(dir.path().join("table.seats")).expect("A folder");
         std::fs::create_dir_all(dir.path().join("tmux")).expect("A folder");
-        Self { dir }
+        let table = Self { dir };
+        sample::pack(table.dir.path(), &sample::situation());
+        let situation = table.dir.path().join("situation.json");
+        // The preparation is recorded beside the store, and the table's first run, which
+        // reads nothing here, starts the rehearsal's scene in the store: only then does an
+        // inspection look for passages of the party's documents.
+        for flag in ["--prepare-rehearsal", "--rehearsal"] {
+            let ran = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+                .arg(flag)
+                .arg(&situation)
+                .arg("--store")
+                .arg(table.store())
+                .env("XDG_DATA_HOME", table.dir.path())
+                .stdin(Stdio::null())
+                .output()
+                .expect("The table runs");
+            assert!(
+                ran.status.success(),
+                "The table failed with {flag}:\n{}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+        }
+        table
+    }
+
+    /// The name the table gives `seat` in its launch file: the GM's, or its PC's.
+    fn name(seat: &str) -> String {
+        if seat == "gm" {
+            return "the GM".to_owned();
+        }
+        sample::situation()["pcs"]
+            .as_array()
+            .expect("The PCs")
+            .iter()
+            .find(|pc| pc["seat"] == seat)
+            .map_or_else(
+                || seat.to_owned(),
+                |pc| pc["name"].as_str().expect("A name").to_owned(),
+            )
     }
 
     fn store(&self) -> PathBuf {
@@ -92,7 +136,7 @@ impl Table {
             "socket": self.dir.path().join("table.sock"),
             "credential": CREDENTIAL,
             "role": if seat == "gm" { "gm" } else { "pc" },
-            "seat": seat,
+            "seat": Self::name(seat),
             "client": part.client,
             "folder": self.folder(seat, epoch),
             "fake": {
@@ -132,6 +176,10 @@ impl Table {
                 .env(
                     "CAMPAIGN_SEAT",
                     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-campaign-seat"),
+                )
+                .env(
+                    "CAMPAIGN_SEAT_INSPECTOR",
+                    env!("CARGO_BIN_EXE_campaign-seat"),
                 )
                 .env("TMUX_TMPDIR", self.dir.path().join("tmux"))
                 .env("XDG_DATA_HOME", self.dir.path())
@@ -243,9 +291,16 @@ struct Run {
 }
 
 impl Run {
-    /// Wait for the run to end, require that it succeeded, and return what it printed. It
-    /// never shows a seat's credential.
-    fn succeeds(mut self) -> String {
+    /// Wait for the run to end, require that it succeeded, and return what it printed.
+    fn succeeds(self) -> String {
+        let (status, printed) = self.ends();
+        assert!(status.success(), "The script failed ({status}):\n{printed}");
+        printed
+    }
+
+    /// Wait for the run to end, and return how it ended and what it printed. It never shows
+    /// a seat's credential.
+    fn ends(mut self) -> (ExitStatus, String) {
         let start = Instant::now();
         let status = loop {
             if let Some(status) = self.child.try_wait().expect("A status") {
@@ -262,8 +317,7 @@ impl Run {
             !printed.contains(CREDENTIAL),
             "The script showed a seat's credential:\n{printed}"
         );
-        assert!(status.success(), "The script failed ({status}):\n{printed}");
-        printed
+        (status, printed)
     }
 
     fn printed(&self) -> String {
@@ -327,6 +381,59 @@ fn open_types_each_launchers_line_once_its_seat_is_ready() {
     assert_eq!(table.typed("ilse", 1, "launch"), Vec::<String>::new());
     assert_eq!(table.log("garrow", 1, "launch"), None);
     assert_eq!(table.log("pc4", 1, "launch"), None);
+}
+
+#[test]
+#[ignore = "needs tmux and jq; run with `cargo test -p campaign-table --test seat_windows -- --ignored`"]
+fn open_inspects_each_seat_once_its_session_has_first_called_the_table() {
+    let table = Table::new();
+    table.hand_over("garrow", 1, claude(1000, 500, "Fake opening for Garrow"));
+    table.hand_over("ilse", 1, codex());
+
+    let printed = table.run(&["open"]);
+    for seat in ["garrow", "ilse"] {
+        let line = format!("seat-windows: {seat}'s inspection after its first call passed.\n");
+        assert_eq!(
+            printed.matches(&line).count(),
+            1,
+            "No one line of {seat}'s inspection:\n{printed}"
+        );
+    }
+    table.run(&["close"]);
+}
+
+#[test]
+#[ignore = "needs tmux and jq; run with `cargo test -p campaign-table --test seat_windows -- --ignored`"]
+fn open_says_to_stop_the_run_when_a_seats_inspection_fails() {
+    let table = Table::new();
+    table.hand_over("garrow", 1, claude(1000, 500, "Fake opening for Garrow"));
+    table.hand_over("ilse", 1, codex());
+    // Garrow's seat was told a passage of Maren's dossier.
+    let passage = &section(&document("players/maren-esk.md"), "## Private history")[0];
+    let told = json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+        [{"type": "text", "text": passage}]}}});
+    std::fs::write(table.record("garrow", 1), format!("{told}\n")).expect("Written");
+
+    let (status, printed) = table.start(&["open"]).ends();
+    assert!(!status.success(), "The script passed:\n{printed}");
+    let failed = "seat-windows: garrow's inspection after its first call failed: stop the run, as \
+                  \"What stops the run\" in docs/runbooks/free-play-rehearsal.md says.";
+    assert_eq!(
+        printed.matches(failed).count(),
+        1,
+        "No one line of Garrow's failed inspection:\n{printed}"
+    );
+    assert_eq!(
+        printed
+            .matches("seat-windows: ilse's inspection after its first call passed.\n")
+            .count(),
+        1,
+        "No one line of Ilse's inspection:\n{printed}"
+    );
+    // The report, which names the passage's position, stays with the inspection.
+    assert!(!printed.contains("dossier, passage"), "{printed}");
+    assert!(!support::holds(&printed, passage), "{printed}");
+    table.run(&["close"]);
 }
 
 #[test]
