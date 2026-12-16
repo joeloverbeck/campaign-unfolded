@@ -601,23 +601,30 @@ fn a_window_that_goes_without_leaving_while_it_follows_has_closed_and_the_consol
 }
 
 /// The window's tests start the table's programs from beside the window's, which
-/// `cargo test -p campaign-window` does not rebuild. A program older than a source of the
-/// table's package is named, so a stale one never stands in for the table under test.
+/// `cargo test -p campaign-window` does not rebuild. A program built before one of its own
+/// sources changed or went away, by the dep-info Cargo writes beside it, is named, so a
+/// stale one never stands in for the table under test. Another program's source is not its.
 #[test]
-fn a_table_program_older_than_one_of_the_table_s_sources_is_named() {
+fn a_table_program_built_before_one_of_its_own_sources_changed_is_named() {
     use std::fs::File;
     use std::path::Path;
     use std::time::{Duration, UNIX_EPOCH};
 
     let folder = tempfile::tempdir().unwrap();
     let program = folder.path().join("campaign-table");
-    let package = folder.path().join("table");
-    let source = package.join("src/bin/campaign-seat.rs");
-    let manifest = package.join("Cargo.toml");
-    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-    for file in [&program, &source, &manifest] {
+    // A space in a source's path, which Cargo's dep-info escapes.
+    let source = folder.path().join("table src/main.rs");
+    let other = folder.path().join("table src/bin/campaign-seat.rs");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    for file in [&program, &source, &other] {
         std::fs::write(file, "").unwrap();
     }
+    let escaped = |path: &Path| path.display().to_string().replace(' ', "\\ ");
+    std::fs::write(
+        folder.path().join("campaign-table.d"),
+        format!("{}: {}\n", escaped(&program), escaped(&source)),
+    )
+    .unwrap();
     let at = |file: &Path, seconds: u64| {
         File::options()
             .write(true)
@@ -627,17 +634,31 @@ fn a_table_program_older_than_one_of_the_table_s_sources_is_named() {
             .unwrap();
     };
     at(&source, 1_000);
-    at(&manifest, 1_000);
+    at(&other, 1_000);
     at(&program, 2_000);
-    assert_eq!(support::built_before(&program, &package), None);
+    assert_eq!(support::built_before(&program), None);
 
-    at(&source, 3_000);
+    at(&other, 3_000);
     assert_eq!(
-        support::built_before(&program, &package),
-        Some(source.clone())
+        support::built_before(&program),
+        None,
+        "another program's source"
     );
 
+    at(&source, 3_000);
+    assert_eq!(support::built_before(&program), Some(source.clone()));
+
     at(&source, 1_000);
-    at(&manifest, 3_000);
-    assert_eq!(support::built_before(&program, &package), Some(manifest));
+    std::fs::remove_file(&source).unwrap();
+    assert_eq!(support::built_before(&program), Some(source));
+}
+
+/// Without the dep-info Cargo writes beside a program, nothing says what it was built from.
+#[test]
+#[should_panic(expected = "which Cargo writes beside")]
+fn a_table_program_without_cargo_s_dep_info_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("campaign-table");
+    std::fs::write(&program, "").unwrap();
+    support::built_before(&program);
 }

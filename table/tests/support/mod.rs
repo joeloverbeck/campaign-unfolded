@@ -36,44 +36,50 @@ pub fn program(name: &str) -> PathBuf {
     );
     // Cargo builds its own programs for the table's tests, but the window's tests take the
     // ones beside the window's program, which `cargo test -p campaign-window` leaves as
-    // they were: after an edit or a `scripts/mutate` of the table, they are stale.
+    // they were: after an edit or a `scripts/mutate` of the table, they are stale. The table
+    // starts `campaign-seat` from beside itself, so both are checked.
     if !cargo_built {
-        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../table");
-        if let Some(newer) = built_before(&program, &package) {
-            panic!(
-                "{} is older than {}: rebuild it with `cargo build --locked -p campaign-table`",
-                program.display(),
-                newer.display()
-            );
+        for table_program in ["campaign-table", "campaign-seat"] {
+            let table_program = program.with_file_name(table_program);
+            if let Some(changed) = built_before(&table_program) {
+                panic!(
+                    "{} was built before {} changed: rebuild it with \
+                     `cargo build --locked -p campaign-table`",
+                    table_program.display(),
+                    changed.display()
+                );
+            }
         }
     }
     program
 }
 
-/// The first source of the table's `package` (its manifest, or a file under `src`) that
-/// changed after `program` was built, if any.
-pub fn built_before(program: &Path, package: &Path) -> Option<PathBuf> {
-    let modified = |path: &Path| {
-        std::fs::metadata(path)
-            .and_then(|meta| meta.modified())
-            .ok()
-    };
-    let built = modified(program)?;
-    let mut sources = vec![package.join("Cargo.toml")];
-    let mut folders = vec![package.join("src")];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                sources.push(path);
-            }
-        }
-    }
+/// The first source `program` was built from that changed or went away after it was built,
+/// by the dep-info Cargo writes beside it: `<program>.d`, the program's path, then its
+/// sources, with each space in a path escaped.
+pub fn built_before(program: &Path) -> Option<PathBuf> {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified());
+    let built = modified(program)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", program.display()));
+    let info = program.with_extension("d");
+    let dep_info = std::fs::read_to_string(&info).unwrap_or_else(|error| {
+        panic!(
+            "cannot read {}, which Cargo writes beside {}: {error}",
+            info.display(),
+            program.display()
+        )
+    });
+    let (_, sources) = dep_info
+        .lines()
+        .next()
+        .and_then(|line| line.split_once(": "))
+        .unwrap_or_else(|| panic!("{} names no sources", info.display()));
     sources
-        .into_iter()
-        .find(|source| modified(source).is_some_and(|changed| changed > built))
+        .replace("\\ ", "\0")
+        .split(' ')
+        .filter(|source| !source.is_empty())
+        .map(|source| PathBuf::from(source.replace('\0', " ")))
+        .find(|source| modified(source).map_or(true, |changed| changed > built))
 }
 
 /// What one turn of a seat showed when judged as a role of free play: what kept it from
