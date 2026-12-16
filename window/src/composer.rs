@@ -437,6 +437,13 @@ impl Composer {
         self.sending.is_some()
     }
 
+    /// Whether an answer or a withdrawal is on its way, or accepted and not yet shown: the
+    /// answer's field then takes no keys, and its draft is not taken from it.
+    fn answer_held(&self) -> bool {
+        self.sending
+            .is_some_and(|sending| matches!(sending.act, Act::Answer | Act::Withdraw))
+    }
+
     /// What the window sent and waits for, in words.
     pub fn on_its_way(&self) -> Option<&'static str> {
         self.sending.map(|sending| sending.act.on_its_way())
@@ -1041,10 +1048,7 @@ fn switches_on_ctrl_g(
 /// so there is no next answer for them to start, and nothing typed shows that would then
 /// vanish. Set after the chords that send, so the next frame's keys find it.
 fn holds_answer(composer: Res<Composer>, mut fields: Query<(&Named, &mut TextReadWriteMode)>) {
-    let held = composer
-        .sending
-        .is_some_and(|sending| matches!(sending.act, Act::Answer | Act::Withdraw));
-    let mode = if held {
+    let mode = if composer.answer_held() {
         TextReadWriteMode::ReadOnly
     } else {
         TextReadWriteMode::Editable
@@ -1065,10 +1069,7 @@ fn collect(
     shown: Res<Shown>,
     mut composer: ResMut<Composer>,
 ) {
-    if composer
-        .sending
-        .is_some_and(|sending| matches!(sending.act, Act::Answer | Act::Withdraw))
-    {
+    if composer.answer_held() {
         return;
     }
     let answering = match composer.form(&shown) {
@@ -2345,6 +2346,13 @@ mod tests {
         }
     }
 
+    fn clarification_form(form: Form) -> ClarificationForm {
+        match form {
+            Form::Clarification(clarification) => clarification,
+            other => panic!("Not the clarification's form: {other:?}"),
+        }
+    }
+
     #[test]
     fn the_composer_turns_to_a_question_and_back_and_each_form_keeps_its_draft() {
         let folder = tempfile::tempdir().unwrap();
@@ -3087,7 +3095,7 @@ mod tests {
     }
 
     /// The keyboard's composer, with `typed` typed as the answer to the GM's clarification.
-    fn clarified(folder: &std::path::Path, typed: &str) -> App {
+    fn clarifying(folder: &std::path::Path, typed: &str) -> App {
         let mut app = keyboard(folder);
         app.insert_resource(clarified_shown(None));
         // The answer's field is drawn, with focus, in a frame of its own.
@@ -3099,10 +3107,25 @@ mod tests {
 
     /// The keyboard's answer to the GM, `answered`, sent with Ctrl+Enter.
     fn answering(folder: &std::path::Path, answered: &str) -> App {
-        let mut app = clarified(folder, answered);
+        let mut app = clarifying(folder, answered);
         frame(&mut app, ctrl_enter());
         assert!(app.world().resource::<Composer>().sending(), "On its way");
         app
+    }
+
+    /// The owner presses the composer's control `name`, and the frame of the press ends: as
+    /// in the window, where a press arrives during a frame, that frame's `Last` sees what it
+    /// did.
+    fn press(app: &mut App, name: &str) {
+        let world = app.world_mut();
+        let mut controls = world.query::<(Entity, &Named)>();
+        let control = controls
+            .iter(world)
+            .find(|(_, named)| named.0 == name)
+            .map(|(entity, _)| entity)
+            .expect("the control is drawn");
+        world.trigger(Activate { entity: control });
+        frame(app, Vec::new());
     }
 
     #[test]
@@ -3114,7 +3137,7 @@ mod tests {
         assert_eq!(
             app.world()
                 .resource::<Composer>()
-                .answer_words(&clarification_form(&app)),
+                .answer_words(&clarification_form(shown_form(&app))),
             "Whether he lies."
         );
         accepted(&mut app, keys_typing(" still"));
@@ -3138,18 +3161,9 @@ mod tests {
     #[test]
     fn keys_typed_into_the_answer_while_a_withdrawal_is_on_its_way_do_not_appear() {
         let folder = tempfile::tempdir().unwrap();
-        let mut app = clarified(folder.path(), "Whether he");
-        let form = clarification_form(&app);
-        // The owner presses the withdrawal, in a frame that ends as Bevy's frames do.
-        let world = app.world_mut();
-        let mut controls = world.query::<(Entity, &Named)>();
-        let withdraw = controls
-            .iter(world)
-            .find(|(_, named)| named.0 == WITHDRAW)
-            .map(|(entity, _)| entity)
-            .expect("the withdrawal is drawn");
-        world.trigger(Activate { entity: withdraw });
-        frame(&mut app, Vec::new());
+        let mut app = clarifying(folder.path(), "Whether he");
+        let form = clarification_form(shown_form(&app));
+        press(&mut app, WITHDRAW);
         assert!(app.world().resource::<Composer>().sending(), "On its way");
         frame(&mut app, keys_typing(" lies"));
         assert_eq!(field_text(&mut app, ANSWER), "Whether he");
@@ -3184,11 +3198,12 @@ mod tests {
             typed,
             "The field keeps it all"
         );
-        let form = clarification_form(&app);
+        let form = shown_form(&app);
         let composer = app.world().resource::<Composer>();
         assert!(!composer.sending());
-        assert_eq!(composer.answer_words(&form), typed, "And so does the draft");
-        let report = composer.report(&Form::Clarification(form), None);
+        let draft = composer.answer_words(&clarification_form(form.clone()));
+        assert_eq!(draft, typed, "And so does the draft");
+        let report = composer.report(&form, None);
         assert_eq!(report["refusal"], "Beat 4 has closed.");
         let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
         assert_eq!(
@@ -3196,12 +3211,5 @@ mod tests {
             composer.answer,
             "And it is kept"
         );
-    }
-
-    fn clarification_form(app: &App) -> ClarificationForm {
-        match shown_form(app) {
-            Form::Clarification(clarification) => clarification,
-            other => panic!("Not the clarification's form: {other:?}"),
-        }
     }
 }
