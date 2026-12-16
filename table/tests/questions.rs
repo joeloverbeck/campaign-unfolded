@@ -956,6 +956,8 @@ fn after_a_restart_a_seat_that_waits_again_is_woken_by_its_own_work_and_not_by_w
     // The owner restarts the table: each seat's wait is answered that the table has closed,
     // and each waits again once the table runs again.
     owner.types("/quit");
+    owner.sees(support::QUIT_AGAIN);
+    owner.types("/quit");
     assert!(owner.table.wait().unwrap().success());
     let mut owner = Owner::launch(data.path(), &args("--free-play --seat ilse"));
     owner.sees("handed over here.\n> ");

@@ -2328,6 +2328,11 @@ impl Table {
         })
     }
 
+    /// Whether the scene has ended: nothing more happens in it.
+    pub fn ended(&self) -> bool {
+        self.play.ended()
+    }
+
     /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM
     /// in, and the GM's seat is not handed over. For the owner's eyes only.
     pub fn waits_for_gm(&self) -> bool {

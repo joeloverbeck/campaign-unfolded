@@ -109,11 +109,13 @@ Run every command from the shell you ran the checks from, with `data` and `SITUA
 | Type `/window` again | `Another window was opened: this one no longer plays NAME.` | The new window plays your PC once it joins. |
 | `/sit SEAT` at the console, your own PC's seat too, or `/take-back` of a PC's seat | `You sat at the console: this window no longer plays NAME.` | The console plays that seat. |
 | Hand your PC's seat over | `NAME's seat was handed over: this window no longer plays it.` | The new controller plays it. |
-| `/quit` | `The table has closed.` | Nothing more happens at the table. |
+| `/quit` at the console, typed twice in a row while seats are handed over and the scene is open | `The table has closed.` | Nothing more happens at the table. |
 
 A launch file joins only while its offer stands. After the window closes or another is opened, the old launch file joins nothing, so type `/window` again. Opening the same launch file a second time while its window holds your PC joins again, and the earlier window no longer plays the seat.
 
 **Stop.** Type `/stop` at the console at your ceiling of about three hours, or at the first of [what stops the run](#what-stops-the-run), even in the middle of a beat. Only you end the scene. The table tells every seat that the scene has ended, and the window says `The scene has ended.` Give each session a minute to read it. Then run `scripts/seat-windows close --store "$S"`, close the window, and `/quit` the table. Inspect each seat's launch file again.
+
+Once the scene has ended, or while no seat is handed over, `/quit` leaves at once. Before `/stop`, while any seat is handed over, the first `/quit` leaves nothing. The console says that quitting leaves the scene where it is and the seats' sessions open, waiting for the table. It says that `/stop` ends the scene for the party, and that `/quit` again leaves now. Only a second `/quit` in a row leaves; any other line between them means the next `/quit` says this again. A table run again on the same store finds the scene where it was.
 
 **Record privately.** Keep your record outside the checkout, readable only by you, for example `~/.local/share/campaign-unfolded/free-play-rehearsal-record.md`. It holds:
 

@@ -68,7 +68,7 @@ After each line, the console shows where the beat stands: who has had their say 
 
 **The ten-minute wait.** In beat 2, or the first beat after it in which both companions have their say before Ilse, hold Ilse's say. Once the console shows `Say owed: Ilse Varrow.` and `/seats` shows every seat `waiting for the table`, note the time and wait at least eleven minutes; the report's times are to the second. Halfway through, type `/seats`. Then note the time again and give Ilse's say. The wakes inside that window should be none.
 
-**The end.** End the sitting with `/stop` as soon as the console shows `Beat 9 waits for the GM to open it.`, eight beats having been resolved, or 45 minutes after beat 1 opened, whichever comes first, even in the middle of a beat. The table tells every seat that the scene has ended. Give each session a minute to read it, then `scripts/seat-windows close --store "$S"` and `/quit`.
+**The end.** End the sitting with `/stop` as soon as the console shows `Beat 9 waits for the GM to open it.`, eight beats having been resolved, or 45 minutes after beat 1 opened, whichever comes first, even in the middle of a beat. The table tells every seat that the scene has ended. Give each session a minute to read it, then `scripts/seat-windows close --store "$S"` and `/quit`. After `/stop`, `/quit` leaves at once. Typed before `/stop`, the first `/quit` leaves nothing and says what quitting would leave open: the scene where it is, and the seats' sessions waiting for the table. A second `/quit` in a row leaves.
 
 ### The listed events
 

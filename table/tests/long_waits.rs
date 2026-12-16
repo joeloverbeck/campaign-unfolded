@@ -114,10 +114,19 @@ impl Owner {
         }
     }
 
+    /// The owner leaves the table, which closes: they type `/quit` again where the table
+    /// first says what quitting leaves open.
     fn leaves(mut self) {
-        self.types("/quit");
-        let ended = self.table.wait().unwrap();
-        assert!(ended.success(), "{ended}");
+        let (shown, read) = (&self.shown, self.read);
+        let typing = &mut self.typing;
+        support::leave(
+            &mut self.table,
+            || shown.lock().unwrap()[read..].to_owned(),
+            |line| {
+                writeln!(typing, "{line}").unwrap();
+                typing.flush().unwrap();
+            },
+        );
     }
 }
 

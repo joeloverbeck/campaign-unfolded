@@ -46,6 +46,13 @@ const SEATS_HELP: &str = "`/seats` shows who plays each seat, `/sit SEAT` plays 
                           stand-in you drive by hand, and `/take-back SEAT` plays a seat you \
                           handed over here.";
 
+/// What the owner is told at their first `/quit` while a seat is handed over and the scene
+/// has not ended, instead of leaving.
+const QUIT_LEAVES_OPEN: &str = "Quitting leaves the scene where it is, for the table to find \
+                                when it runs again. The sessions playing the seats you handed \
+                                over stay open, waiting for the table. `/stop` ends the scene \
+                                for the party. `/quit` again leaves now.";
+
 /// The console's one command for the window: free play's seat played in a window instead.
 const WINDOW_HELP: &str = "`/window` opens a window that plays your seat instead of this \
                            console; closing it plays the seat here again.";
@@ -70,6 +77,9 @@ pub struct Console {
     windowing: Option<Windowing>,
     /// Whether a window played the owner's seat when the owner was last shown it.
     in_window: bool,
+    /// Whether the owner's last line was a `/quit` they were told what quitting leaves
+    /// open about, so that `/quit` now leaves.
+    told_of_quitting: bool,
 }
 
 /// How the console opens a window for the seat the owner plays: the window program, with a
@@ -178,6 +188,7 @@ impl Console {
             resumes: HashMap::new(),
             windowing: None,
             in_window: false,
+            told_of_quitting: false,
         }
     }
 
@@ -381,6 +392,8 @@ impl Console {
     /// Act on one line the owner typed: what to print, or `None` when they leave.
     pub fn enter(&mut self, table: &mut Table, line: &str) -> Option<String> {
         let line = line.trim();
+        // Any line but a second `/quit` in a row means a `/quit` explains again.
+        let told_of_quitting = std::mem::take(&mut self.told_of_quitting);
         let caller = Caller::Owner { seat: &self.seat };
         let key = crate::key::fresh(16);
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -432,7 +445,11 @@ impl Console {
             });
         }
         let answer = match (command, rest) {
-            ("/quit", "") => return None,
+            ("/quit", "") if told_of_quitting || !leaves_open(table) => return None,
+            ("/quit", "") => {
+                self.told_of_quitting = true;
+                return Some(format!("{QUIT_LEAVES_OPEN}\n"));
+            }
             ("/seats", "") => return Some(seats(table)),
             ("/dossier", section) => {
                 let section = Some(section).filter(|section| !section.is_empty());
@@ -631,6 +648,18 @@ fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
     say.words = joined(&words);
     say.attempt = attempt.as_deref().and_then(joined);
     Some(say)
+}
+
+/// Whether leaving the table now leaves anything open: a seat handed over, whose session
+/// waits for the table, in a scene that has not ended.
+fn leaves_open(table: &Table) -> bool {
+    !table.ended()
+        && table.controls().iter().any(|control| {
+            matches!(
+                control.controller,
+                Controller::Unclaimed { .. } | Controller::Session { .. }
+            )
+        })
 }
 
 /// `words` joined into one text, unless they hold nothing.

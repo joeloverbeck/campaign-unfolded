@@ -195,6 +195,82 @@ fn an_agent_seat_and_the_owner_play_the_same_running_table_until_the_party_stops
 }
 
 #[test]
+fn quitting_while_a_seat_is_handed_over_says_what_it_leaves_open_and_quitting_again_leaves() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
+    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Nothing needs your response now.");
+    let mut agent = Agent::launch(&seat);
+    let (joined, failed) = agent.calls("get_context", json!({}));
+    assert!(!failed, "{joined}");
+
+    owner.types("/quit");
+    let told = owner.sees(support::QUIT_AGAIN);
+    let (still, unreachable) = agent.calls("get_context", json!({}));
+    assert!(owner.runs(), "The table closed at the first /quit:\n{told}");
+    owner.types("/quit");
+    owner.closes();
+    let (after, closed) = agent.calls("get_context", json!({}));
+
+    for words in [
+        "Quitting leaves the scene where it is",
+        "stay open, waiting for the table",
+        "`/stop` ends the scene for the party",
+    ] {
+        assert!(told.contains(words), "{words:?} in:\n{told}");
+    }
+    assert!(!unreachable, "{still}");
+    assert!(still.contains("You are playing Ilse Varrow."), "{still}");
+    assert!(closed, "{after}");
+    assert!(after.contains("The table cannot be reached"), "{after}");
+}
+
+#[test]
+fn quitting_with_no_seat_handed_over_or_after_the_party_stops_leaves_at_once() {
+    let data = tempfile::tempdir().unwrap();
+    let mut alone = Owner::launch(data.path(), &["--pc", "garrow"]);
+    alone.sees("Nothing needs your response now.");
+    alone.types("/quit");
+    alone.closes();
+
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
+    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Nothing needs your response now.");
+    let mut agent = Agent::launch(&seat);
+    let (joined, failed) = agent.calls("get_context", json!({}));
+    assert!(!failed, "{joined}");
+    owner.types("/stop");
+    owner.sees("The party stops here.");
+    owner.types("/quit");
+    owner.closes();
+}
+
+#[test]
+fn a_line_between_two_quits_means_the_second_says_again_what_quitting_leaves_open() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);
+    let seat = owner.seat_file("Ilse Varrow");
+    owner.sees("Nothing needs your response now.");
+    let mut agent = Agent::launch(&seat);
+    let (joined, failed) = agent.calls("get_context", json!({}));
+    assert!(!failed, "{joined}");
+
+    owner.types("/quit");
+    owner.sees(support::QUIT_AGAIN);
+    owner.types("/seats");
+    owner.sees("Seats (only you see this):");
+    owner.types("/quit");
+    let again = owner.sees(support::QUIT_AGAIN);
+    assert!(
+        owner.runs(),
+        "The table closed at the /quit after /seats:\n{again}"
+    );
+    owner.types("/quit");
+    owner.closes();
+}
+
+#[test]
 fn the_seat_rejoins_after_the_table_restarts_and_answers_the_follow_up_it_left_open() {
     let data = tempfile::tempdir().unwrap();
     let mut owner = Owner::launch(data.path(), &["--pc", "garrow", "--hand-over", "ilse"]);

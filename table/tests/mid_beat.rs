@@ -281,8 +281,11 @@ impl Party {
         ]
     }
 
-    /// The owner quits the table and runs it again on the same store, as Ilse.
+    /// The owner quits the table, knowing it leaves the scene and the seats' sessions open,
+    /// and runs it again on the same store, as Ilse.
     fn restarts(&mut self) {
+        self.owner.types("/quit");
+        self.owner.sees(support::QUIT_AGAIN);
         self.owner.types("/quit");
         let ended = self.owner.table.wait().unwrap();
         assert!(ended.success(), "{ended}");
