@@ -11,7 +11,8 @@
 # build that follows sees the change and does not reuse the mutant's.
 #
 # Red means only that COMMAND failed on the mutant: read its output to see that the check
-# failed, not the build.
+# failed at the assertion of the property it claims, not in the build or the test's setup. A
+# mutant that breaks what the setup needs goes red before the property is reached.
 #
 # Exit 0: red on the mutant. Exit 1: green on it, so the check cannot see this change.
 # Exit 2: the check failed on the original, the mutant was not applied, or the file was not

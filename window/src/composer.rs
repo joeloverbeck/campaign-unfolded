@@ -2745,7 +2745,10 @@ mod tests {
     /// take them, after the window's chords have taken their text, and the composer is drawn
     /// again, collects its fields and acts on its chords. Its table is never reached. Bevy
     /// gives keys to the field with focus only while a `PrimaryWindow` exists: without one,
-    /// the field silently gets none.
+    /// the field silently gets none. What a test does to the world between frames, the
+    /// window does during one: a press, or the table's answer heard, reaches the systems of
+    /// the next frame's `Last` only after that frame's keys. Such an act takes a `frame` of
+    /// its own before the keys that follow it, as `press` gives a press.
     fn keyboard(folder: &std::path::Path) -> App {
         use bevy::input_focus::{InputDispatchPlugin, InputFocusSystems};
         let mut app = App::new();
