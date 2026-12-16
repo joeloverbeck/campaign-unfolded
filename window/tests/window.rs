@@ -12,7 +12,10 @@
 mod support;
 
 use bevy::color::{Color, ColorToPacked};
-use campaign_window::composer::{ATTEMPT, ATTEMPT_WORDS, PASS, PRIVATELY, SEND, WORDS};
+use campaign_window::composer::{
+    ALONE, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, EVERYONE, PASS, PRIVATELY, QUESTION, SEND,
+    WITHDRAW, WORDS,
+};
 use campaign_window::theme::Theme;
 use image::RgbImage;
 use serde_json::{Value, json};
@@ -1358,6 +1361,368 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     });
     assert_eq!(ilses["observation"]["composer"]["words"], draft);
     assert_eq!(ilses["observation"]["composer"]["plays"], "Ilse Varrow");
+}
+
+/// The last item of a report's stream.
+fn last_entry(report: &Value) -> Value {
+    report["stream"]
+        .as_array()
+        .and_then(|stream| stream.last())
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// The window's composer in `response`, with focus set aside: what the owner typed and chose.
+fn drafted(response: &Value) -> Value {
+    let mut composer = response["observation"]["composer"].clone();
+    composer["focus"] = Value::Null;
+    composer
+}
+
+#[test]
+fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_refuses_a_fourth_question()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::rebuilt("1280x720");
+    moment.seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    // The say's draft: words and a pass.
+    let words = "Then I keep watch on the stair";
+    moment.seat.types(WORDS, words);
+    let say = moment.seat.presses_in_composer(PASS);
+    assert_eq!(
+        say["observation"]["composer"]["ask"],
+        "Ask the GM a question"
+    );
+    assert_eq!(say["observation"]["composer"]["switch"], "Ctrl+G");
+
+    // The owner turns the composer to a question: for everyone here at first, with the count
+    // of three and the way back to the say.
+    let asking = moment.seat.presses_in_composer(ASK);
+    let composer = &asking["observation"]["composer"];
+    assert_eq!(composer["form"], "question", "{composer:#}");
+    assert_eq!(composer["title"], "Ask the GM");
+    assert_eq!(composer["plays"], "Ilse Varrow");
+    assert_eq!(composer["beat"], 4);
+    assert_eq!(composer["for"], "everyone here");
+    assert_eq!(composer["count"], "0 of 3 asked this beat");
+    assert_eq!(composer["back"], "Back to your say");
+    assert_eq!(
+        composer["focus"], QUESTION,
+        "The question's field has focus"
+    );
+    assert_eq!(
+        composer["waits"],
+        json!([]),
+        "The stream shows what the table waits for"
+    );
+    let question = "Does Ilse know whose weight that is on the loft boards";
+    let typed = moment.seat.types(QUESTION, question);
+    assert_eq!(typed["observation"]["composer"]["words"], question);
+
+    // Back to the say, and to the question again: each draft as it was, and both kept.
+    let back = moment.seat.presses_in_composer(BACK);
+    assert_eq!(back["observation"]["composer"]["form"], "say");
+    assert_eq!(
+        drafted(&back),
+        drafted(&say),
+        "The say's draft is unchanged after a question and back"
+    );
+    let again = moment.seat.presses_in_composer(ASK);
+    assert_eq!(
+        drafted(&again),
+        drafted(&typed),
+        "The question's draft is unchanged after the say and back"
+    );
+    let drafts = moment.data.join("campaign-unfolded/free-play.drafts");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&drafts).unwrap()).unwrap();
+    assert_eq!(kept["Ilse Varrow"]["say"]["words"], words);
+    assert_eq!(kept["Ilse Varrow"]["question"]["words"], question);
+
+    // For the GM alone, sent with the send control.
+    let alone = moment.seat.presses_in_composer(ALONE);
+    let composer = &alone["observation"]["composer"];
+    assert_eq!(composer["for"], "the GM alone");
+    assert_eq!(
+        composer["label"], "Your question \u{b7} only you and the GM will see it",
+        "The form says who will see the question"
+    );
+    assert_eq!(composer["ready"], true);
+    moment
+        .seat
+        .captures(&moment.picture("asking-the-gm-alone-1280x720.png"));
+    moment.seat.activates(SEND);
+    let asked = moment
+        .seat
+        .until("the question for the GM alone", |report| {
+            entries(report).last().map(String::as_str)
+                == Some("Ilse Varrow (circle): question, private")
+        });
+    let entry = last_entry(&asked["observation"]);
+    assert_eq!(
+        entry["sees"],
+        json!(["you", "the GM"]),
+        "Shown with who sees it"
+    );
+    assert!(
+        holds(entry["text"].as_str().unwrap(), question),
+        "{entry:#}"
+    );
+    let composer = moment.seat.composer();
+    assert_eq!(composer["form"], "question", "The form stays for the next");
+    assert_eq!(composer["words"], "", "The question's draft is spent");
+    assert_eq!(composer["count"], "1 of 3 asked this beat");
+    assert!(
+        holds(&context(&mut moment.gm), question),
+        "The GM is asked the question"
+    );
+    for (seat, context) in [
+        ("Garrow", context(&mut moment.garrow)),
+        ("Maren", context(&mut moment.maren)),
+    ] {
+        assert!(
+            !holds(&context, question),
+            "{seat} sees a question for the GM alone:\n{context}"
+        );
+    }
+
+    // The GM's answer shows with its kind, for Ilse and the GM alone, as the question did.
+    // Ilse asked the scene's first question at the console in beat 3.
+    let told = "Nobody you know: the miller keeps no hand who would climb up there at night.";
+    acts(
+        &mut moment.gm,
+        "answer_question",
+        json!({"question": 2, "kind": "can_tell", "words": told}),
+    );
+    let answered = moment.seat.until("the GM's answer", |report| {
+        entries(report).last().map(String::as_str) == Some("The GM (hexagon): answer, private")
+    });
+    let entry = last_entry(&answered["observation"]);
+    assert_eq!(entry["label"], "What Ilse Varrow can tell");
+    assert_eq!(entry["sees"], json!(["you", "the GM"]));
+    assert_eq!(entry["text"], told);
+    let pictured = moment.picture("the-gm-answers-alone-1280x720.png");
+    let picture = moment.seat.pictured(&pictured);
+    let light = moment.seat.presses("theme-light");
+    assert_eq!(light["observation"]["composer"]["form"], "question");
+    let light_picture = moment
+        .seat
+        .pictured(&moment.picture("the-gm-answers-alone-light-1280x720.png"));
+    assert!(picture != light_picture, "The light theme is drawn");
+    moment.seat.presses("theme-dark");
+
+    // The say, sent from its form, as it was drafted.
+    moment.seat.presses_in_composer(BACK);
+    moment.seat.activates(SEND);
+    let had = moment
+        .seat
+        .until("the say had", |report| report["composer"]["form"] == "had");
+    let composer = &had["observation"]["composer"];
+    assert_eq!(
+        composer["ask"], "Ask the GM a question",
+        "After the say the composer still offers a question"
+    );
+    assert!(holds(&context(&mut moment.garrow), words));
+
+    // Two more questions after the say, for everyone here, each answered with its kind.
+    let asking = moment.seat.presses_in_composer(ASK);
+    assert_eq!(
+        asking["observation"]["composer"]["count"],
+        "1 of 3 asked this beat"
+    );
+    assert_eq!(
+        asking["observation"]["composer"]["waits"],
+        json!(["Waiting for the say of Garrow Teague."]),
+        "Once the say is had, the question shows what the table waits for"
+    );
+    moment.seat.presses_in_composer(EVERYONE);
+    for (number, question, kind, told, label) in [
+        (
+            3,
+            "Can I reach the loft ladder before Odile does",
+            "would_have_to_try",
+            "You would have to try: she stands nearer to it.",
+            "Ilse Varrow would have to try",
+        ),
+        (
+            4,
+            "Can I hear who is up there from the yard",
+            "cannot_be_done",
+            "Not over the wheel and the rain.",
+            "It cannot be done",
+        ),
+    ] {
+        moment.seat.types(QUESTION, question);
+        moment.seat.activates(SEND);
+        moment.seat.until("the question for everyone", |report| {
+            entries(report).last().map(String::as_str) == Some("Ilse Varrow (circle): question")
+        });
+        assert!(
+            holds(&context(&mut moment.garrow), question),
+            "Everyone here sees a question for everyone"
+        );
+        acts(
+            &mut moment.gm,
+            "answer_question",
+            json!({"question": number, "kind": kind, "words": told}),
+        );
+        let answered = moment.seat.until("the GM's answer", |report| {
+            entries(report).last().map(String::as_str) == Some("The GM (hexagon): answer")
+        });
+        assert_eq!(last_entry(&answered["observation"])["label"], label);
+    }
+    assert_eq!(moment.seat.composer()["count"], "3 of 3 asked this beat");
+
+    // A fourth is sent, and the table's refusal stands in its own words; the draft stays.
+    let fourth = "Is the hatch to the loft barred";
+    moment.seat.types(QUESTION, fourth);
+    moment.seat.activates(SEND);
+    let refused = moment.seat.until("the table's refusal", |report| {
+        !report["composer"]["refusal"].is_null()
+    });
+    let composer = &refused["observation"]["composer"];
+    let words = "You have asked the GM 3 questions in beat 4, as many as a PC may ask in a beat. \
+                 Ask again once beat 5 opens.";
+    assert_eq!(composer["refusal"], words);
+    assert_eq!(composer["status"], words, "Shown under the question");
+    assert_eq!(composer["words"], fourth, "The draft stays");
+    assert!(!holds(&stream_text(&refused["observation"]), fourth));
+    assert!(
+        !holds(&context(&mut moment.gm), fourth),
+        "Nothing was asked"
+    );
+    moment
+        .seat
+        .captures(&moment.picture("a-fourth-question-refused-1280x720.png"));
+    let _ = &mut moment.owner;
+}
+
+#[test]
+fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later_attempt() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::opening("1280x720");
+    let seat = &moment.seat;
+    seat.until("the say's form", |report| {
+        report["composer"]["form"] == "say"
+    });
+    let attempt = "Climbs to the loft";
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, attempt);
+    seat.activates(SEND);
+    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+
+    // The GM asks about Ilse's attempt: the composer takes the answer, with the withdrawal.
+    let asks = "Quietly, or calling out as you go?";
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Ilse Varrow", "words": asks}),
+    );
+    let asked = seat.until("the GM's clarification", |report| {
+        report["composer"]["form"] == "clarification"
+    });
+    let composer = &asked["observation"]["composer"];
+    assert_eq!(composer["title"], "The GM asks about your attempt");
+    assert_eq!(composer["asks"], asks);
+    assert_eq!(composer["attempt"], attempt);
+    assert_eq!(composer["withdraw"], "Withdraw the attempt");
+    assert_eq!(composer["send"], "Answer");
+    assert_eq!(composer["focus"], ANSWER, "The answer's field has focus");
+    assert_eq!(composer["ready"], false);
+    assert_eq!(
+        asked["observation"]["asked"],
+        Value::Null,
+        "The window takes it"
+    );
+    assert_eq!(
+        entries(&asked["observation"]).last().map(String::as_str),
+        Some("The GM (hexagon): clarification")
+    );
+    let answer = "Quietly, testing each rung before I trust it";
+    let typed = seat.types(ANSWER, answer);
+    assert_eq!(typed["observation"]["composer"]["ready"], true);
+    seat.captures(&moment.picture("the-gm-asks-you-1280x720.png"));
+    seat.presses("theme-light");
+    seat.captures(&moment.picture("the-gm-asks-you-light-1280x720.png"));
+    seat.presses("theme-dark");
+
+    // Answered from the window: the stream shows the answer, and everyone sees it.
+    seat.activates(SEND);
+    let clarified = seat.until("the answer in the stream", |report| {
+        entries(report).last().map(String::as_str) == Some("Ilse Varrow (circle): clarified")
+    });
+    assert_eq!(clarified["observation"]["composer"]["form"], "had");
+    assert!(holds(
+        last_entry(&clarified["observation"])["text"]
+            .as_str()
+            .unwrap(),
+        answer
+    ));
+    for (who, context) in [
+        ("The GM", context(&mut moment.gm)),
+        ("Garrow", context(&mut moment.garrow)),
+    ] {
+        assert!(
+            context.contains(&format!("Ilse Varrow clarifies: {answer}")),
+            "{who} sees the answer:\n{context}"
+        );
+    }
+
+    // In beat 2 the GM asks about Ilse's next attempt, and she withdraws it from the window.
+    follows(
+        &mut moment.gm,
+        1,
+        "Ilse Varrow",
+        json!([{"words": "The rungs hold, and the loft is dark and empty."}]),
+    );
+    opens(&mut moment.gm, 2, "Below, the wheel slows, and stops.");
+    let seat = &moment.seat;
+    seat.until("the say's form in beat 2", |report| {
+        report["composer"]["form"] == "say" && report["composer"]["beat"] == 2
+    });
+    let spoken = "Someone has shut the sluice";
+    seat.types(WORDS, spoken);
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Goes down to the sluice gate");
+    seat.activates(SEND);
+    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    says(&mut moment.garrow, 2, json!({"pass": true}));
+    says(&mut moment.maren, 2, json!({"pass": true}));
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 2, "pc": "Ilse Varrow", "words": "Alone, in the dark?"}),
+    );
+    seat.until("the GM's clarification", |report| {
+        report["composer"]["form"] == "clarification" && report["composer"]["beat"] == 2
+    });
+    let pressed = seat.activates(WITHDRAW);
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    let withdrawn = seat.until("the withdrawal in the stream", |report| {
+        entries(report).last().map(String::as_str) == Some("Ilse Varrow (circle): withdrawal")
+    });
+    assert_ne!(
+        withdrawn["observation"]["composer"]["form"],
+        "clarification"
+    );
+    assert!(
+        holds(&stream_text(&withdrawn["observation"]), spoken),
+        "Her words stand in the stream"
+    );
+    let gm = context(&mut moment.gm);
+    assert!(
+        gm.contains("Ilse Varrow withdraws the attempt: Goes down to the sluice gate"),
+        "The GM sees the withdrawal:\n{gm}"
+    );
+    assert!(holds(&gm, spoken), "Her words stand:\n{gm}");
+    seat.captures(&moment.picture("an-attempt-withdrawn-1280x720.png"));
 }
 
 /// The look a response shows: its theme and its text size.

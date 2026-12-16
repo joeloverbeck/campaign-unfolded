@@ -4,7 +4,8 @@
 # the window's pixels, read through the shared window reader, show the say. Its control, the
 # same run with the window's waker turned off, must not show it. Then show real keyboard
 # typing, which xdotool sends through the X server, reaching the composer: Enter makes a new
-# line and sends nothing, and Ctrl+Enter sends the say as typed. Opt-in and outside CI: the
+# line and sends nothing, Ctrl+Enter sends the say as typed, Ctrl+G turns the composer to a
+# question that is asked as typed, and Ctrl+T switches the theme. Opt-in and outside CI: the
 # tests are in `window/tests/real_window.rs`, which this builds and runs one at a time.
 #
 # usage: scripts/real-window

@@ -52,11 +52,11 @@ pub struct Drawn {
     tokens: [Handle<Image>; 6],
     pub(crate) attempt: Handle<Image>,
     pub(crate) pass: Handle<Image>,
-    withdrawal: Handle<Image>,
+    pub(crate) withdrawal: Handle<Image>,
     pub(crate) private: Handle<Image>,
     said: Handle<Image>,
     pub(crate) waiting: Handle<Image>,
-    question: Handle<Image>,
+    pub(crate) question: Handle<Image>,
     answer: Handle<Image>,
     outcome: Handle<Image>,
     ended: Handle<Image>,
@@ -707,8 +707,9 @@ impl Drawing<'_> {
             }
         }
         // What the table asks of the seat stands in the composer, and so does what it waits
-        // for once the seat has had its say.
-        if !matches!(Form::of(shown), Form::Had(_)) {
+        // for once the seat has had its say, whether the composer shows the say had or a
+        // question.
+        if !matches!(Form::of(shown, None), Form::Had(_)) {
             for waiting in shown.waiting() {
                 self.waits(stream, &waiting, palette.line, palette.soft);
             }

@@ -1,7 +1,8 @@
-//! What the owner has typed in the window and not yet sent: each seat's drafts, kept in one
-//! file in the table's private data folder that only the owner can read. A draft is the
-//! window's alone and reaches the table only when it is sent, so no seat's view ever holds
-//! one. It is kept with its seat, so a draft written as one PC is never offered as another.
+//! What the owner has typed in the window and not yet sent: each seat's drafts, its say, its
+//! question for the GM and its answer to the GM's clarification, kept in one file in the
+//! table's private data folder that only the owner can read. A draft is the window's alone
+//! and reaches the table only when it is sent, so no seat's view ever holds one. It is kept
+//! with its seat, so a draft written as one PC is never offered as another.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,11 +43,38 @@ pub enum Choice {
     Pass,
 }
 
-/// One seat's drafts, as the file keeps them.
+/// The question's draft: its words, and whether it is for the GM alone or for everyone here.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Seat {
+pub struct Question {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
+}
+
+impl Question {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The draft of an answer to the GM's clarification of the seat's attempt in `beat`: it is
+/// offered for that beat's clarification alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    pub beat: u64,
+    pub words: String,
+}
+
+/// One seat's drafts, as the file keeps them: nothing for what holds no draft.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seat {
+    #[serde(default, skip_serializing_if = "Say::is_empty")]
+    pub say: Say,
+    #[serde(default, skip_serializing_if = "Question::is_empty")]
+    pub question: Question,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    say: Option<Say>,
+    pub answer: Option<Answer>,
 }
 
 /// The drafts of the seat the window plays, in the file at `path`.
@@ -64,8 +92,8 @@ impl Drafts {
         }
     }
 
-    /// The seat's say as it was kept, or an empty one when none was.
-    pub fn say(&self) -> Result<Say, String> {
+    /// The seat's drafts as they were kept, or none when none were.
+    pub fn seat(&self) -> Result<Seat, String> {
         let kept = match std::fs::read_to_string(&self.path) {
             Ok(text) => self.parsed(&text)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
@@ -73,24 +101,21 @@ impl Drafts {
                 return Err(format!("cannot read {}: {error}", self.path.display()));
             }
         };
-        Ok(kept
-            .get(&self.seat)
-            .and_then(|seat| seat.say.clone())
-            .unwrap_or_default())
+        Ok(kept.get(&self.seat).cloned().unwrap_or_default())
     }
 
-    /// Keep `say` as the seat's draft, leaving every other seat's as it was. An empty say
-    /// keeps none.
-    pub fn keep(&self, say: &Say) -> Result<(), String> {
+    /// Keep `drafts` as the seat's, leaving every other seat's as they were. A seat with no
+    /// draft keeps nothing.
+    pub fn keep(&self, drafts: &Seat) -> Result<(), String> {
         campaign_table::private::update(&self.path, |text| {
             let mut kept = match text {
                 Some(text) => self.parsed(&text)?,
                 None => BTreeMap::new(),
             };
-            let seat = kept.entry(self.seat.clone()).or_default();
-            seat.say = (!say.is_empty()).then(|| say.clone());
-            if *seat == Seat::default() {
+            if *drafts == Seat::default() {
                 kept.remove(&self.seat);
+            } else {
+                kept.insert(self.seat.clone(), drafts.clone());
             }
             serde_json::to_string_pretty(&kept)
                 .map(|text| text + "\n")
@@ -113,13 +138,23 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn ilse() -> Say {
-        Say {
-            words: "Who else is awake under this roof?\nAnswer me.".to_owned(),
-            private: true,
-            to: Some("Garrow Teague".to_owned()),
-            choice: Some(Choice::Attempt),
-            attempt: "Watches her face while she answers.".to_owned(),
+    fn ilse() -> Seat {
+        Seat {
+            say: Say {
+                words: "Who else is awake under this roof?\nAnswer me.".to_owned(),
+                private: true,
+                to: Some("Garrow Teague".to_owned()),
+                choice: Some(Choice::Attempt),
+                attempt: "Watches her face while she answers.".to_owned(),
+            },
+            question: Question {
+                words: "Is her sleeve wet from the rain?".to_owned(),
+                alone: true,
+            },
+            answer: Some(Answer {
+                beat: 3,
+                words: "Whether she is lying.".to_owned(),
+            }),
         }
     }
 
@@ -129,33 +164,69 @@ mod tests {
         let path = folder.path().join("free-play.drafts");
         let as_ilse = Drafts::new(&path, "Ilse Varrow");
         let as_garrow = Drafts::new(&path, "Garrow Teague");
-        assert_eq!(as_ilse.say(), Ok(Say::default()), "Nothing is kept yet");
+        assert_eq!(as_ilse.seat(), Ok(Seat::default()), "Nothing is kept yet");
 
         as_ilse.keep(&ilse()).unwrap();
-        assert_eq!(as_ilse.say(), Ok(ilse()), "Ilse's draft comes back whole");
         assert_eq!(
-            as_garrow.say(),
-            Ok(Say::default()),
-            "Ilse's draft is not offered as Garrow's"
+            as_ilse.seat(),
+            Ok(ilse()),
+            "Ilse's say, question and answer come back whole"
+        );
+        assert_eq!(
+            as_garrow.seat(),
+            Ok(Seat::default()),
+            "Ilse's drafts are not offered as Garrow's"
         );
 
-        let garrow = Say {
-            choice: Some(Choice::Pass),
-            ..Say::default()
+        let garrow = Seat {
+            say: Say {
+                choice: Some(Choice::Pass),
+                ..Say::default()
+            },
+            ..Seat::default()
         };
         as_garrow.keep(&garrow).unwrap();
-        assert_eq!(as_garrow.say(), Ok(garrow));
-        assert_eq!(as_ilse.say(), Ok(ilse()), "Garrow's draft leaves Ilse's");
+        assert_eq!(as_garrow.seat(), Ok(garrow));
+        assert_eq!(as_ilse.seat(), Ok(ilse()), "Garrow's draft leaves Ilse's");
 
-        // Sent, Ilse's draft is kept as none, and Garrow's stays.
-        as_ilse.keep(&Say::default()).unwrap();
-        assert_eq!(as_ilse.say(), Ok(Say::default()));
+        // The say sent, the question and the answer stay.
+        let asking = Seat {
+            say: Say::default(),
+            ..ilse()
+        };
+        as_ilse.keep(&asking).unwrap();
+        assert_eq!(as_ilse.seat(), Ok(asking));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("\"say\": {}"),
+            "No empty say is kept: {text}"
+        );
+
+        // Every draft sent, Ilse's are kept as none, and Garrow's stay.
+        as_ilse.keep(&Seat::default()).unwrap();
+        assert_eq!(as_ilse.seat(), Ok(Seat::default()));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             !text.contains("Ilse Varrow"),
             "No empty draft is kept: {text}"
         );
         assert!(text.contains("Garrow Teague"), "{text}");
+    }
+
+    #[test]
+    fn a_say_kept_before_the_question_had_its_draft_is_read_as_it_was() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("free-play.drafts");
+        std::fs::write(
+            &path,
+            r#"{"Ilse Varrow": {"say": {"words": "Hold the lamp higher", "choice": "pass"}}}"#,
+        )
+        .unwrap();
+        let kept = Drafts::new(&path, "Ilse Varrow").seat().unwrap();
+        assert_eq!(kept.say.words, "Hold the lamp higher");
+        assert_eq!(kept.say.choice, Some(Choice::Pass));
+        assert_eq!(kept.question, Question::default());
+        assert_eq!(kept.answer, None);
     }
 
     #[test]
@@ -168,7 +239,10 @@ mod tests {
         assert_eq!(mode, 0o600, "Only the owner reads or writes the drafts");
 
         std::fs::write(&path, "not drafts").unwrap();
-        assert!(drafts.say().is_err(), "An unreadable file is said to be so");
+        assert!(
+            drafts.seat().is_err(),
+            "An unreadable file is said to be so"
+        );
         assert!(
             drafts.keep(&ilse()).is_err(),
             "An unreadable file is not replaced"

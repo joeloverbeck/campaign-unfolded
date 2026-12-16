@@ -4,7 +4,8 @@
 //! window waker. The control, the same run with the waker turned off, must not show the
 //! entry, which shows that nothing else draws the sleeping window. The window's pixels are
 //! read through the shared window reader. And real keyboard typing, which xdotool sends
-//! through the X server as a keyboard does, reaches the composer.
+//! through the X server as a keyboard does, reaches the composer, and its chords turn the
+//! composer to a question and switch the theme.
 //!
 //! Opt-in and outside CI: `scripts/real-window` runs it on an isolated display that Xvfb
 //! serves. It needs `DISPLAY` to name an X11 display, and says so in plain words when none
@@ -14,6 +15,8 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
+use bevy::color::ColorToPacked;
+use campaign_window::theme::Theme;
 use image::RgbImage;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -417,7 +420,7 @@ fn an_idle_window_shows_a_new_entry_by_itself_and_its_control_without_the_waker_
 
 #[test]
 #[ignore = "needs an X11 display: run scripts/real-window"]
-fn real_keyboard_typing_reaches_the_composer_and_only_ctrl_enter_sends_the_say() {
+fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_and_ctrl_t_turn_it() {
     let display = Display::connect();
     let mut run = Run::opened(&display, true);
     std::thread::sleep(Duration::from_secs(1));
@@ -467,8 +470,86 @@ fn real_keyboard_typing_reaches_the_composer_and_only_ctrl_enter_sends_the_say()
     );
     let sent = run.still(run.frame());
     keep(&sent, "typing-sent.png");
+
+    // Ctrl+G, which xdotool gives in one burst, turns the composer to a question: the say is
+    // had and the beat is open. The owner types it, and Ctrl+Enter asks it of the GM, for
+    // everyone here.
+    let turned = Instant::now();
+    run.keyboard(&[&["key", "ctrl+g"]]);
+    let (asking, _) = run
+        .changed(&sent, turned)
+        .unwrap_or_else(|_| panic!("Ctrl+G did not turn the composer to a question"));
+    let asking = run.still(asking);
+    keep(&asking, "typing-asking.png");
+    // Ctrl+Enter follows the last key at once, as a quick hand gives it.
+    run.keyboard(&[
+        &["type", "--delay", "30", "Is anyone at the sluice?"],
+        &["key", "ctrl+Return"],
+    ]);
+    let asked = until("Garrow hearing Ilse's question", || {
+        let heard = run.garrow_hears();
+        heard.contains("Ilse Varrow asks the GM").then_some(heard)
+    });
+    assert!(
+        asked
+            .lines()
+            .any(|line| line.ends_with("Ilse Varrow asks the GM: Is anyone at the sluice?")),
+        "The question reached the table as typed, with nothing the chord typed:\n{asked}"
+    );
+    // A question begun, Ctrl+G away from it and back leaves its draft as typed: the chord
+    // types nothing into the field that has focus. The owner waits to see each step, as a
+    // hand does.
+    let ready = run.still(run.frame());
+    let typed = Instant::now();
+    run.keyboard(&[&["type", "--delay", "30", "Who"]]);
+    let (begun, _) = run
+        .changed(&ready, typed)
+        .unwrap_or_else(|_| panic!("The question's first word was not drawn"));
+    let mut shown = run.still(begun);
+    for way in ["back to the say", "to the question again"] {
+        let turned = Instant::now();
+        run.keyboard(&[&["key", "ctrl+g"]]);
+        let (turn, _) = run
+            .changed(&shown, turned)
+            .unwrap_or_else(|_| panic!("Ctrl+G did not turn the composer {way}"));
+        shown = run.still(turn);
+    }
+    run.keyboard(&[
+        &["type", "--delay", "30", " opened the sluice?"],
+        &["key", "ctrl+Return"],
+    ]);
+    let asked = until("Garrow hearing Ilse's second question", || {
+        let heard = run.garrow_hears();
+        heard.contains("opened the sluice?").then_some(heard)
+    });
+    assert!(
+        asked
+            .lines()
+            .any(|line| line.ends_with("Ilse Varrow asks the GM: Who opened the sluice?")),
+        "The question's draft came back from the say as typed:\n{asked}"
+    );
+    let asked = run.still(run.frame());
+    keep(&asked, "typing-asked.png");
+
+    // Ctrl+T, in one burst as well, switches the window to the light theme.
+    let switched = Instant::now();
+    run.keyboard(&[&["key", "ctrl+t"]]);
+    let (light, _) = run
+        .changed(&asked, switched)
+        .unwrap_or_else(|_| panic!("Ctrl+T did not switch the theme"));
+    let light = run.still(light);
+    keep(&light, "typing-light.png");
+    let [red, green, blue, _] = Theme::Light.palette().background.to_srgba().to_u8_array();
+    let corner = light.get_pixel(4, light.height() - 4).0;
+    assert!(
+        corner
+            .iter()
+            .zip([red, green, blue])
+            .all(|(shown, light)| shown.abs_diff(light) <= 2),
+        "The window's ground is the light theme's: {corner:?}"
+    );
     run.closes();
     println!(
-        "Real keys typed two lines into the composer; Enter sent nothing, and Ctrl+Enter sent the say as typed."
+        "Real keys typed two lines into the composer; Enter sent nothing, and Ctrl+Enter sent the say as typed. Ctrl+G turned the composer to a question, asked as typed with Ctrl+Enter at once after its last key; a question's draft came back from the say as typed; and Ctrl+T switched the theme."
     );
 }

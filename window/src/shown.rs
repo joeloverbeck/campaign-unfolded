@@ -470,11 +470,35 @@ impl Shown {
         waiting
     }
 
+    /// What the GM asks about the attempt of the PC the window plays, while the answer or the
+    /// withdrawal waits for the window's seat: the GM's words and the attempt. Nothing once it
+    /// is answered.
+    pub fn clarification(&self) -> Option<(String, String)> {
+        let view = self.view.as_ref().filter(|_| self.gone.is_none())?;
+        let beat = view
+            .beat
+            .as_ref()
+            .filter(|beat| beat.stage == Stage::Resolving)?;
+        // The attempt in hand: the first neither resolved nor withdrawn, in declared order.
+        let in_hand = beat
+            .attempts
+            .iter()
+            .find(|attempt| !attempt.resolved && !attempt.withdrawn)
+            .filter(|attempt| attempt.by == view.pc)?;
+        // The table calls no check on an attempt while its clarification waits.
+        let clarification = in_hand
+            .clarification
+            .as_ref()
+            .filter(|clarification| clarification.answer.is_none())?;
+        Some((clarification.asked.clone(), in_hand.attempt.clone()))
+    }
+
     /// What the table asks of the window's own seat, which the window does not take yet:
-    /// anything but its say, which the composer takes.
+    /// anything but its say and its answer to the GM's clarification, which the composer
+    /// takes.
     pub fn asked(&self) -> Option<String> {
         let decision = self.view.as_ref()?.pending.as_ref()?;
-        (self.gone.is_none() && !self.owes_say()).then(|| {
+        (self.gone.is_none() && !self.owes_say() && self.clarification().is_none()).then(|| {
             format!(
                 "{} This window does not take it: close the window to answer at the console.",
                 decision.question

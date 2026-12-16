@@ -7,7 +7,9 @@
 //! Ctrl and `-` smaller, on the main keys or the keypad, and Ctrl and T switches the theme.
 //! Each takes Ctrl, so none of them is a key that types.
 
+use crate::chords::Held;
 use crate::theme::Theme;
+use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -130,25 +132,29 @@ pub fn press(event: On<PointerClick>, controls: Query<&Control>, mut look: ResMu
     }
 }
 
-/// The keyboard's keys of the look.
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, mut look: ResMut<Look>) {
-    if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
-        return;
+/// The keyboard's keys of the look, each a chord with Ctrl, followed in the order they came.
+pub fn keys(
+    mut keys: MessageReader<KeyboardInput>,
+    mut lost: MessageReader<KeyboardFocusLost>,
+    mut held: Local<Held>,
+    mut look: ResMut<Look>,
+) {
+    if lost.read().count() > 0 {
+        held.clear();
     }
-    let control = if keys.any_just_pressed([KeyCode::Equal, KeyCode::NumpadAdd]) {
-        Control::Larger
-    } else if keys.any_just_pressed([KeyCode::Minus, KeyCode::NumpadSubtract]) {
-        Control::Smaller
-    } else if keys.just_pressed(KeyCode::KeyT) {
-        match look.theme.other() {
-            Theme::Dark => Control::Dark,
-            Theme::Light => Control::Light,
-        }
-    } else {
-        return;
-    };
-    let pressed = look.pressed(control);
-    look.set_if_neq(pressed);
+    for code in held.chords(keys.read()) {
+        let control = match code {
+            KeyCode::Equal | KeyCode::NumpadAdd => Control::Larger,
+            KeyCode::Minus | KeyCode::NumpadSubtract => Control::Smaller,
+            KeyCode::KeyT => match look.theme.other() {
+                Theme::Dark => Control::Dark,
+                Theme::Light => Control::Light,
+            },
+            _ => continue,
+        };
+        let pressed = look.pressed(control);
+        look.set_if_neq(pressed);
+    }
 }
 
 /// Where the window keeps its look: a file in the table's private data folder.
@@ -306,6 +312,84 @@ mod tests {
         for key in [KeyCode::Equal, KeyCode::Minus, KeyCode::KeyT] {
             assert_eq!(after_chord(&[key]), first, "{key:?} alone");
         }
+    }
+
+    /// The look after `chord` comes in one frame, as a quick hand, a slow frame or xdotool
+    /// gives it: each key named goes down in turn, then all come up, and the app updates once.
+    fn after_quick_chord(chord: &[KeyCode]) -> Look {
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .insert_resource(Look::default())
+            .add_systems(Update, keys);
+        app.update();
+        let pressed = chord.iter().map(|code| (*code, ButtonState::Pressed));
+        let released = chord
+            .iter()
+            .rev()
+            .map(|code| (*code, ButtonState::Released));
+        for (code, state) in pressed.chain(released) {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: code,
+                logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+        *app.world().resource::<Look>()
+    }
+
+    #[test]
+    fn a_chord_of_the_look_that_one_frame_takes_whole_still_changes_it() {
+        let first = Look::default();
+        for (chord, after) in [
+            (
+                [KeyCode::ControlLeft, KeyCode::Equal],
+                first.pressed(Control::Larger),
+            ),
+            (
+                [KeyCode::ControlRight, KeyCode::NumpadAdd],
+                first.pressed(Control::Larger),
+            ),
+            (
+                [KeyCode::ControlLeft, KeyCode::Minus],
+                first.pressed(Control::Smaller),
+            ),
+            (
+                [KeyCode::ControlLeft, KeyCode::KeyT],
+                first.pressed(Control::Light),
+            ),
+        ] {
+            assert_eq!(after_quick_chord(&chord), after, "{chord:?} in one frame");
+        }
+        // Ctrl that comes up before the key goes down holds nothing.
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .insert_resource(Look::default())
+            .add_systems(Update, keys);
+        for (code, state) in [
+            (KeyCode::ControlLeft, ButtonState::Pressed),
+            (KeyCode::ControlLeft, ButtonState::Released),
+            (KeyCode::KeyT, ButtonState::Pressed),
+            (KeyCode::KeyT, ButtonState::Released),
+        ] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: code,
+                logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+        assert_eq!(
+            *app.world().resource::<Look>(),
+            first,
+            "T after Ctrl came up"
+        );
     }
 
     #[test]

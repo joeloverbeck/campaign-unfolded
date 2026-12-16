@@ -8,6 +8,7 @@
 //! `--agent-seat` it sits an agent at the same window without a display, through the
 //! shared agent seat.
 
+pub mod chords;
 pub mod composer;
 pub mod drafts;
 pub mod draw;
@@ -196,6 +197,13 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
         .insert_resource(shown::Shown::default())
         .insert_resource(table::Table::join(launch, waker))
         .add_systems(Startup, draw::frame)
+        // A chord types nothing into the field with focus.
+        .add_systems(
+            PreUpdate,
+            chords::untyped
+                .after(bevy::input::InputSystems)
+                .before(bevy::input_focus::InputFocusSystems::Dispatch),
+        )
         .add_systems(
             Update,
             (
