@@ -18,7 +18,8 @@
 //! stream, never the fields typed into. Keys typed in the frame it is drawn again are typed
 //! into the field that has focus once it is: after Ctrl+G, the form it turned to. What is
 //! typed after a question while it is on its way starts the next question once the table
-//! accepts it.
+//! accepts it. Once an answer or a withdrawal is sent, the answer's field takes no keys
+//! until the table refuses it or the view moves the form on.
 
 use crate::chords::Chords;
 use crate::drafts::{Answer, Choice, Drafts, Question, Say, Seat};
@@ -32,7 +33,7 @@ use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AcquireFocus, FocusCause, InputFocus};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineHeight, TextCursorStyle};
+use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextReadWriteMode};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button as Pressable, TextInput};
 use bevy::window::RequestRedraw;
@@ -415,7 +416,13 @@ impl Composer {
             // typed in the frame of the chord is sent, or kept, with the rest.
             .add_systems(
                 Last,
-                (collect, sends_on_ctrl_enter, switches_on_ctrl_g).chain(),
+                (
+                    collect,
+                    sends_on_ctrl_enter,
+                    switches_on_ctrl_g,
+                    holds_answer,
+                )
+                    .chain(),
             );
     }
 
@@ -1029,10 +1036,30 @@ fn switches_on_ctrl_g(
     }
 }
 
+/// Once an answer or a withdrawal is sent, the answer's field takes no keys until the table
+/// refuses it or the view moves the form on: the table allows the attempt one clarification,
+/// so there is no next answer for them to start, and nothing typed shows that would then
+/// vanish. Set after the chords that send, so the next frame's keys find it.
+fn holds_answer(composer: Res<Composer>, mut fields: Query<(&Named, &mut TextReadWriteMode)>) {
+    let held = composer
+        .sending
+        .is_some_and(|sending| matches!(sending.act, Act::Answer | Act::Withdraw));
+    let mode = if held {
+        TextReadWriteMode::ReadOnly
+    } else {
+        TextReadWriteMode::Editable
+    };
+    for (named, mut field) in &mut fields {
+        if named.0 == ANSWER {
+            field.set_if_neq(mode);
+        }
+    }
+}
+
 /// The text in each field, as the owner typed it, into the drafts, which are kept. Nothing
-/// is taken while an answer or a withdrawal is on its way: the fields still hold what the
-/// table took. A say's or a question's fields are taken, so that what is typed after it
-/// while it is on its way starts the next one.
+/// is taken while an answer or a withdrawal is on its way: the answer's field takes no keys
+/// then (see `holds_answer`). A say's or a question's fields are taken, so that what is
+/// typed after it while it is on its way starts the next one.
 fn collect(
     fields: Query<(&Named, &EditableText)>,
     shown: Res<Shown>,
@@ -3040,5 +3067,141 @@ mod tests {
         assert_eq!(app.world().resource::<Composer>().draft, next);
         let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
         assert_eq!(kept.seat().unwrap().say, next, "And kept");
+    }
+
+    /// Beat 4 resolving, with the GM asking Ilse about her attempt and the table waiting for
+    /// her, until the view shows `answer`.
+    fn clarified_shown(answer: Option<&str>) -> Shown {
+        let mut clarification = json!({"asked": "Whether he lies, or what he fears?"});
+        if let Some(answer) = answer {
+            clarification["answer"] = json!(answer);
+        }
+        shown(
+            "resolving",
+            &["Garrow Teague", "Ilse Varrow", "Maren Esk"],
+            &[],
+            json!([{"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
+                    "clarification": clarification}]),
+            answer.is_none(),
+        )
+    }
+
+    /// The keyboard's composer, with `typed` typed as the answer to the GM's clarification.
+    fn clarified(folder: &std::path::Path, typed: &str) -> App {
+        let mut app = keyboard(folder);
+        app.insert_resource(clarified_shown(None));
+        // The answer's field is drawn, with focus, in a frame of its own.
+        frame(&mut app, Vec::new());
+        assert!(matches!(shown_form(&app), Form::Clarification(_)));
+        frame(&mut app, keys_typing(typed));
+        app
+    }
+
+    /// The keyboard's answer to the GM, `answered`, sent with Ctrl+Enter.
+    fn answering(folder: &std::path::Path, answered: &str) -> App {
+        let mut app = clarified(folder, answered);
+        frame(&mut app, ctrl_enter());
+        assert!(app.world().resource::<Composer>().sending(), "On its way");
+        app
+    }
+
+    #[test]
+    fn keys_typed_into_a_sent_answer_do_not_appear_until_the_view_moves_the_form_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = answering(folder.path(), "Whether he lies.");
+        frame(&mut app, keys_typing(" More"));
+        assert_eq!(field_text(&mut app, ANSWER), "Whether he lies.");
+        assert_eq!(
+            app.world()
+                .resource::<Composer>()
+                .answer_words(&clarification_form(&app)),
+            "Whether he lies."
+        );
+        accepted(&mut app, keys_typing(" still"));
+        frame(&mut app, keys_typing("!"));
+        assert!(
+            app.world().resource::<Composer>().sending(),
+            "Until the view moves on"
+        );
+        assert_eq!(field_text(&mut app, ANSWER), "", "The answer was spent");
+        assert_eq!(app.world().resource::<Composer>().answer, None);
+        app.insert_resource(clarified_shown(Some("Whether he lies.")));
+        frame(&mut app, keys_typing("?"));
+        assert!(matches!(shown_form(&app), Form::Had(_)));
+        let composer = app.world().resource::<Composer>();
+        assert!(!composer.sending());
+        assert_eq!(composer.answer, None);
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(kept.seat().unwrap().answer, None, "Nothing is kept");
+    }
+
+    #[test]
+    fn keys_typed_into_the_answer_while_a_withdrawal_is_on_its_way_do_not_appear() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = clarified(folder.path(), "Whether he");
+        let form = clarification_form(&app);
+        // The owner presses the withdrawal, in a frame that ends as Bevy's frames do.
+        let world = app.world_mut();
+        let mut controls = world.query::<(Entity, &Named)>();
+        let withdraw = controls
+            .iter(world)
+            .find(|(_, named)| named.0 == WITHDRAW)
+            .map(|(entity, _)| entity)
+            .expect("the withdrawal is drawn");
+        world.trigger(Activate { entity: withdraw });
+        frame(&mut app, Vec::new());
+        assert!(app.world().resource::<Composer>().sending(), "On its way");
+        frame(&mut app, keys_typing(" lies"));
+        assert_eq!(field_text(&mut app, ANSWER), "Whether he");
+        assert_eq!(
+            app.world().resource::<Composer>().answer_words(&form),
+            "Whether he"
+        );
+        accepted(&mut app, keys_typing(" still"));
+        frame(&mut app, keys_typing("!"));
+        assert!(
+            app.world().resource::<Composer>().sending(),
+            "Until the view moves on"
+        );
+        assert_eq!(field_text(&mut app, ANSWER), "", "The answer was spent");
+        assert_eq!(app.world().resource::<Composer>().answer, None);
+    }
+
+    #[test]
+    fn a_refused_answer_keeps_its_words_and_its_field_takes_keys_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = answering(folder.path(), "Whether he lies.");
+        frame(&mut app, keys_typing(" More"));
+        app.world_mut()
+            .resource_mut::<Composer>()
+            .answered(Err("Beat 4 has closed.".to_owned()));
+        // The frame in which the window hears the refusal.
+        frame(&mut app, Vec::new());
+        frame(&mut app, keys_typing(" Or fears."));
+        let typed = "Whether he lies. Or fears.";
+        assert_eq!(
+            field_text(&mut app, ANSWER),
+            typed,
+            "The field keeps it all"
+        );
+        let form = clarification_form(&app);
+        let composer = app.world().resource::<Composer>();
+        assert!(!composer.sending());
+        assert_eq!(composer.answer_words(&form), typed, "And so does the draft");
+        let report = composer.report(&Form::Clarification(form), None);
+        assert_eq!(report["refusal"], "Beat 4 has closed.");
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(
+            kept.seat().unwrap().answer,
+            composer.answer,
+            "And it is kept"
+        );
+    }
+
+    fn clarification_form(app: &App) -> ClarificationForm {
+        match shown_form(app) {
+            Form::Clarification(clarification) => clarification,
+            other => panic!("Not the clarification's form: {other:?}"),
+        }
     }
 }
