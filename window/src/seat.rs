@@ -15,6 +15,7 @@ use crate::look::{Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::Shown;
 use crate::table::Table;
+use crate::tray::{self, Rolling};
 use bevy::input::keyboard::Key;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
@@ -22,7 +23,7 @@ use bevy::ui::CalculatedClip;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 use unfolded_tabletop::seat::{
-    Admission, Focus, Game, Hit, Logical, Name, Observed, SeatKey, TYPED_KEYS, ui_target,
+    Admission, Focus, Game, Hit, Interrupt, Logical, Name, Observed, SeatKey, TYPED_KEYS, ui_target,
 };
 
 /// The stream, as the seat names it to turn the wheel over it.
@@ -70,6 +71,7 @@ impl Game for Seated {
         let look = *world.resource::<Look>();
         report["theme"] = json!(look.theme.name());
         report["text_size"] = json!(look.scale());
+        tray::report(world, &mut report);
         // The mark where the unread entries begin stands in the stream, before the first of
         // them; the count of the entries below stands at the rail's edge.
         let reading = world.resource::<Reading>();
@@ -192,6 +194,14 @@ impl Game for Seated {
         if world.resource::<Composer>().sending() {
             unsettled.push("The window's say is on its way to the table.".to_owned());
         }
+        let rolling = world.resource::<Rolling>();
+        if rolling.moving() {
+            unsettled.push("The roll is still in motion.".to_owned());
+        }
+        if rolling.choosing() {
+            unsettled
+                .push("The window's choice at the check is on its way to the table.".to_owned());
+        }
         let reading = world.resource::<Reading>();
         if reading.placing() {
             unsettled.push("The stream is still moving to the reader's place.".to_owned());
@@ -222,6 +232,11 @@ impl Game for Seated {
 
     fn keys(&self) -> &[SeatKey] {
         &KEYS
+    }
+
+    /// Space shows the result of a roll in motion at once, as the owner's Space does.
+    fn interrupts(&self, world: &mut World, input: Interrupt<'_>) -> bool {
+        matches!(input, Interrupt::Key("Space")) && world.resource::<Rolling>().moving()
     }
 }
 

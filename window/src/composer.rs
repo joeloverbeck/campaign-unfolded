@@ -64,6 +64,9 @@ pub enum Form {
     Closed,
     Say(SayForm),
     Had(Had),
+    /// The GM has called a check on the seat's attempt: the choice is made at the tray, and
+    /// the composer says so.
+    Check(Had),
     /// The table asks something of the seat that the window does not take yet.
     Asked(Asked),
 }
@@ -164,6 +167,20 @@ impl Form {
                 },
             })
             .collect();
+        if shown.awaits_roll() {
+            return Self::Check(Had {
+                pc,
+                beat: Some(number),
+                title: "You have had your say".to_owned(),
+                line: Some(
+                    "The GM has called a check on your attempt: roll the dice or withdraw the \
+                     attempt at the tray."
+                        .to_owned(),
+                ),
+                waits: Vec::new(),
+                queue,
+            });
+        }
         let said = beat.said.contains(&pc);
         let (title, line) = match beat.stage {
             Stage::Ended => return Self::Closed,
@@ -436,8 +453,8 @@ impl Composer {
                     "focus": focus,
                 })
             }
-            Form::Had(had) => json!({
-                "form": "had",
+            Form::Had(had) | Form::Check(had) => json!({
+                "form": if matches!(form, Form::Check(_)) { "check" } else { "had" },
                 "title": had.title,
                 "plays": had.pc,
                 "beat": had.beat,
@@ -657,7 +674,9 @@ fn compose(
     commands.entity(dock).with_children(|dock| match &form {
         Form::Closed => {}
         Form::Say(say) => drawing.say(dock, say, &mut controls),
-        Form::Had(had) => drawing.had(dock, had),
+        Form::Had(had) => drawing.had(dock, had, drawing.palette.line),
+        // Edged as what asks for the owner, while the check waits for the choice.
+        Form::Check(had) => drawing.had(dock, had, drawing.palette.open),
         Form::Asked(asked) => drawing.asked(dock, asked),
     });
     let wanted = focused.or_else(|| matches!(form, Form::Say(_)).then(|| WORDS.to_owned()));
@@ -1177,9 +1196,9 @@ impl Drawing<'_> {
         });
     }
 
-    fn had(&self, dock: &mut ChildSpawnerCommands, had: &Had) {
+    fn had(&self, dock: &mut ChildSpawnerCommands, had: &Had, edge: Color) {
         let palette = self.palette;
-        self.card(dock, palette.line).with_children(|card| {
+        self.card(dock, edge).with_children(|card| {
             self.head(card, &had.title, &had.pc, had.beat, |_| {});
             if let Some(line) = &had.line {
                 self.text(card, NOTE, palette.soft, line);

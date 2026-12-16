@@ -3,8 +3,10 @@
 Run from this folder: `python3 build.py`. It needs Pillow.
 
 The window has a dark and a light theme, which differ in colours and drawn marks alone. The
-dark theme's marks are in this folder and the light theme's in `light/`. The dice stand on
-the tray, which is the same in both themes, so they are drawn once, here.
+dark theme's marks are in this folder and the light theme's in `light/`. The dice, the stamps
+of a roll's result and the flash stand on the tray, which is the same in both themes, so they
+are drawn once, here: the dice in `dice/`, from every face that VectorCraft drew turning and
+at rest (`gen_dice.py --every-face`), and the stamps from `gen_stamps.py`.
 
 Most marks are the drawn elements of round 1, `art/rounds/01-conversation/elements/`: the
 dark theme's are D's (`b-*`) and the light theme's E's paper (`m-*-paper`, `a-*`), as the
@@ -28,8 +30,17 @@ BIG = 512
 # a scale factor of 2.
 TOKEN = 48
 MARK = 32
-DIE = 80
 NOTICE = 48
+# The stamp of a roll's result, beside its words in the pill, and the flash behind a success.
+STAMP = 48
+FLASH = 256
+# The dice's sheets (window/src/tray.rs reads the same numbers): each pose cut to the middle
+# 0.8 of its artboard, where every pose of the cube stays, in a cell of 128 pixels, eight
+# cells across and eight down.
+CUT = 0.1
+CELL = 128
+COLUMNS, ROWS = 8, 8
+POSES_A, POSES_B = 28, 36
 
 # Each theme's colours (window/src/theme.rs) and its elements. `fourth` is the fourth PC's
 # token, which the studies do not draw.
@@ -199,8 +210,41 @@ def main() -> None:
         drawn(folder / "not-yours.png", not_yours(theme), NOTICE)
         drawn(folder / "below.png", below(theme), MARK)
         broken_outline(theme)
+    dice()
+    for name in ("success", "failure"):
+        reduce_from(ELEMENTS / "window-stamps" / f"stamp-{name}.png", HERE / f"stamp-{name}.png", STAMP)
+    reduce(HERE / "flash.png", "m-burst", FLASH)
+
+
+def reduce_from(source: Path, path: Path, size: int) -> None:
+    image = Image.open(source).convert("RGBA")
+    image.resize((size, size), Image.LANCZOS).save(path)
+
+
+def cell(source: Path) -> Image.Image:
+    """One pose of a die, cut to the square that every pose of the cube turns within and
+    reduced to a cell of the sheet."""
+    image = Image.open(source).convert("RGBA")
+    side = image.width
+    inset = round(side * CUT)
+    return image.crop((inset, inset, side - inset, side - inset)).resize((CELL, CELL), Image.LANCZOS)
+
+
+def dice() -> None:
+    """The dice of every face, turning and at rest, from `elements/dice-every-face/`, which
+    `gen_dice.py --every-face` draws through VectorCraft. One sheet for each face, eight cells
+    across: die A's 28 poses turning to rest on it, then die B's 36. The last pose of each is
+    the die at rest on that face. The shadow under a die at rest is a picture of its own."""
+    folder = HERE / "dice"
+    folder.mkdir(exist_ok=True)
+    poses = [("a", pose) for pose in range(1, POSES_A + 1)] + [("b", pose) for pose in range(1, POSES_B + 1)]
     for face in range(1, 7):
-        reduce(HERE / f"die-{face}.png", f"b-die-{face}", DIE)
+        sheet = Image.new("RGBA", (COLUMNS * CELL, ROWS * CELL), (0, 0, 0, 0))
+        for index, (die, pose) in enumerate(poses):
+            source = ELEMENTS / "dice-every-face" / f"die-{die}-{face}-{pose:02d}.png"
+            sheet.alpha_composite(cell(source), ((index % COLUMNS) * CELL, (index // COLUMNS) * CELL))
+        sheet.save(folder / f"face-{face}.png", optimize=True)
+    cell(ELEMENTS / "dice-every-face" / "die-shadow.png").save(folder / "shadow.png")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ mod support;
 use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{ATTEMPT, ATTEMPT_WORDS, PASS, PRIVATELY, SEND, WORDS};
 use campaign_window::theme::Theme;
+use campaign_window::tray::{ROLL, WITHDRAW};
 use image::RgbImage;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -237,6 +238,28 @@ impl Seat {
         let settled = self.settled();
         assert_eq!(settled["settled"], true, "{settled:#}");
         settled
+    }
+
+    /// What the window shows now, without letting it settle: its seat's response.
+    fn observed(&self) -> Value {
+        let response = self.ask(&json!({"op": "observe"}));
+        assert_eq!(response["status"], "observed", "{response:#}");
+        response
+    }
+
+    /// Run `steps` of the window's frames, a sixtieth of a second each, settled or not and
+    /// with no input: its seat's response.
+    fn advances(&self, steps: u32) -> Value {
+        let response = self.ask(&json!({"op": "advance", "steps": steps}));
+        assert_eq!(response["status"], "advanced", "{response:#}");
+        response
+    }
+
+    /// Press `key` at the window's revision without letting it settle first, as the owner
+    /// does while the dice are in motion: the seat's response.
+    fn keys_now(&self, key: &str) -> Value {
+        let revision = self.observed()["revision"].clone();
+        self.ask(&json!({"op": "key", "key": key, "revision": revision}))
     }
 
     /// Press `key` at the window's revision: the window's response once it has settled.
@@ -1752,4 +1775,529 @@ fn the_reader_scrolls_from_the_keyboard_and_a_window_closed_and_reopened_marks_w
     );
     seat.captures(&picture("reopened-at-the-mark-1280x720.png"));
     let _ = (gm, maren, garrow_file, gm_file);
+}
+
+/// The tray of the last check called on `pc`'s attempt, as the window's report gives it.
+fn tray(report: &Value, pc: &str) -> Value {
+    report["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|item| item["kind"] == "check" && item["tray"]["rolls"] == pc)
+        .map(|item| item["tray"].clone())
+        .unwrap_or_else(|| panic!("The window shows no tray for {pc}'s attempt: {report:#}"))
+}
+
+/// Where the tray of `pc`'s last check stands: waiting for the choice, rolled, withdrawn.
+fn tray_state(report: &Value, pc: &str) -> Option<String> {
+    report["stream"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|item| item["kind"] == "check" && item["tray"]["rolls"] == pc)
+        .and_then(|item| item["tray"]["state"].as_str().map(str::to_owned))
+}
+
+/// The roll the table recorded for `pc`'s last check, as it tells the GM's seat: the two
+/// dice, their total and whether it succeeded. None while nothing is rolled.
+fn recorded(gm: &mut Agent, pc: &str) -> Option<([u64; 2], u64, bool)> {
+    let context = context(gm);
+    let label = format!("{pc} rolls ");
+    let told = context.lines().rev().find_map(|line| {
+        line.find(&label)
+            .map(|at| line[at + label.len()..].to_owned())
+    })?;
+    let numbers: Vec<u64> = told
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|digits| !digits.is_empty())
+        .take(4)
+        .map(|digits| digits.parse().unwrap())
+        .collect();
+    let [first, second, total, needs] = numbers[..] else {
+        panic!("No roll in {told:?}");
+    };
+    let shape = format!("{first} and {second}, {total} against {needs} or more: a ");
+    assert!(told.starts_with(&shape), "{told:?} is not a roll");
+    let success = match &told[shape.len()..] {
+        result if result.starts_with("success") => true,
+        result if result.starts_with("failure") => false,
+        result => panic!("{result:?} is neither a success nor a failure"),
+    };
+    Some(([first, second], total, success))
+}
+
+/// The tray's result as the table's record says it.
+fn result_of(success: bool) -> Value {
+    if success {
+        json!({"words": "Success", "mark": "a tick in a double ring", "flash": true})
+    } else {
+        json!({"words": "Failure", "mark": "a cross in a double ring", "flash": false})
+    }
+}
+
+/// What the tray of `pc`'s check showed at each of the window's frames from the record's
+/// arrival until it settled, every `every` steps: its motion, dice, total and result. The
+/// pictures named in `pictures` are taken at the first frame of each motion they name.
+fn watches_the_roll(seat: &Seat, pc: &str, every: u32, pictures: &[(&str, PathBuf)]) -> Vec<Value> {
+    let started = Instant::now();
+    let mut frames = Vec::new();
+    let mut taken = Vec::new();
+    loop {
+        let response = seat.advances(every);
+        let tray = tray(&response["observation"], pc);
+        if tray["state"] == "rolled" {
+            let motion = tray["motion"].as_str().unwrap_or("settled").to_owned();
+            for (when, path) in pictures {
+                if *when == motion && !taken.contains(when) {
+                    seat.captures(path);
+                    taken.push(*when);
+                }
+            }
+            frames.push(tray.clone());
+            if tray["motion"].is_null() {
+                assert_eq!(response["settled"], true, "{response:#}");
+                return frames;
+            }
+        }
+        assert!(
+            started.elapsed() < PATIENCE,
+            "The roll never settled: {tray:#}"
+        );
+    }
+}
+
+/// The motions the frames showed, in order, each once.
+fn motions(frames: &[Value]) -> Vec<String> {
+    let mut motions: Vec<String> = Vec::new();
+    for frame in frames {
+        let motion = frame["motion"].as_str().unwrap_or("settled").to_owned();
+        if motions.last() != Some(&motion) {
+            motions.push(motion);
+        }
+    }
+    motions
+}
+
+/// Each frame shows only the recorded dice: a die that has landed shows its recorded face,
+/// the total shows only once both have landed, and it and the result are the record's.
+fn only_the_record(frames: &[Value], dice: [u64; 2], total: u64, success: bool) {
+    for frame in frames {
+        for (index, die) in frame["dice"].as_array().unwrap().iter().enumerate() {
+            if let Some(face) = die["face"].as_u64() {
+                assert_eq!(
+                    face, dice[index],
+                    "A die shows its recorded face: {frame:#}"
+                );
+            }
+        }
+        if !frame["total"].is_null() {
+            assert_eq!(frame["total"], total, "{frame:#}");
+            assert!(
+                frame["dice"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|die| !die["face"].is_null()),
+                "The total lands after the dice: {frame:#}"
+            );
+        }
+        if !frame["result"].is_null() {
+            assert_eq!(frame["result"], result_of(success), "{frame:#}");
+            assert!(
+                !frame["total"].is_null(),
+                "The result is stamped after the total"
+            );
+        }
+    }
+}
+
+#[test]
+fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_recorded_dice_land() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let risk = "Odile sees you weighing her, and shuts the door.";
+    let attempt = "Watches her face while she answers, looking for the lie.";
+    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        opens(gm, 1, MILL);
+        says(garrow, 1, json!({"pass": true}));
+        says(
+            maren,
+            1,
+            json!({"words": "Someone is up in the mill.", "pass": true}),
+        );
+        owner_says(
+            owner,
+            1,
+            &format!("Mistress Fenn, who else is awake? /attempt {attempt}"),
+        );
+        acts(
+            gm,
+            "call_check",
+            json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": risk}),
+        );
+        owner.sees("Needs your response: Roll the dice for your attempt in beat 1");
+    });
+    let seat = &moment.seat;
+
+    // The tray waits under the last say, with who rolls, how hard it is, the number needed
+    // and what is at risk, and the owner's two choices. No die shows a result.
+    let waiting = seat.until("the tray waiting for Ilse", |report| {
+        tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+    });
+    let report = &waiting["observation"];
+    let before = tray(report, "Ilse Varrow");
+    assert_eq!(before["yours"], true);
+    assert_eq!(before["attempt"], attempt);
+    assert_eq!(before["difficulty"], "Uncertain");
+    assert_eq!(before["needs"], 8);
+    assert_eq!(before["risk"], risk);
+    assert_eq!(before["controls"], json!(["Roll the dice", "Withdraw"]));
+    assert_eq!(before["note"], "Nothing is rolled until you choose.");
+    assert_eq!(before["played"], false);
+    for shown in ["dice", "total", "result", "motion"] {
+        assert!(
+            before[shown].is_null(),
+            "No {shown} before the press: {before:#}"
+        );
+    }
+    assert_eq!(
+        report["stream"].as_array().unwrap().last().unwrap()["kind"],
+        "check",
+        "The tray opens under the last say"
+    );
+    assert_eq!(report["composer"]["form"], "check");
+    assert_eq!(
+        report["composer"]["line"],
+        "The GM has called a check on your attempt: roll the dice or withdraw the attempt at the tray."
+    );
+    seat.captures(&moment.picture("the-tray-before-the-choice-dark-1280x720.png"));
+    seat.presses("theme-light");
+    seat.captures(&moment.picture("the-tray-before-the-choice-light-1280x720.png"));
+    seat.presses("theme-dark");
+
+    // Nothing rolls until the owner chooses, however long the window waits.
+    let waited = seat.advances(600);
+    assert_eq!(
+        tray_state(&waited["observation"], "Ilse Varrow").as_deref(),
+        Some("waiting")
+    );
+    assert!(tray(&waited["observation"], "Ilse Varrow")["dice"].is_null());
+    assert_eq!(
+        recorded(&mut moment.gm, "Ilse Varrow"),
+        None,
+        "Nothing is rolled"
+    );
+
+    // The owner rolls from the tray. The roll arrives in view, and the tray shows it in the
+    // studies' order: the stakes, the dice, the total, then the result.
+    let pressed = seat.activates(ROLL);
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    let frames = watches_the_roll(
+        seat,
+        "Ilse Varrow",
+        3,
+        &[
+            (
+                "dice",
+                moment.picture("the-tray-in-motion-dice-dark-1280x720.png"),
+            ),
+            (
+                "result",
+                moment.picture("the-tray-in-motion-result-dark-1280x720.png"),
+            ),
+        ],
+    );
+    let (dice, total, success) =
+        recorded(&mut moment.gm, "Ilse Varrow").expect("The table recorded the roll");
+    assert_eq!(
+        motions(&frames),
+        ["stakes", "dice", "total", "result", "settling", "settled"],
+        "The motion keeps the studies' order"
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|frame| frame["dice"][0]["face"].is_u64() && frame["dice"][1]["turning"] == true),
+        "The second die settles after the first"
+    );
+    only_the_record(&frames, dice, total, success);
+    let settled = frames.last().unwrap();
+    assert_eq!(
+        settled["dice"],
+        json!([{"face": dice[0]}, {"face": dice[1]}]),
+        "The settled tray shows the recorded dice"
+    );
+    assert_eq!(settled["total"], total);
+    assert_eq!(settled["result"], result_of(success));
+    assert_eq!(settled["controls"], json!([]));
+    assert_eq!(
+        settled["played"], true,
+        "The window played the roll in view"
+    );
+    let report = seat.settled()["observation"].clone();
+    let roll = report["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|item| item["kind"] == "roll")
+        .unwrap()["roll"]
+        .clone();
+    assert_eq!(
+        roll["dice"],
+        json!(dice),
+        "The window's record is the table's"
+    );
+    seat.captures(&moment.picture("the-tray-settled-dark-1280x720.png"));
+    seat.presses("theme-light");
+    seat.captures(&moment.picture("the-tray-settled-light-1280x720.png"));
+    seat.presses("theme-dark");
+
+    // In beat 2 the owner withdraws at the tray: the attempt is not made, and her words
+    // stand.
+    follows(
+        &mut moment.gm,
+        1,
+        "Ilse Varrow",
+        json!([{"words": "Odile looks back at the wheel before she answers."}]),
+    );
+    opens(&mut moment.gm, 2, "The wheel turns on in the dark.");
+    says(&mut moment.garrow, 2, json!({"pass": true}));
+    says(&mut moment.maren, 2, json!({"pass": true}));
+    let seat = &moment.seat;
+    seat.until("the say's form in beat 2", |report| {
+        report["composer"]["form"] == "say" && report["composer"]["beat"] == 2
+    });
+    seat.types(WORDS, "I will see that wheel.");
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Follows Odile to the wheel.");
+    seat.activates(SEND);
+    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 2, "pc": "Ilse Varrow", "difficulty": "unlikely",
+               "risk": "Odile bars the door behind you."}),
+    );
+    let called = seat.until("the second check", |report| {
+        tray(report, "Ilse Varrow")["needs"] == 10
+            && tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+    });
+    assert_eq!(
+        tray(&called["observation"], "Ilse Varrow")["controls"],
+        json!(["Roll the dice", "Withdraw"])
+    );
+    let pressed = seat.activates(WITHDRAW);
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    let withdrawn = seat.until("the attempt withdrawn", |report| {
+        tray_state(report, "Ilse Varrow").as_deref() == Some("withdrawn")
+    });
+    let after = tray(&withdrawn["observation"], "Ilse Varrow");
+    assert_eq!(after["controls"], json!([]));
+    assert!(after["dice"].is_null(), "Nothing was rolled: {after:#}");
+    assert_eq!(
+        entries(&withdrawn["observation"])
+            .last()
+            .map(String::as_str),
+        Some("Ilse Varrow (circle): withdrawal")
+    );
+    for seat_context in [context(&mut moment.gm), context(&mut moment.garrow)] {
+        assert!(
+            seat_context.contains("Ilse Varrow withdraws the attempt: Follows Odile to the wheel."),
+            "{seat_context}"
+        );
+        assert!(
+            holds(&seat_context, "I will see that wheel."),
+            "The say's words stand:\n{seat_context}"
+        );
+    }
+    assert_eq!(
+        recorded(&mut moment.gm, "Ilse Varrow").map(|(dice, ..)| dice),
+        Some(dice),
+        "The withdrawn check rolled nothing: the last roll is beat 1's"
+    );
+    seat.captures(&moment.picture("the-tray-withdrawn-dark-1280x720.png"));
+    let _ = &mut moment.owner;
+}
+
+#[test]
+fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_reader_was_away_from_is_shown_settled()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Garrow rolls before the window opens: the window was closed when it arrived.
+    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        opens(gm, 1, MILL);
+        says(
+            garrow,
+            1,
+            json!({"attempt": "Puts his shoulder to the barred door."}),
+        );
+        says(
+            maren,
+            1,
+            json!({"attempt": "Climbs the ladder to the loft to look over the yard."}),
+        );
+        owner_says(owner, 1, "/pass");
+        acts(
+            gm,
+            "call_check",
+            json!({"beat": 1, "pc": "Garrow Teague", "difficulty": "likely",
+                   "risk": "The bar splits loudly and wakes the house."}),
+        );
+        acts(garrow, "roll_dice", json!({"beat": 1}));
+        follows(
+            gm,
+            1,
+            "Garrow Teague",
+            json!([{"words": "The door gives a hand's width."}]),
+        );
+    });
+    let seat = &moment.seat;
+    let opened = seat.until("Garrow's roll", |report| {
+        tray_state(report, "Garrow Teague").as_deref() == Some("rolled")
+    });
+    let (dice, total, success) = recorded(&mut moment.gm, "Garrow Teague").unwrap();
+    let garrow = tray(&opened["observation"], "Garrow Teague");
+    assert!(garrow["motion"].is_null(), "Shown settled: {garrow:#}");
+    assert_eq!(
+        garrow["played"], false,
+        "A roll that came while the window was closed is not played: {garrow:#}"
+    );
+    assert_eq!(
+        garrow["dice"],
+        json!([{"face": dice[0]}, {"face": dice[1]}])
+    );
+    assert_eq!(garrow["total"], total);
+    assert_eq!(garrow["result"], result_of(success));
+
+    // A check on Maren's attempt shows in the same tray, with no controls.
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 1, "pc": "Maren Esk", "difficulty": "unlikely",
+               "risk": "The rung gives under her and the yard hears it."}),
+    );
+    let called = seat.until("the tray waiting for Maren", |report| {
+        tray_state(report, "Maren Esk").as_deref() == Some("waiting")
+    });
+    let maren = tray(&called["observation"], "Maren Esk");
+    assert_eq!(maren["yours"], false);
+    assert_eq!(
+        maren["controls"],
+        json!([]),
+        "A companion's tray has no controls"
+    );
+    assert_eq!(maren["note"], "Nothing is rolled until Maren chooses.");
+    assert_eq!(maren["needs"], 10);
+    for shown in ["dice", "total", "result"] {
+        assert!(maren[shown].is_null(), "{maren:#}");
+    }
+    seat.presses("theme-light");
+    seat.captures(&moment.picture("a-companion-s-check-light-1280x720.png"));
+
+    // Maren rolls while the tray is in view: the motion plays, and Space shows the result
+    // at once.
+    acts(&mut moment.maren, "roll_dice", json!({"beat": 1}));
+    let started = Instant::now();
+    let moving = loop {
+        let response = seat.advances(1);
+        if tray_state(&response["observation"], "Maren Esk").as_deref() == Some("rolled") {
+            break response;
+        }
+        assert!(started.elapsed() < PATIENCE, "Maren's roll never arrived");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        tray(&moving["observation"], "Maren Esk")["motion"],
+        "stakes"
+    );
+    let tumbling = seat.advances(60);
+    let shown = tray(&tumbling["observation"], "Maren Esk");
+    assert_eq!(shown["motion"], "dice", "{shown:#}");
+    seat.captures(&moment.picture("the-tray-in-motion-dice-light-1280x720.png"));
+    let spaced = seat.keys_now("Space");
+    assert_eq!(spaced["status"], "pressed", "{spaced:#}");
+    let (dice, total, success) = recorded(&mut moment.gm, "Maren Esk").unwrap();
+    let at_once = tray(&spaced["observation"], "Maren Esk");
+    assert!(
+        at_once["motion"].is_null(),
+        "Space settles the roll: {at_once:#}"
+    );
+    assert_eq!(
+        at_once["dice"],
+        json!([{"face": dice[0]}, {"face": dice[1]}])
+    );
+    assert_eq!(at_once["total"], total);
+    assert_eq!(at_once["result"], result_of(success));
+    assert_eq!(at_once["played"], true);
+    assert_eq!(spaced["settled"], true, "{spaced:#}");
+    seat.captures(&moment.picture("a-companion-s-roll-settled-light-1280x720.png"));
+
+    // In beat 2 the reader is scrolled back when Garrow rolls: the roll is shown settled.
+    follows(
+        &mut moment.gm,
+        1,
+        "Maren Esk",
+        json!([{"words": "Maren reaches the loft."}]),
+    );
+    opens(
+        &mut moment.gm,
+        2,
+        "A lamp moves behind the miller's shutters.",
+    );
+    says(
+        &mut moment.garrow,
+        2,
+        json!({"attempt": "Crosses the yard to the shutters."}),
+    );
+    says(&mut moment.maren, 2, json!({"pass": true}));
+    let seat = &moment.seat;
+    seat.until("the say's form in beat 2", |report| {
+        report["composer"]["form"] == "say" && report["composer"]["beat"] == 2
+    });
+    seat.presses_in_composer(PASS);
+    seat.activates(SEND);
+    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 2, "pc": "Garrow Teague", "difficulty": "uncertain",
+               "risk": "The lamp turns toward him."}),
+    );
+    seat.until("the tray waiting for Garrow", |report| {
+        tray(report, "Garrow Teague")["needs"] == 8
+            && tray_state(report, "Garrow Teague").as_deref() == Some("waiting")
+    });
+    let away = seat.scrolls(12.0);
+    assert_eq!(
+        away["table"]["follows_newest"], false,
+        "{:#}",
+        away["table"]
+    );
+    acts(&mut moment.garrow, "roll_dice", json!({"beat": 2}));
+    let started = Instant::now();
+    let arrived = loop {
+        let response = seat.advances(1);
+        if tray_state(&response["observation"], "Garrow Teague").as_deref() == Some("rolled") {
+            break response;
+        }
+        assert!(started.elapsed() < PATIENCE, "Garrow's roll never arrived");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let (dice, total, _) = recorded(&mut moment.gm, "Garrow Teague").unwrap();
+    let away = tray(&arrived["observation"], "Garrow Teague");
+    assert!(
+        away["motion"].is_null(),
+        "A roll the reader was away from is settled: {away:#}"
+    );
+    assert_eq!(away["dice"], json!([{"face": dice[0]}, {"face": dice[1]}]));
+    assert_eq!(away["total"], total);
+    let later = tray(&seat.advances(30)["observation"], "Garrow Teague");
+    assert!(later["motion"].is_null(), "Nothing moves later either");
+    assert_eq!(later["played"], false, "{later:#}");
+    let _ = &mut moment.owner;
 }

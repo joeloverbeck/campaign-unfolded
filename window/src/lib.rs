@@ -18,6 +18,7 @@ pub mod seat;
 pub mod shown;
 pub mod table;
 pub mod theme;
+pub mod tray;
 
 use bevy::prelude::*;
 use bevy::window::WindowResizeConstraints;
@@ -183,6 +184,7 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
     // Tab moves focus between the composer's fields and choices.
     app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
     composer::Composer::add(app, drafts::Drafts::new(&launch.drafts, &launch.seat));
+    tray::Rolling::add(app);
     let kept = look::Kept::in_folder(&launch.folder);
     let look = kept.read().unwrap_or_else(|error| {
         eprintln!("The window starts in its first look: {error}");
@@ -200,11 +202,14 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
             Update,
             (
                 draw::hear,
+                tray::arrive,
                 reading::arrive,
                 look::keys,
                 reading::keys,
+                tray::progress,
                 draw::paint,
                 draw::draw,
+                tray::animate,
                 draw::edge,
                 reading::follow,
                 look::keep,
