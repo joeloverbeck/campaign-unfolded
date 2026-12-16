@@ -55,7 +55,7 @@ Claude Code seats share one client home, as [your decision of 2026-12-13](https:
    }
    ```
 
-   - `archive`, `common`, `pcs` and `secrets` are as G1's rehearsal reads them, in the [private rehearsal runbook](private-rehearsal.md#prepare-privately). `common` names the documents of the archive's `shared` folder every seat is given: leave out anything belonging to the expedition, such as its opening. `pcs` lists every dossier of the archive's `players` folder once, and names the sections and speech samples each PC's seat is given.
+   - `archive`, `common`, `pcs` and `secrets` are as G1's rehearsal reads them, in the [private rehearsal runbook](private-rehearsal.md#prepare-privately). `common` names the documents of the archive's `shared` folder every seat is given: leave out anything belonging to the expedition, such as its opening. The table refuses an empty `common`. When the only shared document ends by pointing at where the expedition's opening begins, name it anyway, and set the framing's time apart from that moment. Every seat then sees that pointer, as in G1's rehearsal, so say so at activation for the owner to accept. `pcs` lists every dossier of the archive's `players` folder once, and names the sections and speech samples each PC's seat is given.
    - `preparation` is the GM's, in place of G1's `first` and `steps`. It holds no decisions: the GM opens each beat from these notes, and each PC says what they attempt. The table refuses a situation that gives both decisions and a preparation, or neither, and a preparation with no note or a blank one.
    - Keep the expedition's opening out of the framing, the preparation and the secrets too.
 
@@ -119,6 +119,7 @@ A launch file joins only while its offer stands. After the window closes or anot
 
 - the date and the table's commit (`git rev-parse HEAD`);
 - each client's version, model and effort from `--readiness`, and the archive's SHA-256 from the preparation;
+- each client's version again after the run (`command claude --version`, `command codex --version`): a client can update itself during the run without asking;
 - each seat's inspection results;
 - anything that stopped the run;
 - your judgement.
