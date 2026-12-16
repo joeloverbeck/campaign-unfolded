@@ -26,7 +26,7 @@ The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40
   - the agent seat as one mechanism, with `unfolded-seat-protocol` and the rest of `unfolded-seat-client`;
   - `capture`;
   - `agent_transport::window_waker`;
-  - `unfolded-dev-tools`' `window_capture`, `compare-captures` and `shared_pins`;
+  - `unfolded-dev-tools`' `window_capture`, `compare-captures`, `shared_pins` and `bevy_version`;
   - the `wgpu-hal` patch;
   - the upstream change that gives typed text to the agent seat's keys, whose other consumer is Cuba Libre.
 - **Not covered.** `unfolded-lettering`, `drawable_text`, and any extraction of the conversation panel, the pacing rule or the themes.
@@ -38,6 +38,8 @@ The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40
 The typing change still follows step 4 above.
 
 [Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7729934988)
+
+The owner added `unfolded_dev_tools::bevy_version` to the scope on 16 December 2026 ([owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7760972383)).
 
 ## Visual direction before a spec
 

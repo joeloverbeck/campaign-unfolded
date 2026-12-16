@@ -12,10 +12,12 @@ campaign-table = { path = "../table" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The window reaches the table as a seat's bridge does, one request a connection.
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab" }
 # The agent seat that drives the window without a display, and its windowless capture.
-unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9", features = ["seat"] }
-bevy = { version = "=0.20.0", default-features = false, features = [
+unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab", features = ["seat"] }
+# The Bevy that unfolded-tabletop requires at this revision: every game is on the newest, at
+# one version (its ADR 0001).
+bevy = { version = "=0.20.1", default-features = false, features = [
   "std", "bevy_asset", "bevy_log", "3d_bevy_render", "ui_bevy_render", "bevy_ui_widgets",
   "bevy_picking", "ui_picking", "bevy_winit", "x11", "png",
 ] }
@@ -29,8 +31,8 @@ image = { version = "=0.25.10", default-features = false, features = ["png"] }
 sha2 = "0.10"
 tempfile = "3"
 # The window's tests drive its held seat as an agent does.
-unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab" }
 # The real-window route reads the window's pixels on an X11 display through the shared
 # window reader, over the X11 connection it takes.
-unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab" }
 x11rb = "0.13.2"
