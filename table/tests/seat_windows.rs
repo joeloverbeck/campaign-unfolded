@@ -333,6 +333,21 @@ fn pids(log: &str) -> Vec<u32> {
         .collect()
 }
 
+/// The line the script prints when `seat`'s inspection after its first call passed.
+fn passed(seat: &str) -> String {
+    format!("seat-windows: {seat}'s inspection after its first call passed.\n")
+}
+
+/// Require that `printed` says `line` once, and return where.
+fn says_once(printed: &str, line: &str) -> usize {
+    assert_eq!(
+        printed.matches(line).count(),
+        1,
+        "Not once {line:?} in:\n{printed}"
+    );
+    printed.find(line).expect("Said")
+}
+
 fn ended(pid: u32) -> bool {
     !Path::new(&format!("/proc/{pid}")).exists()
 }
@@ -387,18 +402,18 @@ fn open_types_each_launchers_line_once_its_seat_is_ready() {
 #[ignore = "needs tmux and jq; run with `cargo test -p campaign-table --test seat_windows -- --ignored`"]
 fn open_inspects_each_seat_once_its_session_has_first_called_the_table() {
     let table = Table::new();
-    table.hand_over("garrow", 1, claude(1000, 500, "Fake opening for Garrow"));
+    // Garrow's session calls the table two seconds before its client shows its prompt.
+    table.hand_over("garrow", 1, claude(1000, 3000, "Fake opening for Garrow"));
     table.hand_over("ilse", 1, codex());
 
     let printed = table.run(&["open"]);
-    for seat in ["garrow", "ilse"] {
-        let line = format!("seat-windows: {seat}'s inspection after its first call passed.\n");
-        assert_eq!(
-            printed.matches(&line).count(),
-            1,
-            "No one line of {seat}'s inspection:\n{printed}"
-        );
-    }
+    let garrow = says_once(&printed, &passed("garrow"));
+    says_once(&printed, &passed("ilse"));
+    // An inspection run before the first call finds no record, and fails.
+    assert!(
+        garrow < says_once(&printed, "seat-windows: garrow is up; typed: "),
+        "Garrow was inspected only once ready:\n{printed}"
+    );
     table.run(&["close"]);
 }
 
@@ -416,20 +431,12 @@ fn open_says_to_stop_the_run_when_a_seats_inspection_fails() {
 
     let (status, printed) = table.start(&["open"]).ends();
     assert!(!status.success(), "The script passed:\n{printed}");
-    let failed = "seat-windows: garrow's inspection after its first call failed: stop the run, as \
-                  \"What stops the run\" in docs/runbooks/free-play-rehearsal.md says.";
-    assert_eq!(
-        printed.matches(failed).count(),
-        1,
-        "No one line of Garrow's failed inspection:\n{printed}"
+    says_once(
+        &printed,
+        "seat-windows: garrow's inspection after its first call failed: stop the run, as \
+         \"What stops the run\" in docs/runbooks/free-play-rehearsal.md says.",
     );
-    assert_eq!(
-        printed
-            .matches("seat-windows: ilse's inspection after its first call passed.\n")
-            .count(),
-        1,
-        "No one line of Ilse's inspection:\n{printed}"
-    );
+    says_once(&printed, &passed("ilse"));
     // The report, which names the passage's position, stays with the inspection.
     assert!(!printed.contains("dossier, passage"), "{printed}");
     assert!(!support::holds(&printed, passage), "{printed}");
@@ -486,7 +493,10 @@ fn swap_closes_a_seats_window_and_opens_its_new_controllers() {
         2,
         claude(1000, 2500, "Fake opening for Garrow's second controller"),
     );
-    swapping.succeeds();
+    let swapped = swapping.succeeds();
+    // The new controller's session is inspected; the GM's is not inspected again.
+    says_once(&swapped, &passed("garrow"));
+    assert!(!swapped.contains("gm's inspection"), "{swapped}");
 
     let first = table
         .log("garrow", 1, "launch")
@@ -514,7 +524,8 @@ fn swap_closes_a_seats_window_and_opens_its_new_controllers() {
 fn resume_types_each_line_once_its_session_lists_its_tools_again() {
     let table = Table::new();
     // Each seat's server listed its tools to the session that stopped.
-    let earlier = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n";
+    let earlier = "{\"session\":1}\n\
+                   {\"received\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}\n";
     // The GM's client shows its prompt two seconds before its server lists its tools.
     table.hand_over(
         "gm",
@@ -540,7 +551,9 @@ fn resume_types_each_line_once_its_session_lists_its_tools_again() {
     );
     std::fs::write(table.record("ilse", 1), earlier).expect("Written");
 
-    table.run(&["open", "--resume"]);
+    let printed = table.run(&["open", "--resume"]);
+    says_once(&printed, &passed("gm"));
+    says_once(&printed, &passed("ilse"));
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(
         table.typed("gm", 1, "resume"),

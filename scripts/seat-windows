@@ -166,20 +166,30 @@ inspect_seat() {
   return 1
 }
 
-# Wait until seat $1's window is ready, then type the launcher's line into it once, and
-# inspect the seat. $2 is its client, $3 its server's record, $4 how many `tools/list`
-# requests the record held before the window opened, $5 the file that keeps the launcher's
-# line, and $6 its launch file.
+# Wait until seat $1's window is ready, then type the launcher's line into it once. The
+# seat is inspected as soon as its session has first called the table, ready or not. $2 is
+# its client, $3 its server's record, $4 how many `tools/list` requests the record held
+# before the window opened, $5 the file that keeps the launcher's line, and $6 its launch
+# file.
 type_when_ready() {
   local seat=$1 client=$2 record=$3 before=$4 kept=$5 file=$6 line missing typed=false
+  local inspected=false failed=0
   # The launcher shows a line to type for Claude Code, which starts idle, and for every
   # resumed session; Codex takes its opening at launch. See `admission::started`.
   if [[ $client == claude || $flag == --resume ]]; then
     typed=true
   fi
   local deadline=$((SECONDS + patience))
-  until (($(listed "$record") > before)) &&
-    { ! $typed || { [[ -s $kept ]] && prompt_shown "$seat" "$client"; }; }; do
+  while :; do
+    if (($(listed "$record") > before)); then
+      if ! $inspected; then
+        inspected=true
+        inspect_seat "$seat" "$file" || failed=1
+      fi
+      if ! $typed || { [[ -s $kept ]] && prompt_shown "$seat" "$client"; }; then
+        break
+      fi
+    fi
     if ! window_open "$seat"; then
       echo "seat-windows: $seat's launcher ended before its session was ready. Run it by hand to see why:" >&2
       echo "  $launcher $flag $(shell_word "$(newest "$seat")")" >&2
@@ -212,15 +222,23 @@ type_when_ready() {
   else
     echo "seat-windows: $seat is up; its client took its opening at launch."
   fi
-  inspect_seat "$seat" "$file"
+  return "$failed"
 }
 
 # Open a window for each of the seats $@, and type each launcher's line once it is ready.
 # Every window starts before any is waited for, and each is waited for on its own, so the
 # seats start together and one slow seat holds back no other's line.
 open_windows() {
-  local seat file folder failed=0 captures
+  local seat file folder program failed=0 captures
   local -A client record before launch
+  # An inspector that cannot run would fail every seat's inspection as if a passage of
+  # another's documents had reached it.
+  for program in "$launcher" "$inspector"; do
+    [[ -x $program ]] || {
+      echo "seat-windows: nothing to run at $program; build it with cargo build --locked -p campaign-table" >&2
+      return 1
+    }
+  done
   captures=$(mktemp -d)
   # shellcheck disable=SC2064 # The folder is known now.
   trap "rm -rf $(shell_word "$captures")" EXIT
@@ -320,10 +338,6 @@ case $command in
         exit 1
       fi
     fi
-    [[ -x $launcher ]] || {
-      echo "seat-windows: no launcher at $launcher; build it with cargo build --locked -p campaign-table" >&2
-      exit 1
-    }
     status=0
     open_windows "${seats[@]}" || status=$?
     say_how_to_watch
