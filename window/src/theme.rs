@@ -159,12 +159,16 @@ pub mod tray {
 
     pub const FILL: Color = hex(0x12302F);
     pub const EDGE: Color = hex(0x1F4B48);
+    /// The open tray's outline, and the felt the dice are thrown onto.
+    pub const OUTLINE: Color = hex(0x2C6B65);
+    pub const DEEP: Color = hex(0x0D2423);
     pub const LABEL: Color = hex(0x8FD0C6);
     pub const TEXT: Color = hex(0xB9D6D0);
     pub const INK: Color = hex(0xF1E7D3);
-    /// The chip of a roll that succeeded, and of one that failed.
+    /// The pill of a roll that succeeded, and of one that failed, which the studies leave
+    /// to "another colour": a clay that its words and its cross also tell apart.
     pub const SUCCESS: Color = hex(0x9CC08A);
-    pub const FAILURE: Color = hex(0xA89A82);
+    pub const FAILURE: Color = hex(0xD69A83);
 }
 
 #[cfg(test)]
@@ -228,16 +232,27 @@ mod tests {
                 palette.accent,
             );
         }
-        for (ink, colour) in [
+        // The tray is the same in both themes: its words on its fill and on the felt, and
+        // the names of who rolls in their dark colours.
+        let mut inks = vec![
             ("label", tray::LABEL),
             ("text", tray::TEXT),
             ("ink", tray::INK),
-        ] {
+            ("npc", DARK.npc),
+        ];
+        inks.extend(DARK.pcs.iter().map(|colour| ("a PC's name", *colour)));
+        for (ink, colour) in inks {
             pair("tray", ink, colour, "fill", tray::FILL);
+            pair("tray", ink, colour, "felt", tray::DEEP);
         }
         pair("tray", "fill", tray::FILL, "success", tray::SUCCESS);
         pair("tray", "fill", tray::FILL, "failure", tray::FAILURE);
-        assert_eq!(pairs, 2 * (6 * 10 + 1) + 5, "Every pair is computed");
+        pair("tray", "felt", tray::DEEP, "the roll's button", tray::INK);
+        assert_eq!(
+            pairs,
+            2 * (6 * 10 + 1) + 2 * 8 + 3,
+            "Every pair is computed"
+        );
         assert!(short.is_empty(), "{short:#?}");
     }
 }

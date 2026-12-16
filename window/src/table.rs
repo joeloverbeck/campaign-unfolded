@@ -52,6 +52,8 @@ pub enum Heard {
     /// The table's answer to what the window sent: its words when it did what the window
     /// asked, or why it did not.
     Answered(Result<String, String>),
+    /// The table's answer to the choice the window sent at a check, in the same form.
+    Chose(Result<String, String>),
 }
 
 /// The table, as the window reaches it.
@@ -94,7 +96,17 @@ impl Table {
 
     /// Send `request` as the window's seat, on a thread of its own: the table's answer is
     /// posted with whatever else it tells the window.
-    pub fn send(&self, mut request: Value) {
+    pub fn send(&self, request: Value) {
+        self.send_as(request, Heard::Answered);
+    }
+
+    /// Send the choice at a check that `request` makes, as `send` does: its answer is the
+    /// tray's.
+    pub fn choose(&self, request: Value) {
+        self.send_as(request, Heard::Chose);
+    }
+
+    fn send_as(&self, mut request: Value, heard: fn(Result<String, String>) -> Heard) {
         let socket = self.socket.clone();
         let identity = self.identity.clone();
         let posting = self.posting.clone();
@@ -106,7 +118,7 @@ impl Table {
                 }
                 None => Err("The window has not joined the table yet.".to_owned()),
             };
-            posting.post(Heard::Answered(answer));
+            posting.post(heard(answer));
         });
     }
 

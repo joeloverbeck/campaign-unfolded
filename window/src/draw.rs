@@ -22,6 +22,7 @@ use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
 use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
+use crate::tray::Rolling;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::picking::Pickable;
@@ -39,12 +40,12 @@ pub const RAIL: f32 = 60.0;
 pub const SMALLEST: UVec2 = UVec2::new(1280, 720);
 
 /// The window's drawn marks, built into the program (`window/art`): each theme's own, and
-/// the dice, which stand on the tray that is the same in both.
+/// the tray's dice and stamps, which stand on the tray that is the same in both.
 #[derive(Resource)]
 pub struct Marks {
     dark: Drawn,
     light: Drawn,
-    dice: [Handle<Image>; 6],
+    pub(crate) tray: crate::tray::Art,
 }
 
 /// One theme's marks.
@@ -104,7 +105,7 @@ macro_rules! drawn {
     };
 }
 
-fn add(images: &mut Assets<Image>, bytes: &[u8], name: &str) -> Handle<Image> {
+pub(crate) fn add(images: &mut Assets<Image>, bytes: &[u8], name: &str) -> Handle<Image> {
     let image = Image::from_buffer(
         bytes,
         ImageType::Extension("png"),
@@ -124,14 +125,7 @@ impl Marks {
         let marks = Self {
             dark: drawn!(images, ""),
             light: drawn!(images, "light/"),
-            dice: [
-                art!(images, "", "die-1"),
-                art!(images, "", "die-2"),
-                art!(images, "", "die-3"),
-                art!(images, "", "die-4"),
-                art!(images, "", "die-5"),
-                art!(images, "", "die-6"),
-            ],
+            tray: crate::tray::Art::add(images),
         };
         app.insert_resource(marks);
     }
@@ -141,10 +135,6 @@ impl Marks {
             Theme::Dark => &self.dark,
             Theme::Light => &self.light,
         }
-    }
-
-    fn die(&self, face: u8) -> Handle<Image> {
-        self.dice[usize::from(face.clamp(1, 6) - 1)].clone()
     }
 }
 
@@ -160,7 +150,7 @@ impl Drawn {
 }
 
 /// The colour of a speaker's name.
-fn named(palette: &Palette, who: Who) -> Color {
+pub(crate) fn named(palette: &Palette, who: Who) -> Color {
     match who {
         Who::Gm => palette.ink,
         Who::Npc => palette.npc,
@@ -307,34 +297,50 @@ pub fn paint(
 }
 
 /// Take what the table told the window.
-pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>, mut composer: ResMut<Composer>) {
+pub fn hear(
+    mut table: ResMut<Table>,
+    mut shown: ResMut<Shown>,
+    mut composer: ResMut<Composer>,
+    mut rolling: ResMut<Rolling>,
+) {
     for heard in table.take() {
         match heard {
             Heard::Answered(answer) => composer.answered(answer),
+            Heard::Chose(answer) => rolling.answered(answer),
             heard => shown.hear(heard),
         }
     }
 }
 
-/// Draw the rail and the stream again whenever what is shown, the window's look or the
-/// place of the mark changes.
+/// Draw the rail and the stream again whenever what is shown, the window's look, the place
+/// of the mark or the dice tray changes.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 pub fn draw(
     mut commands: Commands,
     shown: Res<Shown>,
     look: Res<Look>,
     reading: Res<Reading>,
+    rolling: Res<Rolling>,
     mut marked: Local<Option<usize>>,
+    mut wide: Local<Option<f32>>,
     faces: Res<Faces>,
     marks: Res<Marks>,
     rail: Single<Entity, With<Rail>>,
     stream: Single<Entity, With<Stream>>,
     mut windows: Query<&mut Window>,
 ) {
-    if !shown.is_changed() && !look.is_changed() && *marked == reading.mark() {
+    // The open tray reaches as far as the window's width lets it.
+    let width = windows.iter().next().map(Window::width);
+    if !shown.is_changed()
+        && !look.is_changed()
+        && *marked == reading.mark()
+        && !rolling.is_changed()
+        && *wide == width
+    {
         return;
     }
     *marked = reading.mark();
+    *wide = width;
     let shown = &*shown;
     let look = *look;
     // The rail keeps its size; the stream is drawn at the text size.
@@ -358,14 +364,19 @@ pub fn draw(
             }
         }
     }
+    // How far the open tray reaches past the stream's measure on each side: as far as the
+    // studies' tray does, unless the window has no room for it.
+    let column = MEASURE * draw.scale;
+    let room = width.map_or(0.0, |width| (width - column) / 2.0 - 16.0);
+    let reach = (crate::tray::REACH * column).min(room).max(0.0);
     commands.entity(*rail).despawn_related::<Children>();
     commands
         .entity(*rail)
         .with_children(|rail| rail_drawing.rail(rail, shown));
     commands.entity(*stream).despawn_related::<Children>();
-    commands
-        .entity(*stream)
-        .with_children(|stream| draw.stream(stream, shown, reading.mark()));
+    commands.entity(*stream).with_children(|stream| {
+        draw.stream(stream, shown, reading.mark(), &rolling, reach);
+    });
 }
 
 /// Draw the count of the entries below at the rail's edge again whenever it or the
@@ -403,14 +414,14 @@ pub fn edge(
 /// What the window is drawn with: its faces, the theme's marks and colours, and the scale
 /// of the text size.
 #[derive(Clone, Copy)]
-struct Drawing<'a> {
+pub(crate) struct Drawing<'a> {
     faces: &'a Faces,
-    marks: &'a Drawn,
-    /// For the dice, the same in both themes.
-    dice: &'a Marks,
-    palette: &'static Palette,
+    pub(crate) marks: &'a Drawn,
+    /// For the tray's dice and stamps, the same in both themes.
+    pub(crate) dice: &'a Marks,
+    pub(crate) palette: &'static Palette,
     look: Look,
-    scale: f32,
+    pub(crate) scale: f32,
 }
 
 /// The faces' sizes and weights, at the selected direction's text size.
@@ -424,7 +435,6 @@ const SAID: Set = Set::new(SPOKEN, 17.5, 400);
 pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
 const NOTICE: Set = Set::new(NAMES, 16.0, 600);
-const TOTAL: Set = Set::new(NAMES, 26.0, 600);
 /// The rail's controls of the look.
 const KEY: Set = Set::new(TABLE, 11.0, 700);
 
@@ -434,15 +444,21 @@ const OPTION: f32 = 46.0;
 
 impl Drawing<'_> {
     /// `size` logical pixels at the text size.
-    fn px(&self, size: f32) -> Val {
+    pub(crate) fn px(&self, size: f32) -> Val {
         px(size * self.scale)
     }
 
-    fn text(&self, parent: &mut ChildSpawnerCommands, set: Set, colour: Color, words: &str) {
+    pub(crate) fn text(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        set: Set,
+        colour: Color,
+        words: &str,
+    ) {
         self.text_with(parent, set, colour, words, Justify::Left, 1.4);
     }
 
-    fn text_with<'p>(
+    pub(crate) fn text_with<'p>(
         &self,
         parent: &'p mut ChildSpawnerCommands,
         set: Set,
@@ -468,7 +484,7 @@ impl Drawing<'_> {
         self.text(parent, CAPS, colour, &words.to_uppercase());
     }
 
-    fn image(&self, parent: &mut ChildSpawnerCommands, image: Handle<Image>, size: f32) {
+    pub(crate) fn image(&self, parent: &mut ChildSpawnerCommands, image: Handle<Image>, size: f32) {
         parent.spawn((
             ImageNode::new(image),
             Node {
@@ -694,22 +710,38 @@ impl Drawing<'_> {
             });
     }
 
-    fn stream(&self, stream: &mut ChildSpawnerCommands, shown: &Shown, mark: Option<usize>) {
+    fn stream(
+        &self,
+        stream: &mut ChildSpawnerCommands,
+        shown: &Shown,
+        mark: Option<usize>,
+        rolling: &Rolling,
+        reach: f32,
+    ) {
         let palette = self.palette;
+        let called = crate::tray::called(shown);
         for (index, item) in shown.stream().into_iter().enumerate() {
-            if mark == Some(index) {
+            // A roll stands in its check's tray, and the mark before an unread roll stands
+            // before the tray.
+            if called.iter().any(|check| check.roll == Some(index)) {
+                continue;
+            }
+            let tray = called.iter().find(|check| check.check == index);
+            let marked = |at: usize| mark == Some(at);
+            if marked(index) || tray.is_some_and(|tray| tray.roll.is_some_and(marked)) {
                 self.unread(stream);
             }
             let entry = Entry(index);
-            match item {
-                Item::Beat(number) => self.rule(stream, entry, number),
-                Item::Line(line) => self.line(stream, entry, &line),
+            match (item, tray) {
+                (_, Some(tray)) => self.tray(stream, tray, rolling, reach),
+                (Item::Beat(number), None) => self.rule(stream, entry, number),
+                (Item::Line(line), None) => self.line(stream, entry, &line),
             }
         }
         // What the table asks of the seat stands in the composer, and so does what it waits
         // for once the seat has had its say, whether the composer shows the say had or a
-        // question.
-        if !matches!(Form::of(shown, None), Form::Had(_)) {
+        // question, or while its check waits at the tray.
+        if !matches!(Form::of(shown, None), Form::Had(_) | Form::Check(_)) {
             for waiting in shown.waiting() {
                 self.waits(stream, &waiting, palette.line, palette.soft);
             }
@@ -982,6 +1014,8 @@ impl Drawing<'_> {
                         self.text(box_, set, palette.ink, &line.text);
                     });
             }
+            // A check and its roll stand in the dice tray (`tray`); this is only for one
+            // whose check the seat's history does not hold.
             Kind::Check | Kind::Roll => {
                 content
                     .spawn((
@@ -998,10 +1032,7 @@ impl Drawing<'_> {
                     ))
                     .with_children(|felt| {
                         self.caps(felt, tray::LABEL, label);
-                        match line.roll {
-                            Some(roll) => self.roll(felt, roll, &line.text),
-                            None => self.text(felt, TOLD, tray::TEXT, &line.text),
-                        }
+                        self.text(felt, TOLD, tray::TEXT, &line.text);
                     });
             }
             Kind::Outcome => {
@@ -1011,41 +1042,6 @@ impl Drawing<'_> {
                 self.text(content, SAID, palette.ink, &line.text);
             }
         }
-    }
-
-    fn roll(&self, felt: &mut ChildSpawnerCommands, roll: crate::shown::Rolled, words: &str) {
-        felt.spawn(Node {
-            align_items: AlignItems::Center,
-            column_gap: self.px(10.0),
-            ..default()
-        })
-        .with_children(|row| {
-            for face in roll.dice {
-                self.image(row, self.dice.die(face), 36.0);
-            }
-            self.text(row, TOTAL, tray::INK, &roll.total.to_string());
-            let (fill, words_of) = if roll.success {
-                (tray::SUCCESS, "Success")
-            } else {
-                (tray::FAILURE, "Failure")
-            };
-            row.spawn((
-                Node {
-                    padding: UiRect::axes(self.px(8.0), self.px(3.0)),
-                    border_radius: BorderRadius::all(self.px(10.0)),
-                    ..default()
-                },
-                BackgroundColor(fill),
-            ))
-            .with_children(|chip| self.caps(chip, tray::FILL, words_of));
-            self.text(
-                row,
-                TOLD,
-                tray::TEXT,
-                &format!("needed {} or more", roll.needs),
-            );
-        });
-        self.text(felt, SMALL, tray::TEXT, words);
     }
 
     /// What the table waits for, at the stream's end.

@@ -2,9 +2,13 @@
 
 Each artboard holds one pose of a cube, projected flat: a hull in the edge colour,
 the visible faces shaded by their angle to the light, and the pips of those faces.
+
+usage: gen_dice.py <calls.json>                 the study's dice, resting on 5 and on 4
+       gen_dice.py --every-face <calls.json>    the window's dice, both turning to rest on each face
 """
 import json
 import math
+import os
 import sys
 
 import numpy as np
@@ -169,7 +173,51 @@ def tumble(value, frames, turns1, axis1, turns2, axis2):
     return out
 
 
+def every_face(path):
+    """The window's dice (#55): for each face, die A and die B turning to rest on it, as the
+    study's two dice turn to rest on 5 and on 4, and the shadow. A tumble's last pose is the
+    die at rest on its face. Each artboard is named for its die, face and pose, so the export
+    writes `die-a-3-07.png` for the seventh pose of die A turning to rest on 3."""
+    poses = []
+    for value in range(1, 7):
+        poses += [("a-%d-%02d" % (value, k + 1), r) for k, r in
+                  enumerate(tumble(value, 28, 2.0, (0.8, 0.6, 0.0), 1.25, (0.3, -0.5, 0.8)))]
+        poses += [("b-%d-%02d" % (value, k + 1), r) for k, r in
+                  enumerate(tumble(value, 36, 2.5, (-0.55, 0.83, 0.0), 1.5, (0.6, 0.2, -0.77)))]
+    count = len(poses) + 1
+    steps = [{"id": "file.new", "params": {
+        "name": "dice-every-face", "width": W, "height": W, "units": "Pixels", "artboards": count,
+        "artboardLayout": {"layout": "gridByRow", "columns": COLS, "spacing": SP},
+        "backgroundContents": "transparent"}}]
+    names = []
+    for i, (name, r) in enumerate(poses):
+        off = ((i % COLS) * (W + SP), (i // COLS) * (W + SP))
+        for s in pose_paths(r, off):
+            steps.append({"id": "draw_path", "params": dict(s, stroke="none")})
+        names.append({"index": i, "name": name})
+    i = len(poses)
+    off = ((i % COLS) * (W + SP), (i // COLS) * (W + SP))
+    flat = [np.array([CEN + sx * H, CEN + sy * H]) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    steps.append({"id": "draw_path", "params": {"d": rounded(flat, 0.30 * H, off), "fill": SHADOW, "stroke": "none"}})
+    names.append({"index": i, "name": "shadow"})
+    steps.append({"id": "artboard.setProps", "params": {"artboards": names}})
+    calls = [{"tool": "command_batch", "arguments": {"steps": steps[k:k + 240]}, "note": "draw %d steps" % len(steps[k:k + 240])}
+             for k in range(0, len(steps), 240)]
+    calls += [
+        {"tool": "save_file", "arguments": {"path": OUT_DIR + "/dice-every-face.vectorcraft"}, "note": "save"},
+        {"tool": "export", "arguments": {"path": OUT_DIR + "/dice-every-face/die.png", "format": "png", "range": "1-%d" % count,
+                                         "scale": 2, "options": {"useArtboards": True}}, "note": "export"},
+    ]
+    json.dump(calls, open(path, "w"))
+    # VectorCraft exports into a folder that exists.
+    os.makedirs(OUT_DIR + "/dice-every-face", exist_ok=True)
+    print("steps", len(steps), "artboards", count)
+
+
 def main():
+    if sys.argv[1] == "--every-face":
+        every_face(sys.argv[2])
+        return
     poses = []
     poses += [(r, False) for r in tumble(5, 28, 2.0, (0.8, 0.6, 0.0), 1.25, (0.3, -0.5, 0.8))]
     poses += [(r, False) for r in tumble(4, 36, 2.5, (-0.55, 0.83, 0.0), 1.5, (0.6, 0.2, -0.77))]

@@ -95,6 +95,9 @@ pub enum Form {
     Question(QuestionForm),
     /// The answer to the GM's clarification of the seat's attempt, or its withdrawal.
     Clarification(ClarificationForm),
+    /// The GM has called a check on the seat's attempt: the choice is made at the tray, and
+    /// the composer says so.
+    Check(Had),
     /// The table asks something of the seat that the window does not take yet.
     Asked(Asked),
 }
@@ -244,6 +247,21 @@ impl Form {
                 },
             })
             .collect();
+        if shown.awaits_roll() {
+            return Self::Check(Had {
+                pc,
+                beat: Some(number),
+                title: "You have had your say".to_owned(),
+                line: Some(
+                    "The GM has called a check on your attempt: roll the dice or withdraw the \
+                     attempt at the tray."
+                        .to_owned(),
+                ),
+                waits: Vec::new(),
+                queue,
+                ask: false,
+            });
+        }
         let said = beat.said.contains(&pc);
         let (title, line) = match beat.stage {
             Stage::Ended => return Self::Closed,
@@ -795,8 +813,8 @@ impl Composer {
                 "trouble": self.trouble,
                 "focus": focus,
             }),
-            Form::Had(had) => json!({
-                "form": "had",
+            Form::Had(had) | Form::Check(had) => json!({
+                "form": if matches!(form, Form::Check(_)) { "check" } else { "had" },
                 "title": had.title,
                 "plays": had.pc,
                 "beat": had.beat,
@@ -1091,7 +1109,9 @@ fn compose(
     commands.entity(dock).with_children(|dock| match &form {
         Form::Closed => {}
         Form::Say(say) => drawing.say(dock, say, &mut controls),
-        Form::Had(had) => drawing.had(dock, had, &mut controls),
+        Form::Had(had) => drawing.had(dock, had, drawing.palette.line, &mut controls),
+        // Edged as what asks for the owner, while the check waits for the choice.
+        Form::Check(had) => drawing.had(dock, had, drawing.palette.open, &mut controls),
         Form::Question(question) => drawing.question(dock, question, &mut controls),
         Form::Clarification(clarification) => {
             drawing.clarification(dock, clarification, &mut controls);
@@ -1842,10 +1862,11 @@ impl Drawing<'_> {
         &self,
         dock: &mut ChildSpawnerCommands,
         had: &Had,
+        edge: Color,
         controls: &mut Vec<(String, Entity)>,
     ) {
         let palette = self.palette;
-        self.card(dock, palette.line).with_children(|card| {
+        self.card(dock, edge).with_children(|card| {
             let token = self.marks.token(Who::Pc(0));
             self.head(card, token, &had.title, &had.pc, had.beat, |head| {
                 if had.ask {
@@ -2499,7 +2520,7 @@ mod tests {
             "check": {"difficulty": "uncertain", "needs": 8, "risk": "He sees you."}}),
             true,
         );
-        assert!(matches!(composer.form(&checked), Form::Asked(_)));
+        assert!(matches!(composer.form(&checked), Form::Check(_)));
         let garrows = shown(
             "resolving",
             &said,

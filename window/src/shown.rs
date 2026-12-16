@@ -138,8 +138,8 @@ impl Shown {
         match heard {
             Heard::Seat(view) => self.view = Some(*view),
             Heard::Gone(reason) => self.gone = Some(reason),
-            // The table's answer to what the window sent is the composer's.
-            Heard::Answered(_) => return,
+            // The table's answer to what the window sent is the composer's or the tray's.
+            Heard::Answered(_) | Heard::Chose(_) => return,
         }
         self.heard += 1;
         let turn = Turn {
@@ -220,6 +220,33 @@ impl Shown {
             }
         }
         pcs
+    }
+
+    /// Whom the window shows the PC `pc` as.
+    pub fn whose(&self, pc: &str) -> Who {
+        self.who(&self.pcs(), Some(pc), Kind::Attempt).1
+    }
+
+    /// Whether the table waits for the PC the window plays to roll the dice or withdraw the
+    /// attempt, at a check the GM called on it: the tray takes that choice.
+    pub fn awaits_roll(&self) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        self.gone.is_none()
+            && view.pending.is_some()
+            && view.beat.as_ref().is_some_and(|beat| {
+                beat.stage == Stage::Resolving
+                    && beat.attempts.iter().any(|attempt| {
+                        attempt.by == view.pc
+                            && !attempt.resolved
+                            && !attempt.withdrawn
+                            && attempt
+                                .check
+                                .as_ref()
+                                .is_some_and(|check| check.roll.is_none())
+                    })
+            })
     }
 
     fn who(&self, pcs: &[String], speaker: Option<&str>, kind: Kind) -> (String, Who) {
@@ -495,10 +522,14 @@ impl Shown {
 
     /// What the table asks of the window's own seat, which the window does not take yet:
     /// anything but its say and its answer to the GM's clarification, which the composer
-    /// takes.
+    /// takes, and the choice at a check, which the tray takes.
     pub fn asked(&self) -> Option<String> {
         let decision = self.view.as_ref()?.pending.as_ref()?;
-        (self.gone.is_none() && !self.owes_say() && self.clarification().is_none()).then(|| {
+        (self.gone.is_none()
+            && !self.owes_say()
+            && self.clarification().is_none()
+            && !self.awaits_roll())
+        .then(|| {
             format!(
                 "{} This window does not take it: close the window to answer at the console.",
                 decision.question
