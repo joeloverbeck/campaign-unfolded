@@ -68,3 +68,7 @@ for client in "${changed[@]}"; do
   echo "check-workspace: $client's launch profile or stand-in checks changed; running scripts/check-clients $client --no-record"
   scripts/check-clients "$client" --no-record
 done
+
+# A passing run otherwise ends on a test's output, which a capped read cannot tell from a
+# failure in a later step (#100's session).
+echo "check-workspace: passed"

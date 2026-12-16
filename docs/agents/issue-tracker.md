@@ -23,6 +23,8 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 Check what the body says about the code against today's code: grep where each named function or helper is used, and see that each rule the issue sets for the work can be followed at every site it covers. #90 called a helper single-use when a second file used it, and told a helper to stay a free function where it read a private field.
 
+When the body says what counts as a case, such as an empty, absent or not-yet-run store, name the code that already decides it and check that the issue's rule agrees with it. #100 said that only a missing store holds no scene, while `Store::open` starts an empty one afresh.
+
 Run each check an issue's done-when names against today's code while writing the issue:
 
 - **A test named as the one that goes red.** Run the mutation with `scripts/mutate` and see that test go red. A test that matches the code's message by its words can be checking another path that prints the same words.
