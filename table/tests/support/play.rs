@@ -120,6 +120,19 @@ impl Owner {
         PathBuf::from(self.sees("\n").trim())
     }
 
+    /// The launch file of the seat the table names `name`, as it showed it in the command
+    /// that starts its client's session.
+    pub fn launch_file(&mut self, name: &str) -> PathBuf {
+        self.sees(&format!("{name}'s seat is handed over"));
+        self.sees("campaign-seat --launch ");
+        PathBuf::from(self.sees("\n").trim())
+    }
+
+    /// Everything the table has shown the owner, read or not.
+    pub fn everything(&self) -> String {
+        self.shown.lock().unwrap().clone()
+    }
+
     /// Who plays each seat, as the owner's diagnostics show it now.
     pub fn seats(&mut self) -> String {
         self.types("/seats");

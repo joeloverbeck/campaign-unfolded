@@ -6,127 +6,17 @@
 mod support;
 
 use support::pause::assert_table_succeeds;
+use support::play::Owner;
 
 use campaign_table::admission::Client;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-const PATIENCE: Duration = Duration::from_secs(20);
+use std::time::Duration;
 
 /// No Claude Code or Codex on it: the clients are the stand-ins a test puts before it.
 const PATH: &str = "/usr/bin:/bin";
-
-/// The owner at a running table: what they type, and everything the table has shown them.
-struct Owner {
-    table: Child,
-    typing: ChildStdin,
-    shown: Arc<Mutex<String>>,
-    read: usize,
-}
-
-impl Owner {
-    /// The table on `machine`, with the owner at its console.
-    fn launch(machine: &Machine, args: &[&str]) -> Self {
-        let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-            .args(args)
-            .envs(machine.env())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("The table starts");
-        let typing = table.stdin.take().unwrap();
-        let mut output = table.stdout.take().unwrap();
-        let shown = Arc::new(Mutex::new(String::new()));
-        let filling = shown.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 4096];
-            while let Ok(read) = output.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                filling
-                    .lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&chunk[..read]));
-            }
-        });
-        Self {
-            table,
-            typing,
-            shown,
-            read: 0,
-        }
-    }
-
-    fn types(&mut self, line: &str) {
-        writeln!(self.typing, "{line}").unwrap();
-        self.typing.flush().unwrap();
-    }
-
-    /// Wait until the table shows `text` after what was already read: what it showed up
-    /// to and including `text`.
-    fn sees(&mut self, text: &str) -> String {
-        let started = Instant::now();
-        loop {
-            let shown = self.shown.lock().unwrap().clone();
-            if let Some(at) = shown[self.read..].find(text) {
-                let seen = shown[self.read..self.read + at + text.len()].to_owned();
-                self.read += at + text.len();
-                return seen;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The owner never saw {text:?} after:\n{}",
-                &shown[self.read..]
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// The launch file of the seat of `name`, as the table showed it in the command that
-    /// starts its client's session.
-    fn launch_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over"));
-        self.sees("campaign-seat --launch ");
-        PathBuf::from(self.sees("\n").trim())
-    }
-
-    /// Ask who plays each seat until the owner's diagnostics show `text`.
-    fn until_seats(&mut self, text: &str) -> String {
-        let started = Instant::now();
-        loop {
-            self.types("/seats");
-            self.sees("Seats (only you see this):");
-            let seats = self.sees("> ");
-            if seats.contains(text) {
-                return seats;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The owner never saw {text:?} in:\n{seats}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    /// The owner leaves the table, which closes: they type `/quit` again where the table
-    /// first says what quitting leaves open.
-    fn leaves(mut self) {
-        support::leave(&mut self.table, &mut self.typing, &self.shown, self.read);
-    }
-}
-
-impl Drop for Owner {
-    fn drop(&mut self) {
-        let _ = self.table.kill();
-        let _ = self.table.wait();
-    }
-}
 
 /// A scripted MCP client running the real bridge for one seat, as its client's session
 /// starts it.
@@ -263,8 +153,8 @@ fn held_seconds(part: &str) -> u64 {
 #[test]
 fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_and_seat() {
     let machine = Machine::confirmed();
-    let mut owner = Owner::launch(
-        &machine,
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
         &[
             "--seat",
             "ilse",
@@ -273,6 +163,7 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
             "--hand-over",
             "garrow=claude",
         ],
+        machine.env(),
     );
     let garrow_seat = owner.launch_file("Garrow Teague");
     let gm_seat = owner.launch_file("The GM");
@@ -336,9 +227,10 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
 #[test]
 fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision_stays_open() {
     let machine = Machine::confirmed();
-    let mut owner = Owner::launch(
-        &machine,
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
         &["--seat", "ilse", "--hand-over", "garrow=claude"],
+        machine.env(),
     );
     let seat = owner.launch_file("Garrow Teague");
     owner.sees("Needs your response (decision ");
@@ -351,7 +243,7 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
 
     let (closed, closed_failed) = text(&garrow.answer(waiting));
     let (unreachable, unreachable_failed) = garrow.calls("wait_for_event", json!({}));
-    let mut owner = Owner::launch(&machine, &["--seat", "ilse"]);
+    let mut owner = Owner::launch_with(&machine.path("share"), &["--seat", "ilse"], machine.env());
     owner.sees("Needs your response (decision ");
     let resumed = owner.sees("\n");
     owner.leaves();
@@ -555,9 +447,10 @@ fn the_owner_resumes_a_seats_own_conversation_in_its_client() {
 #[test]
 fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_resume() {
     let machine = Machine::confirmed();
-    let mut owner = Owner::launch(
-        &machine,
+    let mut owner = Owner::launch_with(
+        &machine.path("share"),
         &["--seat", "ilse", "--hand-over", "garrow=claude"],
+        machine.env(),
     );
     let seat = owner.launch_file("Garrow Teague");
     owner.sees("Needs your response (decision ");
