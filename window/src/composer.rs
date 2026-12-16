@@ -360,8 +360,9 @@ pub struct Composer {
     /// The question's draft as it was last sent: once the table accepts it, these words are
     /// taken off the front of the draft, and what was typed after them stays.
     question_sent: String,
-    /// The say's draft as it was last sent: once the table accepts it, its words and its
-    /// attempt are taken off the front of the draft's, and what was typed after them stays.
+    /// The say's draft as it was last sent: once the table accepts it, the sent words and
+    /// attempt are taken off the front of the draft's words and attempt, and what was typed
+    /// after them stays.
     say_sent: Say,
     /// The table's words for why it refused what the window sent.
     refusal: Option<(Act, String)>,
@@ -711,14 +712,14 @@ impl Composer {
     /// every choice with nothing typed after it, was spent with the say.
     fn say_left(&self) -> Say {
         let draft = &self.draft;
-        let words = !draft.words.is_empty();
-        let attempt = !draft.attempt.is_empty() && draft.choice == Some(Choice::Attempt);
+        let words_typed = !draft.words.is_empty();
+        let attempt_typed = !draft.attempt.is_empty() && draft.choice == Some(Choice::Attempt);
         Say {
             words: draft.words.clone(),
-            private: words && draft.private,
-            to: draft.to.clone().filter(|_| words),
-            choice: attempt.then_some(Choice::Attempt),
-            attempt: if attempt {
+            private: words_typed && draft.private,
+            to: draft.to.clone().filter(|_| words_typed),
+            choice: attempt_typed.then_some(Choice::Attempt),
+            attempt: if attempt_typed {
                 draft.attempt.clone()
             } else {
                 String::new()
@@ -2205,6 +2206,26 @@ mod tests {
         assert_eq!(composer.draft, Say::default(), "The say is spent");
     }
 
+    #[test]
+    fn an_accepted_private_attempt_with_nothing_typed_after_it_is_spent_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut composer = composer(folder.path());
+        composer.draft = Say {
+            words: "Keep watch.".to_owned(),
+            private: true,
+            to: Some("Maren Esk".to_owned()),
+            choice: Some(Choice::Attempt),
+            attempt: "Reads the ferryman.".to_owned(),
+        };
+        composer.sending = Some(sent(Act::Say));
+        composer.say_sent = composer.draft.clone();
+        composer.answered(Ok("Said in beat 4.".to_owned()));
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(kept.seat().unwrap(), Seat::default(), "Nothing is kept");
+        composer.settle(&Form::of(&shown_had(), None));
+        assert_eq!(composer.draft, Say::default(), "Not whom, nor the attempt");
+    }
+
     /// What the window sent in beat 4, before the table answered.
     fn sent(act: Act) -> Sending {
         Sending {
@@ -2853,11 +2874,11 @@ mod tests {
         app
     }
 
-    /// The table accepts the question on its way, in the frame that takes `keys`.
+    /// The table accepts the say or the question on its way, in the frame that takes `keys`.
     fn accepted(app: &mut App, keys: Vec<KeyboardInput>) {
         app.world_mut()
             .resource_mut::<Composer>()
-            .answered(Ok("asked".to_owned()));
+            .answered(Ok("accepted".to_owned()));
         frame(app, keys);
     }
 
@@ -2914,13 +2935,20 @@ mod tests {
             "Until the view moves on"
         );
         frame(&mut app, keys_typing("!"));
-        had(&mut app);
         let next = Say {
             words: " More still!".to_owned(),
             ..Say::default()
         };
-        assert_eq!(app.world().resource::<Composer>().draft, next);
+        // What is kept is what the say leaves, should the window close before the view
+        // moves on: the pass was spent with it.
         let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(
+            kept.seat().unwrap().say,
+            next,
+            "Kept while it is on its way"
+        );
+        had(&mut app);
+        assert_eq!(app.world().resource::<Composer>().draft, next);
         assert_eq!(kept.seat().unwrap().say, next, "And kept");
     }
 
