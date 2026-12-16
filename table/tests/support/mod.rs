@@ -175,20 +175,27 @@ pub const QUIT_AGAIN: &str = "`/quit` again leaves now.";
 /// How long a table that was told to close may take to close.
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The owner leaves the running `table` by typing `/quit` with `types`. Where the table
+/// The owner leaves the running `table` by typing `/quit` into `typing`. Where the table
 /// first says what quitting leaves open, as it does while a seat is handed over and the
-/// scene has not ended, they type `/quit` again. `unread` is what the table showed that the
-/// test has not read. The table must close cleanly.
+/// scene has not ended, they type `/quit` again. `shown` is everything the table showed,
+/// of which the test has read the first `read` bytes. The table must close cleanly.
 pub fn leave(
     table: &mut std::process::Child,
-    unread: impl Fn() -> String,
-    mut types: impl FnMut(&str),
+    typing: &mut std::process::ChildStdin,
+    shown: &std::sync::Mutex<String>,
+    read: usize,
 ) {
-    types("/quit");
+    use std::io::Write;
+    let unread = || shown.lock().unwrap()[read..].to_owned();
+    let mut quit = || {
+        writeln!(typing, "/quit").unwrap();
+        typing.flush().unwrap();
+    };
+    quit();
     let started = std::time::Instant::now();
     while table.try_wait().unwrap().is_none() {
         if unread().contains(QUIT_AGAIN) {
-            types("/quit");
+            quit();
             break;
         }
         assert!(
@@ -198,12 +205,12 @@ pub fn leave(
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    closed(table, unread);
+    wait_closed(table, shown, read);
 }
 
-/// Wait for the running `table` to close by itself, and check it closed cleanly. `unread`
-/// is what it showed that the test has not read.
-pub fn closed(table: &mut std::process::Child, unread: impl Fn() -> String) {
+/// Wait for the running `table` to close by itself, and check it closed cleanly. `shown`
+/// is everything it showed, of which the test has read the first `read` bytes.
+pub fn wait_closed(table: &mut std::process::Child, shown: &std::sync::Mutex<String>, read: usize) {
     let started = std::time::Instant::now();
     loop {
         if let Some(ended) = table.try_wait().unwrap() {
@@ -213,7 +220,7 @@ pub fn closed(table: &mut std::process::Child, unread: impl Fn() -> String) {
         assert!(
             started.elapsed() < CLOSING,
             "The table did not close. It showed:\n{}",
-            unread()
+            &shown.lock().unwrap()[read..]
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

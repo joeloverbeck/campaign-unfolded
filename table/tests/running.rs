@@ -214,7 +214,7 @@ fn quitting_while_a_seat_is_handed_over_says_what_it_leaves_open_and_quitting_ag
 
     for words in [
         "Quitting leaves the scene where it is",
-        "stay open, waiting for the table",
+        "stays open, waiting for the table",
         "`/stop` ends the scene for the party",
     ] {
         assert!(told.contains(words), "{words:?} in:\n{told}");
@@ -262,6 +262,9 @@ fn a_line_between_two_quits_means_the_second_says_again_what_quitting_leaves_ope
     owner.sees("Seats (only you see this):");
     owner.types("/quit");
     let again = owner.sees(support::QUIT_AGAIN);
+    // The table still answers a seat after the second explanation, so it did not leave.
+    let (still, unreachable) = agent.calls("get_context", json!({}));
+    assert!(!unreachable, "{still}");
     assert!(
         owner.runs(),
         "The table closed at the /quit after /seats:\n{again}"

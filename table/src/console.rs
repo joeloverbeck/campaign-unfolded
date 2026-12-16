@@ -49,8 +49,8 @@ const SEATS_HELP: &str = "`/seats` shows who plays each seat, `/sit SEAT` plays 
 /// What the owner is told at their first `/quit` while a seat is handed over and the scene
 /// has not ended, instead of leaving.
 const QUIT_LEAVES_OPEN: &str = "Quitting leaves the scene where it is, for the table to find \
-                                when it runs again. The sessions playing the seats you handed \
-                                over stay open, waiting for the table. `/stop` ends the scene \
+                                when it runs again. Any session playing a seat you handed over \
+                                stays open, waiting for the table. `/stop` ends the scene \
                                 for the party. `/quit` again leaves now.";
 
 /// The console's one command for the window: free play's seat played in a window instead.
@@ -650,8 +650,8 @@ fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
     Some(say)
 }
 
-/// Whether leaving the table now leaves anything open: a seat handed over, whose session
-/// waits for the table, in a scene that has not ended.
+/// Whether leaving the table now leaves anything open: a seat handed over, held by a
+/// session or waiting for one, in a scene that has not ended.
 fn leaves_open(table: &Table) -> bool {
     !table.ended()
         && table.controls().iter().any(|control| {
