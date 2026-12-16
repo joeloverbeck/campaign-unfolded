@@ -1,0 +1,716 @@
+//! What the window shows, from the last view the table sent its seat: the rail, the
+//! stream from top to bottom, the words for what the table waits for, and the notice of a
+//! scene that has ended or a seat the window no longer plays. It is the window's report to
+//! an agent seat as well as what it draws, so the two cannot differ.
+
+use crate::table::Heard;
+use bevy::prelude::Resource;
+use campaign_table::beats::{BeatView, Reply, Stage};
+use campaign_table::{Entry, Kind, View};
+use serde_json::{Value, json};
+
+/// The GM, as the window names it.
+pub const GM: &str = "The GM";
+
+/// Whom an entry or a seat is: the GM, a non-player character the GM voices, or a PC,
+/// numbered from the one the window plays, which is 0, in the order the table lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Gm,
+    Npc,
+    Pc(usize),
+}
+
+impl Who {
+    /// The shape of the token that stands for it.
+    pub fn shape(self) -> &'static str {
+        match self {
+            Self::Gm => "hexagon",
+            Self::Npc => "diamond",
+            Self::Pc(0) => "circle",
+            Self::Pc(1) => "rounded square",
+            Self::Pc(2) => "triangle",
+            Self::Pc(_) => "pentagon",
+        }
+    }
+}
+
+/// One thing the stream shows, from top to bottom.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    /// The rule across the stream where a beat opens.
+    Beat(u64),
+    Line(Line),
+}
+
+/// An entry: who, what kind of thing in words, and what was said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub speaker: String,
+    pub who: Who,
+    pub kind: Kind,
+    /// The kind of entry in words, in the margin under the speaker's name.
+    pub words: String,
+    /// The table's own label over the content, when the kind has one.
+    pub label: Option<String>,
+    pub text: String,
+    /// For words only some seats see, who sees them.
+    pub sees: Option<Vec<String>>,
+    /// For a roll, its dice and total, what it needed and whether it succeeded.
+    pub roll: Option<Rolled>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rolled {
+    pub dice: [u8; 2],
+    pub total: u8,
+    pub needs: u8,
+    pub success: bool,
+}
+
+/// A seat in the rail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub name: String,
+    pub who: Who,
+    /// Whether the window plays it.
+    pub you: bool,
+    pub status: String,
+    pub mark: Mark,
+}
+
+/// The mark beside a seat's status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Said,
+    Owed,
+    None,
+}
+
+/// Where the window stands with its seat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// The window has not yet heard from the table.
+    Joining,
+    Playing,
+    /// The scene has ended.
+    Ended,
+    /// The window no longer plays its seat, in the table's words.
+    NotYours(String),
+}
+
+/// The notice that stands at the stream's end once the window has nothing more to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub ended: bool,
+    pub title: String,
+    pub body: String,
+}
+
+/// What the window shows and the revision it is at.
+///
+/// The revision moves only when what the window's seat is asked to do changes, or the
+/// window's hold of the seat ends: when the table's pending decision for the seat changes,
+/// when the scene ends and when the seat is no longer the window's. An entry arriving does
+/// not move it, and nothing the window shows for typing will, so a draft typed into the
+/// window (#53) is not refused because another seat spoke meanwhile.
+#[derive(Resource, Default)]
+pub struct Shown {
+    view: Option<View>,
+    gone: Option<String>,
+    revision: u64,
+    asks: Option<Asks>,
+    /// How many times the table has told the window something.
+    heard: u64,
+}
+
+/// What the seat is asked to do: the table's pending decision's revision, whether the
+/// scene has ended and whether the window still plays the seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asks {
+    pending: Option<u64>,
+    ended: bool,
+    gone: bool,
+}
+
+impl Shown {
+    pub fn hear(&mut self, heard: Heard) {
+        match heard {
+            Heard::Seat(view) => self.view = Some(*view),
+            Heard::Gone(reason) => self.gone = Some(reason),
+            // The table's answer to what the window sent is the composer's or the tray's.
+            Heard::Answered(_) | Heard::Chose(_) => return,
+        }
+        self.heard += 1;
+        let asks = Asks {
+            pending: self
+                .view
+                .as_ref()
+                .and_then(|view| view.pending.as_ref().map(|decision| decision.revision)),
+            ended: self.view.as_ref().is_some_and(|view| view.ended),
+            gone: self.gone.is_some(),
+        };
+        if self.asks != Some(asks) {
+            self.asks = Some(asks);
+            self.revision += 1;
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the table has told the window anything yet.
+    pub fn heard(&self) -> bool {
+        self.heard > 0
+    }
+
+    pub fn state(&self) -> State {
+        match (&self.gone, &self.view) {
+            (Some(reason), _) => State::NotYours(reason.clone()),
+            (None, Some(view)) if view.ended => State::Ended,
+            (None, Some(_)) => State::Playing,
+            (None, None) => State::Joining,
+        }
+    }
+
+    pub fn scene(&self) -> &str {
+        self.view.as_ref().map_or("", |view| view.scene.as_str())
+    }
+
+    /// The last view the table sent the window's seat.
+    pub fn view(&self) -> Option<&View> {
+        self.view.as_ref()
+    }
+
+    /// Whether the open beat waits for the say of the PC the window plays.
+    pub fn owes_say(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| {
+            view.beat
+                .as_ref()
+                .is_some_and(|beat| beat.stage == Stage::Open && beat.owed.contains(&view.pc))
+        })
+    }
+
+    /// The PC the window plays.
+    pub fn plays(&self) -> &str {
+        self.view.as_ref().map_or("", |view| view.pc.as_str())
+    }
+
+    pub fn beat(&self) -> Option<u64> {
+        self.view.as_ref()?.beat.as_ref().map(|beat| beat.number)
+    }
+
+    /// How many entries the seat's history holds, once the table has sent its view: the
+    /// stream shows one item for each.
+    pub fn entries(&self) -> Option<usize> {
+        self.view.as_ref().map(|view| view.history.len())
+    }
+
+    /// The PCs at the table: the window's own first, then the others as the table lists
+    /// who hears its seat.
+    fn pcs(&self) -> Vec<String> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        let mut pcs = vec![view.pc.clone()];
+        for hearer in &view.hearers {
+            if !is_gm(hearer) && !pcs.contains(hearer) {
+                pcs.push(hearer.clone());
+            }
+        }
+        pcs
+    }
+
+    /// Whom the window shows the PC `pc` as.
+    pub fn whose(&self, pc: &str) -> Who {
+        self.who(&self.pcs(), Some(pc), Kind::Attempt).1
+    }
+
+    /// Whether the table waits for the PC the window plays to roll the dice or withdraw the
+    /// attempt, at a check the GM called on it: the tray takes that choice.
+    pub fn awaits_roll(&self) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        self.gone.is_none()
+            && view.pending.is_some()
+            && view.beat.as_ref().is_some_and(|beat| {
+                beat.stage == Stage::Resolving
+                    && beat.attempts.iter().any(|attempt| {
+                        attempt.by == view.pc
+                            && !attempt.resolved
+                            && !attempt.withdrawn
+                            && attempt
+                                .check
+                                .as_ref()
+                                .is_some_and(|check| check.roll.is_none())
+                    })
+            })
+    }
+
+    fn who(&self, pcs: &[String], speaker: Option<&str>, kind: Kind) -> (String, Who) {
+        match speaker {
+            None => (GM.to_owned(), Who::Gm),
+            Some(name) if kind == Kind::Speech => (name.to_owned(), Who::Npc),
+            Some(name) if is_gm(name) => (GM.to_owned(), Who::Gm),
+            Some(name) => {
+                let index = pcs.iter().position(|pc| pc == name).unwrap_or(pcs.len());
+                (name.to_owned(), Who::Pc(index))
+            }
+        }
+    }
+
+    /// The rail's seats: the GM, then each PC.
+    pub fn rail(&self) -> Vec<Card> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        let beat = view.beat.as_ref();
+        let gm = Card {
+            name: GM.to_owned(),
+            who: Who::Gm,
+            you: false,
+            status: beat.map_or_else(String::new, gm_status),
+            mark: match beat.map(|beat| beat.stage) {
+                Some(Stage::Opening | Stage::Resolving) => Mark::Owed,
+                _ => Mark::None,
+            },
+        };
+        let pcs = self.pcs();
+        let mut cards = vec![gm];
+        for (index, pc) in pcs.iter().enumerate() {
+            // Once the window no longer plays its seat, it shows the seat as no longer its own.
+            let gone = index == 0 && self.gone.is_some();
+            let said = !gone && beat.is_some_and(|beat| beat.said.contains(pc));
+            let owed = !gone && beat.is_some_and(|beat| beat.owed.contains(pc));
+            cards.push(Card {
+                name: pc.clone(),
+                who: Who::Pc(index),
+                you: index == 0 && !gone,
+                status: if gone {
+                    "no longer played here".to_owned()
+                } else if owed {
+                    "say owed".to_owned()
+                } else if said {
+                    "has had their say".to_owned()
+                } else {
+                    String::new()
+                },
+                mark: if owed {
+                    Mark::Owed
+                } else if said {
+                    Mark::Said
+                } else {
+                    Mark::None
+                },
+            });
+        }
+        cards
+    }
+
+    /// The stream from top to bottom: a rule where each beat opens, and each entry.
+    pub fn stream(&self) -> Vec<Item> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        let pcs = self.pcs();
+        view.history
+            .iter()
+            .map(|entry| match entry.kind {
+                Kind::Opening => Item::Beat(entry.beat.unwrap_or_default()),
+                _ => Item::Line(self.line(&pcs, entry)),
+            })
+            .collect()
+    }
+
+    fn line(&self, pcs: &[String], entry: &Entry) -> Line {
+        let (speaker, who) = self.who(pcs, entry.speaker.as_deref(), entry.kind);
+        let resolves = entry.resolves.as_deref().unwrap_or("someone");
+        let asker = entry.asker.as_deref().unwrap_or("someone");
+        let alone = if entry.to.is_some() { " alone" } else { "" };
+        let check = entry.check.as_ref();
+        let (words, label, text) = match entry.kind {
+            Kind::Said | Kind::Narration => ("narrates".to_owned(), None, entry.text.clone()),
+            Kind::Speech => (
+                "speaks, voiced by the GM".to_owned(),
+                None,
+                quoted(&entry.text),
+            ),
+            Kind::Words => ("says".to_owned(), None, quoted(&entry.text)),
+            Kind::Attempt => (
+                "attempts".to_owned(),
+                Some("Attempts".to_owned()),
+                entry.text.clone(),
+            ),
+            Kind::Pass => (
+                "passes".to_owned(),
+                Some("Passes".to_owned()),
+                String::new(),
+            ),
+            Kind::Withdrawal => (
+                "withdraws the attempt".to_owned(),
+                Some("Withdraws the attempt".to_owned()),
+                entry.text.clone(),
+            ),
+            Kind::Question => (
+                format!("asks the GM{alone}, not a say"),
+                Some("A question for the GM".to_owned()),
+                quoted(&entry.text),
+            ),
+            Kind::Answer => (
+                format!("answers {asker}{alone}"),
+                Some(match entry.reply {
+                    Some(Reply::CanTell) => format!("What {asker} can tell"),
+                    Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
+                    Some(Reply::CannotBeDone) => "It cannot be done".to_owned(),
+                    None => "The answer".to_owned(),
+                }),
+                entry.text.clone(),
+            ),
+            Kind::Clarification => (
+                format!("asks about {resolves}\u{2019}s attempt"),
+                Some(format!("A question about {resolves}\u{2019}s attempt")),
+                entry.text.clone(),
+            ),
+            Kind::Clarified => (
+                "answers the GM".to_owned(),
+                Some("What the attempt is".to_owned()),
+                entry.text.clone(),
+            ),
+            Kind::Check => (
+                "calls a check".to_owned(),
+                Some(format!("Check on {resolves}\u{2019}s attempt")),
+                check.map_or_else(String::new, |check| {
+                    format!(
+                        "{}: {} or more on two dice. At risk: {}",
+                        difficulty(check.difficulty),
+                        check.needs,
+                        entry.text
+                    )
+                }),
+            ),
+            Kind::Roll => (
+                "rolls the dice".to_owned(),
+                Some(format!("Roll for {resolves}\u{2019}s attempt")),
+                check
+                    .and_then(|check| check.roll.as_ref().map(|roll| (check, roll)))
+                    .map_or_else(String::new, |(check, roll)| {
+                        format!(
+                            "{} and {}, {} against {} or more: {}",
+                            roll.dice[0],
+                            roll.dice[1],
+                            roll.total,
+                            check.needs,
+                            if roll.success {
+                                "a success"
+                            } else {
+                                "a failure"
+                            }
+                        )
+                    }),
+            ),
+            Kind::Outcome => (
+                "tells what follows".to_owned(),
+                Some(format!("What follows {resolves}\u{2019}s attempt")),
+                String::new(),
+            ),
+            Kind::Opening => ("opens the beat".to_owned(), None, String::new()),
+        };
+        let roll = check.and_then(|check| {
+            check.roll.as_ref().map(|roll| Rolled {
+                dice: roll.dice,
+                total: roll.total,
+                needs: check.needs,
+                success: roll.success,
+            })
+        });
+        Line {
+            sees: entry
+                .to
+                .as_deref()
+                .map(|to| self.sees(&speaker, entry.kind, to)),
+            speaker,
+            who,
+            kind: entry.kind,
+            words,
+            label,
+            text,
+            roll: roll.filter(|_| entry.kind == Kind::Roll),
+        }
+    }
+
+    /// Who sees an entry that only some seats see: its speaker and those it was said to,
+    /// with the GM, who hears every PC's private words.
+    fn sees(&self, speaker: &str, kind: Kind, to: &str) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut add = |name: &str| {
+            let name = if name == self.plays() || name == "you" {
+                "you"
+            } else if is_gm(name) {
+                "the GM"
+            } else {
+                name
+            };
+            if !seen.iter().any(|already| already == name) {
+                seen.push(name.to_owned());
+            }
+        };
+        add(speaker);
+        for name in to.split(", ").flat_map(|part| part.split(" and ")) {
+            add(name);
+        }
+        if matches!(kind, Kind::Words | Kind::Attempt | Kind::Pass) {
+            add(GM);
+        }
+        // You first and the GM last, as the table names them.
+        seen.sort_by_key(|name| match name.as_str() {
+            "you" => 0,
+            "the GM" => 2,
+            _ => 1,
+        });
+        seen
+    }
+
+    /// What the table waits for, naming characters and the GM: the same words whoever
+    /// holds the seat awaited. Nothing once the scene has ended, or once the window no
+    /// longer hears what the table waits for.
+    pub fn waiting(&self) -> Vec<String> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        if view.ended || self.gone.is_some() {
+            return Vec::new();
+        }
+        let mut waiting = Vec::new();
+        if let Some(beat) = &view.beat {
+            waiting.extend(beat_waits(beat));
+        }
+        if let Some(questions) = &view.questions {
+            for question in &questions.waiting {
+                waiting.push(format!(
+                    "Waiting for the GM to answer {}\u{2019}s question.",
+                    question.by
+                ));
+            }
+        }
+        waiting
+    }
+
+    /// What the GM asks about the attempt of the PC the window plays, while the answer or the
+    /// withdrawal waits for the window's seat: the GM's words and the attempt. Nothing once it
+    /// is answered.
+    pub fn clarification(&self) -> Option<(String, String)> {
+        let view = self.view.as_ref().filter(|_| self.gone.is_none())?;
+        let beat = view
+            .beat
+            .as_ref()
+            .filter(|beat| beat.stage == Stage::Resolving)?;
+        // The attempt in hand: the first neither resolved nor withdrawn, in declared order.
+        let in_hand = beat
+            .attempts
+            .iter()
+            .find(|attempt| !attempt.resolved && !attempt.withdrawn)
+            .filter(|attempt| attempt.by == view.pc)?;
+        // The table calls no check on an attempt while its clarification waits.
+        let clarification = in_hand
+            .clarification
+            .as_ref()
+            .filter(|clarification| clarification.answer.is_none())?;
+        Some((clarification.asked.clone(), in_hand.attempt.clone()))
+    }
+
+    /// What the table asks of the window's own seat, which the window does not take yet:
+    /// anything but its say and its answer to the GM's clarification, which the composer
+    /// takes, and the choice at a check, which the tray takes.
+    pub fn asked(&self) -> Option<String> {
+        let decision = self.view.as_ref()?.pending.as_ref()?;
+        (self.gone.is_none()
+            && !self.owes_say()
+            && self.clarification().is_none()
+            && !self.awaits_roll())
+        .then(|| {
+            format!(
+                "{} This window does not take it: close the window to answer at the console.",
+                decision.question
+            )
+        })
+    }
+
+    pub fn notice(&self) -> Option<Notice> {
+        match self.state() {
+            State::NotYours(reason) => Some(Notice {
+                ended: false,
+                title: reason,
+                body: "Nothing more reaches this window. What it shows is the table as it \
+                       stood. Close the window."
+                    .to_owned(),
+            }),
+            State::Ended => Some(Notice {
+                ended: true,
+                title: "The scene has ended.".to_owned(),
+                body: "Nothing more is said here. Close the window when you have read it."
+                    .to_owned(),
+            }),
+            State::Joining | State::Playing => None,
+        }
+    }
+
+    /// The report an agent seat reads: everything the window shows, in words.
+    pub fn report(&self, shown: impl Fn(&str) -> String) -> Value {
+        let state = match self.state() {
+            State::Joining => "joining",
+            State::Playing => "playing",
+            State::Ended => "ended",
+            State::NotYours(_) => "not yours",
+        };
+        let rail: Vec<Value> = self
+            .rail()
+            .into_iter()
+            .map(|card| {
+                json!({"name": shown(&card.name), "shape": card.who.shape(), "you": card.you,
+                       "status": card.status})
+            })
+            .collect();
+        let stream: Vec<Value> = self
+            .stream()
+            .into_iter()
+            .map(|item| match item {
+                Item::Beat(number) => json!({"rule": format!("Beat {number}")}),
+                Item::Line(line) => json!({
+                    "speaker": shown(&line.speaker), "shape": line.who.shape(),
+                    "kind": kind_name(line.kind), "words": line.words,
+                    "label": line.label, "text": shown(&line.text),
+                    "sees": line.sees,
+                    "roll": line.roll.map(|roll| json!({"dice": roll.dice, "total": roll.total,
+                        "needs": roll.needs, "success": roll.success})),
+                }),
+            })
+            .collect();
+        json!({
+            "state": state,
+            "scene": self.scene(),
+            "plays": self.plays(),
+            "beat": self.beat(),
+            "rail": rail,
+            "stream": stream,
+            "waiting": self.waiting(),
+            "asked": self.asked(),
+            "notice": self.notice().map(|notice| json!({"title": notice.title, "body": notice.body})),
+        })
+    }
+}
+
+/// The kind's name in the report.
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Said => "said",
+        Kind::Opening => "opening",
+        Kind::Narration => "narration",
+        Kind::Speech => "speech",
+        Kind::Words => "words",
+        Kind::Attempt => "attempt",
+        Kind::Pass => "pass",
+        Kind::Outcome => "outcome",
+        Kind::Question => "question",
+        Kind::Answer => "answer",
+        Kind::Clarification => "clarification",
+        Kind::Clarified => "clarified",
+        Kind::Withdrawal => "withdrawal",
+        Kind::Check => "check",
+        Kind::Roll => "roll",
+    }
+}
+
+pub(crate) fn is_gm(name: &str) -> bool {
+    name.eq_ignore_ascii_case("the gm") || name == campaign_table::scene::GM
+}
+
+/// A PC's first name, as the composer and the tray call them.
+pub(crate) fn first_name(pc: &str) -> &str {
+    pc.split_whitespace().next().unwrap_or(pc)
+}
+
+fn gm_status(beat: &BeatView) -> String {
+    match beat.stage {
+        Stage::Opening => format!("to open beat {}", beat.number),
+        Stage::Open => format!("opened beat {}", beat.number),
+        Stage::Resolving => "resolving the attempts".to_owned(),
+        Stage::Ended => "the scene has ended".to_owned(),
+    }
+}
+
+/// What the beat waits for.
+fn beat_waits(beat: &BeatView) -> Vec<String> {
+    match beat.stage {
+        Stage::Opening => vec![format!("Waiting for the GM to open beat {}.", beat.number)],
+        Stage::Open if beat.owed.is_empty() => Vec::new(),
+        Stage::Open => vec![format!("Waiting for the say of {}.", listed(&beat.owed))],
+        Stage::Resolving => {
+            let in_hand = beat
+                .attempts
+                .iter()
+                .find(|attempt| !attempt.resolved && !attempt.withdrawn);
+            vec![match in_hand {
+                Some(attempt)
+                    if attempt
+                        .clarification
+                        .as_ref()
+                        .is_some_and(|clarification| clarification.answer.is_none()) =>
+                {
+                    format!(
+                        "Waiting for {} to answer the GM\u{2019}s question about the attempt.",
+                        attempt.by
+                    )
+                }
+                Some(attempt)
+                    if attempt
+                        .check
+                        .as_ref()
+                        .is_some_and(|check| check.roll.is_none()) =>
+                {
+                    format!(
+                        "Waiting for {} to roll the dice or withdraw the attempt.",
+                        attempt.by
+                    )
+                }
+                Some(attempt) => format!(
+                    "Waiting for the GM to resolve {}\u{2019}s attempt.",
+                    attempt.by
+                ),
+                None => "Waiting for the GM to resolve the attempts.".to_owned(),
+            }]
+        }
+        Stage::Ended => Vec::new(),
+    }
+}
+
+/// Names in a list: `A`, `A and B`, `A, B and C`.
+pub fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn difficulty(difficulty: campaign_table::check::Difficulty) -> &'static str {
+    use campaign_table::check::Difficulty;
+    match difficulty {
+        Difficulty::Likely => "Likely",
+        Difficulty::Uncertain => "Uncertain",
+        Difficulty::Unlikely => "Unlikely",
+    }
+}
+
+/// Spoken words in curly quotation marks, unless they open or close with marks of their
+/// own, as the console prints them.
+fn quoted(words: &str) -> String {
+    const MARKS: [char; 3] = ['"', '\u{201c}', '\u{201d}'];
+    let trimmed = words.trim();
+    if trimmed.starts_with(MARKS) || trimmed.ends_with(MARKS) {
+        words.to_owned()
+    } else {
+        format!("\u{201c}{words}\u{201d}")
+    }
+}

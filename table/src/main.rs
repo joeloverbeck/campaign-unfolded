@@ -4,7 +4,9 @@
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
 use campaign_table::scene::{FREE_PLAY, ORIGINAL, Scene};
-use campaign_table::{Caller, Clock, Console, Running, Table, rehearsal, sitting, waits};
+use campaign_table::{
+    Caller, Clock, Console, Running, Table, Windowing, rehearsal, sitting, waits,
+};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -42,7 +44,8 @@ $XDG_DATA_HOME/campaign-unfolded/free-play.sqlite.
 
 --prepare-rehearsal reads the private situation file SITUATION and the party archive it
 names, checks them, and records the archive's SHA-256 privately beside the rehearsal's
-store. --rehearsal plays that situation with the party's PCs, from the archive it was
+store. --rehearsal plays that situation with the party's PCs, by its decisions or, when
+it gives the GM's preparation instead, in beats of free play, from the archive it was
 prepared from, at a table of its own: by default
 $XDG_DATA_HOME/campaign-unfolded/rehearsal.sqlite. Without its archive the rehearsal does
 not start; the original scene still plays. Keep the situation, the archive and the store
@@ -316,7 +319,14 @@ fn play() -> Result<(), String> {
         print!("{notice}");
         console.resume_with(control.seat, handing.resume(&control));
     }
-    let mut console = console.handing(handing);
+    // The console's window: the window program beside this one, unless the environment
+    // names another, as a test does.
+    let window = std::env::var_os("CAMPAIGN_WINDOW_PROGRAM")
+        .filter(|program| !program.is_empty())
+        .map_or_else(|| bridge.with_file_name("campaign-window"), PathBuf::from);
+    let mut console = console
+        .handing(handing)
+        .windowing(Windowing::new(&store, &socket, &window));
     running
         .play(
             &mut table,

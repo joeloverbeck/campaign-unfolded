@@ -713,7 +713,7 @@ where
     K: AsRef<OsStr>,
     V: AsRef<OsStr>,
 {
-    let out = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+    let out = Command::new(super::program("campaign-table"))
         .args(args)
         .env_clear()
         .envs(env)
@@ -950,7 +950,7 @@ pub fn pause<C: PausedClient>(client: &C, stop: Stop) -> Observed {
     let terminal = Terminal::start(
         &format!("{name}-{}", stop.name()),
         &machine.home,
-        Path::new(env!("CARGO_BIN_EXE_campaign-seat")),
+        &super::program("campaign-seat"),
         [OsStr::new("--launch"), launch.as_os_str()],
         env.clone(),
     );

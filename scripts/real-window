@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Show, in the real window on an X11 display, that an idle window shows a new entry by
+# itself: a scripted seat speaks at a running table while the window receives no input, and
+# the window's pixels, read through the shared window reader, show the say. Its control, the
+# same run with the window's waker turned off, must not show it. Then show real keyboard
+# typing, which xdotool sends through the X server, reaching the composer: Enter makes a new
+# line and sends nothing, Ctrl+Enter sends the say as typed, Ctrl+G turns the composer to a
+# question that is asked as typed, and Ctrl+T switches the theme. Opt-in and outside CI: the
+# tests are in `window/tests/real_window.rs`, which this builds and runs one at a time.
+#
+# usage: scripts/real-window
+#
+# It runs on an isolated X11 display that Xvfb serves, so no window opens on your screen,
+# and keeps the frames it compared in a new folder, which it names.
+set -euo pipefail
+
+if (($# > 0)); then
+  echo "usage: scripts/real-window" >&2
+  exit 2
+fi
+for tool in Xvfb xvfb-run xauth; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "No X11 display is available for the route: $tool is not installed, and the route runs on an isolated display that Xvfb serves. Install Xvfb, with xvfb-run and xauth." >&2
+    exit 1
+  fi
+done
+if ! command -v xdotool >/dev/null; then
+  echo "The route cannot type in the window: xdotool is not installed, and it sends the real keys through the X server. Install xdotool." >&2
+  exit 1
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+# The table's programs, which the test starts beside the window's, and the test itself, so
+# the deadline below measures only the run.
+cargo build --locked -p campaign-table --bins
+cargo test --locked -p campaign-window --test real_window --no-run
+
+pictures=$(mktemp -d "${TMPDIR:-/tmp}/real-window.XXXXXX")
+echo "real-window: the frames it compares are kept in $pictures"
+# Standard input closed, so that xvfb-run's `stty size` never stops a backgrounded run. One
+# test at a time: each needs the display's keyboard focus and the frames of its window alone.
+CAMPAIGN_WINDOW_PICTURES=$pictures exec timeout -k 5 8m \
+  xvfb-run -a -e /dev/stderr -s "-screen 0 1920x1080x24 -dpi 96" \
+  cargo test --locked -p campaign-window --test real_window -- --ignored --nocapture \
+  --test-threads=1 </dev/null

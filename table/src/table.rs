@@ -35,6 +35,11 @@
 //! running table's memory alone: a table that starts again gives every seat its line
 //! again. Conversation while no decision is open belongs to a later spec (`EVID-5`).
 
+// The owner's window, beside the console's `/window` command: a child of this module, so
+// that it reaches the table's own state.
+#[path = "window.rs"]
+mod window;
+
 use crate::admission::Client;
 use crate::beats::{
     Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Standing, Unanswered,
@@ -175,6 +180,9 @@ pub enum Caller<'a> {
     Owner { seat: &'a str },
     /// The agent session the shared seat registry knows by `identity`.
     Session { identity: &'a str },
+    /// The owner, in the window that joined as `identity` to play the seat the console
+    /// plays.
+    Window { identity: &'a str },
 }
 
 /// Why the table did nothing, in words its caller may see.
@@ -389,6 +397,8 @@ pub struct SeatControl {
 pub enum Controller {
     /// The owner, at the console.
     Console,
+    /// The owner, in the window the console opened.
+    Window,
     /// The scene's authored words, for a GM nobody holds.
     StandIn,
     /// The owner, though not at this console now.
@@ -1187,6 +1197,10 @@ enum Request {
     Wait {
         identity: String,
     },
+    /// The owner's window asks to be told of every change to its seat's view.
+    Follow {
+        identity: String,
+    },
     Leave {
         identity: String,
     },
@@ -1305,6 +1319,7 @@ impl Request {
             Self::Context { identity }
             | Self::Dossier { identity, .. }
             | Self::Wait { identity }
+            | Self::Follow { identity }
             | Self::Leave { identity }
             | Self::Speak { identity, .. }
             | Self::Confide { identity, .. }
@@ -1327,7 +1342,8 @@ impl Request {
     /// The request, as the owner's diagnostics name it, once its session has joined.
     fn op(&self) -> Option<Op> {
         Some(match self {
-            Self::Join { .. } => return None,
+            // Only the owner's window follows, and the owner's diagnostics are of the seats.
+            Self::Join { .. } | Self::Follow { .. } => return None,
             Self::Context { .. } => Op::Context,
             Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
@@ -1374,6 +1390,8 @@ pub struct Table {
     /// In free play, the response each seat was last told to the owner to owe while its
     /// session waited: the owner hears once of each, however often the session waits.
     told_owing: HashMap<&'static str, Owed>,
+    /// The owner's window for the seat they play: [`window`].
+    windows: window::Windows,
 }
 
 /// A response a seat owes in free play, as the owner is told of it.
@@ -1447,6 +1465,7 @@ impl Table {
             log: Log::default(),
             lapses: Vec::new(),
             told_owing: HashMap::new(),
+            windows: window::Windows::default(),
         })
     }
 
@@ -1461,6 +1480,7 @@ impl Table {
     /// is not the GM and nobody holds the GM's seat, the scene's words stand in for it.
     pub fn sit(&mut self, seat: &str) {
         self.console = self.owners(seat).ok();
+        self.sat_at_the_console();
         self.tend();
     }
 
@@ -1480,6 +1500,7 @@ impl Table {
             .store
             .hand_over(seat, &credential, client)
             .map_err(unavailable)?;
+        self.handed_over_from_the_window(seat);
         // The registry frees the seat for the incoming session to claim.
         self.release(seat);
         self.seats.hand_over(&seat);
@@ -1534,6 +1555,7 @@ impl Table {
             .map(|seat| {
                 let client = self.clients.get(seat).copied().flatten();
                 let controller = match self.seats.holder(&seat) {
+                    Holder::Human if self.in_window() == Some(seat) => Controller::Window,
                     Holder::Human if self.console == Some(seat) => Controller::Console,
                     Holder::Human if seat == GM && self.play.stands_in() => Controller::StandIn,
                     Holder::Human => Controller::Owner,
@@ -1633,6 +1655,7 @@ impl Table {
                     .send(self.woken(&woken.identity, view, shown).to_string());
             }
         }
+        self.tell_window();
     }
 
     /// The answer to a wait: what is new to the session since it last looked, and its
@@ -1662,6 +1685,12 @@ impl Table {
             return;
         };
         let seat = match request.identity() {
+            // The owner's window plays the seat the console plays, as the owner; one that no
+            // longer plays it is told why, whatever it asks.
+            Some(identity) if self.windows.knows(identity) => match self.window_seat(identity) {
+                Ok(seat) => Some(seat),
+                Err(reason) => return reply.send(refused(&reason).to_string()),
+            },
             Some(identity) => {
                 if self.grant(identity).is_none() {
                     // Sessions are the running table's alone: after a restart it knows none,
@@ -1681,7 +1710,11 @@ impl Table {
             _ => reply,
         };
         match request {
+            Request::Wait { identity } if self.windows.holds(&identity) => {
+                Self::window_waits(reply)
+            }
             Request::Wait { identity } => self.wait(&identity, reply),
+            Request::Follow { identity } => self.follow(&identity, reply),
             request => {
                 let acting = request.identity().map(str::to_owned);
                 let before = acting
@@ -1732,6 +1765,7 @@ impl Table {
                 wait.send(json!({"status": "closed", "reason": CLOSED}).to_string());
             }
         }
+        self.end_window(Some(json!({"status": "closed", "reason": CLOSED})));
     }
 
     /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
@@ -1772,34 +1806,34 @@ impl Table {
     }
 
     fn answer(&mut self, request: Request, seat: Option<&'static str>) -> serde_json::Value {
+        // A request from the owner's window is the owner's.
+        let session = self.windows.callers();
         match request {
             Request::Join {
                 credential,
                 session,
                 shown,
             } => self.join(&credential, session.as_deref(), shown),
-            Request::Context { identity } => {
-                match self.view(Caller::Session {
-                    identity: &identity,
-                }) {
-                    Ok(view) => {
-                        let shown = self.shows(&identity, view.history.len());
-                        let _ = self.seats.read(
-                            &identity,
-                            view.pending.as_ref().map(|pending| pending.revision),
-                        );
-                        json!({"status": "context", "view": view, "shown": shown})
-                    }
-                    Err(Refused(reason)) => refused(&reason),
+            Request::Context { identity } => match self.view(session(&identity)) {
+                Ok(view) => {
+                    self.window_read(&identity, &view);
+                    let shown = self.shows(&identity, view.history.len());
+                    let _ = self.seats.read(
+                        &identity,
+                        view.pending.as_ref().map(|pending| pending.revision),
+                    );
+                    json!({"status": "context", "view": view, "shown": shown})
                 }
-            }
+                Err(Refused(reason)) => refused(&reason),
+            },
             Request::Dossier { identity, section } => {
                 match self.dossier(session(&identity), section.as_deref()) {
                     Ok(text) => json!({"status": "dossier", "text": text}),
                     Err(Refused(reason)) => refused(&reason),
                 }
             }
-            Request::Wait { .. } => unreachable!("A wait is held"),
+            Request::Wait { .. } | Request::Follow { .. } => unreachable!("A wait is held"),
+            Request::Leave { identity } if self.windows.holds(&identity) => self.window_leaves(),
             Request::Leave { identity } => {
                 if let Some(seat) = seat {
                     // In free play the seats' windows are closed once the scene has ended,
@@ -2010,6 +2044,10 @@ impl Table {
         session: Option<&str>,
         shown: Option<usize>,
     ) -> serde_json::Value {
+        // The owner's window joins with the credential the console offered it.
+        if let Some(joined) = self.join_window(credential) {
+            return joined;
+        }
         let control = match self.play.store.control(credential) {
             Ok(Some(control)) => control,
             Ok(None) => return refused("That credential holds no seat at this table."),
@@ -2056,7 +2094,9 @@ impl Table {
     /// was granted, seat, role, client and epoch, is the seat's current one.
     fn seat_of(&self, caller: Caller) -> Result<&'static str, Refused> {
         match caller {
-            Caller::Owner { seat } => self.owners(seat),
+            // While a window plays the owner's seat, the console does not.
+            Caller::Owner { seat } => self.console_plays(seat),
+            Caller::Window { identity } => self.window_plays(identity),
             Caller::Session { identity } => {
                 let granted = self
                     .grant(identity)
@@ -2076,7 +2116,7 @@ impl Table {
 
     /// What `caller`'s seat may see now.
     pub fn view(&self, caller: Caller) -> Result<View, Refused> {
-        let seat = self.seat_of(caller)?;
+        let seat = self.seat_beside_the_window(caller)?;
         self.play.view(seat).map_err(unavailable)
     }
 
@@ -2145,7 +2185,7 @@ impl Table {
                 act,
             };
             match caller {
-                Caller::Owner { .. } => {
+                Caller::Owner { .. } | Caller::Window { .. } => {
                     if revision != table.play.revision() {
                         return Err(stale());
                     }
@@ -2489,7 +2529,8 @@ impl Table {
     /// The party elects to stop: the scene ends with its open work unanswered. Only the
     /// owner, for the party, ends the scene.
     pub fn stop(&mut self, caller: Caller, key: &str) -> Result<String, Refused> {
-        self.once(caller, key, |table, seat| {
+        let seat = self.seat_beside_the_window(caller);
+        self.once_as(seat, caller, key, |table, seat| {
             if table.play.ended() {
                 return Err(Refused(SCENE_ENDED.to_owned()));
             }
@@ -2506,8 +2547,20 @@ impl Table {
         key: &str,
         act: impl FnOnce(&mut Self, &'static str) -> Result<(), E>,
     ) -> Result<String, E> {
-        let seat = self.seat_of(caller)?;
-        if let Caller::Owner { .. } = caller {
+        let seat = self.seat_of(caller);
+        self.once_as(seat, caller, key, act)
+    }
+
+    /// [`Table::once`], for `caller` acting for `seat`.
+    fn once_as<E: From<Refused>>(
+        &mut self,
+        seat: Result<&'static str, Refused>,
+        caller: Caller,
+        key: &str,
+        act: impl FnOnce(&mut Self, &'static str) -> Result<(), E>,
+    ) -> Result<String, E> {
+        let seat = seat?;
+        if let Caller::Owner { .. } | Caller::Window { .. } = caller {
             self.log.cause(Cause::of(seat, "owner", None));
         }
         if let Some(answer) = self.play.store.recorded(seat, key).map_err(unavailable)? {

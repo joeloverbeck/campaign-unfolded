@@ -1,0 +1,1106 @@
+//! The window as it is drawn: the rail across the top, and under it one stream that reads
+//! from top to bottom, in the selected direction, G, the script table
+//! (`art/rounds/01-conversation`). Each entry has its speaker's shape, name and kind in
+//! the left margin and what was said to the right; a rule marks where each beat opens.
+//! What the table waits for, and the notice of a scene that has ended or a seat the
+//! window no longer plays, stand at the stream's end; what it asks of the seat, and what
+//! it waits for once the seat has had its say, stand in the composer under the stream
+//! (`composer`), in the same look. The stream keeps one measure and stands in the middle,
+//! so a narrower window gives up the empty sides first. Where the reader is in it, and the
+//! mark where the unread entries begin, are the reader's (`reading`); the count of the
+//! entries below stands at the rail's edge.
+//!
+//! The rail ends with the text size and the theme switch. Both themes have one layout:
+//! only colours and drawn marks change between them. The text size scales the stream,
+//! its measure with it, so a line holds as many words at every size; the rail keeps its
+//! size, so its controls stay whole in the smallest window.
+
+use crate::composer::{Composer, Dock, Form};
+use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
+use crate::look::{self, Control, Look};
+use crate::reading::{self, Entry, NewBelow, Reading, Unread};
+use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
+use crate::table::{Heard, Table};
+use crate::theme::{Palette, Theme, tray};
+use crate::tray::Rolling;
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+use bevy::sprite::{BorderRect, SliceScaleMode, TextureSlicer};
+use bevy::text::{LetterSpacing, LineHeight};
+use campaign_table::Kind;
+
+/// The stream's measure at the selected direction's text size, in logical pixels: the left
+/// margin, the token and the content.
+pub const MEASURE: f32 = 720.0;
+/// The rail's height.
+pub const RAIL: f32 = 60.0;
+/// The smallest window the window supports.
+pub const SMALLEST: UVec2 = UVec2::new(1280, 720);
+
+/// The window's drawn marks, built into the program (`window/art`): each theme's own, and
+/// the tray's dice and stamps, which stand on the tray that is the same in both.
+#[derive(Resource)]
+pub struct Marks {
+    dark: Drawn,
+    light: Drawn,
+    pub(crate) tray: crate::tray::Art,
+}
+
+/// One theme's marks.
+pub struct Drawn {
+    tokens: [Handle<Image>; 6],
+    pub(crate) attempt: Handle<Image>,
+    pub(crate) pass: Handle<Image>,
+    pub(crate) withdrawal: Handle<Image>,
+    pub(crate) private: Handle<Image>,
+    said: Handle<Image>,
+    pub(crate) waiting: Handle<Image>,
+    pub(crate) question: Handle<Image>,
+    answer: Handle<Image>,
+    outcome: Handle<Image>,
+    ended: Handle<Image>,
+    not_yours: Handle<Image>,
+    broken: Handle<Image>,
+    below: Handle<Image>,
+}
+
+macro_rules! art {
+    ($images:expr, $folder:literal, $name:literal) => {
+        add(
+            $images,
+            include_bytes!(concat!("../art/", $folder, $name, ".png")),
+            concat!($folder, $name),
+        )
+    };
+}
+
+/// The marks of the theme whose marks are in `$folder` of `window/art`.
+macro_rules! drawn {
+    ($images:expr, $folder:literal) => {
+        Drawn {
+            tokens: [
+                art!($images, $folder, "token-gm"),
+                art!($images, $folder, "token-npc"),
+                art!($images, $folder, "token-you"),
+                art!($images, $folder, "token-second"),
+                art!($images, $folder, "token-third"),
+                art!($images, $folder, "token-fourth"),
+            ],
+            attempt: art!($images, $folder, "attempt"),
+            pass: art!($images, $folder, "pass"),
+            withdrawal: art!($images, $folder, "withdrawal"),
+            private: art!($images, $folder, "private"),
+            said: art!($images, $folder, "said"),
+            waiting: art!($images, $folder, "waiting"),
+            question: art!($images, $folder, "question"),
+            answer: art!($images, $folder, "answer"),
+            outcome: art!($images, $folder, "outcome"),
+            ended: art!($images, $folder, "ended"),
+            not_yours: art!($images, $folder, "not-yours"),
+            broken: art!($images, $folder, "broken-outline"),
+            below: art!($images, $folder, "below"),
+        }
+    };
+}
+
+pub(crate) fn add(images: &mut Assets<Image>, bytes: &[u8], name: &str) -> Handle<Image> {
+    let image = Image::from_buffer(
+        bytes,
+        ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::linear(),
+        RenderAssetUsages::default(),
+    )
+    .unwrap_or_else(|error| panic!("The window's mark {name} is no picture: {error}"));
+    images.add(image)
+}
+
+impl Marks {
+    pub fn add(app: &mut App) {
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let images = &mut *images;
+        let marks = Self {
+            dark: drawn!(images, ""),
+            light: drawn!(images, "light/"),
+            tray: crate::tray::Art::add(images),
+        };
+        app.insert_resource(marks);
+    }
+
+    pub(crate) fn of(&self, theme: Theme) -> &Drawn {
+        match theme {
+            Theme::Dark => &self.dark,
+            Theme::Light => &self.light,
+        }
+    }
+}
+
+impl Drawn {
+    pub(crate) fn token(&self, who: Who) -> Handle<Image> {
+        self.tokens[match who {
+            Who::Gm => 0,
+            Who::Npc => 1,
+            Who::Pc(index) => 2 + index.min(3),
+        }]
+        .clone()
+    }
+}
+
+/// The colour of a speaker's name.
+pub(crate) fn named(palette: &Palette, who: Who) -> Color {
+    match who {
+        Who::Gm => palette.ink,
+        Who::Npc => palette.npc,
+        Who::Pc(index) => palette.pcs[index.min(3)],
+    }
+}
+
+/// The window's frame, behind the rail and the stream.
+#[derive(Component)]
+pub struct Frame;
+
+/// The rail across the top.
+#[derive(Component)]
+pub struct Rail;
+
+/// What scrolls: the stream's viewport.
+#[derive(Component)]
+pub struct Viewport;
+
+/// The stream's column, one measure wide.
+#[derive(Component)]
+pub struct Stream;
+
+/// The rail's edge, where the count of the entries below stands over the stream.
+#[derive(Component)]
+pub struct Edge;
+
+/// Spawn the window's camera and frame.
+pub fn frame(mut commands: Commands) {
+    commands.spawn((Camera2d, IsDefaultUiCamera));
+    commands
+        .spawn((
+            Frame,
+            Node {
+                width: percent(100),
+                height: percent(100),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+        ))
+        .with_children(|frame| {
+            frame.spawn((
+                Rail,
+                Node {
+                    width: percent(100),
+                    height: px(RAIL),
+                    flex_shrink: 0.0,
+                    padding: UiRect::horizontal(px(24)),
+                    align_items: AlignItems::Center,
+                    column_gap: px(16),
+                    border: UiRect::bottom(px(1)),
+                    ..default()
+                },
+            ));
+            frame
+                .spawn((
+                    Viewport,
+                    Node {
+                        width: percent(100),
+                        flex_grow: 1.0,
+                        flex_basis: px(0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    ScrollPosition::default(),
+                ))
+                .observe(reading::wheel)
+                .with_children(|viewport| {
+                    viewport.spawn((Stream, stream(1.0)));
+                });
+            // The composer, under the stream and as wide as its measure.
+            frame.spawn((
+                Dock,
+                Node {
+                    width: percent(100),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect {
+                        left: px(24),
+                        right: px(24),
+                        top: px(6),
+                        bottom: px(14),
+                    },
+                    display: Display::None,
+                    ..default()
+                },
+            ));
+            // Over the stream, hanging from the rail's lower edge, in the middle; only the
+            // count in it takes the pointer.
+            frame.spawn((
+                Edge,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(RAIL - 1.0),
+                    left: px(0),
+                    right: px(0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+        });
+}
+
+/// The stream's column at the text size of `scale`: one measure wide, and narrower only in
+/// a window narrower than that.
+fn stream(scale: f32) -> Node {
+    Node {
+        width: percent(100),
+        max_width: px(MEASURE * scale),
+        flex_shrink: 0.0,
+        flex_direction: FlexDirection::Column,
+        row_gap: px(14.0 * scale),
+        padding: UiRect {
+            top: px(20.0 * scale),
+            bottom: px(28.0 * scale),
+            ..default()
+        },
+        ..default()
+    }
+}
+
+/// Paint the frame, the rail and the stream's column in the window's look whenever it
+/// changes.
+pub fn paint(
+    look: Res<Look>,
+    mut clear: ResMut<ClearColor>,
+    mut frame: Single<&mut BackgroundColor, (With<Frame>, Without<Rail>)>,
+    mut rail: Single<&mut BackgroundColor, (With<Rail>, Without<Frame>)>,
+    mut edge: Single<&mut BorderColor, With<Rail>>,
+    mut column: Single<&mut Node, With<Stream>>,
+) {
+    if !look.is_changed() {
+        return;
+    }
+    let palette = look.theme.palette();
+    clear.0 = palette.background;
+    frame.0 = palette.background;
+    rail.0 = palette.rail;
+    **edge = BorderColor::all(palette.line);
+    **column = stream(look.scale());
+}
+
+/// Take what the table told the window.
+pub fn hear(
+    mut table: ResMut<Table>,
+    mut shown: ResMut<Shown>,
+    mut composer: ResMut<Composer>,
+    mut rolling: ResMut<Rolling>,
+) {
+    for heard in table.take() {
+        match heard {
+            Heard::Answered(answer) => composer.answered(answer),
+            Heard::Chose(answer) => rolling.answered(answer),
+            heard => shown.hear(heard),
+        }
+    }
+}
+
+/// Draw the rail and the stream again whenever what is shown, the window's look, the place
+/// of the mark or the dice tray changes.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
+pub fn draw(
+    mut commands: Commands,
+    shown: Res<Shown>,
+    look: Res<Look>,
+    reading: Res<Reading>,
+    rolling: Res<Rolling>,
+    mut marked: Local<Option<usize>>,
+    mut wide: Local<Option<f32>>,
+    faces: Res<Faces>,
+    marks: Res<Marks>,
+    rail: Single<Entity, With<Rail>>,
+    stream: Single<Entity, With<Stream>>,
+    mut windows: Query<&mut Window>,
+) {
+    // The open tray reaches as far as the window's width lets it.
+    let width = windows.iter().next().map(Window::width);
+    if !shown.is_changed()
+        && !look.is_changed()
+        && *marked == reading.mark()
+        && !rolling.is_changed()
+        && *wide == width
+    {
+        return;
+    }
+    *marked = reading.mark();
+    *wide = width;
+    let shown = &*shown;
+    let look = *look;
+    // The rail keeps its size; the stream is drawn at the text size.
+    let rail_drawing = Drawing {
+        faces: &faces,
+        marks: marks.of(look.theme),
+        dice: &marks,
+        palette: look.theme.palette(),
+        look,
+        scale: 1.0,
+    };
+    let draw = Drawing {
+        scale: look.scale(),
+        ..rail_drawing
+    };
+    if !shown.plays().is_empty() {
+        for mut window in &mut windows {
+            let title = format!("{} \u{2014} {}", shown.plays(), shown.scene());
+            if window.title != title {
+                window.title = title;
+            }
+        }
+    }
+    // How far the open tray reaches past the stream's measure on each side: as far as the
+    // studies' tray does, unless the window has no room for it.
+    let column = MEASURE * draw.scale;
+    let room = width.map_or(0.0, |width| (width - column) / 2.0 - 16.0);
+    let reach = (crate::tray::REACH * column).min(room).max(0.0);
+    commands.entity(*rail).despawn_related::<Children>();
+    commands
+        .entity(*rail)
+        .with_children(|rail| rail_drawing.rail(rail, shown));
+    commands.entity(*stream).despawn_related::<Children>();
+    commands.entity(*stream).with_children(|stream| {
+        draw.stream(stream, shown, reading.mark(), &rolling, reach);
+    });
+}
+
+/// Draw the count of the entries below at the rail's edge again whenever it or the
+/// window's look changes: nothing while the reader has read everything.
+pub fn edge(
+    mut commands: Commands,
+    mut reading: ResMut<Reading>,
+    look: Res<Look>,
+    faces: Res<Faces>,
+    marks: Res<Marks>,
+    edge: Single<Entity, With<Edge>>,
+) {
+    let below = reading.below();
+    if reading.edge_drawn() && !look.is_changed() {
+        return;
+    }
+    reading.drew_edge(below);
+    commands.entity(*edge).despawn_related::<Children>();
+    if below == 0 {
+        return;
+    }
+    let draw = Drawing {
+        faces: &faces,
+        marks: marks.of(look.theme),
+        dice: &marks,
+        palette: look.theme.palette(),
+        look: *look,
+        scale: 1.0,
+    };
+    commands
+        .entity(*edge)
+        .with_children(|edge| draw.new_below(edge, below));
+}
+
+/// What the window is drawn with: its faces, the theme's marks and colours, and the scale
+/// of the text size.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawing<'a> {
+    faces: &'a Faces,
+    pub(crate) marks: &'a Drawn,
+    /// For the tray's dice and stamps, the same in both themes.
+    pub(crate) dice: &'a Marks,
+    pub(crate) palette: &'static Palette,
+    look: Look,
+    pub(crate) scale: f32,
+}
+
+/// The faces' sizes and weights, at the selected direction's text size.
+const TITLE: Set = Set::new(NAMES, 17.0, 600);
+const CARD_NAME: Set = Set::new(NAMES, 13.5, 600);
+const NAME: Set = Set::new(NAMES, 14.5, 600);
+const SMALL: Set = Set::new(TABLE, 11.0, 400);
+const CAPS: Set = Set::new(TABLE, 10.0, 700);
+const SAID: Set = Set::new(SPOKEN, 17.5, 400);
+/// The height of a line of what is said, at the selected direction's text size.
+pub const LINE: f32 = SAID.size * 1.4;
+const TOLD: Set = Set::new(TABLE, 13.0, 400);
+const NOTICE: Set = Set::new(NAMES, 16.0, 600);
+/// The rail's controls of the look.
+const KEY: Set = Set::new(TABLE, 11.0, 700);
+
+/// Each option of the theme switch has one width, so the switch stands still whichever is
+/// chosen and both themes have one layout.
+const OPTION: f32 = 46.0;
+
+impl Drawing<'_> {
+    /// `size` logical pixels at the text size.
+    pub(crate) fn px(&self, size: f32) -> Val {
+        px(size * self.scale)
+    }
+
+    pub(crate) fn text(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        set: Set,
+        colour: Color,
+        words: &str,
+    ) {
+        self.text_with(parent, set, colour, words, Justify::Left, 1.4);
+    }
+
+    pub(crate) fn text_with<'p>(
+        &self,
+        parent: &'p mut ChildSpawnerCommands,
+        set: Set,
+        colour: Color,
+        words: &str,
+        justify: Justify,
+        height: f32,
+    ) -> EntityCommands<'p> {
+        let mut text = parent.spawn((
+            Text::new(self.faces.shown(words)),
+            set.scaled(self.scale).font(),
+            TextColor(colour),
+            TextLayout::justify(justify),
+            LineHeight::RelativeToFont(height),
+        ));
+        if set.weight == CAPS.weight && set.family == TABLE {
+            text.insert(LetterSpacing::Px(0.8 * self.scale));
+        }
+        text
+    }
+
+    fn caps(&self, parent: &mut ChildSpawnerCommands, colour: Color, words: &str) {
+        self.text(parent, CAPS, colour, &words.to_uppercase());
+    }
+
+    pub(crate) fn image(&self, parent: &mut ChildSpawnerCommands, image: Handle<Image>, size: f32) {
+        parent.spawn((
+            ImageNode::new(image),
+            Node {
+                width: self.px(size),
+                height: self.px(size),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ));
+    }
+
+    /// A row of a mark and the table's label in capitals.
+    fn label(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        mark: Handle<Image>,
+        colour: Color,
+        words: &str,
+    ) {
+        parent
+            .spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: self.px(6.0),
+                ..default()
+            })
+            .with_children(|row| {
+                self.image(row, mark, 13.0);
+                self.caps(row, colour, words);
+            });
+    }
+
+    fn rail(&self, rail: &mut ChildSpawnerCommands, shown: &Shown) {
+        let palette = self.palette;
+        // The scene and its beat, at the left; the seats in the middle; the look's controls
+        // at the right, which balances the left so the seats stand in the middle.
+        rail.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            align_items: AlignItems::Center,
+            column_gap: px(10),
+            overflow: Overflow::clip(),
+            ..default()
+        })
+        .with_children(|left| {
+            self.text(left, TITLE, palette.ink, shown.scene());
+            if let Some(beat) = shown.beat() {
+                left.spawn((
+                    Node {
+                        padding: UiRect::axes(px(6), px(2)),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(px(4)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BorderColor::all(palette.line),
+                ))
+                .with_children(|chip| self.caps(chip, palette.soft, &format!("Beat {beat}")));
+            }
+        });
+        rail.spawn(Node {
+            column_gap: px(8),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|cards| {
+            for card in shown.rail() {
+                self.card(cards, &card);
+            }
+        });
+        rail.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            justify_content: JustifyContent::FlexEnd,
+            align_items: AlignItems::Center,
+            column_gap: px(14),
+            ..default()
+        })
+        .with_children(|right| self.look(right));
+    }
+
+    /// The text size, with a key each way, and the theme switch.
+    fn look(&self, right: &mut ChildSpawnerCommands) {
+        let palette = self.palette;
+        right
+            .spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(5),
+                flex_shrink: 0.0,
+                ..default()
+            })
+            .with_children(|size| {
+                self.text(size, SMALL, palette.soft, "Text size");
+                for (control, at_its_end) in [
+                    (Control::Smaller, self.look.smallest()),
+                    (Control::Larger, self.look.largest()),
+                ] {
+                    // A key that can go no further is written soft.
+                    let ink = if at_its_end {
+                        palette.soft
+                    } else {
+                        palette.ink
+                    };
+                    size.spawn((
+                        control,
+                        Node {
+                            padding: UiRect::axes(px(7), px(2)),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(5)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BorderColor::all(palette.line),
+                    ))
+                    .observe(look::press)
+                    .with_children(|key| self.control_label(key, KEY, ink, control));
+                }
+            });
+        right
+            .spawn((
+                Node {
+                    padding: UiRect::all(px(2)),
+                    column_gap: px(1),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(7)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(palette.field),
+                BorderColor::all(palette.line),
+            ))
+            .with_children(|switch| {
+                for (control, theme) in
+                    [(Control::Light, Theme::Light), (Control::Dark, Theme::Dark)]
+                {
+                    let chosen = self.look.theme == theme;
+                    let (fill, ink, weight) = if chosen {
+                        (palette.accent, palette.on_accent, 700)
+                    } else {
+                        (Color::NONE, palette.soft, 400)
+                    };
+                    switch
+                        .spawn((
+                            control,
+                            Node {
+                                width: px(OPTION),
+                                padding: UiRect::vertical(px(3)),
+                                border_radius: BorderRadius::all(px(5)),
+                                justify_content: JustifyContent::Center,
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(fill),
+                        ))
+                        .observe(look::press)
+                        .with_children(|option| {
+                            self.control_label(option, KEY.weighing(weight), ink, control);
+                        });
+                }
+            });
+    }
+
+    /// A control's words, which the pointer passes through to the control.
+    fn control_label(
+        &self,
+        control: &mut ChildSpawnerCommands,
+        set: Set,
+        ink: Color,
+        which: Control,
+    ) {
+        self.text_with(control, set, ink, which.label(), Justify::Center, 1.4)
+            .insert(Pickable::IGNORE);
+    }
+
+    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card) {
+        let palette = self.palette;
+        let edge = if card.you { palette.open } else { palette.line };
+        cards
+            .spawn((
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    padding: UiRect::axes(px(10), px(5)),
+                    border: UiRect::all(px(if card.you { 1.5 } else { 1.0 })),
+                    border_radius: BorderRadius::all(px(6)),
+                    ..default()
+                },
+                BackgroundColor(palette.card),
+                BorderColor::all(edge),
+            ))
+            .with_children(|inside| {
+                self.image(inside, self.marks.token(card.who), 18.0);
+                inside
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    })
+                    .with_children(|words| {
+                        let name = if card.you {
+                            format!("{} \u{b7} you", card.name)
+                        } else {
+                            card.name.clone()
+                        };
+                        self.text(words, CARD_NAME, named(palette, card.who), &name);
+                        words
+                            .spawn(Node {
+                                align_items: AlignItems::Center,
+                                column_gap: px(4),
+                                min_height: px(14),
+                                ..default()
+                            })
+                            .with_children(|status| {
+                                match card.mark {
+                                    Mark::Said => self.image(status, self.marks.said.clone(), 10.0),
+                                    Mark::Owed => {
+                                        self.image(status, self.marks.waiting.clone(), 10.0);
+                                    }
+                                    Mark::None => {}
+                                }
+                                let tone = if card.you { palette.open } else { palette.soft };
+                                self.text(status, SMALL, tone, &card.status);
+                            });
+                    });
+            });
+    }
+
+    fn stream(
+        &self,
+        stream: &mut ChildSpawnerCommands,
+        shown: &Shown,
+        mark: Option<usize>,
+        rolling: &Rolling,
+        reach: f32,
+    ) {
+        let palette = self.palette;
+        let called = crate::tray::called(shown);
+        for (index, item) in shown.stream().into_iter().enumerate() {
+            // A roll stands in its check's tray, and the mark before an unread roll stands
+            // before the tray.
+            if called.iter().any(|check| check.roll == Some(index)) {
+                continue;
+            }
+            let tray = called.iter().find(|check| check.check == index);
+            let marked = |at: usize| mark == Some(at);
+            if marked(index) || tray.is_some_and(|tray| tray.roll.is_some_and(marked)) {
+                self.unread(stream);
+            }
+            let entry = Entry(index);
+            match (item, tray) {
+                (_, Some(tray)) => self.tray(stream, tray, rolling, reach),
+                (Item::Beat(number), None) => self.rule(stream, entry, number),
+                (Item::Line(line), None) => self.line(stream, entry, &line),
+            }
+        }
+        // What the table asks of the seat stands in the composer, and so does what it waits
+        // for once the seat has had its say, whether the composer shows the say had or a
+        // question, or while its check waits at the tray.
+        if !matches!(Form::of(shown, None), Form::Had(_) | Form::Check(_)) {
+            for waiting in shown.waiting() {
+                self.waits(stream, &waiting, palette.line, palette.soft);
+            }
+        }
+        if let Some(notice) = shown.notice() {
+            self.notice(stream, &notice);
+        }
+    }
+
+    /// The rule across the stream where a beat opens.
+    fn rule(&self, stream: &mut ChildSpawnerCommands, entry: Entry, number: u64) {
+        let palette = self.palette;
+        stream
+            .spawn((
+                entry,
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(12.0),
+                    margin: UiRect::top(self.px(6.0)),
+                    ..default()
+                },
+            ))
+            .with_children(|rule| {
+                let line = || {
+                    (
+                        Node {
+                            flex_grow: 1.0,
+                            height: px(1),
+                            ..default()
+                        },
+                        BackgroundColor(palette.line),
+                    )
+                };
+                rule.spawn(line());
+                self.caps(rule, palette.soft, &format!("Beat {number}"));
+                rule.spawn(line());
+            });
+    }
+
+    /// The mark where the unread entries begin: a rule as a beat's, in the colour of what
+    /// asks for the owner, with the studies' words.
+    fn unread(&self, stream: &mut ChildSpawnerCommands) {
+        let open = self.palette.open;
+        stream
+            .spawn((
+                Unread,
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(12.0),
+                    margin: UiRect::vertical(self.px(4.0)),
+                    ..default()
+                },
+            ))
+            .with_children(|mark| {
+                let line = || {
+                    (
+                        Node {
+                            flex_grow: 1.0,
+                            height: px(2),
+                            ..default()
+                        },
+                        BackgroundColor(open),
+                    )
+                };
+                mark.spawn(line());
+                self.caps(mark, open, reading::MARK);
+                mark.spawn(line());
+            });
+    }
+
+    /// The count of the entries below, hanging from the rail's edge as a tab of the rail,
+    /// with an arrow down to them: pressed, it takes the reader there.
+    fn new_below(&self, edge: &mut ChildSpawnerCommands, count: usize) {
+        let palette = self.palette;
+        edge.spawn((
+            NewBelow,
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: px(6),
+                padding: UiRect::new(px(12), px(12), px(4), px(5)),
+                border: UiRect {
+                    left: px(1),
+                    right: px(1),
+                    bottom: px(1),
+                    top: px(0),
+                },
+                border_radius: BorderRadius::bottom(px(8)),
+                ..default()
+            },
+            BackgroundColor(palette.rail),
+            BorderColor::all(palette.open),
+        ))
+        .observe(reading::press)
+        .with_children(|tab| {
+            tab.spawn((
+                ImageNode::new(self.marks.below.clone()),
+                Node {
+                    width: px(12),
+                    height: px(12),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            let words = reading::below(count).to_uppercase();
+            self.text_with(tab, KEY, palette.open, &words, Justify::Left, 1.4)
+                .insert(Pickable::IGNORE);
+        });
+    }
+
+    fn line(&self, stream: &mut ChildSpawnerCommands, entry: Entry, line: &Line) {
+        let palette = self.palette;
+        stream
+            .spawn((
+                entry,
+                Node {
+                    width: percent(100),
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                row.spawn(Node {
+                    width: self.px(150.0),
+                    flex_shrink: 0.0,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexEnd,
+                    padding: UiRect::top(self.px(2.0)),
+                    ..default()
+                })
+                .with_children(|margin| {
+                    let name = if line.who == Who::Pc(0) {
+                        format!("{} \u{b7} you", line.speaker)
+                    } else {
+                        line.speaker.clone()
+                    };
+                    let ink = named(palette, line.who);
+                    self.text_with(margin, NAME, ink, &name, Justify::Right, 1.3);
+                    let words = if line.sees.is_some() {
+                        format!("{}, privately", line.words)
+                    } else {
+                        line.words.clone()
+                    };
+                    self.text_with(margin, SMALL, palette.soft, &words, Justify::Right, 1.3);
+                });
+                row.spawn((
+                    ImageNode::new(self.marks.token(line.who)),
+                    Node {
+                        width: self.px(22.0),
+                        height: self.px(22.0),
+                        flex_shrink: 0.0,
+                        margin: UiRect {
+                            left: self.px(10.0),
+                            right: self.px(14.0),
+                            top: self.px(2.0),
+                            ..default()
+                        },
+                        ..default()
+                    },
+                ));
+                row.spawn(Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    min_width: px(0),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                })
+                .with_children(|content| match &line.sees {
+                    Some(sees) => {
+                        content
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: self.px(4.0),
+                                padding: UiRect::axes(self.px(14.0), self.px(10.0)),
+                                ..default()
+                            })
+                            .with_children(|private| {
+                                // The broken outline stands behind the words, the size of
+                                // the box they make: an image laid out by its own size
+                                // would size the box instead.
+                                private.spawn((
+                                    ImageNode::new(self.marks.broken.clone()).with_mode(
+                                        NodeImageMode::Sliced(TextureSlicer {
+                                            border: BorderRect::all(12.0),
+                                            center_scale_mode: SliceScaleMode::Stretch,
+                                            sides_scale_mode: SliceScaleMode::Tile {
+                                                stretch_value: 1.0,
+                                            },
+                                            max_corner_scale: 1.0,
+                                        }),
+                                    ),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: px(0),
+                                        right: px(0),
+                                        top: px(0),
+                                        bottom: px(0),
+                                        ..default()
+                                    },
+                                ));
+                                let names = crate::shown::listed(sees);
+                                self.label(
+                                    private,
+                                    self.marks.private.clone(),
+                                    palette.soft,
+                                    &format!("Only {names} see this"),
+                                );
+                                self.content(private, line);
+                            });
+                    }
+                    None => self.content(content, line),
+                });
+            });
+    }
+
+    /// What an entry says, as its kind shows it.
+    fn content(&self, content: &mut ChildSpawnerCommands, line: &Line) {
+        let palette = self.palette;
+        let label = line.label.as_deref().unwrap_or_default();
+        match line.kind {
+            Kind::Attempt | Kind::Withdrawal => {
+                let (mark, edge) = if line.kind == Kind::Attempt {
+                    (self.marks.attempt.clone(), palette.accent)
+                } else {
+                    (self.marks.withdrawal.clone(), palette.soft)
+                };
+                content
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: self.px(3.0),
+                            padding: UiRect::axes(self.px(12.0), self.px(8.0)),
+                            border: UiRect::left(px(3)),
+                            border_radius: BorderRadius::all(px(4)),
+                            ..default()
+                        },
+                        BackgroundColor(palette.strip),
+                        BorderColor::all(edge),
+                    ))
+                    .with_children(|strip| {
+                        self.label(strip, mark, edge, label);
+                        self.text(strip, SAID.italic(), palette.ink, &line.text);
+                    });
+            }
+            Kind::Pass => {
+                self.label(content, self.marks.pass.clone(), palette.soft, label);
+            }
+            Kind::Question | Kind::Clarification | Kind::Answer | Kind::Clarified => {
+                let asks = matches!(line.kind, Kind::Question | Kind::Clarification);
+                let mark = if asks {
+                    self.marks.question.clone()
+                } else {
+                    self.marks.answer.clone()
+                };
+                content
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: self.px(3.0),
+                            padding: UiRect::axes(self.px(12.0), self.px(8.0)),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(6)),
+                            ..default()
+                        },
+                        BackgroundColor(palette.question_fill),
+                        BorderColor::all(palette.question),
+                    ))
+                    .with_children(|box_| {
+                        self.label(box_, mark, palette.question, label);
+                        let set = if asks { SAID } else { SAID.italic() };
+                        self.text(box_, set, palette.ink, &line.text);
+                    });
+            }
+            // A check and its roll stand in the dice tray (`tray`); this is only for one
+            // whose check the seat's history does not hold.
+            Kind::Check | Kind::Roll => {
+                content
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: self.px(6.0),
+                            padding: UiRect::axes(self.px(14.0), self.px(10.0)),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(8)),
+                            ..default()
+                        },
+                        BackgroundColor(tray::FILL),
+                        BorderColor::all(tray::EDGE),
+                    ))
+                    .with_children(|felt| {
+                        self.caps(felt, tray::LABEL, label);
+                        self.text(felt, TOLD, tray::TEXT, &line.text);
+                    });
+            }
+            Kind::Outcome => {
+                self.label(content, self.marks.outcome.clone(), palette.soft, label);
+            }
+            Kind::Said | Kind::Opening | Kind::Narration | Kind::Speech | Kind::Words => {
+                self.text(content, SAID, palette.ink, &line.text);
+            }
+        }
+    }
+
+    /// What the table waits for, at the stream's end.
+    fn waits(&self, stream: &mut ChildSpawnerCommands, words: &str, edge: Color, ink: Color) {
+        stream
+            .spawn((
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(10.0),
+                    padding: UiRect::axes(self.px(14.0), self.px(9.0)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(8)),
+                    // Under the content: past the margin, the token and their gaps.
+                    margin: UiRect::left(self.px(196.0)),
+                    ..default()
+                },
+                BackgroundColor(self.palette.card),
+                BorderColor::all(edge),
+            ))
+            .with_children(|row| {
+                self.image(row, self.marks.waiting.clone(), 16.0);
+                self.text(row, TOLD, ink, words);
+            });
+    }
+
+    fn notice(&self, stream: &mut ChildSpawnerCommands, notice: &Notice) {
+        let palette = self.palette;
+        let (mark, edge) = if notice.ended {
+            (self.marks.ended.clone(), palette.soft)
+        } else {
+            (self.marks.not_yours.clone(), palette.accent)
+        };
+        stream
+            .spawn((
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(14.0),
+                    padding: UiRect::axes(self.px(18.0), self.px(14.0)),
+                    border: UiRect::all(px(1.5)),
+                    border_radius: BorderRadius::all(px(8)),
+                    margin: UiRect::top(self.px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(palette.card),
+                BorderColor::all(edge),
+            ))
+            .with_children(|card| {
+                self.image(card, mark, 28.0);
+                card.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: self.px(4.0),
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    ..default()
+                })
+                .with_children(|words| {
+                    self.text(words, NOTICE, palette.ink, &notice.title);
+                    self.text(words, TOLD, palette.soft, &notice.body);
+                });
+            });
+    }
+}

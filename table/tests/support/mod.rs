@@ -6,11 +6,35 @@
 pub mod free;
 pub mod pause;
 pub mod play;
+pub mod window;
 
 use campaign_table::admission::Client;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The table's program `name`, `campaign-table` or `campaign-seat`: Cargo's own in the
+/// table's tests, and the one beside the window program in the window's tests, which share
+/// this support.
+pub fn program(name: &str) -> PathBuf {
+    let built = match name {
+        "campaign-table" => option_env!("CARGO_BIN_EXE_campaign-table"),
+        "campaign-seat" => option_env!("CARGO_BIN_EXE_campaign-seat"),
+        _ => None,
+    };
+    let beside_window = option_env!("CARGO_BIN_EXE_campaign-window")
+        .map(|window| Path::new(window).with_file_name(name));
+    let program = built
+        .map(PathBuf::from)
+        .or(beside_window)
+        .expect("The table's tests or the window's run this");
+    assert!(
+        program.exists(),
+        "{} is not built: build it with `cargo build --locked -p campaign-table`",
+        program.display()
+    );
+    program
+}
 
 /// What one turn of a seat showed when judged as a role of free play: what kept it from
 /// being judged, and how its tools and its part differ from that role's.

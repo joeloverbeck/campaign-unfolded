@@ -1,0 +1,6 @@
+# Four jobs for every Cargo command run here, the workspace check and CI included. Unbounded,
+# Cargo runs one per core, and parallel builds and links of the window's Bevy executables can
+# exceed an agent session's memory scope (8 GB), as Cuba Libre found. The environment
+# overrides it (`CARGO_BUILD_JOBS`).
+[build]
+jobs = 4

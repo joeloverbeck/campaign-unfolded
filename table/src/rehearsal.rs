@@ -8,6 +8,10 @@
 //! dossier importer or retrieval system. A dossier's sections are its level-two headings;
 //! a speech sample is a level-three heading under its `Speech bank`.
 //!
+//! **Two forms.** A situation moves by decisions prepared for it, as G1's rehearsal did, or
+//! in beats of free play: then it gives the GM's preparation in place of decisions, and
+//! has none. Everything else below is the same in both.
+//!
 //! **What each seat is given.** A PC's seat: the common history the situation names, and
 //! from the PC's own dossier the sections the situation names as its quick guide, sheet,
 //! relationships and voice direction, and the speech samples it names. The seat may read
@@ -48,6 +52,10 @@ const LAYOUT: &str = "The party archive's layout is not one the table reads: Mar
                       in players, shared and gm folders under one root.";
 const TOO_LARGE: &str = "The party archive exceeds the 32 MiB the table reads.";
 
+/// What the owner is told of a situation that gives both forms, or neither.
+const ONE_FORM: &str = "Give one: decisions, with first and steps, or the GM's preparation, with \
+                        preparation.";
+
 /// A rehearsal ready to play: its scene, and the digest of the archive it was read from.
 pub struct Rehearsal {
     pub scene: &'static Scene,
@@ -66,10 +74,47 @@ struct Situation {
     /// Documents of the archive's `shared` folder, by file name: the common history.
     common: Vec<String>,
     pcs: Vec<SituationPc>,
-    first: String,
-    steps: Vec<SituationStep>,
+    /// In a situation of decisions, the decision that opens first.
+    first: Option<String>,
+    /// In a situation of decisions, its decisions: the GM's preparation.
+    steps: Option<Vec<SituationStep>>,
+    /// In a situation of free play, the GM's preparation, in notes. It has no decisions.
+    preparation: Option<Vec<String>>,
     #[serde(default)]
     secrets: Vec<SituationSecret>,
+}
+
+/// How a situation moves.
+enum Form<'a> {
+    /// By its decisions.
+    Decisions {
+        first: &'a str,
+        steps: &'a [SituationStep],
+    },
+    /// In beats of free play, from the GM's preparation.
+    FreePlay { preparation: &'a [String] },
+}
+
+impl Situation {
+    /// How the situation moves, as it says: one form, never both or neither.
+    fn form(&self) -> Result<Form<'_>, String> {
+        let decisions = self.first.is_some() || self.steps.is_some();
+        match &self.preparation {
+            Some(_) if decisions => Err(format!(
+                "The situation gives both decisions and the GM's preparation for free play. \
+                 {ONE_FORM}"
+            )),
+            Some(preparation) => Ok(Form::FreePlay { preparation }),
+            None if decisions => Ok(Form::Decisions {
+                first: self.first.as_deref().unwrap_or_default(),
+                steps: self.steps.as_deref().unwrap_or_default(),
+            }),
+            None => Err(format!(
+                "The situation gives neither decisions nor the GM's preparation for free play. \
+                 {ONE_FORM}"
+            )),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -203,15 +248,25 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
         .iter()
         .map(|dossier| dossier.samples.len())
         .sum();
+    let (form, moves) = if read.free() {
+        (
+            " for free play",
+            format!(
+                "{} of the GM's preparation",
+                count(read.preparation().len(), "note")
+            ),
+        )
+    } else {
+        ("", count(read.steps().len(), "decision"))
+    };
     Ok(format!(
-        "The rehearsal is prepared: {} PCs, {}, {} and {}. The archive's gm folder was \
-         left unpacked.\n\
+        "The rehearsal is prepared{form}: {} PCs, {}, {} and {moves}. The archive's gm \
+         folder was left unpacked.\n\
          The party archive's SHA-256 is {digest}.\n\
          It is recorded, for you alone, in {}.\n",
         read.pcs.len(),
         count(read.common.len(), "common-history document"),
         count(samples, "speech sample"),
-        count(read.steps().len(), "decision"),
         record.display()
     ))
 }
@@ -580,13 +635,43 @@ fn check(situation: &Situation) -> Result<(), String> {
         }
     }
     let seat = |id: &str| id == GM || situation.pcs.iter().any(|pc| pc.seat == id);
-    let decision = |id: &str| situation.steps.iter().any(|step| step.id == id);
-    if !decision(&situation.first) {
+    match situation.form()? {
+        Form::Decisions { first, steps } => check_decisions(first, steps, &seat)?,
+        Form::FreePlay { preparation } => {
+            if preparation.is_empty() || preparation.iter().any(|note| blank(note)) {
+                return Err(
+                    "The GM's preparation for free play needs at least one note, each with text."
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    for (number, secret) in situation.secrets.iter().enumerate() {
+        if !seat(&secret.holder) || blank(&secret.fact) {
+            return Err(format!(
+                "Secret {} of the situation needs a fact and a seat that holds it.",
+                number + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Check a situation's decisions, `steps`, of which `first` opens first: each is put to a
+/// seat that `seat` knows.
+fn check_decisions(
+    first: &str,
+    steps: &[SituationStep],
+    seat: &impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    let blank = |text: &str| text.trim().is_empty();
+    let decision = |id: &str| steps.iter().any(|step| step.id == id);
+    if !decision(first) {
         return Err("The situation's first decision is not one of its decisions.".to_owned());
     }
-    for (number, step) in situation.steps.iter().enumerate() {
+    for (number, step) in steps.iter().enumerate() {
         let number = number + 1;
-        let earlier = &situation.steps[..number - 1];
+        let earlier = &steps[..number - 1];
         if blank(&step.id) || earlier.iter().any(|other| other.id == step.id) {
             return Err(format!(
                 "Decision {number} of the situation needs an id of its own."
@@ -613,14 +698,6 @@ fn check(situation: &Situation) -> Result<(), String> {
                     "An option of decision {number} leads to no decision of the situation."
                 ));
             }
-        }
-    }
-    for (number, secret) in situation.secrets.iter().enumerate() {
-        if !seat(&secret.holder) || blank(&secret.fact) {
-            return Err(format!(
-                "Secret {} of the situation needs a fact and a seat that holds it.",
-                number + 1
-            ));
         }
     }
     Ok(())
@@ -789,26 +866,21 @@ fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<
             name: leak(pc.name.trim().to_owned()),
         })
         .collect::<Vec<_>>();
-    let steps = situation
-        .steps
-        .iter()
-        .map(|step| Step {
-            id: leak(step.id.clone()),
-            seat: leak(step.seat.clone()),
-            question: leak(step.question.trim().to_owned()),
-            options: Box::leak(
-                step.options
+    let moves = match situation.form()? {
+        Form::Decisions { first, steps } => Moves::Prepared {
+            first: leak(first.to_owned()),
+            steps: decisions(steps),
+        },
+        Form::FreePlay { preparation } => Moves::Beats {
+            preparation: Box::leak(
+                preparation
                     .iter()
-                    .map(|option| Outcome {
-                        action: leak(option.action.trim().to_owned()),
-                        consequence: leak(option.consequence.trim().to_owned()),
-                        next: option.next.clone().map(leak),
-                    })
+                    .map(|note| leak(note.trim().to_owned()))
                     .collect::<Vec<_>>()
                     .into_boxed_slice(),
             ),
-        })
-        .collect::<Vec<_>>();
+        },
+    };
     let secrets = situation
         .secrets
         .iter()
@@ -827,14 +899,35 @@ fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<
         title: leak(situation.title.trim().to_owned()),
         framing: leak(situation.framing.trim().to_owned()),
         pcs: Box::leak(pcs.into_boxed_slice()),
-        moves: Moves::Prepared {
-            first: leak(situation.first.clone()),
-            steps: Box::leak(steps.into_boxed_slice()),
-        },
+        moves,
         secrets: Box::leak(secrets.into_boxed_slice()),
         common: Box::leak(common.into_boxed_slice()),
         dossiers: Box::leak(dossiers.into_boxed_slice()),
     })
+}
+
+/// The scene's decisions, as the situation gives them in `steps`.
+fn decisions(steps: &[SituationStep]) -> &'static [Step] {
+    let steps = steps
+        .iter()
+        .map(|step| Step {
+            id: leak(step.id.clone()),
+            seat: leak(step.seat.clone()),
+            question: leak(step.question.trim().to_owned()),
+            options: Box::leak(
+                step.options
+                    .iter()
+                    .map(|option| Outcome {
+                        action: leak(option.action.trim().to_owned()),
+                        consequence: leak(option.consequence.trim().to_owned()),
+                        next: option.next.clone().map(leak),
+                    })
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+        })
+        .collect::<Vec<_>>();
+    Box::leak(steps.into_boxed_slice())
 }
 
 /// The whole of `markdown`, a dossier, in parts: the text before its first heading of
