@@ -18,7 +18,7 @@
 //! stream, never the fields typed into. Keys typed in the frame it is drawn again are typed
 //! into the field that has focus once it is: after Ctrl+G, the form it turned to. What is
 //! typed after a question while it is on its way starts the next question once the table
-//! accepts it, and stays with it if refused.
+//! accepts it.
 
 use crate::chords::Chords;
 use crate::drafts::{Answer, Choice, Drafts, Question, Say, Seat};
@@ -357,8 +357,9 @@ pub struct Composer {
     /// The open beat in which the owner turned the composer to a question.
     asking: Option<u64>,
     sending: Option<Sending>,
-    /// The question's draft as it was sent, while it is on its way.
-    asked: String,
+    /// The question's draft as it was last sent: once the table accepts it, these words are
+    /// taken off the front of the draft, and what was typed after them stays.
+    question_sent: String,
     /// The table's words for why it refused what the window sent.
     refusal: Option<(Act, String)>,
     /// Why the drafts could not be read or kept.
@@ -385,7 +386,7 @@ impl Composer {
             kept,
             asking: None,
             sending: None,
-            asked: String::new(),
+            question_sent: String::new(),
             refusal: None,
             trouble,
             focus_next: None,
@@ -608,7 +609,7 @@ impl Composer {
                 (Act::Say, say.beat, self.request(say))
             }
             Form::Question(question) if self.question_unready().is_none() => {
-                self.asked.clone_from(&self.question.words);
+                self.question_sent.clone_from(&self.question.words);
                 (Act::Ask, question.beat, self.ask_request(question))
             }
             Form::Clarification(clarification) if self.answer_unready(clarification).is_none() => (
@@ -658,7 +659,7 @@ impl Composer {
                     // Words typed into what was sent, not after it, are kept whole: nothing
                     // typed is lost.
                     Act::Ask => {
-                        if let Some(after) = self.question.words.strip_prefix(&self.asked) {
+                        if let Some(after) = self.question.words.strip_prefix(&self.question_sent) {
                             self.question.words = after.to_owned();
                         }
                     }
@@ -2360,7 +2361,7 @@ mod tests {
 
         // Accepted, the question's draft is spent and the form stays for the next.
         composer.sending = Some(sent(Act::Ask));
-        composer.asked = "And the miller?".to_owned();
+        composer.question_sent = "And the miller?".to_owned();
         composer.answered(Ok("Asked the GM.".to_owned()));
         assert_eq!(composer.question.words, "");
         assert!(!composer.sending(), "The next question can follow at once");
@@ -2690,7 +2691,7 @@ mod tests {
     }
 
     /// `text` typed key by key, each with its text going down and coming up.
-    fn typing(text: &str) -> Vec<KeyboardInput> {
+    fn keys_typing(text: &str) -> Vec<KeyboardInput> {
         use bevy::input::keyboard::{Key, NativeKeyCode};
         text.chars()
             .flat_map(|typed| {
@@ -2756,15 +2757,19 @@ mod tests {
     }
 
     #[test]
-    fn a_key_typed_in_the_frame_the_composer_turns_to_a_question_reaches_the_question() {
+    fn a_key_typed_in_the_frame_ctrl_g_turns_the_composer_reaches_the_form_it_turned_to() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = keyboard(folder.path());
-        frame(&mut app, typing("Who keeps the lamp?"));
+        frame(&mut app, keys_typing("Who keeps the lamp"));
         frame(&mut app, ctrl_g());
         // The next frame draws the question, and takes its first letter.
-        frame(&mut app, typing("W"));
-        frame(&mut app, typing("ho sleeps here?"));
+        frame(&mut app, keys_typing("W"));
+        frame(&mut app, keys_typing("ho sleeps here?"));
         assert!(matches!(shown_form(&app), Form::Question(_)));
+        frame(&mut app, ctrl_g());
+        // And back: the frame that draws the say again takes the say's next key.
+        frame(&mut app, keys_typing("?"));
+        assert!(matches!(shown_form(&app), Form::Say(_)));
         let composer = app.world().resource::<Composer>();
         assert_eq!(composer.draft.words, "Who keeps the lamp?");
         assert_eq!(composer.question.words, "Who sleeps here?");
@@ -2774,11 +2779,14 @@ mod tests {
     fn the_keys_around_ctrl_g_in_one_frame_reach_the_say_before_it_and_the_question_after_it() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = keyboard(folder.path());
-        frame(&mut app, typing("Who keeps the "));
+        frame(&mut app, keys_typing("Who keeps the "));
         // A quick hand, or a slow frame: the say's last word, Ctrl+G and the question's
         // first letter all in one frame.
-        frame(&mut app, [typing("lamp?"), ctrl_g(), typing("W")].concat());
-        frame(&mut app, typing("ho sleeps here?"));
+        frame(
+            &mut app,
+            [keys_typing("lamp?"), ctrl_g(), keys_typing("W")].concat(),
+        );
+        frame(&mut app, keys_typing("ho sleeps here?"));
         assert!(matches!(shown_form(&app), Form::Question(_)));
         let composer = app.world().resource::<Composer>();
         assert_eq!(composer.draft.words, "Who keeps the lamp?");
@@ -2791,7 +2799,7 @@ mod tests {
         frame(&mut app, ctrl_g());
         // The question is drawn in a frame of its own.
         frame(&mut app, Vec::new());
-        frame(&mut app, typing(asked));
+        frame(&mut app, keys_typing(asked));
         frame(&mut app, ctrl_enter());
         assert!(app.world().resource::<Composer>().sending(), "On its way");
         app
@@ -2809,8 +2817,8 @@ mod tests {
     fn a_key_typed_in_the_frame_the_table_accepts_a_question_starts_the_next_question() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = asking(folder.path(), "Who sleeps here?");
-        accepted(&mut app, typing("A"));
-        frame(&mut app, typing("nd the mill?"));
+        accepted(&mut app, keys_typing("A"));
+        frame(&mut app, keys_typing("nd the mill?"));
         assert!(matches!(shown_form(&app), Form::Question(_)));
         let composer = app.world().resource::<Composer>();
         assert!(!composer.sending());
@@ -2821,9 +2829,9 @@ mod tests {
     fn keys_typed_while_a_question_is_on_its_way_start_the_next_question() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = asking(folder.path(), "Who sleeps here?");
-        frame(&mut app, typing(" And"));
-        frame(&mut app, typing(" the"));
-        accepted(&mut app, typing(" mill?"));
+        frame(&mut app, keys_typing(" And"));
+        frame(&mut app, keys_typing(" the"));
+        accepted(&mut app, keys_typing(" mill?"));
         assert!(matches!(shown_form(&app), Form::Question(_)));
         let composer = app.world().resource::<Composer>();
         assert_eq!(composer.question.words, " And the mill?");

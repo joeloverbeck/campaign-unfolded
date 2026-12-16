@@ -132,6 +132,8 @@ pub fn untyped(
                 text.queue_edit(typed);
             }
         } else if let Ok(window) = window.single() {
+            // As Bevy's `dispatch_focused_input` gives a frame's keys: to the entity with
+            // focus while it stands, otherwise to the window.
             let to = focus
                 .get()
                 .filter(|entity| entities.contains(*entity))
