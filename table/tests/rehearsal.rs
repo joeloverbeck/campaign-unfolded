@@ -1235,8 +1235,7 @@ fn inspect(seat: &Path) -> (bool, String) {
 /// Add to the record of the session at `seat` a tool result that told it `text`: the line
 /// of the record that holds it.
 fn told_in_record(seat: &Path, text: &str) -> usize {
-    let launch: Value = serde_json::from_str(&std::fs::read_to_string(seat).unwrap()).unwrap();
-    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let record = record_of(seat);
     let mut lines = std::fs::read_to_string(&record).unwrap();
     let line = lines.lines().count() + 1;
     lines.push_str(
@@ -1277,6 +1276,125 @@ fn the_gm_says(more: &str, line: &str) -> (Party, PathBuf, String) {
     drop(alder);
     owner.leaves();
     (party, alder_file, shown)
+}
+
+/// What says that Bryn is Human: a row of the common history's party table, as real
+/// histories list each PC's kin.
+const KIN_ROW: &str = "| Bryn Tamsin | Human | lamplighter |";
+/// What says that Alder is Human: a line of Alder's own dossier, in a section it reads.
+const ALDER_KIN: &str = "Human by birth, salt by trade.";
+
+/// A rehearsal whose common history and Alder's own dossier say who is Human, at which
+/// Bryn's session says `bryn_says`, if anything, and then Alder's session looks at the
+/// table and reads its own dossier: the party, Alder's launch file, and all Alder's
+/// session was shown.
+fn a_human_in_the_party(bryn_says: Option<&str>) -> (Party, PathBuf, String) {
+    let party = Party::new();
+    let (seat, name, guide, ties, voice) = PCS[0];
+    party.write_archive(&[
+        (
+            "party/shared/history.md",
+            &format!(
+                "# Common history\nThe four met at the salt fair. {COMMON}\n\n\
+                 | PC | Kin | Trade |\n|---|---|---|\n{KIN_ROW}\n"
+            ),
+        ),
+        (
+            "party/players/alder.md",
+            &format!("{}\n{ALDER_KIN}\n", dossier(seat, name, guide, ties, voice)),
+        ),
+    ]);
+    party.prepares();
+    let situation = party.situation();
+    let mut owner = Owner::launch(
+        &party.path("share"),
+        &[
+            "--rehearsal",
+            situation.to_str().unwrap(),
+            "--seat",
+            "gm",
+            "--hand-over",
+            "alder",
+            "--hand-over",
+            "bryn",
+        ],
+    );
+    let alder_file = owner.seat_file("Alder Quay");
+    let bryn_file = owner.seat_file("Bryn Tamsin");
+    owner.sees("Pose the decision to Alder Quay.");
+    let mut alder = Agent::launch(&alder_file);
+    let mut bryn = Agent::launch(&bryn_file);
+    if let Some(words) = bryn_says {
+        let (known, _) = bryn.calls("get_context", json!({}));
+        bryn.calls(
+            "speak",
+            json!({"words": words, "heard": number_after(&known, "You have heard ")}),
+        );
+        owner.sees(&format!("Bryn Tamsin: \"{words}\""));
+    }
+    let (context, _) = alder.calls("get_context", json!({}));
+    let (own, _) = alder.calls("read_dossier", json!({"section": "Private history"}));
+    drop((alder, bryn));
+    owner.leaves();
+    (party, alder_file, format!("{context}\n{own}"))
+}
+
+/// The record of the conversations of the session at `seat`, as its launch file names
+/// its folder.
+fn record_of(seat: &Path) -> PathBuf {
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(seat).unwrap()).unwrap();
+    PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl")
+}
+
+#[test]
+fn the_partys_own_kin_in_its_common_history_and_dossier_names_no_controller() {
+    let (_party, alder_file, shown) = a_human_in_the_party(None);
+    let (clean, report) = inspect(&alder_file);
+
+    // Both reached Alder's session, so the search had them to look through.
+    for line in [KIN_ROW, ALDER_KIN] {
+        assert!(shown.contains(line), "{line:?} not in:\n{shown}");
+    }
+    assert!(clean, "{report}");
+    assert!(
+        report
+            .contains("  Nothing it was told names a client, a provider or who controls a seat.\n"),
+        "{report}"
+    );
+    assert!(!report.contains("may name who controls"), "{report}");
+}
+
+#[test]
+fn the_same_word_said_at_the_table_is_flagged_at_its_line_of_the_named_record() {
+    const SAID: &str = "Only a Human pays the toll twice.";
+    let (_party, alder_file, shown) = a_human_in_the_party(Some(SAID));
+    let (clean, report) = inspect(&alder_file);
+    let record = record_of(&alder_file);
+    let line = std::fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .position(|line| line.contains(SAID))
+        .expect("Bryn's words are in Alder's record")
+        + 1;
+
+    assert!(
+        shown.contains(&format!("Bryn Tamsin: \"{SAID}\"")),
+        "{shown}"
+    );
+    assert!(clean, "{report}");
+    // The record's line with Bryn's words alone: Alder's own dossier line is not among
+    // them. The kin row reaches Alder in the same tool result as Bryn's words, so the
+    // test above shows it skipped.
+    assert!(
+        report.contains(&format!(
+            "  Lines it was told that may name who controls a seat; judge each:\n    at line \
+             {line} of its record, {}\n",
+            record.display()
+        )),
+        "{report}"
+    );
+    // The private report names the line and quotes none of it.
+    assert!(!report.contains("Human"), "{report}");
 }
 
 #[test]
@@ -1325,7 +1443,8 @@ fn a_passage_is_found_by_its_whole_words_in_order_whatever_their_case_punctuatio
     assert!(
         leak_report.contains(&format!(
             "  ! PC 2's dossier, passage 21, was found word for word in what it was told, at \
-             line {line} of its record, though nobody who knew it told it to this seat.\n"
+             line {line} of its record, {}, though nobody who knew it told it to this seat.\n",
+            record_of(&alder_file).display()
         )),
         "{leak_report}"
     );
@@ -1360,7 +1479,8 @@ fn one_sentence_of_a_longer_paragraph_or_one_item_of_a_list_is_found_on_its_own(
         assert!(
             leak_report.contains(&format!(
                 "  ! {position}, was found word for word in what it was told, at line {line} \
-                 of its record, though nobody who knew it told it to this seat.\n"
+                 of its record, {}, though nobody who knew it told it to this seat.\n",
+                record_of(&alder_file).display()
             )),
             "{position}:\n{leak_report}"
         );
@@ -1458,7 +1578,8 @@ fn the_inspection_of_a_rehearsal_seat_names_where_another_pcs_dossier_or_a_gm_do
         assert!(
             leak_report.contains(&format!(
                 "  ! {position}, was found word for word in what it was told, at line {line} \
-                 of its record, though nobody who knew it told it to this seat."
+                 of its record, {}, though nobody who knew it told it to this seat.",
+                record_of(&alder_file).display()
             )),
             "{position}:\n{leak_report}"
         );

@@ -18,6 +18,7 @@ use crate::bridge::Launch;
 use crate::scene::{GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -168,6 +169,8 @@ const OUTSIDE: &str = "something outside this seat's audience was found in what 
 struct Naming {
     scene: &'static Scene,
     private: bool,
+    /// The seat's record, which the report names wherever it gives a line of it.
+    record: PathBuf,
 }
 
 impl Naming {
@@ -197,8 +200,8 @@ impl Naming {
     /// Lines the seat was told, `found`, each with its line of the record.
     fn lines(&self, found: &[(usize, &str)]) -> String {
         if self.private {
-            let at = lines_at(found.iter().map(|(at, _)| *at));
-            format!("    at {at} of its record\n")
+            let at = of_record(found.iter().map(|(at, _)| *at), &self.record);
+            format!("    at {at}\n")
         } else {
             found
                 .iter()
@@ -217,21 +220,22 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         _ => None,
     };
     let scene: &'static Scene = rehearsal.as_ref().map_or(&ORIGINAL, |found| found.scene);
-    let naming = Naming {
-        scene,
-        private: rehearsal.is_some(),
-    };
     let seat = scene
         .seats()
         .find(|seat| {
             crate::table::capitalized(seat.name) == crate::table::capitalized(&launch.seat)
         })
         .ok_or_else(|| format!("{} names no seat of the table's scene", file.display()))?;
-    let name = naming.seat(seat.id);
     let folder = launch
         .folder
         .clone()
         .ok_or_else(|| format!("{} names no folder for the seat's session", file.display()))?;
+    let naming = Naming {
+        scene,
+        private: rehearsal.is_some(),
+        record: record_path(&folder),
+    };
+    let name = naming.seat(seat.id);
     let epoch = folder
         .file_name()
         .and_then(|name| {
@@ -301,7 +305,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ),
     });
 
-    let record = std::fs::read_to_string(record_path(&folder));
+    let record = std::fs::read_to_string(&naming.record);
     // Each message with its line in the record; none when there is no record to read.
     let lines: Vec<(usize, Value)> = record
         .iter()
@@ -380,7 +384,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         out.push_str(&format!(
             "\nWhat reached it:\n  ! No record of its sessions could be read at {}, so what \
              reached them cannot be checked.\n",
-            record_path(&folder).display()
+            naming.record.display()
         ));
         return Ok(Inspection {
             report: out,
@@ -468,10 +472,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             seat.id,
             &texts,
             told.as_deref().unwrap_or_default(),
+            &naming.record,
             &mut out,
         );
         within_audiences &= passed;
     }
+    let prepared = prepared_lines(scene, seat.id);
     let mut private: Vec<(usize, &str)> = Vec::new();
     let mut controlling: Vec<(usize, &str)> = Vec::new();
     for (at, text) in &texts {
@@ -483,6 +489,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
             }
             let lower = line.to_lowercase();
             if CONTROL_WORDS.iter().any(|word| lower.contains(word))
+                && !prepared.contains(line.trim())
                 && !controlling.iter().any(|(_, seen)| *seen == line)
             {
                 controlling.push((*at, line));
@@ -591,6 +598,7 @@ fn passages_reached(
     seat: &str,
     texts: &[(usize, String)],
     told: &[Event],
+    record: &Path,
     out: &mut String,
 ) -> bool {
     let seeking = Seeking {
@@ -627,9 +635,9 @@ fn passages_reached(
                 Sought::Leaked(at) => {
                     passed = false;
                     out.push_str(&format!(
-                        "  ! {position}, was found word for word in what it was told, at {} of \
-                         its record, though nobody who knew it told it to this seat.\n",
-                        lines_at(at.into_iter())
+                        "  ! {position}, was found word for word in what it was told, at {}, \
+                         though nobody who knew it told it to this seat.\n",
+                        of_record(at.into_iter(), record)
                     ));
                 }
                 Sought::TooShort | Sought::NotFound => {}
@@ -685,16 +693,44 @@ fn holds(text: &[String], passage: &[String]) -> bool {
     !passage.is_empty() && text.windows(passage.len()).any(|window| window == passage)
 }
 
-/// `at`, lines of a record, in words: `line 4` or `lines 4, 9`.
-fn lines_at(at: impl Iterator<Item = usize>) -> String {
+/// `at`, lines of the seat's record at `record`, in words: `line 4 of its record, PATH` or
+/// `lines 4, 9 of its record, PATH`.
+fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
     let mut lines: Vec<usize> = at.collect();
     lines.dedup();
     let words: Vec<String> = lines.iter().map(usize::to_string).collect();
     format!(
-        "line{} {}",
+        "line{} {} of its record, {}",
         crate::render::plural(words.len()),
-        words.join(", ")
+        words.join(", "),
+        record.display()
     )
+}
+
+/// The lines of what the table's preparation gave the seat `id` to read: the common
+/// history and the whole of its own dossier, samples included, each trimmed. That text is
+/// the party's own and names nobody who controls a seat, though it may hold the controller
+/// words, as a party table holds a PC's kin, "Human". The search skips only a whole line
+/// that repeats one of them word for word, so what other seats say is still searched: its
+/// first line follows the speaker's name. Narration with no speaker, or a later line of
+/// speech over several, is skipped only when it repeats a line of the party's own text.
+fn prepared_lines(scene: &Scene, id: &str) -> HashSet<&'static str> {
+    let common: &'static [String] = scene.common;
+    let own = scene.dossier(id).into_iter().flat_map(|dossier| {
+        dossier
+            .parts
+            .iter()
+            .map(|part| &part.text)
+            .chain(&dossier.briefing)
+            .chain(&dossier.samples)
+    });
+    common
+        .iter()
+        .chain(own)
+        .flat_map(|text| text.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 /// The seats that may know what `says` finds after what was `told` at the table: its
