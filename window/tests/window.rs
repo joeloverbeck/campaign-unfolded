@@ -903,6 +903,12 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_meas
     moment
         .seat
         .captures(&moment.picture("the-scene-has-ended-1920x1080.png"));
+    let light = moment.seat.presses("theme-light");
+    assert_eq!(look_of(&light), ("light".to_owned(), 1.0));
+    assert_eq!(light["observation"]["notice"], report["notice"]);
+    moment
+        .seat
+        .captures(&moment.picture("the-scene-has-ended-light-1920x1080.png"));
     let _ = (&mut moment.gm, &mut moment.garrow, &mut moment.maren);
 }
 
@@ -965,6 +971,12 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
     moment
         .seat
         .captures(&moment.picture("no-longer-yours-1280x720.png"));
+    let light = moment.seat.presses("theme-light");
+    assert_eq!(look_of(&light), ("light".to_owned(), 1.0));
+    assert_eq!(light["observation"]["notice"], report["notice"]);
+    moment
+        .seat
+        .captures(&moment.picture("no-longer-yours-light-1280x720.png"));
     let _ = (&mut moment.gm, &mut moment.garrow);
 }
 
@@ -2562,6 +2574,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     for shown in ["dice", "total", "result"] {
         assert!(maren[shown].is_null(), "{maren:#}");
     }
+    seat.captures(&moment.picture("a-companion-s-check-dark-1280x720.png"));
     seat.presses("theme-light");
     seat.captures(&moment.picture("a-companion-s-check-light-1280x720.png"));
 
@@ -2602,6 +2615,10 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     assert_eq!(at_once["played"], true);
     assert_eq!(spaced["settled"], true, "{spaced:#}");
     seat.captures(&moment.picture("a-companion-s-roll-settled-light-1280x720.png"));
+    let dark = seat.presses("theme-dark");
+    assert_eq!(look_of(&dark), ("dark".to_owned(), 1.0));
+    assert_eq!(tray(&dark["observation"], "Maren Esk"), at_once);
+    seat.captures(&moment.picture("a-companion-s-roll-settled-dark-1280x720.png"));
 
     // In beat 2 the reader is scrolled back when Garrow rolls: the roll is shown settled.
     follows(
