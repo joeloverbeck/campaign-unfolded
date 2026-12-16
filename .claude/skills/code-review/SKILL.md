@@ -72,6 +72,8 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 - The implementer's evidence as claims to verify: what it ran and what each run printed, without its reading of them.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong; (d) implementer evidence the diff does not bear out. Quote the spec line for each finding. Under 400 words."
 
+Both briefs also say: "A claim about how code outside the diff behaves cites its `file:line`." A reviewer once said a function passed what it fails, and only a probe told the finding's true half from its false one (#94).
+
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
 ### 5. Aggregate
