@@ -219,37 +219,37 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     let launch = Launch::read(file)?;
     let store = launch.socket.with_extension("sqlite");
     let rehearsal = match crate::store::recorded_scene(&store) {
-        Some(held) if held != ORIGINAL.id => Some(crate::rehearsal::inspected(&store, &held)?),
-        Some(_) => None,
+        Ok(Some(held)) if held != ORIGINAL.id => Some(crate::rehearsal::inspected(&store, &held)?),
+        Ok(Some(_)) => None,
         // The rehearsal's store is made, holding its scene, on the table's first run. Without
         // the scene, the seat's name and the passages to look for are unknown: the report
         // names neither, lest it give a word of the party's.
-        None if crate::rehearsal::prepared(&store) => {
-            let (report, failure) = if store.exists() {
-                (
+        found if crate::rehearsal::prepared(&store) => {
+            let (report, failure) = match found {
+                Err(_) => (
                     format!(
                         "The rehearsal's store, {}, holds no scene that can be read, so its \
                          seats cannot be inspected.\n",
                         store.display()
                     ),
                     UNREAD_SCENE,
-                )
-            } else {
-                (
+                ),
+                Ok(_) => (
                     format!(
                         "The table has not yet run the rehearsal prepared for its store, {}, \
                          so its seats cannot be inspected.\n",
                         store.display()
                     ),
                     NOT_RUN,
-                )
+                ),
             };
             return Ok(Inspection {
                 report,
                 failure: Some(failure),
             });
         }
-        None => None,
+        // The seats of the table's own scene are named by it, whatever its store holds.
+        Ok(None) | Err(_) => None,
     };
     let scene: &'static Scene = rehearsal.as_ref().map_or(&ORIGINAL, |found| found.scene);
     let seat = scene

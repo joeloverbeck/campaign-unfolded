@@ -153,16 +153,35 @@ fn stored(number: impl TryInto<i64>) -> i64 {
     number.try_into().unwrap_or(i64::MAX)
 }
 
-/// The id of the scene the store at `path` holds, when it can be read and holds one. The
-/// store is only read: nothing is created or changed.
-pub(crate) fn recorded_scene(path: &Path) -> Option<String> {
-    let connection =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    connection
-        .query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
-            row.get(0)
-        })
-        .ok()
+/// The id of the scene the store at `path` holds, or none when it holds none: when no store
+/// is there yet, or one the table made but has not started a scene in, which `Store::open`
+/// starts afresh. A store that cannot be read is an error naming its path. The store is only
+/// read: nothing is created or changed.
+pub(crate) fn recorded_scene(path: &Path) -> Result<Option<String>, String> {
+    let unread = |error: &dyn std::fmt::Display| {
+        format!("the store {} cannot be read: {error}", path.display())
+    };
+    if !path.try_exists().map_err(|error| unread(&error))? {
+        return Ok(None);
+    }
+    let read = || -> rusqlite::Result<Option<String>> {
+        let connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let has_meta: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_meta {
+            return Ok(None);
+        }
+        connection
+            .query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
+                row.get(0)
+            })
+            .optional()
+    };
+    read().map_err(|error| unread(&error))
 }
 
 impl Store {

@@ -585,6 +585,49 @@ fn garrow_told_marens_dossier(rehearsal: &Rehearsal) -> (PathBuf, String) {
 }
 
 #[test]
+fn a_rehearsal_is_not_prepared_at_a_store_that_cannot_be_read() {
+    let rehearsal = Rehearsal::new();
+    let store = PathBuf::from(rehearsal.store());
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, "not a store").unwrap();
+
+    let (prepared, said) = rehearsal.prepare();
+
+    assert!(!prepared, "{said}");
+    assert!(
+        said.contains(&format!(
+            "The rehearsal is not prepared: the store {} cannot be read",
+            store.display()
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("is prepared"), "{said}");
+    assert!(!said.contains("Garrow"), "{said}");
+    assert!(
+        !rehearsal
+            .path("share/campaign-unfolded/free-play-rehearsal.prepared.json")
+            .exists()
+    );
+}
+
+/// The table makes its store empty before it writes anything to it, so a first run that
+/// ends there leaves an empty store, which the table starts afresh on its next run.
+#[test]
+fn a_rehearsal_is_prepared_at_an_empty_store_the_table_left_unstarted() {
+    let rehearsal = Rehearsal::new();
+    let store = PathBuf::from(rehearsal.store());
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, "").unwrap();
+
+    let said = rehearsal.prepares();
+
+    assert!(
+        said.contains("The rehearsal is prepared for free play"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_the_store_alone() {
     let rehearsal = Rehearsal::new();
     rehearsal.prepares();
