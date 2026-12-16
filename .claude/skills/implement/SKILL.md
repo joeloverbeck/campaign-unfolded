@@ -14,6 +14,6 @@ Run typechecking regularly, single test files regularly, and the full test suite
 
 Once done, commit your work to the current branch, or to a new branch when the current one is `main`.
 
-Then call the Skill tool with "code-review" to review the work. Commit any fixes on top.
+Then call the Skill tool with "code-review" to review the work. Before fixing a finding, read the repair rules the root instructions list and classify the finding as `OPS-3` says. Commit any fixes on top.
 
 Finally, open the pull request with the "pr" skill, closing the ticket, and merge it as [`docs/agents/merging.md`](../../../docs/agents/merging.md) says.
