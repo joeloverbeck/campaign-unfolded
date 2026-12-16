@@ -1,5 +1,9 @@
 //! What several test binaries share: stand-in programs on the owner's PATH, and a seat's
 //! tool server started as its client session would start it.
+//!
+//! `window/tests` compiles this module by path too, so it may use only crates both
+//! packages list as dev-dependencies. Helpers only the table's tests need go beside it, as
+//! `tests/sample` does.
 
 #![allow(dead_code)]
 
