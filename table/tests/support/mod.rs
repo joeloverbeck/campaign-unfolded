@@ -24,6 +24,7 @@ pub fn program(name: &str) -> PathBuf {
     };
     let beside_window = option_env!("CARGO_BIN_EXE_campaign-window")
         .map(|window| Path::new(window).with_file_name(name));
+    let cargo_built = built.is_some();
     let program = built
         .map(PathBuf::from)
         .or(beside_window)
@@ -33,7 +34,52 @@ pub fn program(name: &str) -> PathBuf {
         "{} is not built: build it with `cargo build --locked -p campaign-table`",
         program.display()
     );
+    // Cargo builds its own programs for the table's tests, but the window's tests take the
+    // ones beside the window's program, which `cargo test -p campaign-window` leaves as
+    // they were: after an edit or a `scripts/mutate` of the table, they are stale. The table
+    // starts `campaign-seat` from beside itself, so both are checked.
+    if !cargo_built {
+        for table_program in ["campaign-table", "campaign-seat"] {
+            let table_program = program.with_file_name(table_program);
+            if let Some(changed) = built_before(&table_program) {
+                panic!(
+                    "{} was built before {} changed: rebuild it with \
+                     `cargo build --locked -p campaign-table`",
+                    table_program.display(),
+                    changed.display()
+                );
+            }
+        }
+    }
     program
+}
+
+/// The first source `program` was built from that changed or went away after it was built,
+/// by the dep-info Cargo writes beside it: `<program>.d`, the program's path, then its
+/// sources, with each space in a path escaped.
+pub fn built_before(program: &Path) -> Option<PathBuf> {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified());
+    let built = modified(program)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", program.display()));
+    let info = program.with_extension("d");
+    let dep_info = std::fs::read_to_string(&info).unwrap_or_else(|error| {
+        panic!(
+            "cannot read {}, which Cargo writes beside {}: {error}",
+            info.display(),
+            program.display()
+        )
+    });
+    let (_, sources) = dep_info
+        .lines()
+        .next()
+        .and_then(|line| line.split_once(": "))
+        .unwrap_or_else(|| panic!("{} names no sources", info.display()));
+    sources
+        .replace("\\ ", "\0")
+        .split(' ')
+        .filter(|source| !source.is_empty())
+        .map(|source| PathBuf::from(source.replace('\0', " ")))
+        .find(|source| modified(source).map_or(true, |changed| changed > built))
 }
 
 /// What one turn of a seat showed when judged as a role of free play: what kept it from

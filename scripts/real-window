@@ -29,6 +29,16 @@ if ! command -v xdotool >/dev/null; then
   exit 1
 fi
 
+# Each run's table claims its socket in a new folder of the temporary directory, the run's
+# deepest path, and a Unix socket's path holds at most this many bytes.
+socket_bytes=107
+socket="${TMPDIR:-/tmp}/cw-x11-XXXXXX/campaign-unfolded/free-play.sock"
+length=$(printf %s "$socket" | wc -c)
+if ((length > socket_bytes)); then
+  echo "The table's socket would be $length bytes, at $socket, and a Unix socket's path holds at most $socket_bytes: set TMPDIR to a shorter folder, such as TMPDIR=/tmp." >&2
+  exit 1
+fi
+
 cd "$(git rev-parse --show-toplevel)"
 # The table's programs, which the test starts beside the window's, and the test itself, so
 # the deadline below measures only the run.

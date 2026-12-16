@@ -13,7 +13,7 @@ An implementer builds one ticket in a worktree of its own, on its own branch, fr
 
 Keep it under 30 lines:
 - the branch and its head SHA, from `git rev-parse`;
-- each acceptance criterion, with the test that shows it;
+- each acceptance criterion, with the test that shows it and how that test was shown red;
 - the discrepancies you resolved;
 - the `scripts/check-workspace` result;
 - anything left open.
