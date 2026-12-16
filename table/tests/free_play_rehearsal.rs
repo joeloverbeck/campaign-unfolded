@@ -596,7 +596,7 @@ fn a_rehearsal_is_not_prepared_at_a_store_that_cannot_be_read() {
     assert!(!prepared, "{said}");
     assert!(
         said.contains(&format!(
-            "The rehearsal is not prepared: the store {} holds no scene that can be read",
+            "The rehearsal is not prepared: the store {} cannot be read",
             store.display()
         )),
         "{said}"
@@ -607,6 +607,23 @@ fn a_rehearsal_is_not_prepared_at_a_store_that_cannot_be_read() {
         !rehearsal
             .path("share/campaign-unfolded/free-play-rehearsal.prepared.json")
             .exists()
+    );
+}
+
+/// The table makes its store empty before it writes anything to it, so a first run that
+/// ends there leaves an empty store, which the table starts afresh on its next run.
+#[test]
+fn a_rehearsal_is_prepared_at_an_empty_store_the_table_left_unstarted() {
+    let rehearsal = Rehearsal::new();
+    let store = PathBuf::from(rehearsal.store());
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, "").unwrap();
+
+    let said = rehearsal.prepares();
+
+    assert!(
+        said.contains("The rehearsal is prepared for free play"),
+        "{said}"
     );
 }
 
