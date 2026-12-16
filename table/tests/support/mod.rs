@@ -64,7 +64,8 @@ pub fn built_before(program: &Path) -> Option<PathBuf> {
     let info = program.with_extension("d");
     let dep_info = std::fs::read_to_string(&info).unwrap_or_else(|error| {
         panic!(
-            "cannot read {}, which Cargo writes beside {}: {error}",
+            "cannot read {}, which Cargo writes beside {}: {error}. Build it with \
+             `cargo build --locked -p campaign-table`",
             info.display(),
             program.display()
         )

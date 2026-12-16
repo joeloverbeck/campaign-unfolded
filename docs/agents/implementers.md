@@ -3,7 +3,7 @@
 An implementer builds one ticket in a worktree of its own, on its own branch, from the integration branch its brief names. The brief adds the ticket, the spec and any notes. This page is the rest.
 
 1. **Start on the integration branch.** Run `git fetch origin`, then `git merge-base --is-ancestor origin/<integration> HEAD`. When that fails, run `git reset --hard origin/<integration>`: a new worktree starts from the main checkout's branch and holds nothing yet.
-2. **Build test-first** with the `tdd` skill. Show each new check red before green, opt-in and stand-in checks included. When a new check passes at once, show it red with `scripts/mutate`.
+2. **Build test-first** with the `tdd` skill. Show each new check red before green, opt-in and stand-in checks included. When a new check passes at once, show it red with `scripts/mutate`. A run of the old code instead builds in a worktree with a target directory of its own: the table's programs hold the checkout they were built from, and one built into this checkout's `target/` stays there and fails its rehearsal tests.
 3. **Edit files with the Edit tool**, with several calls in one message for several sites. A hook refuses in-place pattern edits.
 4. **Wait out a refused build** as the refusal says, because builds run one at a time in the session's memory scope. Stop and report any other hook or permission refusal.
 5. **Check clients without recording.** A change to a launch profile source, listed in `scripts/check-workspace`, makes it run `scripts/check-clients … --no-record`. Show each new negative control red. Recording a check is a live run's step. When a client is past its pin, report that: its pin moves first, as [Moving a pin](clients.md#moving-a-pin) says.
