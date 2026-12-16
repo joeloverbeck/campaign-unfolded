@@ -127,6 +127,37 @@
 //! control again listing folders of the owner's home. The next live run confirms the
 //! subscription route.
 //!
+//! The Claude Code pin moved from 2.1.348 to 2.1.349 on 2026-12-16, with no live run
+//! between. Checked with `scripts/compare-claude-versions 2.1.348 2.1.349`: `claude --help`
+//! is the same text, and no name the table relies on is gone from 2.1.349. Eight of those
+//! names are on a different number of the lines that `strings -n 6` prints:
+//! `--resume`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `HTTP_PROXY`,
+//! `crossSessionInbound`, `enabledPlugins`, `mcpServers` and `subscriptionType`. The 60
+//! characters on either side of each place they occur were compared as for 2.1.348.
+//! `ANTHROPIC_API_KEY`, `HTTP_PROXY`, `enabledPlugins` and `subscriptionType` occur as
+//! often in both, with other strings stored next to them. `--resume` occurs as often too,
+//! with one new message beside it, on `claude agents --json`. `mcpServers` is in one place
+//! more, a message about invalid entries in an MCP configuration. `ANTHROPIC_BASE_URL` is
+//! in four places more: three messages that say to set it on a runner, around auto mode
+//! and its safety check, and one pattern that matches the name. A seat runs in `dontAsk`
+//! mode and never inherits the variable. `crossSessionInbound` is in three places
+//! more, all messages for a peer message refused from a session of another config
+//! directory, which is what the profile's `refuse` asks for.
+//!
+//! The one variable the script lists as gone, `CLAUDE_CODE_REMOTE_TOOLS_SERVEM`, is again
+//! `CLAUDE_CODE_REMOTE_TOOLS_SERVE` cut one letter late, and both releases have that name.
+//! The profile sets none of the twelve variables new in 2.1.349, and a session inherits
+//! only `INHERITED`. The documentation's list of variables, read the same day at
+//! https://code.claude.com/docs/en/env-vars, names none of them. Claude Code's changelog,
+//! read at
+//! https://github.com/anthropics/claude-code/blob/6db6a63d593b8ec418e01b68639f16b63ca2f21c/CHANGELOG.md,
+//! has no entry for 2.1.349 yet: its newest is 2.1.348.
+//!
+//! The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.349 as
+//! `scripts/check-clients claude --no-record` on 2026-12-16, passed, its full-paths
+//! control again listing folders of the owner's home. The next live run confirms the
+//! subscription route.
+//!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
 //! `--version`, `--profile`, `-C/--cd`, `resume --last` and `login status`, as the
@@ -233,7 +264,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.348",
+        version: "2.1.349",
         model: "opus",
         effort: "high",
     },
