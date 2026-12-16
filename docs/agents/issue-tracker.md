@@ -23,6 +23,7 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 Run each check an issue's done-when names against today's code while writing the issue:
 
 - **A test named as the one that goes red.** Run the mutation with `scripts/mutate` and see that test go red. A test that matches the code's message by its words can be checking another path that prints the same words.
+- **A new test that must fail before the fix.** Word it as "Each new test goes red on the old behaviour: a run before the fix, or a `scripts/mutate` probe that restores it." Both are the evidence `CODING_STANDARDS.md` accepts, and a reviewer reading "before the fix" literally would flag the probe.
 - **A command whose result decides done**, such as a search that should come back empty. Run it, and check that it matches only what the change removes: `grep -w` for a name.
 
 ## Pull requests as a triage surface
