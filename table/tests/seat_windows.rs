@@ -78,8 +78,8 @@ impl Table {
         sample::pack(table.dir.path(), &sample::situation());
         let situation = table.dir.path().join("situation.json");
         // The preparation is recorded beside the store, and the table's first run, which
-        // reads nothing here, starts the rehearsal's scene in the store: only then does an
-        // inspection look for passages of the party's documents.
+        // reads nothing here, starts the rehearsal's scene in the store: before it, an
+        // inspection of a seat fails, for it cannot know what passages to look for.
         for flag in ["--prepare-rehearsal", "--rehearsal"] {
             let ran = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
                 .arg(flag)
