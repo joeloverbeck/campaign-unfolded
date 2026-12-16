@@ -148,7 +148,6 @@ fn window(launch: table::Launch, woken: bool) -> App {
         }),
         ..default()
     }));
-    app.add_plugins(unfolded_tabletop::window_size::WindowSizeLogPlugin);
     // The window sleeps until something happens to it: input, a change to the window, or
     // the table telling it something, which wakes it through the shared window waker. No
     // frame runs on a timer, so an idle window draws nothing, and the real-window route's
