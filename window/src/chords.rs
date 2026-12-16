@@ -5,16 +5,22 @@
 //! quick hand, a slow frame or xdotool gives them. What is held is followed key by key in
 //! the order the keys came, and kept from one frame to the next: read once the frame has
 //! them all, Ctrl would already be up and the chord missed. The field with focus reads Ctrl
-//! that way, so its key would be typed into the field: the chord's key types nothing.
+//! that way, so its key would be typed into the field: the chord's key types nothing. A key
+//! after a chord in the same frame waits until the chord was acted on, and is typed in the
+//! next frame.
 
+use bevy::ecs::entity::Entities;
 use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput, NativeKey};
 use bevy::input::{ButtonInput, ButtonState};
-use bevy::input_focus::InputFocus;
-use bevy::prelude::{Has, KeyCode, Local, MessageMutator, MessageReader, Query, Res, With};
+use bevy::input_focus::{FocusedInput, InputFocus};
+use bevy::prelude::{
+    Commands, Entity, Has, KeyCode, Local, MessageMutator, MessageReader, Query, Res, With,
+};
 use bevy::text::{EditableText, TextEdit, TextReadWriteMode};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::TextInput;
+use bevy::window::PrimaryWindow;
 
 /// Which Ctrl keys are held, from one frame to the next.
 #[derive(Default)]
@@ -82,12 +88,21 @@ impl Chords<'_, '_> {
 /// held, and the Enter off Ctrl+Enter: a chord types nothing. And while Ctrl is still down
 /// as the frame ends, the field would type none of the frame's keys: the keys that came
 /// before Ctrl went down are typed into it here.
+///
+/// The field takes all of a frame's keys at once, and the chord is acted on after them. So a
+/// key pressed after a chord in its frame waits: it types nothing in this frame, and is
+/// typed at the start of the next, into what has focus once the chord was acted on. A key
+/// after Ctrl+G is typed into the question it turned to.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and types into.
 pub fn untyped(
     mut keys: MessageMutator<KeyboardInput>,
     mut lost: MessageReader<KeyboardFocusLost>,
     mut held: Local<Held>,
+    mut waiting: Local<Vec<KeyboardInput>>,
     buttons: Res<ButtonInput<Key>>,
     focus: Res<InputFocus>,
+    window: Query<Entity, With<PrimaryWindow>>,
+    entities: &Entities,
     mut fields: Query<
         (
             &mut EditableText,
@@ -96,6 +111,7 @@ pub fn untyped(
         ),
         With<TextInput>,
     >,
+    mut commands: Commands,
 ) {
     if lost.read().count() > 0 {
         held.clear();
@@ -107,12 +123,39 @@ pub fn untyped(
         .filter(|(text, mode, disabled)| {
             **mode == TextReadWriteMode::Editable && !disabled && !text.is_composing()
         });
+    // The keys that waited for last frame's chords, before this frame's, as the field with
+    // focus would have taken them: as it takes this frame's keys, or typed here while Ctrl
+    // is down.
+    for key in waiting.drain(..) {
+        if let Some((text, ..)) = &mut field {
+            if let Some(typed) = typing(&key, text.allow_newlines) {
+                text.queue_edit(typed);
+            }
+        } else if let Ok(window) = window.single() {
+            // As Bevy's `dispatch_focused_input` gives a frame's keys: to the entity with
+            // focus while it stands, otherwise to the window.
+            let to = focus
+                .get()
+                .filter(|entity| entities.contains(*entity))
+                .unwrap_or(window);
+            commands.trigger(FocusedInput::new(to, key, window));
+        }
+    }
+    let mut chorded = false;
     for key in keys.read() {
         if held.follow(key) {
+            chorded = true;
             key.text = None;
             if key.logical_key == Key::Enter {
                 key.logical_key = Key::Unidentified(NativeKey::Unidentified);
             }
+        } else if chorded
+            && key.state == ButtonState::Pressed
+            && !matches!(key.key_code, KeyCode::ControlLeft | KeyCode::ControlRight)
+        {
+            waiting.push(key.clone());
+            key.text = None;
+            key.logical_key = Key::Unidentified(NativeKey::Unidentified);
         } else if let Some((text, ..)) = &mut field
             && key.state == ButtonState::Pressed
             && let Some(typed) = typing(key, text.allow_newlines)
@@ -230,16 +273,16 @@ mod tests {
                 .after(untyped),
             );
         let character = |text: &str| Key::Character(text.into());
-        // One frame: "h", Ctrl+G, Enter alone, then Ctrl+Enter.
+        // One frame: "h", Enter alone, Ctrl+G, then Ctrl+Enter.
         for key in [
             typed(KeyH, Pressed, "h", character("h")),
             typed(KeyH, Released, "", character("h")),
+            typed(Enter, Pressed, "\r", Key::Enter),
+            typed(Enter, Released, "", Key::Enter),
             key(ControlLeft, Pressed),
             typed(KeyG, Pressed, "g", character("g")),
             typed(KeyG, Released, "", character("g")),
             key(ControlLeft, Released),
-            typed(Enter, Pressed, "\r", Key::Enter),
-            typed(Enter, Released, "", Key::Enter),
             key(ControlLeft, Pressed),
             typed(Enter, Pressed, "\r", Key::Enter),
             typed(Enter, Released, "", Key::Enter),
@@ -254,13 +297,77 @@ mod tests {
             read,
             &[
                 (KeyH, Some("h".to_owned()), character("h")),
+                (Enter, Some("\r".to_owned()), Key::Enter),
                 (ControlLeft, None, Key::Control),
                 (KeyG, None, character("g")),
-                (Enter, Some("\r".to_owned()), Key::Enter),
                 (ControlLeft, None, Key::Control),
                 (Enter, None, unidentified),
             ],
-            "The chord's keys type nothing, and the keys around them type as they did"
+            "The chord's keys type nothing, and the keys before them type as they did"
+        );
+    }
+
+    #[test]
+    fn a_key_after_a_chord_in_its_frame_waits_and_is_typed_into_the_field_in_the_next_frame() {
+        use ButtonState::{Pressed, Released};
+        use KeyCode::{ControlLeft, KeyG, KeyI};
+        use bevy::input_focus::{FocusedInput, InputFocus};
+        use bevy::prelude::*;
+        use bevy::ui_widgets::TextInput;
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin)
+            .init_resource::<Read>()
+            .add_systems(PreUpdate, untyped.after(bevy::input::InputSystems))
+            .add_systems(
+                PreUpdate,
+                (|mut keys: MessageReader<KeyboardInput>, mut read: ResMut<Read>| {
+                    for key in keys.read() {
+                        if key.state == Pressed {
+                            let text = key.text.as_ref().map(ToString::to_string);
+                            read.0.push((key.key_code, text, key.logical_key.clone()));
+                        }
+                    }
+                })
+                .after(untyped),
+            );
+        app.world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow));
+        let field = app.world_mut().spawn(TextInput).id();
+        app.world_mut()
+            .insert_resource(InputFocus::from_entity(field));
+        // What the field with focus is given apart from the frame's own keys.
+        #[derive(Resource, Default)]
+        struct Given(Vec<(Entity, Option<String>)>);
+        app.init_resource::<Given>().add_observer(
+            |given: On<FocusedInput<KeyboardInput>>, mut to: ResMut<Given>| {
+                let text = given.input.text.as_ref().map(ToString::to_string);
+                to.0.push((given.focused_entity, text));
+            },
+        );
+        let character = |text: &str| Key::Character(text.into());
+        for key in [
+            key(ControlLeft, Pressed),
+            typed(KeyG, Pressed, "g", character("g")),
+            typed(KeyG, Released, "", character("g")),
+            key(ControlLeft, Released),
+            typed(KeyI, Pressed, "i", character("i")),
+            typed(KeyI, Released, "", character("i")),
+        ] {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+        let unidentified = Key::Unidentified(NativeKey::Unidentified);
+        assert_eq!(
+            app.world().resource::<Read>().0.last(),
+            Some(&(KeyI, None, unidentified)),
+            "The key after the chord types nothing in its frame"
+        );
+        assert_eq!(app.world().resource::<Given>().0, []);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Given>().0,
+            [(field, Some("i".to_owned()))],
+            "It is given to the field with focus in the next frame"
         );
     }
 

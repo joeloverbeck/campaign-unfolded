@@ -15,7 +15,10 @@
 //! with their seat in the table's private data folder as they are typed, so arriving
 //! entries, turning to the other form, closing the window and opening it again leave each
 //! as it was. Only what the composer asks for is drawn again: arriving entries redraw the
-//! stream, never the fields typed into.
+//! stream, never the fields typed into. Keys typed in the frame it is drawn again are typed
+//! into the field that has focus once it is: after Ctrl+G, the form it turned to. What is
+//! typed after a question while it is on its way starts the next question once the table
+//! accepts it.
 
 use crate::chords::Chords;
 use crate::drafts::{Answer, Choice, Drafts, Question, Say, Seat};
@@ -354,6 +357,9 @@ pub struct Composer {
     /// The open beat in which the owner turned the composer to a question.
     asking: Option<u64>,
     sending: Option<Sending>,
+    /// The question's draft as it was last sent: once the table accepts it, these words are
+    /// taken off the front of the draft, and what was typed after them stays.
+    question_sent: String,
     /// The table's words for why it refused what the window sent.
     refusal: Option<(Act, String)>,
     /// Why the drafts could not be read or kept.
@@ -380,6 +386,7 @@ impl Composer {
             kept,
             asking: None,
             sending: None,
+            question_sent: String::new(),
             refusal: None,
             trouble,
             focus_next: None,
@@ -602,6 +609,7 @@ impl Composer {
                 (Act::Say, say.beat, self.request(say))
             }
             Form::Question(question) if self.question_unready().is_none() => {
+                self.question_sent.clone_from(&self.question.words);
                 (Act::Ask, question.beat, self.ask_request(question))
             }
             Form::Clarification(clarification) if self.answer_unready(clarification).is_none() => (
@@ -637,7 +645,8 @@ impl Composer {
         self.refusal = None;
     }
 
-    /// What the table answered to what the window sent. Accepted, its draft is spent;
+    /// What the table answered to what the window sent. Accepted, its draft is spent, and
+    /// what was typed after a question while it was on its way is the next question's;
     /// refused, the draft stays, with the table's words for why.
     pub fn answered(&mut self, answer: Result<String, String>) {
         let Some(sending) = self.sending.take() else {
@@ -647,7 +656,13 @@ impl Composer {
             Ok(_) => {
                 match sending.act {
                     Act::Say => self.draft = Say::default(),
-                    Act::Ask => self.question.words.clear(),
+                    // Words typed into what was sent, not after it, are kept whole: nothing
+                    // typed is lost.
+                    Act::Ask => {
+                        if let Some(after) = self.question.words.strip_prefix(&self.question_sent) {
+                            self.question.words = after.to_owned();
+                        }
+                    }
                     Act::Answer | Act::Withdraw => self.answer = None,
                 }
                 self.refusal = None;
@@ -975,13 +990,18 @@ fn switches_on_ctrl_g(
 }
 
 /// The text in each field, as the owner typed it, into the drafts, which are kept. Nothing
-/// is taken while something sent is on its way: the fields still hold what the table took.
+/// is taken while a say, an answer or a withdrawal is on its way: the fields still hold what
+/// the table took. A question's field is taken, so that what is typed after it while it is
+/// on its way starts the next question.
 fn collect(
     fields: Query<(&Named, &EditableText)>,
     shown: Res<Shown>,
     mut composer: ResMut<Composer>,
 ) {
-    if composer.sending() {
+    if composer
+        .sending
+        .is_some_and(|sending| sending.act != Act::Ask)
+    {
         return;
     }
     let answering = match composer.form(&shown) {
@@ -1043,6 +1063,7 @@ fn compose(
     faces: Res<Faces>,
     dock: Single<(Entity, &mut Node), With<Dock>>,
     named: Query<&Named>,
+    mut typed: Query<&mut EditableText, With<Named>>,
     mut focus: ResMut<InputFocus>,
     mut drawn: Local<Option<Shape>>,
 ) {
@@ -1084,6 +1105,13 @@ fn compose(
             .and_then(|entity| named.get(entity).ok())
             .map(|named| named.0.clone())
     });
+    // The keys of this frame wait in the field with focus until the frame ends: they are
+    // typed into the field that has focus once the composer is drawn again.
+    let waiting = focus
+        .get()
+        .and_then(|entity| typed.get_mut(entity).ok())
+        .map(|mut text| std::mem::take(&mut text.pending_edits))
+        .unwrap_or_default();
     commands.entity(dock).despawn_related::<Children>();
     let mut controls = Vec::new();
     let drawing = Drawing {
@@ -1119,7 +1147,18 @@ fn compose(
         .iter()
         .find(|(name, _)| Some(name) == wanted.as_ref())
     {
-        Some((_, entity)) => focus.set(*entity, FocusCause::Navigated),
+        Some((_, entity)) => {
+            focus.set(*entity, FocusCause::Navigated);
+            if !waiting.is_empty() {
+                commands
+                    .entity(*entity)
+                    .queue(move |mut field: EntityWorldMut| {
+                        if let Some(mut text) = field.get_mut::<EditableText>() {
+                            text.pending_edits.extend(waiting);
+                        }
+                    });
+            }
+        }
         // What had focus is drawn no more.
         None => focus.clear(),
     }
@@ -2322,6 +2361,7 @@ mod tests {
 
         // Accepted, the question's draft is spent and the form stays for the next.
         composer.sending = Some(sent(Act::Ask));
+        composer.question_sent = "And the miller?".to_owned();
         composer.answered(Ok("Asked the GM.".to_owned()));
         assert_eq!(composer.question.words, "");
         assert!(!composer.sending(), "The next question can follow at once");
@@ -2596,5 +2636,204 @@ mod tests {
         let composer = app.world().resource::<Composer>();
         assert_eq!(composer.draft.words, "Who keeps the lamp?");
         assert_eq!(composer.question.words, "Who sleeps here?");
+    }
+
+    /// The composer as the window runs it between the keyboard and the drafts, with Ilse's
+    /// say open in beat 4: each frame's keys go to the field with focus as Bevy's fields
+    /// take them, after the window's chords have taken their text, and the composer is drawn
+    /// again, collects its fields and acts on its chords. Its table is never reached.
+    fn keyboard(folder: &std::path::Path) -> App {
+        use bevy::input_focus::{InputDispatchPlugin, InputFocusSystems};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::text::TextPlugin,
+            bevy::input::InputPlugin,
+            InputDispatchPlugin,
+            bevy::ui_widgets::TextInputPlugin,
+        ))
+        .init_asset::<Image>()
+        .init_resource::<InputFocus>()
+        .init_resource::<bevy::picking::events::PointerState>()
+        .init_resource::<UiScale>()
+        .add_message::<RequestRedraw>()
+        .add_message::<bevy::window::Ime>()
+        .add_message::<bevy::picking::events::PointerRelease>();
+        Faces::add(&mut app);
+        crate::draw::Marks::add(&mut app);
+        let launch = crate::table::Launch {
+            socket: folder.join("no-table.sock"),
+            credential: String::new(),
+            seat: "Ilse Varrow".to_owned(),
+            folder: folder.to_owned(),
+            drafts: folder.join("free-play.drafts"),
+            reading: folder.join("free-play.reading"),
+        };
+        app.insert_resource(Look::default())
+            .insert_resource(asking_shown(0))
+            .insert_resource(Table::join(launch, None))
+            .add_systems(
+                PreUpdate,
+                crate::chords::untyped
+                    .after(bevy::input::InputSystems)
+                    .before(InputFocusSystems::Dispatch),
+            );
+        Composer::add(
+            &mut app,
+            Drafts::new(&folder.join("free-play.drafts"), "Ilse Varrow"),
+        );
+        app.world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow));
+        app.world_mut().spawn((Dock, Node::default()));
+        app.update();
+        app
+    }
+
+    /// `text` typed key by key, each with its text going down and coming up.
+    fn keys_typing(text: &str) -> Vec<KeyboardInput> {
+        use bevy::input::keyboard::{Key, NativeKeyCode};
+        text.chars()
+            .flat_map(|typed| {
+                let key = |down: bool| KeyboardInput {
+                    key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                    logical_key: if typed == ' ' {
+                        Key::Space
+                    } else {
+                        Key::Character(typed.to_string().into())
+                    },
+                    state: if down {
+                        bevy::input::ButtonState::Pressed
+                    } else {
+                        bevy::input::ButtonState::Released
+                    },
+                    text: down.then(|| typed.to_string().into()),
+                    repeat: false,
+                    window: Entity::PLACEHOLDER,
+                };
+                [key(true), key(false)]
+            })
+            .collect()
+    }
+
+    /// Ctrl and `code`, which types `text` alone, all four keys going down and coming up.
+    fn chord(code: KeyCode, logical: bevy::input::keyboard::Key, text: &str) -> Vec<KeyboardInput> {
+        use bevy::input::ButtonState::{Pressed, Released};
+        use bevy::input::keyboard::Key;
+        let key = |code, logical: Key, state, text: Option<&str>| KeyboardInput {
+            key_code: code,
+            logical_key: logical,
+            state,
+            text: text.map(Into::into),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        };
+        vec![
+            key(KeyCode::ControlLeft, Key::Control, Pressed, None),
+            key(code, logical.clone(), Pressed, Some(text)),
+            key(code, logical, Released, None),
+            key(KeyCode::ControlLeft, Key::Control, Released, None),
+        ]
+    }
+
+    fn ctrl_g() -> Vec<KeyboardInput> {
+        chord(
+            KeyCode::KeyG,
+            bevy::input::keyboard::Key::Character("g".into()),
+            "g",
+        )
+    }
+
+    fn ctrl_enter() -> Vec<KeyboardInput> {
+        chord(KeyCode::Enter, bevy::input::keyboard::Key::Enter, "\r")
+    }
+
+    /// One frame of the window, which takes `keys`.
+    fn frame(app: &mut App, keys: Vec<KeyboardInput>) {
+        for key in keys {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+    }
+
+    #[test]
+    fn a_key_typed_in_the_frame_ctrl_g_turns_the_composer_reaches_the_form_it_turned_to() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        frame(&mut app, keys_typing("Who keeps the lamp"));
+        frame(&mut app, ctrl_g());
+        // The next frame draws the question, and takes its first letter.
+        frame(&mut app, keys_typing("W"));
+        frame(&mut app, keys_typing("ho sleeps here?"));
+        assert!(matches!(shown_form(&app), Form::Question(_)));
+        frame(&mut app, ctrl_g());
+        // And back: the frame that draws the say again takes the say's next key.
+        frame(&mut app, keys_typing("?"));
+        assert!(matches!(shown_form(&app), Form::Say(_)));
+        let composer = app.world().resource::<Composer>();
+        assert_eq!(composer.draft.words, "Who keeps the lamp?");
+        assert_eq!(composer.question.words, "Who sleeps here?");
+    }
+
+    #[test]
+    fn the_keys_around_ctrl_g_in_one_frame_reach_the_say_before_it_and_the_question_after_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        frame(&mut app, keys_typing("Who keeps the "));
+        // A quick hand, or a slow frame: the say's last word, Ctrl+G and the question's
+        // first letter all in one frame.
+        frame(
+            &mut app,
+            [keys_typing("lamp?"), ctrl_g(), keys_typing("W")].concat(),
+        );
+        frame(&mut app, keys_typing("ho sleeps here?"));
+        assert!(matches!(shown_form(&app), Form::Question(_)));
+        let composer = app.world().resource::<Composer>();
+        assert_eq!(composer.draft.words, "Who keeps the lamp?");
+        assert_eq!(composer.question.words, "Who sleeps here?");
+    }
+
+    /// The keyboard's composer turned to a question, which `asked` asks with Ctrl+Enter.
+    fn asking(folder: &std::path::Path, asked: &str) -> App {
+        let mut app = keyboard(folder);
+        frame(&mut app, ctrl_g());
+        // The question is drawn in a frame of its own.
+        frame(&mut app, Vec::new());
+        frame(&mut app, keys_typing(asked));
+        frame(&mut app, ctrl_enter());
+        assert!(app.world().resource::<Composer>().sending(), "On its way");
+        app
+    }
+
+    /// The table accepts the question on its way, in the frame that takes `keys`.
+    fn accepted(app: &mut App, keys: Vec<KeyboardInput>) {
+        app.world_mut()
+            .resource_mut::<Composer>()
+            .answered(Ok("asked".to_owned()));
+        frame(app, keys);
+    }
+
+    #[test]
+    fn a_key_typed_in_the_frame_the_table_accepts_a_question_starts_the_next_question() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = asking(folder.path(), "Who sleeps here?");
+        accepted(&mut app, keys_typing("A"));
+        frame(&mut app, keys_typing("nd the mill?"));
+        assert!(matches!(shown_form(&app), Form::Question(_)));
+        let composer = app.world().resource::<Composer>();
+        assert!(!composer.sending());
+        assert_eq!(composer.question.words, "And the mill?");
+    }
+
+    #[test]
+    fn keys_typed_while_a_question_is_on_its_way_start_the_next_question() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = asking(folder.path(), "Who sleeps here?");
+        frame(&mut app, keys_typing(" And"));
+        frame(&mut app, keys_typing(" the"));
+        accepted(&mut app, keys_typing(" mill?"));
+        assert!(matches!(shown_form(&app), Form::Question(_)));
+        let composer = app.world().resource::<Composer>();
+        assert_eq!(composer.question.words, " And the mill?");
     }
 }
