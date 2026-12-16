@@ -1547,25 +1547,58 @@ fn check_resumed_env_and_runtime(
     }
 }
 
-/// Read every unique recorded session ID from a Codex seat home's `session_index.jsonl`,
-/// in order of first appearance.
+/// Read the ID of every conversation a Codex seat home holds, oldest first, from the names
+/// of its rollout files under `sessions/`, `rollout-<started>-<thread id>.jsonl` (or
+/// `.jsonl.zst`). A file there of any other name stands for itself, whole, so a check
+/// that counts conversations counts it too rather than passing over it.
+///
+/// Codex 0.177.4 creates a conversation's rollout before it sends the conversation's
+/// first turn request, so a check that has seen that request finds the file. A resumed
+/// session appends to its own rollout and a fresh one creates another. Measured with the
+/// `strace` this check keeps of each `--resume` session, on 2026-12-16 (#71).
+/// `session_index.jsonl` is no such record: it holds thread names, written after the title
+/// request is answered, which a session closed soon after its turn may never do.
 fn session_ids(seat_home: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(seat_home.join("session_index.jsonl")) else {
-        return Vec::new();
-    };
-    let mut ids = Vec::new();
-    for line in text.lines() {
-        if let Ok(value) = serde_json::from_str::<Value>(line)
-            && let Some(id) = value["id"].as_str()
-            && !ids.iter().any(|seen| seen == id)
-        {
+    let mut names = Vec::new();
+    let mut folders = vec![seat_home.join("sessions")];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                names.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    // The start time leads each name and a thread ID (UUIDv7) ends it, so names sort in
+    // the order the conversations began.
+    names.sort();
+    let mut ids: Vec<String> = Vec::new();
+    for name in &names {
+        let id = thread_id_of(name).unwrap_or(name);
+        if !ids.iter().any(|seen| seen == id) {
             ids.push(id.to_owned());
         }
     }
     ids
 }
 
-/// Read the first recorded session ID from a Codex seat home's `session_index.jsonl`.
+/// The thread ID that ends a rollout file's name, `rollout-<started>-<thread id>.jsonl`
+/// (or `.jsonl.zst`), or `None` for a name of any other shape.
+fn thread_id_of(name: &str) -> Option<&str> {
+    let stem = name.strip_prefix("rollout-").and_then(|rest| {
+        rest.strip_suffix(".jsonl")
+            .or(rest.strip_suffix(".jsonl.zst"))
+    })?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    (id.matches('-').count() == 4).then_some(id)
+}
+
+/// Read the ID of the first conversation a Codex seat home holds.
 fn first_session_id(seat_home: &Path) -> Option<String> {
     session_ids(seat_home).into_iter().next()
 }
