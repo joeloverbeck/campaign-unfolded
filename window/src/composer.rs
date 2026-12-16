@@ -360,6 +360,9 @@ pub struct Composer {
     /// The question's draft as it was last sent: once the table accepts it, these words are
     /// taken off the front of the draft, and what was typed after them stays.
     question_sent: String,
+    /// The say's draft as it was last sent: once the table accepts it, its words and its
+    /// attempt are taken off the front of the draft's, and what was typed after them stays.
+    say_sent: Say,
     /// The table's words for why it refused what the window sent.
     refusal: Option<(Act, String)>,
     /// Why the drafts could not be read or kept.
@@ -387,6 +390,7 @@ impl Composer {
             asking: None,
             sending: None,
             question_sent: String::new(),
+            say_sent: Say::default(),
             refusal: None,
             trouble,
             focus_next: None,
@@ -606,6 +610,7 @@ impl Composer {
     fn send(&mut self, form: &Form, table: &Table) {
         let (act, beat, request) = match form {
             Form::Say(say) if self.unready(say).is_none() => {
+                self.say_sent.clone_from(&self.draft);
                 (Act::Say, say.beat, self.request(say))
             }
             Form::Question(question) if self.question_unready().is_none() => {
@@ -646,7 +651,7 @@ impl Composer {
     }
 
     /// What the table answered to what the window sent. Accepted, its draft is spent, and
-    /// what was typed after a question while it was on its way is the next question's;
+    /// what was typed after a say or a question while it was on its way is the next one's;
     /// refused, the draft stays, with the table's words for why.
     pub fn answered(&mut self, answer: Result<String, String>) {
         let Some(sending) = self.sending.take() else {
@@ -655,25 +660,25 @@ impl Composer {
         match answer {
             Ok(_) => {
                 match sending.act {
-                    Act::Say => self.draft = Say::default(),
-                    // Words typed into what was sent, not after it, are kept whole: nothing
-                    // typed is lost.
+                    // Its choices stay while the form shows it on its way: see `say_left`.
+                    Act::Say => {
+                        self.draft.words = after(&self.draft.words, &self.say_sent.words);
+                        self.draft.attempt = after(&self.draft.attempt, &self.say_sent.attempt);
+                    }
                     Act::Ask => {
-                        if let Some(after) = self.question.words.strip_prefix(&self.question_sent) {
-                            self.question.words = after.to_owned();
-                        }
+                        self.question.words = after(&self.question.words, &self.question_sent);
                     }
                     Act::Answer | Act::Withdraw => self.answer = None,
                 }
                 self.refusal = None;
                 self.spent += 1;
-                self.keep();
                 // A question leaves the form where it was, for the next. A say, an answer or
                 // a withdrawal stays on its way until the table's view moves the form on.
                 self.sending = (sending.act != Act::Ask).then_some(Sending {
                     accepted: true,
                     ..sending
                 });
+                self.keep();
             }
             Err(reason) => self.refusal = Some((sending.act, reason)),
         }
@@ -692,14 +697,48 @@ impl Composer {
             };
             if !(stays && sending.act.of(form)) {
                 self.sending = None;
+                if sending.act == Act::Say {
+                    self.draft = self.say_left();
+                    self.keep();
+                }
             }
+        }
+    }
+
+    /// The say's draft once the say the table accepted has gone: what was typed after it,
+    /// with the choices that typing needs. Words keep whom they are for, so they are not
+    /// sent aloud that were typed as private, and an attempt keeps its field. A pass, and
+    /// every choice with nothing typed after it, was spent with the say.
+    fn say_left(&self) -> Say {
+        let draft = &self.draft;
+        let words = !draft.words.is_empty();
+        let attempt = !draft.attempt.is_empty() && draft.choice == Some(Choice::Attempt);
+        Say {
+            words: draft.words.clone(),
+            private: words && draft.private,
+            to: draft.to.clone().filter(|_| words),
+            choice: attempt.then_some(Choice::Attempt),
+            attempt: if attempt {
+                draft.attempt.clone()
+            } else {
+                String::new()
+            },
         }
     }
 
     /// The seat's drafts as they now stand.
     fn seat(&self) -> Seat {
+        // A say the table accepted is kept as what it leaves for the next.
+        let say = match self.sending {
+            Some(Sending {
+                act: Act::Say,
+                accepted: true,
+                ..
+            }) => self.say_left(),
+            _ => self.draft.clone(),
+        };
         Seat {
-            say: self.draft.clone(),
+            say,
             question: self.question.clone(),
             answer: self
                 .answer
@@ -990,9 +1029,9 @@ fn switches_on_ctrl_g(
 }
 
 /// The text in each field, as the owner typed it, into the drafts, which are kept. Nothing
-/// is taken while a say, an answer or a withdrawal is on its way: the fields still hold what
-/// the table took. A question's field is taken, so that what is typed after it while it is
-/// on its way starts the next question.
+/// is taken while an answer or a withdrawal is on its way: the fields still hold what the
+/// table took. A say's or a question's fields are taken, so that what is typed after it
+/// while it is on its way starts the next one.
 fn collect(
     fields: Query<(&Named, &EditableText)>,
     shown: Res<Shown>,
@@ -1000,7 +1039,7 @@ fn collect(
 ) {
     if composer
         .sending
-        .is_some_and(|sending| sending.act != Act::Ask)
+        .is_some_and(|sending| matches!(sending.act, Act::Answer | Act::Withdraw))
     {
         return;
     }
@@ -1035,6 +1074,12 @@ fn collect(
         }
     }
     composer.keep();
+}
+
+/// What is typed in `typed` after `sent`, the words the table took from its front. Words
+/// typed into what was sent, not after it, are kept whole: nothing typed is lost.
+fn after(typed: &str, sent: &str) -> String {
+    typed.strip_prefix(sent).unwrap_or(typed).to_owned()
 }
 
 /// What the composer was last drawn for: its form, what of the drafts changes its shape,
@@ -2149,14 +2194,15 @@ mod tests {
         assert_eq!(kept.seat().unwrap().say, composer.draft);
 
         composer.sending = Some(sent(Act::Say));
+        composer.say_sent = composer.draft.clone();
         composer.answered(Ok("Said in beat 4.".to_owned()));
-        assert_eq!(composer.draft, Say::default(), "The say is spent");
         assert_eq!(kept.seat().unwrap(), Seat::default(), "Nothing is kept");
         assert!(composer.sending(), "Until the view shows the say");
         composer.settle(&Form::Say(form));
         assert!(composer.sending());
         composer.settle(&Form::of(&shown_had(), None));
         assert!(!composer.sending());
+        assert_eq!(composer.draft, Say::default(), "The say is spent");
     }
 
     /// What the window sent in beat 4, before the table answered.
@@ -2837,5 +2883,134 @@ mod tests {
         assert!(matches!(shown_form(&app), Form::Question(_)));
         let composer = app.world().resource::<Composer>();
         assert_eq!(composer.question.words, " And the mill?");
+    }
+
+    /// The keyboard's say, `said` with a pass, sent with Ctrl+Enter.
+    fn saying(folder: &std::path::Path, said: &str) -> App {
+        let mut app = keyboard(folder);
+        app.world_mut().resource_mut::<Composer>().draft.choice = Some(Choice::Pass);
+        frame(&mut app, keys_typing(said));
+        frame(&mut app, ctrl_enter());
+        assert!(app.world().resource::<Composer>().sending(), "On its way");
+        app
+    }
+
+    /// The table's view shows the say had: the composer moves on from it.
+    fn had(app: &mut App) {
+        app.insert_resource(shown_had());
+        frame(app, Vec::new());
+        assert!(matches!(shown_form(app), Form::Had(_)));
+        assert!(!app.world().resource::<Composer>().sending());
+    }
+
+    #[test]
+    fn keys_typed_while_a_say_is_on_its_way_are_the_next_say_s_draft() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = saying(folder.path(), "Who else is awake?");
+        frame(&mut app, keys_typing(" More"));
+        accepted(&mut app, keys_typing(" still"));
+        assert!(
+            matches!(shown_form(&app), Form::Say(_)),
+            "Until the view moves on"
+        );
+        frame(&mut app, keys_typing("!"));
+        had(&mut app);
+        let next = Say {
+            words: " More still!".to_owned(),
+            ..Say::default()
+        };
+        assert_eq!(app.world().resource::<Composer>().draft, next);
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(kept.seat().unwrap().say, next, "And kept");
+    }
+
+    /// What the composer's field `name` shows.
+    fn field_text(app: &mut App, name: &str) -> String {
+        let world = app.world_mut();
+        let mut fields = world.query::<(&Named, &EditableText)>();
+        fields
+            .iter(world)
+            .find(|(named, _)| named.0 == name)
+            .map(|(_, text)| text.value().to_string())
+            .expect("the field is drawn")
+    }
+
+    #[test]
+    fn a_refused_say_keeps_the_keys_typed_while_it_was_on_its_way() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = saying(folder.path(), "Who else is awake?");
+        frame(&mut app, keys_typing(" More"));
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(
+            kept.seat().unwrap().say.words,
+            "Who else is awake? More",
+            "Kept while it is on its way"
+        );
+        app.world_mut()
+            .resource_mut::<Composer>()
+            .answered(Err("Beat 4 has closed.".to_owned()));
+        frame(&mut app, keys_typing(" again"));
+        let typed = "Who else is awake? More again";
+        assert_eq!(field_text(&mut app, WORDS), typed, "The field keeps it all");
+        let composer = app.world().resource::<Composer>();
+        assert!(!composer.sending());
+        assert_eq!(
+            composer.draft,
+            Say {
+                words: typed.to_owned(),
+                choice: Some(Choice::Pass),
+                ..Say::default()
+            },
+            "And so does the draft"
+        );
+        assert_eq!(kept.seat().unwrap().say, composer.draft, "And it is kept");
+    }
+
+    #[test]
+    fn words_typed_after_a_private_say_stay_private_to_whom_it_was_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        let mut composer = app.world_mut().resource_mut::<Composer>();
+        composer.press(&Press::To("Maren Esk".to_owned()));
+        composer.press(&Press::Pass);
+        frame(&mut app, keys_typing("Meet me below."));
+        frame(&mut app, ctrl_enter());
+        assert!(app.world().resource::<Composer>().sending(), "On its way");
+        accepted(&mut app, keys_typing(" Alone."));
+        had(&mut app);
+        let next = Say {
+            words: " Alone.".to_owned(),
+            private: true,
+            to: Some("Maren Esk".to_owned()),
+            ..Say::default()
+        };
+        assert_eq!(app.world().resource::<Composer>().draft, next);
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(kept.seat().unwrap().say, next, "And kept");
+    }
+
+    #[test]
+    fn keys_typed_into_the_attempt_as_the_table_accepts_the_say_are_the_next_attempt() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        app.world_mut()
+            .resource_mut::<Composer>()
+            .press(&Press::Attempt);
+        // The attempt's field is drawn, with focus, in a frame of its own.
+        frame(&mut app, Vec::new());
+        frame(&mut app, keys_typing("Reads the ferryman."));
+        frame(&mut app, ctrl_enter());
+        assert!(app.world().resource::<Composer>().sending(), "On its way");
+        accepted(&mut app, keys_typing(" Then"));
+        frame(&mut app, keys_typing(" the rope."));
+        had(&mut app);
+        let next = Say {
+            choice: Some(Choice::Attempt),
+            attempt: " Then the rope.".to_owned(),
+            ..Say::default()
+        };
+        assert_eq!(app.world().resource::<Composer>().draft, next);
+        let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        assert_eq!(kept.seat().unwrap().say, next, "And kept");
     }
 }
