@@ -22,6 +22,22 @@ The owner's portrayal of an adventurer, including what they know, want and keep 
 
 The character's game values and choices under the selected rules, including abilities, equipment and resources. A **character dossier** can contain the sheet.
 
+**Seat notes**
+
+What one **seat** has written down for itself to remember, kept for whichever **controller** plays it next. The owner's **journal** is not one of them.
+
+### Coming to the table
+
+**Sitting**
+
+One stretch of play, from the owner opening the table until they leave it. A scene can last several sittings.
+_Avoid_: session, which is an agent client's
+
+**Journal**
+
+The owner's own notes from playing one character in one campaign, kept across **sittings** and seen by nobody else at the table.
+_Avoid_: diary
+
 ### Free play
 
 **Beat**

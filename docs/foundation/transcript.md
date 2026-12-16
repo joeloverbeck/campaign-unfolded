@@ -4,7 +4,7 @@
 
 **LOG-01:** Record accepted GM narration, NPC speech, PC speech, out-of-character discussion, private messages, action declarations, adjudications, authorized dice outcomes, mechanical consequences, scene changes, information disclosures, session/adventure boundaries, and corrections. Distinguish an attempted action from a successful action.
 
-**LOG-02:** Do not use the CLI's raw conversation log as the campaign transcript. It may contain tool plumbing, secrets from a privileged role, or unrelated material. Record intentional game communications and domain events through the server. Hidden model reasoning is neither required nor exported. Deliberately authored GM preparation notes and character journals are separate private game artifacts with their own audiences.
+**LOG-02:** Do not use the CLI's raw conversation log as the campaign transcript. It may contain tool plumbing, secrets from a privileged role, or unrelated material. Record intentional game communications and domain events through the server. Hidden model reasoning is neither required nor exported. Deliberately authored GM preparation notes and seat notes are separate private game artifacts with their own audiences. The owner's [journal](playing.md#the-journal) is neither: it enters no transcript or export.
 
 **LOG-03:** Preserve identities at two levels: the table seat that produced the contribution and the fictional entity speaking/acting. GM narration, GM-as-NPC-A, and GM-as-NPC-B must be distinguishable. Use stable opaque IDs; display names and aliases can change without changing identity. Record the display name used at the time, so later identity revelations do not spoil earlier exports.
 

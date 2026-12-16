@@ -92,6 +92,20 @@ Inspected on 15 December 2026 for the spec that follows G1 ([#34](https://github
 | between-tides-unfolded `6e20e933b9efba9d1da64c7e65667b2d311e1fee` | No typing, talk or scrolling. Its player aid breaks lines with `unfolded-lettering`, and its typeface notes are the model for [`art/fonts`](../../art/fonts/README.md). |
 | mudsong `094624072120e01b2e5e3efbe93be7d25dbf426c` | No typing, talk or scrolling. It draws Bevy UI text on a stage of 3072×1728. The [design studies](../../art/rounds/01-conversation/README.md) use the same size. |
 
+### Reuse for a sitting at the window
+
+Inspected on 16 December 2026 for [the sitting and its journal](playing.md#a-sitting-at-the-window) (#82, #83). Campaign pins unfolded-tabletop `8d470d27906b4ff5ec2986fda3fe673b450331ab`, whose crates offer the same items as the commit below. No checkout starts agents' clients with one command, closes an agent's process, lets a person select displayed text, or keeps a journal. Nothing can be adopted for those, so Campaign builds them, starting from its own `scripts/seat-windows`. Sharing any of them would need a new `EVID-6` waiver.
+
+| Checkout and inspected commit | Behavior traced and decision for this spec |
+| --- | --- |
+| unfolded-tabletop `98ba6a9b07a84679a329c1778baebb44683bac07` | `unfolded-seat-client`'s `stdio::Session` supervises a child process in its own group and ends it, first gently and then by force. It serves seat games, not agents, and a descendant that detaches escapes it. Investigate it before writing another supervisor. `unfolded-record-replacement` replaces a kept file safely; Campaign does not use it yet. |
+| cuba-libre-unfolded `f1b1cbe7bd93d53238b78bad3df0f1e393e822c9` | Seat cards in the window show a seat awaited, at the table or silent, and hand it over or take it back. A person still opens each terminal. Follow the states it tells apart. Its clipboard, Bevy's `system_clipboard` feature with `arboard`, is tried on X11 only. |
+| baseball-highlights-unfolded `f675631b359d39790011a568475781d70b46b453` | The Press Box scrolls a transcript and keeps the reader's place. No selection and no notes. |
+| arkham-unfolded `7401b9447f3ca7f86da3a648335660956b7906df` | A scrolling panel for the gathering, and a menu of agent partners. No selection and no notes. |
+| netrunner-unfolded `39a2cd268cdfb5ab2e25367fcbb476fa42915389`, between-tides-unfolded `c720c5a9fa65bf44ceb480df23f9c0393f70823c`, mudsong `1764c8d25085fc89ead938c2c9db632f54a92820` | Nothing to reuse for this spec. |
+
+Bevy's `EditableText` has a read-only mode that allows selection and copying without edits. Nobody has tried it here.
+
 ## Local MCP and command contract
 
 Use a seat-bound local stdio MCP bridge connecting to the campaign server through a private local transport as the initial design. Standard stdio is supported by MCP; a localhost HTTP variant is optional and requires its own access protections. [S20](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
