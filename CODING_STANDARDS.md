@@ -25,3 +25,9 @@ A change to what wakes a seat or renews its turn to speak (events, lines, the fl
 The stand-ins also wait in each order a seat may: after their say, before it, and while a question of their own waits. Stand-ins that wait only after their say cannot show a seat polling a table that answers it at once. In spec #40's first sitting, PCs that asked before their say called `wait_for_event` 12 times while their questions waited, and no test had a seat do that.
 
 Flag a wake or renewal rule whose tests use only stand-ins that answer once, or that wait in one order only.
+
+## A picture that stands beside a study is taken at the study's size
+
+A picture offered as evidence that the window matches an approved study is taken at the study's own size, and the reviewer compares their proportions: how much of the window the conversation and each panel take, and the size of the text. Spec #40's window was accepted on 27 pictures at 1280×720 and 1920×1080 (#56), beside studies drawn at 3072×1728. Nobody noticed that on the owner's display the conversation took about half the approved width at the starting text size, and 78% of it at the largest.
+
+Flag a picture paired with a study of another size, and a claim that the window matches a study with no comparison of proportions.
