@@ -20,7 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// inherited. It starts no model turn.
 const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in
-  --version) echo "2.1.348 (Claude Code)" ;;
+  --version) echo "2.1.349 (Claude Code)" ;;
   auth) printf '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}\n' "$CLAUDE_CONFIG_DIR"
      if [ -e "$(dirname "$0")/vanish" ]; then
        printf '#!/nonexistent/interpreter\n' > "$0.next"; chmod 755 "$0.next"; mv -f "$0.next" "$0"
