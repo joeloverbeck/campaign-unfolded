@@ -36,7 +36,7 @@ Each direction is also drawn in the smallest window, 1280×720 at the window's o
 - **The rail** holds the scene and its seats, and nothing else. An empty seat's card turns to a dashed outline there. Its "Bring back" is in the panel.
 - **A character sheet,** when it comes, goes below the panel.
 
-The owner saw the first two moments and the smallest window before selecting. The arriving, asked-again and ended moments were drawn after the selection, from decisions the owner had already made.
+The owner saw the first two moments before selecting. For the smallest window the owner had seen D and E, not F. The arriving, asked-again and ended moments were drawn after the selection, from decisions the owner had already made.
 
 ## The other directions
 
@@ -52,9 +52,9 @@ Each of A, B and C has a clip of words being kept, with six of its frames on one
 
 ## What the studies do not show
 
-- **The size the window draws today.** The boards are 3072×1728, the owner's display at its 2× scale, and give the conversation 1380 of those 3072 pixels. The window gives it 720 at its first text size and 1080 at its largest. The owner decided that the spec brings the window to the boards' size.
+- **The size the window draws today.** The owner's display is 6144×3456 at scale 2, so 3072×1728 logical pixels, and each pixel of a board stands for one of those. The boards give the conversation 1380 of the 3072. The window's constants give it 720 logical pixels at its first text size and 1080 at its largest. This was read from the code, not measured in a running window. The owner decided that the spec brings the window to the boards' size.
 - **The journal and the panel folded away,** when the sides are too narrow. The owner accepted that in words, without a drawing.
-- **The dice tray open.** It reaches past the conversation on both sides today. The spec must keep it clear of the journal and the panel.
+- **The dice tray open.** It reaches past the conversation on both sides today. With the journal and the panel there it has less room, and the spec decides how it fits.
 - **Undoing a deleted note,** and selecting words from the keyboard.
 
 ## Sources and exports
@@ -69,6 +69,10 @@ Each of A, B and C has a clip of words being kept, with six of its frames on one
 | `*-keeping.mp4`, `*-keeping-frames.png` | The clips, and six frames of each. | EffectCraft CLI 0.26.0 |
 | `build/` | The scripts that built all of it, over the first round's `artmcp.py`, `dsl.py`, `content.py` and `boards.py`. | Python 3 with Pillow |
 
+The versions are what each editor reported on 2026-12-16.
+
+### Build scripts
+
 Run the scripts from this round's `tmp/` folder, which Git ignores:
 
 ```sh
@@ -80,3 +84,12 @@ python3 ../build/build_boards.py nosave f     # previews in tmp/; `save` writes 
 python3 ../build/build_motion.py final
 python3 ../build/finish_project.py keeping-words.ecproj 1 2 3
 ```
+
+| Run, in this order | What it builds |
+|---|---|
+| `gen_marks.py`, `mcp_client.py`, `name_marks.py` | The marks in `elements/`. `name_marks.py` names them by their order in `gen_marks.py`, so a new mark goes into both |
+| `build_boards.py save`, with any of `a b c d e f` | Those directions and their further states, in `journal.figcraft` and as stills |
+| `build_motion.py final` | The footage in `motion/`, the three clips and their frame sheets |
+| `finish_project.py` | An empty render queue and relative footage paths in the motion project |
+
+`journal_content.py` holds the journal's notes, and `journal.py` the boards.

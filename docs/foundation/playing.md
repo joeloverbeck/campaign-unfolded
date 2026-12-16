@@ -86,7 +86,7 @@ The owner settled this boundary on 16 December 2026 for the spec that follows [#
 
 | Where | What |
 | --- | --- |
-| In the window | Seats arriving as the sitting starts. A notice, for the owner alone, when a seat's client drops, and a control that brings the seat back. Leaving for now. Ending the scene. The journal. |
+| In the window | Seats arriving as the sitting starts. A notice, for the owner alone, when a seat's client drops, and a control that brings that client back to its seat, which leaves the seat with the same controller. Leaving for now. Ending the scene. The journal. |
 | In the terminal | The one command that starts a sitting. Now and then, the checks of a new client version and of extra usage. Preparing a rehearsal. Handing a seat over, taking it back, and changing which character the owner plays. |
 
 **Starting.** One command starts the table, the seats' clients and the window. The owner names the table, their character and the clients for the other seats once, when setting the table up. After that the bare command reopens the last table with the same arrangement, and the owner can still name another. Each seat continues its own client session. A seat whose session cannot continue gets a fresh one, brought up to date from what that seat knows. If a check fails, the command says so and stops before it opens anything.
@@ -104,7 +104,7 @@ The journal is a convenience for the owner as a player. It never reaches the tab
 
 - **Whose it is.** There is one journal for each character in each campaign. It carries across sittings, and changing character changes the journal. A rehearsal keeps its own, never mixed with the campaign's. It is kept as the window's drafts are, in the table's private data folder.
 - **Keeping words.** The owner drags over words within one entry of the conversation, or keeps the whole entry with one click. Both work from the keyboard, and Ctrl+C copies the selected words. A selection does not span entries.
-- **An entry** is text the owner can edit freely, under a small label they cannot edit: who said it, in which beat, and whether it was private. Clicking the label goes to that moment in the conversation. The owner can also write a note of their own from nothing. Nothing done in the journal changes the conversation.
+- **An entry** is text the owner can edit freely, under a small label they cannot edit: who said it, in which beat, and whether it was private. Clicking the label goes to that moment in the conversation, as the arrow drawn on an entry does. The owner can also write a note of their own from nothing. Nothing done in the journal changes the conversation.
 - **Order.** Entries stand in the order they were added, newest at the bottom. The owner can move one up or down, and can delete one and undo that.
 - **Out of scope:** headings, tags, search and export.
 
@@ -112,7 +112,7 @@ The journal is a convenience for the owner as a player. It never reaches the tab
 
 The owner selected the visual direction on 16 December 2026: [the notebook and the sitting](../../art/rounds/02-journal/README.md#f-the-notebook-and-the-sitting-selected). The journal stands on the left and shows whole notes, the conversation stays in the centre and never moves, and the sitting panel stands at the upper right. The text size and theme controls move into that panel, so the rail holds only the scene and its seats. A character sheet, when it comes, goes below the panel.
 
-The first window draws its text smaller than the selected studies do. On the owner's display the studies give the conversation 45% of the width, and the window gives it 23% at its first size and 35% at its largest. The rail does not grow with the text. The owner plays at full screen, so this spec corrects it.
+The first window draws its text smaller than the selected studies do. The owner's display is 6144×3456 at scale 2, so 3072 logical pixels wide. There the studies give the conversation 45% of the width, and the window's own constants give it 23% at its first size and 35% at its largest. Those two shares are worked out, not measured in a running window. The rail does not grow with the text. The owner plays at full screen, so this spec corrects it.
 
 - The window opens filling the screen, and starts at the studies' proportions on whatever screen it opens.
 - The rail, the journal, the sitting panel and the conversation grow together.

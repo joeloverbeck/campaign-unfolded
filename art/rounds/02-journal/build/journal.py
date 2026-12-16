@@ -1,6 +1,6 @@
-"""The three alternatives for the journal, A, B and C, on the script table the first round selected.
+"""The journal's directions: A, B and C, the merges D and E, and F, the selected one, with its further states.
 
-Each draws the same moment at 3072x1728, and again at the window's smallest size, 1280x720, which is 2454x1380 at
+They stand on the script table the first round selected. Each draws the same moment at 3072x1728, and again at the window's smallest size, 1280x720, which is 2454x1380 at
 the boards' scale. The stream, the dice and the composer are the first round's own pieces."""
 import sys
 from pathlib import Path
@@ -380,10 +380,16 @@ def d_sitting(th, x, y, w, small=False):
                 w=w, gap=16, pad=[20, 20, 20, 20], fill=th["page"], stroke=th["line"], strokeWeight=2, cornerRadius=14), x, y)
 
 
+def sitting_panel(th, sw, w, acts):
+    """E's and F's panel: what the sitting needs of the owner, over the window's own settings."""
+    keys = [H("key", [T(k, 19, th["ink"], ATK, "Bold")], pad=[6, 13, 6, 13], cornerRadius=8, stroke=th["line"], strokeWeight=2) for k in ("A−", "A+")]
+    return V("sitting", [H("sh", [T("This sitting", 27, th["ink"], KREON, "SemiBold"), SPACER(), T("only you see this", 18, th["soft"])], gap=10, sizingH="fill"),
+                         *acts, H("look", [T("Text", 19, th["soft"]), *keys, SPACER(), theme_switch(th, sw)], gap=8, sizingH="fill")],
+             w=w, gap=14, pad=[18, 20, 18, 20], fill=th["page"], stroke=th["line"], strokeWeight=2, cornerRadius=14)
+
+
 def e_sitting(th, sw, w, everyone, small=False, letter="E"):
     """The quiet corner: nothing about seats while everyone is here, and the window's own settings with the rest."""
-    keys = [H("key", [T(k, 19, th["ink"], ATK, "Bold")], pad=[6, 13, 6, 13], cornerRadius=8, stroke=th["line"], strokeWeight=2) for k in ("A−", "A+")]
-    look = H("look", [T("Text", 19, th["soft"]), *keys, SPACER(), theme_switch(th, sw)], gap=8, sizingH="fill")
     if everyone:
         here = None if letter == "F" else H("here", [IMG(th["said"], 24), T("Everyone is at the table.", 20, th["soft"])], gap=10, sizingH="fill")
     else:
@@ -391,9 +397,7 @@ def e_sitting(th, sw, w, everyone, small=False, letter="E"):
                                  T("Nothing is lost, and the table waits.", 19, th["soft"])], gap=2, sizingH="fill"), None if small else bring_back(th)], gap=14, sizingH="fill"),
                                 bring_back(th) if small else None],
                  gap=10, pad=[14, 16, 14, 16], cornerRadius=12, sizingH="fill", fill=th["notice"], stroke=th["names"]["garrow"], strokeWeight=2, dashes=[10, 8])
-    return V("sitting", [H("sh", [T("This sitting", 27, th["ink"], KREON, "SemiBold"), SPACER(), T("only you see this", 18, th["soft"])], gap=10, sizingH="fill"),
-                         here, act(th, "leave", "Leave for now", LEAVE), act(th, "end", "End the scene", END), look],
-             w=w, gap=14, pad=[18, 20, 18, 20], fill=th["page"], stroke=th["line"], strokeWeight=2, cornerRadius=14)
+    return sitting_panel(th, sw, w, [here, act(th, "leave", "Leave for now", LEAVE), act(th, "end", "End the scene", END)])
 
 
 def board_merge(letter, title, th, sw, x, y, small, everyone=None):
@@ -421,7 +425,7 @@ def board_d(th, sw, x, y, small=False, stage="still"):
     return board_merge("D", "The notebook and the table", th, sw, x, y, small)
 
 
-def board_e2(th, sw, x, y, small=False, stage="still"):
+def board_corner(th, sw, x, y, small=False, stage="still"):
     return board_merge("E", "The notebook and the quiet corner", th, sw, x, y, small)
 
 
@@ -453,10 +457,7 @@ def f_state(state, th, sw, x, y):
         acts = [act(th, "leave", "Leave for now", LEAVE), act_end_asked(th)]
     else:
         acts = [act(th, "leave", "Close the window", "Everyone has been told that the scene is over. Your journal is kept for the next one.")]
-    keys = [H("key", [T(k, 19, th["ink"], ATK, "Bold")], pad=[6, 13, 6, 13], cornerRadius=8, stroke=th["line"], strokeWeight=2) for k in ("A−", "A+")]
-    panel = at(V("sitting", [H("sh", [T("This sitting", 27, th["ink"], KREON, "SemiBold"), SPACER(), T("only you see this", 18, th["soft"])], gap=10, sizingH="fill"),
-                             *acts, H("look", [T("Text", 19, th["soft"]), *keys, SPACER(), theme_switch(th, sw)], gap=8, sizingH="fill")],
-                 w=718, gap=14, pad=[18, 20, 18, 20], fill=th["page"], stroke=th["line"], strokeWeight=2, cornerRadius=14), 2290, top + 8)
+    panel = at(sitting_panel(th, sw, 718, acts), 2290, top + 8)
     if ended:
         foot = H("ended", [mark(th, "end", 52), V("et", [T("The scene has ended", 28, th["ink"], KREON, "SemiBold"),
                                                        T("You can still read it, and keep notes from it.", 21, th["soft"])], gap=4, sizingH="fill")],
@@ -470,6 +471,6 @@ def f_state(state, th, sw, x, y):
 
 
 F_STATES = [("everyone", f_everyone)] + [(k, (lambda k: lambda *a: f_state(k, *a))(k)) for k in ("arriving", "asked", "ended")]
-MERGES = [("d", "d-notebook-and-table", board_d), ("e", "e-notebook-and-corner", board_e2),
+MERGES = [("d", "d-notebook-and-table", board_d), ("e", "e-notebook-and-corner", board_corner),
           ("f", "f-notebook-and-sitting", board_f)]
 ALTERNATIVES = [("a", "a-margin-notebook", board_a), ("b", "b-open-book", board_b), ("c", "c-index-and-card", board_c)]
