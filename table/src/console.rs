@@ -82,6 +82,8 @@ pub struct Windowing {
     launch: PathBuf,
     /// What the window program writes, beside the launch file.
     log: PathBuf,
+    /// Where the window keeps what the owner typed and has not sent, with its seat.
+    drafts: PathBuf,
     /// The table's socket.
     socket: PathBuf,
 }
@@ -93,6 +95,7 @@ impl Windowing {
             program: program.to_owned(),
             launch: store.with_extension("window"),
             log: store.with_extension("window.log"),
+            drafts: store.with_extension("drafts"),
             socket: socket.to_owned(),
         }
     }
@@ -106,6 +109,7 @@ impl Windowing {
             "credential": credential,
             "seat": pc,
             "folder": folder,
+            "drafts": self.drafts,
         });
         crate::private::write(&self.launch, &format!("{launch}\n"))?;
         let command = format!(

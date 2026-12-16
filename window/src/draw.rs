@@ -3,21 +3,24 @@
 //! (`art/rounds/01-conversation`). Each entry has its speaker's shape, name and kind in
 //! the left margin and what was said to the right; a rule marks where each beat opens.
 //! What the table waits for, and the notice of a scene that has ended or a seat the
-//! window no longer plays, stand at the stream's end. The stream keeps one measure and
-//! stands in the middle, so a narrower window gives up the empty sides first. Where the
-//! reader is in it, and the mark where the unread entries begin, are the reader's
-//! (`reading`); the count of the entries below stands at the rail's edge.
+//! window no longer plays, stand at the stream's end; what it asks of the seat, and what
+//! it waits for once the seat has had its say, stand in the composer under the stream
+//! (`composer`), in the same look. The stream keeps one measure and stands in the middle,
+//! so a narrower window gives up the empty sides first. Where the reader is in it, and the
+//! mark where the unread entries begin, are the reader's (`reading`); the count of the
+//! entries below stands at the rail's edge.
 //!
 //! The rail ends with the text size and the theme switch. Both themes have one layout:
 //! only colours and drawn marks change between them. The text size scales the stream,
 //! its measure with it, so a line holds as many words at every size; the rail keeps its
 //! size, so its controls stay whole in the smallest window.
 
+use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
-use crate::table::Table;
+use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
@@ -47,12 +50,12 @@ pub struct Marks {
 /// One theme's marks.
 pub struct Drawn {
     tokens: [Handle<Image>; 6],
-    attempt: Handle<Image>,
-    pass: Handle<Image>,
+    pub(crate) attempt: Handle<Image>,
+    pub(crate) pass: Handle<Image>,
     withdrawal: Handle<Image>,
-    private: Handle<Image>,
+    pub(crate) private: Handle<Image>,
     said: Handle<Image>,
-    waiting: Handle<Image>,
+    pub(crate) waiting: Handle<Image>,
     question: Handle<Image>,
     answer: Handle<Image>,
     outcome: Handle<Image>,
@@ -133,7 +136,7 @@ impl Marks {
         app.insert_resource(marks);
     }
 
-    fn of(&self, theme: Theme) -> &Drawn {
+    pub(crate) fn of(&self, theme: Theme) -> &Drawn {
         match theme {
             Theme::Dark => &self.dark,
             Theme::Light => &self.light,
@@ -146,7 +149,7 @@ impl Marks {
 }
 
 impl Drawn {
-    fn token(&self, who: Who) -> Handle<Image> {
+    pub(crate) fn token(&self, who: Who) -> Handle<Image> {
         self.tokens[match who {
             Who::Gm => 0,
             Who::Npc => 1,
@@ -230,6 +233,23 @@ pub fn frame(mut commands: Commands) {
                 .with_children(|viewport| {
                     viewport.spawn((Stream, stream(1.0)));
                 });
+            // The composer, under the stream and as wide as its measure.
+            frame.spawn((
+                Dock,
+                Node {
+                    width: percent(100),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect {
+                        left: px(24),
+                        right: px(24),
+                        top: px(6),
+                        bottom: px(14),
+                    },
+                    display: Display::None,
+                    ..default()
+                },
+            ));
             // Over the stream, hanging from the rail's lower edge, in the middle; only the
             // count in it takes the pointer.
             frame.spawn((
@@ -287,9 +307,12 @@ pub fn paint(
 }
 
 /// Take what the table told the window.
-pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>) {
+pub fn hear(mut table: ResMut<Table>, mut shown: ResMut<Shown>, mut composer: ResMut<Composer>) {
     for heard in table.take() {
-        shown.hear(heard);
+        match heard {
+            Heard::Answered(answer) => composer.answered(answer),
+            heard => shown.hear(heard),
+        }
     }
 }
 
@@ -683,11 +706,12 @@ impl Drawing<'_> {
                 Item::Line(line) => self.line(stream, entry, &line),
             }
         }
-        if let Some(asked) = shown.asked() {
-            self.waits(stream, &asked, palette.open, palette.ink);
-        }
-        for waiting in shown.waiting() {
-            self.waits(stream, &waiting, palette.line, palette.soft);
+        // What the table asks of the seat stands in the composer, and so does what it waits
+        // for once the seat has had its say.
+        if !matches!(Form::of(shown), Form::Had(_)) {
+            for waiting in shown.waiting() {
+                self.waits(stream, &waiting, palette.line, palette.soft);
+            }
         }
         if let Some(notice) = shown.notice() {
             self.notice(stream, &notice);

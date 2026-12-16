@@ -188,10 +188,10 @@ impl Reading {
         self.edge = Some(count);
     }
 
-    /// The reader moved the view to `to`, of `end` it can go to, in logical pixels: at the
-    /// end, the reader is at the newest entry, which the stream then follows.
-    fn scrolled(&mut self, to: f32, end: f32, position: &mut ScrollPosition) {
-        self.follows = to >= end - 0.5;
+    /// The reader moved `view` to `to`, in logical pixels: at its end, the reader is at the
+    /// newest entry, which the stream then follows.
+    fn scrolled(&mut self, to: f32, view: View, position: &mut ScrollPosition) {
+        self.follows = view.at_end(to);
         self.place = None;
         self.placing = false;
         position.y = if self.follows { f32::MAX } else { to };
@@ -205,6 +205,8 @@ struct View {
     scroll: f32,
     end: f32,
     height: f32,
+    /// One physical pixel.
+    pixel: f32,
 }
 
 impl View {
@@ -215,7 +217,15 @@ impl View {
             scroll: node.scroll_position.y * inverse,
             end: (node.content_size().y * inverse - height).max(0.0),
             height,
+            pixel: inverse,
         }
+    }
+
+    /// Whether `scroll` is at the view's end. The layout scrolls by whole physical pixels,
+    /// rounding down, so a view less than one short of an end that falls between them is at
+    /// it.
+    fn at_end(self, scroll: f32) -> bool {
+        scroll > self.end - self.pixel
     }
 }
 
@@ -264,11 +274,7 @@ pub fn wheel(
     let (node, mut position) = viewport.into_inner();
     let view = View::of(node);
     // The wheel turned up moves the view toward the first entry.
-    reading.scrolled(
-        (view.scroll - by).clamp(0.0, view.end),
-        view.end,
-        &mut position,
-    );
+    reading.scrolled((view.scroll - by).clamp(0.0, view.end), view, &mut position);
 }
 
 /// Page Up and Page Down, which move the view by most of its height.
@@ -286,11 +292,7 @@ pub fn keys(
     } else {
         return;
     };
-    reading.scrolled(
-        (view.scroll + by).clamp(0.0, view.end),
-        view.end,
-        &mut position,
-    );
+    reading.scrolled((view.scroll + by).clamp(0.0, view.end), view, &mut position);
 }
 
 /// A click on the count at the rail's edge.
@@ -365,7 +367,7 @@ pub fn settle(
         }
     }
     reading.placing = false;
-    if !reading.follows && view.scroll >= view.end - 0.5 {
+    if !reading.follows && view.at_end(view.scroll) {
         reading.follows = true;
         position.y = f32::MAX;
     }
