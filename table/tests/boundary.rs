@@ -7,15 +7,14 @@
 
 mod support;
 
+use support::play::Owner;
+
 use campaign_table::admission::Client;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-const PATIENCE: Duration = Duration::from_secs(20);
+use std::time::Duration;
 
 /// In Garrow's confidence: what he saw the ferryman do at dusk.
 const CONFIDENCE: &str = "cut it half through";
@@ -43,99 +42,6 @@ const CONTROL_WORDS: [&str; 9] = [
     "controller",
     "subscription",
 ];
-
-/// The owner at a running table: what they type, and everything the table has shown them.
-struct Owner {
-    table: Child,
-    typing: ChildStdin,
-    shown: Arc<Mutex<String>>,
-    read: usize,
-}
-
-impl Owner {
-    fn launch(data: &Path, args: &[&str]) -> Self {
-        let mut table = Command::new(env!("CARGO_BIN_EXE_campaign-table"))
-            .args(args)
-            .env("XDG_DATA_HOME", data)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("The table starts");
-        let typing = table.stdin.take().unwrap();
-        let mut output = table.stdout.take().unwrap();
-        let shown = Arc::new(Mutex::new(String::new()));
-        let filling = shown.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 4096];
-            while let Ok(read) = output.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                filling
-                    .lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&chunk[..read]));
-            }
-        });
-        Self {
-            table,
-            typing,
-            shown,
-            read: 0,
-        }
-    }
-
-    fn types(&mut self, line: &str) {
-        writeln!(self.typing, "{line}").unwrap();
-        self.typing.flush().unwrap();
-    }
-
-    /// Wait until the table shows `text` after what was already read: what it showed up
-    /// to and including `text`.
-    fn sees(&mut self, text: &str) -> String {
-        let started = Instant::now();
-        loop {
-            let shown = self.shown.lock().unwrap().clone();
-            if let Some(at) = shown[self.read..].find(text) {
-                let seen = shown[self.read..self.read + at + text.len()].to_owned();
-                self.read += at + text.len();
-                return seen;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The owner never saw {text:?} after:\n{}",
-                &shown[self.read..]
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// Everything the table has shown the owner.
-    fn everything(&self) -> String {
-        self.shown.lock().unwrap().clone()
-    }
-
-    /// The launch file of the seat the table names `name`.
-    fn seat_file(&mut self, name: &str) -> PathBuf {
-        self.sees(&format!("{name}'s seat is handed over"));
-        self.sees("campaign-seat --seat ");
-        PathBuf::from(self.sees("\n").trim())
-    }
-
-    /// The owner leaves the table, which closes: they type `/quit` again where the table
-    /// first says what quitting leaves open.
-    fn leaves(mut self) {
-        support::leave(&mut self.table, &mut self.typing, &self.shown, self.read);
-    }
-}
-
-impl Drop for Owner {
-    fn drop(&mut self) {
-        let _ = self.table.kill();
-        let _ = self.table.wait();
-    }
-}
 
 /// A scripted MCP client running the real bridge for one seat, keeping every line the
 /// bridge told it.
