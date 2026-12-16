@@ -168,6 +168,64 @@ pub fn types(mut stdin: std::process::ChildStdin, typed: &str) {
     }
 }
 
+/// The end of what the console says when `/quit` would leave a handed-over seat's session
+/// open: typing it again leaves.
+pub const QUIT_AGAIN: &str = "`/quit` again leaves now.";
+
+/// How long a table that was told to close may take to close.
+const CLOSING: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The owner leaves the running `table` by typing `/quit` into `typing`. Where the table
+/// first says what quitting leaves open, as it does while a seat is handed over and the
+/// scene has not ended, they type `/quit` again. `shown` is everything the table showed,
+/// of which the test has read the first `read` bytes. The table must close cleanly.
+pub fn leave(
+    table: &mut std::process::Child,
+    typing: &mut std::process::ChildStdin,
+    shown: &std::sync::Mutex<String>,
+    read: usize,
+) {
+    use std::io::Write;
+    let unread = || shown.lock().unwrap()[read..].to_owned();
+    let mut quit = || {
+        writeln!(typing, "/quit").unwrap();
+        typing.flush().unwrap();
+    };
+    quit();
+    let started = std::time::Instant::now();
+    while table.try_wait().unwrap().is_none() {
+        if unread().contains(QUIT_AGAIN) {
+            quit();
+            break;
+        }
+        assert!(
+            started.elapsed() < CLOSING,
+            "The table neither closed nor said what quitting leaves open:\n{}",
+            unread()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    wait_closed(table, shown, read);
+}
+
+/// Wait for the running `table` to close by itself, and check it closed cleanly. `shown`
+/// is everything it showed, of which the test has read the first `read` bytes.
+pub fn wait_closed(table: &mut std::process::Child, shown: &std::sync::Mutex<String>, read: usize) {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(ended) = table.try_wait().unwrap() {
+            assert!(ended.success(), "{ended}");
+            return;
+        }
+        assert!(
+            started.elapsed() < CLOSING,
+            "The table did not close. It showed:\n{}",
+            &shown.lock().unwrap()[read..]
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Put `script` at `path` as an executable stand-in for a program on the owner's PATH.
 ///
 /// The script is copied into place by a separate `install` process, so this test process

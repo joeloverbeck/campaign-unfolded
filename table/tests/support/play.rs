@@ -145,11 +145,20 @@ impl Owner {
         }
     }
 
-    /// The owner leaves the table, which closes.
+    /// The owner leaves the table, which closes: they type `/quit` again where the table
+    /// first says what quitting leaves open.
     pub fn leaves(mut self) {
-        self.types("/quit");
-        let ended = self.table.wait().unwrap();
-        assert!(ended.success(), "{ended}");
+        super::leave(&mut self.table, &mut self.typing, &self.shown, self.read);
+    }
+
+    /// The table closes by itself, with nothing more typed.
+    pub fn closes(mut self) {
+        super::wait_closed(&mut self.table, &self.shown, self.read);
+    }
+
+    /// Whether the table still runs.
+    pub fn runs(&mut self) -> bool {
+        self.table.try_wait().unwrap().is_none()
     }
 }
 

@@ -123,9 +123,10 @@ impl Owner {
         PathBuf::from(self.sees("\n").trim())
     }
 
+    /// The owner leaves the table, which closes: they type `/quit` again where the table
+    /// first says what quitting leaves open.
     fn leaves(mut self) {
-        self.types("/quit");
-        assert!(self.table.wait().unwrap().success());
+        support::leave(&mut self.table, &mut self.typing, &self.shown, self.read);
     }
 }
 
