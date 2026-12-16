@@ -3,7 +3,9 @@
 #
 # Every package from unfolded-tabletop, and the `wgpu-hal` patch below, is pinned to one
 # full revision, which `table/tests/shared_pins.rs` holds. Only the window reaches Bevy; the
-# table's package does not, which `scripts/check-workspace` holds.
+# table's package does not, which `scripts/check-workspace` holds. The lockfile holds the
+# window's Bevy at one version, and one wgpu with the patch's `wgpu-hal`, which
+# `table/tests/bevy_version.rs` holds.
 [workspace]
 members = ["table", "window"]
 exclude = ["tools/party-readback"]
@@ -21,4 +23,4 @@ opt-level = 3
 # The window renders through wgpu, and render consumers carry unfolded-tabletop's patch of
 # `wgpu-hal`. Patches do not propagate from a dependency, so the workspace root names it.
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "64433f58d4a6eaa6474032a7e0b9a57370a324e9" }
+wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab" }

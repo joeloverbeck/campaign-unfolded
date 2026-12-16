@@ -2,6 +2,8 @@
 # Check the Rust workspace: formatting, lints and tests, and that the table's package
 # reaches no Bevy. Every unfolded-tabletop package and the `wgpu-hal` patch are held at one
 # full commit by the shared `shared_pins` check, which `table/tests/shared_pins.rs` runs.
+# Beside it, `table/tests/bevy_version.rs` runs the shared `bevy_version` check: `Cargo.lock`
+# holds the window's Bevy at one version, and one wgpu with the patch's `wgpu-hal`.
 #
 # The window's package is checked here and not in hosted CI: its Bevy build took 3 minutes
 # 32 seconds and 1.06 GB of memory at its peak on the owner's machine with a warm cache of
