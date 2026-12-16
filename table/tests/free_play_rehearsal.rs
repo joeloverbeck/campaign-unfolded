@@ -5,61 +5,17 @@
 //! the framing, the common history, each PC's parts of its dossier and the GM's
 //! preparation, with no decisions.
 
+mod sample;
 mod support;
 
+use sample::{document, lines, section, situation};
 use serde_json::{Value, json};
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use support::free::{acts, at, waits};
 use support::holds;
 use support::play::{Agent, Owner};
-
-/// The public sample, as the repository keeps it.
-fn sample() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/free-play-rehearsal")
-}
-
-/// The sample's situation, as the repository keeps it.
-fn situation() -> Value {
-    let text = std::fs::read_to_string(sample().join("situation.json")).unwrap();
-    serde_json::from_str(&text).unwrap()
-}
-
-/// The document of the sample's archive at `path`, under its `party` folder.
-fn document(path: &str) -> String {
-    std::fs::read_to_string(sample().join("party").join(path)).unwrap()
-}
-
-/// The paragraphs and quotations of `markdown`: each line that is neither blank nor a
-/// heading. The sample writes each on one line.
-fn lines(markdown: &str) -> Vec<String> {
-    markdown
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The lines of `markdown` under the heading `heading`, up to the next heading. The heading
-/// must be there and have lines under it, so that a check on them can fail.
-fn section(markdown: &str, heading: &str) -> Vec<String> {
-    let under: String = markdown
-        .lines()
-        .skip_while(|line| line.trim() != heading)
-        .skip(1)
-        .take_while(|line| !line.starts_with('#'))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let found = lines(&under);
-    assert!(
-        !found.is_empty(),
-        "No lines under {heading:?} in:\n{markdown}"
-    );
-    found
-}
 
 /// One PC of the sample's situation.
 struct SamplePc {
@@ -193,31 +149,9 @@ impl Rehearsal {
         let rehearsal = Self {
             dir: support::Scratch::new(),
         };
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(rehearsal.archive()).unwrap());
-        for folder in ["players", "shared", "gm"] {
-            let mut names: Vec<String> = std::fs::read_dir(sample().join("party").join(folder))
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            for name in names {
-                zip.start_file(
-                    format!("party/{folder}/{name}"),
-                    zip::write::SimpleFileOptions::default(),
-                )
-                .unwrap();
-                zip.write_all(document(&format!("{folder}/{name}")).as_bytes())
-                    .unwrap();
-            }
-        }
-        zip.finish().unwrap();
         let mut situation = situation();
         change(&mut situation);
-        std::fs::write(
-            rehearsal.situation(),
-            serde_json::to_string_pretty(&situation).unwrap(),
-        )
-        .unwrap();
+        sample::pack(rehearsal.dir.path(), &situation);
         rehearsal
     }
 
