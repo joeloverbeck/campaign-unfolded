@@ -48,7 +48,12 @@ if grep -n '^struct Owner' table/tests/*.rs; then
   exit 1
 fi
 
-cargo fmt --all --check
+# rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
+# test's or a build's failure (#86's session): the last line names the step.
+cargo fmt --all --check -- --color never || {
+  echo "error: rustfmt would reformat the files above: run cargo fmt --all" >&2
+  exit 1
+}
 cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
 cargo test --locked "${packages[@]}"
 cargo test --locked --manifest-path tools/party-readback/Cargo.toml
