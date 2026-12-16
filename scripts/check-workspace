@@ -40,6 +40,14 @@ for client in "${changed[@]}"; do
   at_pin "$client"
 done
 
+# The table's tests reach the owner through the one shared `support::play::Owner`. Four
+# test files once carried their own copies, so a change to how the owner leaves needed an
+# edit in each (#84, #90).
+if grep -n '^struct Owner' table/tests/*.rs; then
+  echo "error: a test file defines its own Owner: use support::play::Owner" >&2
+  exit 1
+fi
+
 cargo fmt --all --check
 cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
 cargo test --locked "${packages[@]}"

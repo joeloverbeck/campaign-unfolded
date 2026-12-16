@@ -19,7 +19,9 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
-## Writing a done-when
+## Writing an issue
+
+Check what the body says about the code against today's code: grep where each named function or helper is used, and see that each rule the issue sets for the work can be followed at every site it covers. #90 called a helper single-use when a second file used it, and told a helper to stay a free function where it read a private field.
 
 Run each check an issue's done-when names against today's code while writing the issue:
 
