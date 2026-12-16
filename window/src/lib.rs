@@ -13,6 +13,7 @@ pub mod composer;
 pub mod drafts;
 pub mod draw;
 pub mod faces;
+pub mod kept;
 pub mod look;
 pub mod reading;
 pub mod seat;
@@ -194,7 +195,7 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
         .insert_resource(look)
         .insert_resource(kept)
         .insert_resource(reading::Reading::default())
-        .insert_resource(reading::Kept::in_folder(&launch.folder))
+        .insert_resource(reading::Kept::at(&launch.reading))
         .insert_resource(shown::Shown::default())
         .insert_resource(table::Table::join(launch, waker))
         .add_systems(Startup, draw::frame)

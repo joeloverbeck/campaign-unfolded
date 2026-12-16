@@ -84,6 +84,9 @@ pub struct Windowing {
     log: PathBuf,
     /// Where the window keeps what the owner typed and has not sent, with its seat.
     drafts: PathBuf,
+    /// Where the window keeps how far each seat's conversation was read: like the drafts,
+    /// beside the store, so another store's history opens at its own start.
+    reading: PathBuf,
     /// The table's socket.
     socket: PathBuf,
 }
@@ -96,6 +99,7 @@ impl Windowing {
             launch: store.with_extension("window"),
             log: store.with_extension("window.log"),
             drafts: store.with_extension("drafts"),
+            reading: store.with_extension("reading"),
             socket: socket.to_owned(),
         }
     }
@@ -110,6 +114,7 @@ impl Windowing {
             "seat": pc,
             "folder": folder,
             "drafts": self.drafts,
+            "reading": self.reading,
         });
         crate::private::write(&self.launch, &format!("{launch}\n"))?;
         let command = format!(
@@ -189,10 +194,15 @@ impl Console {
 
     /// What the owner is shown while a window plays their seat.
     fn at_the_window(&self, table: &Table) -> String {
-        let pc = table
-            .view(Caller::Owner { seat: &self.seat })
-            .map_or_else(|_| self.seat.clone(), |view| view.pc);
+        let pc = self.pc(table);
         format!("You play {pc} in the window now. Close the window to play here.\n")
+    }
+
+    /// The PC of the seat the owner plays, by name, or the seat when it cannot be seen.
+    fn pc(&self, table: &Table) -> String {
+        table
+            .view(Caller::Owner { seat: &self.seat })
+            .map_or_else(|_| self.seat.clone(), |view| view.pc)
     }
 
     /// The owner may hand seats over from this console, launched as `handing` says.
@@ -349,9 +359,7 @@ impl Console {
         // A window opened or closed: the owner is told where they play, once.
         if self.windowed(table) != self.in_window {
             if self.in_window {
-                let pc = table
-                    .view(Caller::Owner { seat: &self.seat })
-                    .map_or_else(|_| self.seat.clone(), |view| view.pc);
+                let pc = self.pc(table);
                 return Some(format!(
                     "The window no longer plays {pc}: you play {pc} here again.\n{}",
                     self.show(table)

@@ -17,15 +17,14 @@
 //! as it was. Only what the composer asks for is drawn again: arriving entries redraw the
 //! stream, never the fields typed into.
 
-use crate::chords::Held;
+use crate::chords::Chords;
 use crate::drafts::{Answer, Choice, Drafts, Question, Say, Seat};
 use crate::draw::{Drawn, MEASURE, Marks};
-use crate::faces::{NAMES, Set, TABLE};
+use crate::faces::{Faces, NAMES, Set, TABLE};
 use crate::look::Look;
-use crate::shown::{Shown, State, Who, is_gm, listed};
+use crate::shown::{Shown, State, Who, first_name, is_gm, listed};
 use crate::table::Table;
 use crate::theme::Palette;
-use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AcquireFocus, FocusCause, InputFocus};
 use bevy::picking::Pickable;
@@ -890,10 +889,6 @@ fn count(asked: u64) -> String {
     format!("{asked} of {QUESTIONS} asked this beat")
 }
 
-fn first_name(pc: &str) -> &str {
-    pc.split_whitespace().next().unwrap_or(pc)
-}
-
 /// What a control of the composer does when pressed.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 enum Press {
@@ -947,18 +942,13 @@ fn pressed(
 /// Ctrl+Enter sends the form that shows, wherever focus is. Enter alone makes a new line in
 /// a field. The composer shows it from the next frame.
 fn sends_on_ctrl_enter(
-    mut keys: MessageReader<KeyboardInput>,
-    mut lost: MessageReader<KeyboardFocusLost>,
-    mut held: Local<Held>,
+    mut chords: Chords,
     mut composer: ResMut<Composer>,
     table: Res<Table>,
     shown: Res<Shown>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    if lost.read().count() > 0 {
-        held.clear();
-    }
-    for code in held.chords(keys.read()) {
+    for code in chords.pressed() {
         if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
             let form = composer.form(&shown);
             composer.send(&form, &table);
@@ -970,17 +960,12 @@ fn sends_on_ctrl_enter(
 /// Ctrl+G turns the composer from the say to a question while the beat is open, and back.
 /// The composer shows it from the next frame.
 fn switches_on_ctrl_g(
-    mut keys: MessageReader<KeyboardInput>,
-    mut lost: MessageReader<KeyboardFocusLost>,
-    mut held: Local<Held>,
+    mut chords: Chords,
     mut composer: ResMut<Composer>,
     shown: Res<Shown>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    if lost.read().count() > 0 {
-        held.clear();
-    }
-    for code in held.chords(keys.read()) {
+    for code in chords.pressed() {
         if code == KeyCode::KeyG {
             let form = composer.form(&shown);
             composer.switch(&form);
@@ -1055,6 +1040,7 @@ fn compose(
     look: Res<Look>,
     mut composer: ResMut<Composer>,
     marks: Res<Marks>,
+    faces: Res<Faces>,
     dock: Single<(Entity, &mut Node), With<Dock>>,
     named: Query<&Named>,
     mut focus: ResMut<InputFocus>,
@@ -1101,6 +1087,7 @@ fn compose(
     commands.entity(dock).despawn_related::<Children>();
     let mut controls = Vec::new();
     let drawing = Drawing {
+        faces: &faces,
         marks: marks.of(look.theme),
         palette: look.theme.palette(),
         scale,
@@ -1149,6 +1136,7 @@ fn refresh(
     composer: Res<Composer>,
     shown: Res<Shown>,
     look: Res<Look>,
+    faces: Res<Faces>,
     focus: Res<InputFocus>,
     named: Query<&Named>,
     mut commands: Commands,
@@ -1187,8 +1175,9 @@ fn refresh(
         palette.soft
     };
     for (mut text, mut colour) in &mut label {
-        if text.0 != words {
-            text.0 = words.to_owned();
+        // Only words that changed are shown in the faces again, not every frame's.
+        if text.0 != words && text.0 != faces.shown(words) {
+            text.0 = faces.shown(words);
         }
         if colour.0 != ink {
             colour.0 = ink;
@@ -1201,8 +1190,8 @@ fn refresh(
         palette.soft
     };
     for (mut text, mut colour) in &mut status {
-        if text.0 != line {
-            text.0.clone_from(&line);
+        if text.0 != line && text.0 != faces.shown(&line) {
+            text.0 = faces.shown(&line);
         }
         if colour.0 != tone {
             colour.0 = tone;
@@ -1237,6 +1226,8 @@ const BUTTON: Set = Set::new(TABLE, 13.0, 700);
 /// What the composer is drawn with: the theme's marks and colours, the scale of the text
 /// size, and the draft.
 struct Drawing<'a> {
+    /// The shipped faces: every word the composer draws shows in them.
+    faces: &'a Faces,
     marks: &'a Drawn,
     palette: &'static Palette,
     scale: f32,
@@ -1251,7 +1242,7 @@ impl Drawing<'_> {
 
     fn text(&self, parent: &mut ChildSpawnerCommands, set: Set, colour: Color, words: &str) {
         parent.spawn((
-            Text::new(words),
+            Text::new(self.faces.shown(words)),
             set.scaled(self.scale).font(),
             TextColor(colour),
             LineHeight::RelativeToFont(1.35),
@@ -1261,7 +1252,7 @@ impl Drawing<'_> {
 
     fn caps(&self, parent: &mut ChildSpawnerCommands, words: &str) {
         parent.spawn((
-            Text::new(words.to_uppercase()),
+            Text::new(self.faces.shown(&words.to_uppercase())),
             CAPS.scaled(self.scale).font(),
             TextColor(self.palette.soft),
             bevy::text::LetterSpacing::Px(0.8 * self.scale),
@@ -1683,7 +1674,7 @@ impl Drawing<'_> {
             left(row, controls);
             row.spawn((
                 Status,
-                Text::new(foot.status),
+                Text::new(self.faces.shown(&foot.status)),
                 NOTE.scaled(self.scale).font(),
                 TextColor(palette.soft),
                 LineHeight::RelativeToFont(1.35),
@@ -1696,7 +1687,7 @@ impl Drawing<'_> {
             ));
             if let Some(count) = count {
                 row.spawn((
-                    Text::new(count),
+                    Text::new(self.faces.shown(&count)),
                     NOTE.scaled(self.scale).font(),
                     TextColor(palette.soft),
                     Node {
@@ -1727,7 +1718,7 @@ impl Drawing<'_> {
                 .with_children(|button| {
                     button.spawn((
                         SendLabel,
-                        Text::new(foot.send),
+                        Text::new(self.faces.shown(foot.send)),
                         BUTTON.scaled(self.scale).font(),
                         TextColor(palette.soft),
                         Pickable::IGNORE,
@@ -1822,7 +1813,10 @@ impl Drawing<'_> {
             .with_children(|row| {
                 self.image(row, self.marks.question.clone(), 11.0);
                 row.spawn((
-                    Text::new(format!("The GM asks: \u{201c}{}\u{201d}", form.asks)),
+                    Text::new(
+                        self.faces
+                            .shown(&format!("The GM asks: \u{201c}{}\u{201d}", form.asks)),
+                    ),
                     NOTE.scaled(self.scale).font(),
                     TextColor(palette.ink),
                     LineHeight::RelativeToFont(1.35),
@@ -1946,6 +1940,7 @@ impl Drawing<'_> {
 mod tests {
     use super::*;
     use crate::table::Heard;
+    use bevy::input::keyboard::KeyboardInput;
 
     /// The window's seat, Ilse, as the table shows it in beat 4 at `stage`, with `said`
     /// having had their say, `owed` owing it and `attempts` declared.

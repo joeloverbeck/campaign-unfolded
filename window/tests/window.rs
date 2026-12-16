@@ -1642,7 +1642,8 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     says(&mut moment.maren, 1, json!({"pass": true}));
 
     // The GM asks about Ilse's attempt: the composer takes the answer, with the withdrawal.
-    let asks = "Quietly, or calling out as you go?";
+    // A character no shipped face holds shows as a replacement, as in the stream.
+    let asks = "Quietly, or calling out as you go? \u{1F56F}";
     acts(
         &mut moment.gm,
         "ask_about_attempt",
@@ -1658,6 +1659,25 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     assert_eq!(composer["withdraw"], "Withdraw the attempt");
     assert_eq!(composer["send"], "Answer");
     assert_eq!(composer["focus"], ANSWER, "The answer's field has focus");
+    let drawn: Vec<&str> = asked["table"]["composer"]["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|text| text.as_str().unwrap())
+        .collect();
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text.contains("Quietly, or calling out as you go? ")),
+        "The composer draws the GM's words: {drawn:?}"
+    );
+    for text in &drawn {
+        assert!(
+            text.chars()
+                .all(|c| c.is_whitespace() || campaign_window::faces::held(c)),
+            "Every character the composer draws is one a shipped face holds: {text:?}"
+        );
+    }
     assert_eq!(composer["ready"], false);
     assert_eq!(
         asked["observation"]["asked"],
@@ -1757,9 +1777,21 @@ fn look_of(response: &Value) -> (String, f64) {
     )
 }
 
-/// The rail's controls a response lays out, which are all whole: inside the window and
-/// unclipped.
+/// The controls a response lays out, which are all whole: inside the window and unclipped.
+/// They are the rail's, the composer's, which shows, and those of a tray that waits for the
+/// owner's choice.
 fn assert_controls_whole(response: &Value) {
+    let composer = &response["table"]["composer"];
+    assert_eq!(
+        composer["whole"], true,
+        "No composer control is clipped: {composer:#}"
+    );
+    for control in response["table"]["tray"].as_array().unwrap() {
+        assert_eq!(
+            control["whole"], true,
+            "No tray control is clipped: {control:#}"
+        );
+    }
     let controls = response["table"]["controls"].as_array().unwrap();
     let choices: Vec<&str> = controls
         .iter()
@@ -2109,10 +2141,11 @@ fn the_reader_scrolls_from_the_keyboard_and_a_window_closed_and_reopened_marks_w
     assert_eq!(mark_of(&arrived["observation"]), Some(MOMENT));
     assert_eq!(arrived["observation"]["below"]["count"], 2);
 
-    // The window keeps how far its seat's conversation was read, readable by the owner
-    // alone.
+    // The window keeps how far its seat's conversation was read, beside the table's store
+    // as its drafts are, readable by the owner alone: another store's history is not this
+    // one.
     seat.closes(&mut owner);
-    let kept = data.join("campaign-unfolded/window-reading.json");
+    let kept = data.join("campaign-unfolded/free-play.reading");
     let mode = std::fs::metadata(&kept).unwrap().permissions();
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
@@ -2341,6 +2374,30 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
     seat.presses("theme-light");
     seat.captures(&moment.picture("the-tray-before-the-choice-light-1280x720.png"));
     seat.presses("theme-dark");
+
+    // At the largest text size in the smallest window, the tray's and the composer's
+    // controls are whole too.
+    let mut largest = seat.presses("text-larger");
+    for _ in 1..4 {
+        largest = seat.presses("text-larger");
+    }
+    assert_eq!(look_of(&largest), ("dark".to_owned(), 1.5));
+    let tray_controls: Vec<&str> = largest["table"]["tray"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|control| control["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tray_controls,
+        [ROLL, campaign_window::tray::WITHDRAW],
+        "{largest:#}"
+    );
+    assert_controls_whole(&largest);
+    seat.captures(&moment.picture("the-tray-before-the-choice-dark-1.5x-1280x720.png"));
+    for _ in 0..4 {
+        seat.presses("text-smaller");
+    }
 
     // Nothing rolls until the owner chooses, however long the window waits.
     let waited = seat.advances(600);

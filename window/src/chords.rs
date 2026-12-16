@@ -7,6 +7,7 @@
 //! them all, Ctrl would already be up and the chord missed. The field with focus reads Ctrl
 //! that way, so its key would be typed into the field: the chord's key types nothing.
 
+use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput, NativeKey};
 use bevy::input::{ButtonInput, ButtonState};
 use bevy::input_focus::InputFocus;
@@ -55,6 +56,25 @@ impl Held {
     /// it comes back.
     pub fn clear(&mut self) {
         self.0.clear();
+    }
+}
+
+/// The chords a system acts on: the keys pressed while Ctrl is held since it last looked.
+/// Once the window lost the keyboard, nothing is held.
+#[derive(SystemParam)]
+pub struct Chords<'w, 's> {
+    keys: MessageReader<'w, 's, KeyboardInput>,
+    lost: MessageReader<'w, 's, KeyboardFocusLost>,
+    held: Local<'s, Held>,
+}
+
+impl Chords<'_, '_> {
+    /// The keys pressed while Ctrl was held, in the order they came.
+    pub fn pressed(&mut self) -> Vec<KeyCode> {
+        if self.lost.read().count() > 0 {
+            self.held.clear();
+        }
+        self.held.chords(self.keys.read())
     }
 }
 
