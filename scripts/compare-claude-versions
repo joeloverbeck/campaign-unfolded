@@ -92,9 +92,9 @@ if [[ ${#changed[@]} -gt 0 ]]; then
   printf '  %s\n' "${changed[@]}"
 fi
 
-# Each place a name occurs in one release's strings, with up to 60 characters of its line on
-# either side.
-contexts() {
+# Print each place name $1 occurs in strings file $2, with up to 60 characters of its line
+# on either side, once each.
+print_surroundings() {
   perl -ne 'BEGIN { $n = shift } chomp; my $p = 0;
     while (($p = index($_, $n, $p)) >= 0) {
       my $s = $p < 60 ? 0 : $p - 60;
@@ -102,24 +102,26 @@ contexts() {
       $p += length $n;
     }' -- "$1" "$2" | sort -u
 }
-# Up to ten lines of `lines`, indented, and how many more there are.
-some() {
-  local lines=$1
-  [[ -s $lines ]] || { echo "    none"; return; }
-  head -n 10 "$lines" | sed 's/^/    /'
-  local more=$(($(wc -l < "$lines") - 10))
+# Print the first ten lines of file $1, indented, and how many more it has.
+print_first_ten() {
+  head -n 10 "$1" | sed 's/^/    /'
+  local more=$(($(wc -l < "$1") - 10))
   [[ $more -le 0 ]] || echo "    and $more more"
 }
 for entry in "${changed[@]}"; do
   name=${entry%% *}
-  contexts "$name" "$work/strings-$old" > "$work/around-old"
-  contexts "$name" "$work/strings-$new" > "$work/around-new"
+  print_surroundings "$name" "$work/strings-$old" > "$work/around-old"
+  print_surroundings "$name" "$work/strings-$new" > "$work/around-new"
+  comm -23 "$work/around-old" "$work/around-new" > "$work/around-old-only"
+  comm -13 "$work/around-old" "$work/around-new" > "$work/around-new-only"
+  if [[ ! -s $work/around-old-only && ! -s $work/around-new-only ]]; then
+    echo "$name: the same text around it in both, on a different number of lines."
+    continue
+  fi
   echo "$name, in $old alone:"
-  comm -23 "$work/around-old" "$work/around-new" > "$work/around"
-  some "$work/around"
+  print_first_ten "$work/around-old-only"
   echo "$name, in $new alone:"
-  comm -13 "$work/around-old" "$work/around-new" > "$work/around"
-  some "$work/around"
+  print_first_ten "$work/around-new-only"
 done
 
 # Environment variable names that one release has and the other not. The program stores
@@ -163,28 +165,37 @@ perl -e '
 # The sources docs/agents/clients.md names, fetched now: the documentation pages, which are
 # not versioned, and the changelog at the commit read. What the script cannot fetch it says,
 # for reading by hand; it judges nothing.
+docs=https://code.claude.com/docs/en
 pages=(env-vars settings settings-reference sessions cli-reference mcp authentication)
 fetched=()
 for page in "${pages[@]}"; do
-  if curl -sSfL --max-time 30 -A compare-claude-versions \
-    "https://code.claude.com/docs/en/$page.md" -o "$work/doc-$page" 2> /dev/null; then
+  if curl -sSfL --max-time 30 -A compare-claude-versions "$docs/$page.md" \
+    -o "$work/doc-$page" 2> /dev/null; then
     fetched+=("$page")
   else
-    echo "Docs: https://code.claude.com/docs/en/$page could not be fetched; read it by hand."
+    echo "Docs: $docs/$page could not be fetched; read it by hand."
   fi
 done
+# Whether file $2 holds name $1 whole: not as part of a longer name, such as `--resume` in
+# `--resume-session-at` or `MCP_TIMEOUT` in `MCP_TIMEOUT_MS`.
+holds_name() {
+  grep -q -P -- "(?<![A-Za-z0-9_-])\\Q$1\\E(?![A-Za-z0-9_-])" "$2"
+}
 if [[ ${#fetched[@]} -gt 0 ]]; then
   cat "${fetched[@]/#/$work/doc-}" > "$work/docs"
-  echo "Docs read: ${fetched[*]/#/https://code.claude.com/docs/en/}"
+  echo "Docs read: ${fetched[*]/#/$docs/}"
+  # Claude Code's own names: its flags, its variables and its settings keys. The variables
+  # every program reads, such as XDG_DATA_HOME, are not its pages' to name.
   missing=()
   while read -r name; do
+    [[ $name =~ ^(--|CLAUDE_|ANTHROPIC_|DISABLE_|ENABLE_|[a-z]) ]] || continue
     grep -q -F -- "$name" "$work/strings-$new" || continue
-    grep -q -F -- "$name" "$work/docs" || missing+=("$name")
+    holds_name "$name" "$work/docs" || missing+=("$name")
   done < "$work/names"
-  echo "Names the table relies on that no page read names: ${missing[*]:-none}"
+  echo "Claude Code names the table relies on that no page read names: ${missing[*]:-none}"
   named=()
   while read -r name; do
-    grep -q -w -F -- "$name" "$work/docs" && named+=("$name")
+    holds_name "$name" "$work/docs" && named+=("$name")
   done < "$work/new-only"
   echo "Variables only in $new that a page read names: ${named[*]:-none}"
 fi
@@ -195,7 +206,7 @@ if sha=$(gh api "repos/$changelog/commits/main" --jq .sha 2> /dev/null) \
     "repos/$changelog/contents/CHANGELOG.md?ref=$sha" > "$work/changelog" 2> /dev/null; then
   echo "Changelog: https://github.com/$changelog/blob/$sha/CHANGELOG.md"
   echo "  Its newest entry: $(grep -m 1 -E '^## ' "$work/changelog" | sed 's/^## //')"
-  entry=$(awk -v v="## $new" '$0 == v { p = 1; next } /^## / { if (p) exit } p' "$work/changelog")
+  entry=$(awk -v v="## $new" '$0 == v { p = 1; next } /^## / { if (p) exit } p && (NF || text) { text = 1; print }' "$work/changelog")
   if [[ -n $entry ]]; then
     echo "  Its entry for $new:"
     awk '{ print "    " $0 }' <<< "$entry"
