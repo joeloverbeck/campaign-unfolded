@@ -1547,25 +1547,50 @@ fn check_resumed_env_and_runtime(
     }
 }
 
-/// Read every unique recorded session ID from a Codex seat home's `session_index.jsonl`,
-/// in order of first appearance.
+/// Read the ID of every conversation a Codex seat home holds, oldest first, from the names
+/// of its rollout files under `sessions/`, `rollout-<started>-<thread id>.jsonl` (or
+/// `.jsonl.zst`). Codex 0.177.4 creates a conversation's rollout before it sends the
+/// conversation's first turn request, so a check that has seen that request finds the file.
+/// `session_index.jsonl` is no such record: it holds thread names, written after the title
+/// request is answered, which a session closed soon after its turn may never do (#71).
 fn session_ids(seat_home: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(seat_home.join("session_index.jsonl")) else {
-        return Vec::new();
-    };
-    let mut ids = Vec::new();
-    for line in text.lines() {
-        if let Ok(value) = serde_json::from_str::<Value>(line)
-            && let Some(id) = value["id"].as_str()
-            && !ids.iter().any(|seen| seen == id)
-        {
+    let mut names = Vec::new();
+    let mut folders = vec![seat_home.join("sessions")];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    // The start time leads each name and a thread ID (UUIDv7) ends it, so names sort in
+    // the order the conversations began.
+    names.sort();
+    let mut ids: Vec<String> = Vec::new();
+    for name in &names {
+        let Some(stem) = name.strip_prefix("rollout-").and_then(|rest| {
+            rest.strip_suffix(".jsonl")
+                .or(rest.strip_suffix(".jsonl.zst"))
+        }) else {
+            continue;
+        };
+        let Some(id) = stem.get(stem.len().saturating_sub(36)..) else {
+            continue;
+        };
+        if id.len() == 36 && id.matches('-').count() == 4 && !ids.iter().any(|seen| seen == id) {
             ids.push(id.to_owned());
         }
     }
     ids
 }
 
-/// Read the first recorded session ID from a Codex seat home's `session_index.jsonl`.
+/// Read the ID of the first conversation a Codex seat home holds.
 fn first_session_id(seat_home: &Path) -> Option<String> {
     session_ids(seat_home).into_iter().next()
 }
