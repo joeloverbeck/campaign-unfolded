@@ -8,7 +8,7 @@
 //! entries it shows, where each control stands and whether it is whole, inside the window
 //! and unclipped, and where the composer stands.
 
-use crate::composer::{Composer, Dock, Form, Named};
+use crate::composer::{Composer, Dock, Named};
 use crate::draw::{MEASURE, Stream, Viewport};
 use crate::faces::Faces;
 use crate::look::{Control, Look};
@@ -62,9 +62,8 @@ impl Game for Seated {
             let faces = world.resource::<Faces>();
             let shown = world.resource::<Shown>();
             let mut report = shown.report(|text| faces.shown(text));
-            report["composer"] = world
-                .resource::<Composer>()
-                .report(&Form::of(shown), focus.as_deref());
+            let composer = world.resource::<Composer>();
+            report["composer"] = composer.report(&composer.form(shown), focus.as_deref());
             report
         };
         let look = *world.resource::<Look>();
@@ -189,8 +188,8 @@ impl Game for Seated {
         if world.resource::<Table>().untaken() {
             unsettled.push("The table told the window something it has not drawn yet.".to_owned());
         }
-        if world.resource::<Composer>().sending() {
-            unsettled.push("The window's say is on its way to the table.".to_owned());
+        if let Some(on_its_way) = world.resource::<Composer>().on_its_way() {
+            unsettled.push(on_its_way.to_owned());
         }
         let reading = world.resource::<Reading>();
         if reading.placing() {
