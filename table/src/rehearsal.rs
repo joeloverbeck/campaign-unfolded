@@ -220,6 +220,11 @@ impl Prepared {
     }
 }
 
+/// Whether a preparation is recorded beside the store at `store`.
+pub(crate) fn prepared(store: &Path) -> bool {
+    Prepared::path(store).exists()
+}
+
 /// Prepare the rehearsal `situation` describes for the table kept at `store`: read and
 /// check the situation and its archive, and record both digests privately. A store that
 /// holds the history of another preparation is refused, so that each rehearsal's history

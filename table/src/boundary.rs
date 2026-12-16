@@ -162,6 +162,7 @@ pub struct Inspection {
 const NO_RECORD: &str = "no record of the seat's sessions could be read, so what reached them \
      cannot be checked";
 const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
+const NOT_RUN: &str = "the table has not yet run this rehearsal, so its seats cannot be inspected";
 
 /// How the report names the seats and facts of `scene` and shows what a seat was told:
 /// in the original scene's own names and words, or, when they are `private` to the
@@ -217,7 +218,21 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     let store = launch.socket.with_extension("sqlite");
     let rehearsal = match crate::store::recorded_scene(&store) {
         Some(held) if held != ORIGINAL.id => Some(crate::rehearsal::inspected(&store, &held)?),
-        _ => None,
+        Some(_) => None,
+        // The rehearsal's scene enters its store on the table's first run. Before it, the
+        // scene, and so the seat's name and the passages to look for, are unknown: the
+        // report names neither, lest it give a word of the party's.
+        None if crate::rehearsal::prepared(&store) => {
+            return Ok(Inspection {
+                report: format!(
+                    "The table has not yet run the rehearsal prepared for its store, {}, so \
+                     its seats cannot be inspected.\n",
+                    store.display()
+                ),
+                failure: Some(NOT_RUN),
+            });
+        }
+        None => None,
     };
     let scene: &'static Scene = rehearsal.as_ref().map_or(&ORIGINAL, |found| found.scene);
     let seat = scene

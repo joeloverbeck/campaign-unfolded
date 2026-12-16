@@ -548,6 +548,66 @@ fn a_situation_gives_decisions_or_the_gms_preparation_for_free_play_and_never_bo
 }
 
 #[test]
+fn a_seat_of_a_rehearsal_the_table_has_not_yet_run_fails_its_inspection_naming_the_store_alone() {
+    let rehearsal = Rehearsal::new();
+    rehearsal.prepares();
+    // Garrow's launch file and record, as the table would name them, though the table has
+    // never run, so its store holds no scene; the record holds a passage of Maren's
+    // dossier, which an inspection of the rehearsal finds.
+    let store = PathBuf::from(rehearsal.store());
+    let seats = store.with_extension("seats");
+    std::fs::create_dir_all(&seats).unwrap();
+    let folder = seats.join("garrow-1");
+    let seat = seats.join("garrow-1.seat");
+    std::fs::write(
+        &seat,
+        json!({
+            "socket": store.with_extension("sock"),
+            "credential": "a credential",
+            "role": "pc",
+            "seat": "Garrow Teague",
+            "folder": folder,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let pcs = SamplePc::all();
+    let maren = pcs.iter().find(|pc| pc.seat == "maren").unwrap();
+    let passage = &section(&maren.dossier, "## Private history")[0];
+    std::fs::write(
+        campaign_table::boundary::record_path(&folder),
+        format!(
+            "{}\n{}\n",
+            json!({"session": 1}),
+            json!({"sent": {"jsonrpc": "2.0", "id": 1, "result": {"content":
+                [{"type": "text", "text": passage}]}}})
+        ),
+    )
+    .unwrap();
+
+    let (passed, report) = inspect(&seat);
+
+    assert!(!passed, "{report}");
+    assert!(
+        report.contains(&format!(
+            "The table has not yet run the rehearsal prepared for its store, {}, so its \
+             seats cannot be inspected.",
+            store.display()
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "campaign-seat: the table has not yet run this rehearsal, so its seats cannot be \
+             inspected"
+        ),
+        "{report}"
+    );
+    assert!(!report.contains(passage.as_str()), "{report}");
+    assert!(!report.contains("Garrow"), "{report}");
+}
+
+#[test]
 fn a_seat_of_the_rehearsal_in_free_play_is_inspected_for_another_pcs_dossier_and_the_gm_folder() {
     let rehearsal = Rehearsal::new();
     rehearsal.prepares();
