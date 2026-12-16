@@ -2641,7 +2641,9 @@ mod tests {
     /// The composer as the window runs it between the keyboard and the drafts, with Ilse's
     /// say open in beat 4: each frame's keys go to the field with focus as Bevy's fields
     /// take them, after the window's chords have taken their text, and the composer is drawn
-    /// again, collects its fields and acts on its chords. Its table is never reached.
+    /// again, collects its fields and acts on its chords. Its table is never reached. Bevy
+    /// gives keys to the field with focus only while a `PrimaryWindow` exists: without one,
+    /// the field silently gets none.
     fn keyboard(folder: &std::path::Path) -> App {
         use bevy::input_focus::{InputDispatchPlugin, InputFocusSystems};
         let mut app = App::new();
