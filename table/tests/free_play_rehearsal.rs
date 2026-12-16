@@ -13,6 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use support::free::{acts, at, waits};
+use support::holds;
 use support::play::{Agent, Owner};
 
 /// The public sample, as the repository keeps it.
@@ -109,6 +110,49 @@ impl SamplePc {
             .filter(|line| !briefed.contains(line))
             .collect()
     }
+}
+
+/// The fewest words in a row that quote a passage: a shorter run is a stock phrase or a
+/// name that innocent text holds too.
+const QUOTED_WORDS: usize = 6;
+
+/// Whether `text` quotes `passage`: it holds a run of [`QUOTED_WORDS`] of the passage's
+/// words in a row, whole and in any case, whatever punctuation or quotation marks surround
+/// them. A passage of fewer words is never quoted.
+fn quotes(text: &str, passage: &str) -> bool {
+    let words: Vec<&str> = passage
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .windows(QUOTED_WORDS)
+        .any(|run| holds(text, &run.join(" ")))
+}
+
+#[test]
+fn a_passage_is_quoted_by_a_run_of_its_whole_words_and_not_by_a_fragment_or_a_longer_word() {
+    let passage = "Garrow Teague owes her eleven silver, and she has stopped reminding him of it.";
+    let sample = "> \"So: you carry the crate, we carry the risk, and you pay the toll.\"";
+
+    // A run of its words, in another case and with other punctuation, is a quotation.
+    assert!(quotes(
+        "She says that garrow teague owes her ELEVEN silver: so be it.",
+        passage
+    ));
+    assert!(quotes(
+        "Maren: So, you carry the crate, we carry the risk.",
+        sample
+    ));
+    // A short fragment, a name or a stock phrase is not, nor a run inside longer words.
+    for innocent in [
+        "Garrow Teague owes her a favour.",
+        "Garrow Teague and Maren Esk have had their say.",
+        "MacGarrow Teague owes her eleven silvery coins, and she has stopped.",
+    ] {
+        assert!(!quotes(innocent, passage), "{innocent:?}");
+    }
+    // A passage too short to quote is never found, even word for word.
+    assert!(!quotes("Maren Esk has had her say.", "Maren Esk"));
 }
 
 /// The common history every seat is given.
@@ -507,14 +551,18 @@ fn scripted_seats_play_the_public_sample_in_beats_each_given_its_own_alone() {
             .flat_map(|pc| lines(&pc.dossier))
             .chain(never_shown())
             .collect();
+        // Every line is long enough to be quoted, so that the search can find it.
+        for line in &unseen {
+            assert!(quotes(line, line), "{line:?} is too short to be found");
+        }
         for text in texts {
             for line in &unseen {
-                assert!(!text.contains(line), "{line:?} reached {holder}:\n{text}");
+                assert!(!quotes(text, line), "{line:?} reached {holder}:\n{text}");
             }
         }
     }
     for line in never_shown() {
-        assert!(!prepared.contains(&line), "{line:?}:\n{prepared}");
+        assert!(!quotes(&prepared, &line), "{line:?}:\n{prepared}");
     }
     // The archive is only read.
     assert_eq!(sha256sum(&rehearsal.archive()), digest);

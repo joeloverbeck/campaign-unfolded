@@ -7,14 +7,14 @@
 //! Ctrl and `-` smaller, on the main keys or the keypad, and Ctrl and T switches the theme.
 //! Each takes Ctrl, so none of them is a key that types.
 
-use crate::chords::Held;
+use crate::chords::Chords;
+use crate::kept;
 use crate::theme::Theme;
-use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The text sizes, in steps, as scales of the size the selected direction draws.
 pub const SIZES: [f32; 6] = [0.875, 1.0, 1.125, 1.25, 1.375, 1.5];
@@ -133,16 +133,8 @@ pub fn press(event: On<PointerClick>, controls: Query<&Control>, mut look: ResMu
 }
 
 /// The keyboard's keys of the look, each a chord with Ctrl, followed in the order they came.
-pub fn keys(
-    mut keys: MessageReader<KeyboardInput>,
-    mut lost: MessageReader<KeyboardFocusLost>,
-    mut held: Local<Held>,
-    mut look: ResMut<Look>,
-) {
-    if lost.read().count() > 0 {
-        held.clear();
-    }
-    for code in held.chords(keys.read()) {
+pub fn keys(mut chords: Chords, mut look: ResMut<Look>) {
+    for code in chords.pressed() {
         let control = match code {
             KeyCode::Equal | KeyCode::NumpadAdd => Control::Larger,
             KeyCode::Minus | KeyCode::NumpadSubtract => Control::Smaller,
@@ -159,9 +151,7 @@ pub fn keys(
 
 /// Where the window keeps its look: a file in the table's private data folder.
 #[derive(Resource)]
-pub struct Kept {
-    path: PathBuf,
-}
+pub struct Kept(kept::Kept<Stored>);
 
 /// The file's name.
 pub const FILE: &str = "window-look.json";
@@ -178,32 +168,19 @@ struct Stored {
 impl Kept {
     /// The look kept in `folder`, the table's private data folder.
     pub fn in_folder(folder: &Path) -> Self {
-        Self {
-            path: folder.join(FILE),
-        }
+        Self(kept::Kept::new(&folder.join(FILE), "look of the window"))
     }
 
     /// The look kept there: the window's first look when none is kept yet, and why not
     /// when what is kept cannot be read.
     pub fn read(&self) -> Result<Look, String> {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Look::default());
+        Ok(self.0.read()?.map_or_else(Look::default, |stored| {
+            Look {
+                theme: stored.theme,
+                ..Look::default()
             }
-            Err(error) => return Err(format!("cannot read {}: {error}", self.path.display())),
-        };
-        let stored: Stored = serde_json::from_str(&text).map_err(|error| {
-            format!(
-                "{} holds no look of the window: {error}",
-                self.path.display()
-            )
-        })?;
-        Ok(Look {
-            theme: stored.theme,
-            ..Look::default()
-        }
-        .at_scale(stored.text_size))
+            .at_scale(stored.text_size)
+        }))
     }
 
     /// Keep `look`, readable by the owner alone.
@@ -212,8 +189,7 @@ impl Kept {
             theme: look.theme,
             text_size: look.scale(),
         };
-        let text = serde_json::to_string(&stored).map_err(|error| error.to_string())?;
-        campaign_table::private::write(&self.path, &format!("{text}\n"))
+        self.0.change(|_| stored)
     }
 }
 
@@ -419,7 +395,11 @@ mod tests {
                 .pressed(Control::Larger)
                 .pressed(Control::Larger))
         );
-        std::fs::write(&file, "{\"theme\":\"sepia\",\"text_size\":1}").unwrap();
+        let unreadable = "{\"theme\":\"sepia\",\"text_size\":1}";
+        std::fs::write(&file, unreadable).unwrap();
         assert!(kept.read().is_err());
+        // A file the window cannot read is left as it is.
+        assert!(kept.write(look).is_err(), "It is not replaced");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), unreadable);
     }
 }

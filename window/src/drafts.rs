@@ -4,9 +4,10 @@
 //! and reaches the table only when it is sent, so no seat's view ever holds one. It is kept
 //! with its seat, so a draft written as one PC is never offered as another.
 
+use crate::kept::Kept;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The say's draft: the words, for everyone present or for one companion, and the attempt
 /// or the pass.
@@ -79,7 +80,7 @@ pub struct Seat {
 
 /// The drafts of the seat the window plays, in the file at `path`.
 pub struct Drafts {
-    path: PathBuf,
+    kept: Kept<BTreeMap<String, Seat>>,
     /// The PC the window plays, whose drafts these are.
     seat: String,
 }
@@ -87,48 +88,28 @@ pub struct Drafts {
 impl Drafts {
     pub fn new(path: &Path, seat: &str) -> Self {
         Self {
-            path: path.to_owned(),
+            kept: Kept::new(path, "drafts"),
             seat: seat.to_owned(),
         }
     }
 
     /// The seat's drafts as they were kept, or none when none were.
     pub fn seat(&self) -> Result<Seat, String> {
-        let kept = match std::fs::read_to_string(&self.path) {
-            Ok(text) => self.parsed(&text)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(error) => {
-                return Err(format!("cannot read {}: {error}", self.path.display()));
-            }
-        };
+        let kept = self.kept.read()?.unwrap_or_default();
         Ok(kept.get(&self.seat).cloned().unwrap_or_default())
     }
 
     /// Keep `drafts` as the seat's, leaving every other seat's as they were. A seat with no
     /// draft keeps nothing.
     pub fn keep(&self, drafts: &Seat) -> Result<(), String> {
-        campaign_table::private::update(&self.path, |text| {
-            let mut kept = match text {
-                Some(text) => self.parsed(&text)?,
-                None => BTreeMap::new(),
-            };
+        self.kept.change(|kept| {
+            let mut kept = kept.unwrap_or_default();
             if *drafts == Seat::default() {
                 kept.remove(&self.seat);
             } else {
                 kept.insert(self.seat.clone(), drafts.clone());
             }
-            serde_json::to_string_pretty(&kept)
-                .map(|text| text + "\n")
-                .map_err(|error| format!("cannot write the drafts: {error}"))
-        })
-    }
-
-    fn parsed(&self, text: &str) -> Result<BTreeMap<String, Seat>, String> {
-        serde_json::from_str(text).map_err(|error| {
-            format!(
-                "{} holds no drafts the window can read: {error}",
-                self.path.display()
-            )
+            kept
         })
     }
 }

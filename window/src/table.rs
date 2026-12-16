@@ -32,6 +32,9 @@ pub struct Launch {
     pub folder: PathBuf,
     /// The file in that folder that keeps this table's drafts, each with its seat.
     pub drafts: PathBuf,
+    /// The file in that folder that keeps how far each seat's conversation at this table
+    /// was read.
+    pub reading: PathBuf,
 }
 
 impl Launch {
@@ -227,3 +230,85 @@ fn ask(socket: &Path, request: &Value) -> Result<Value, String> {
 
 /// What the window says when the table is gone, in the table's own words.
 const CLOSED: &str = "The table has closed.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::time::{Duration, Instant};
+
+    /// A stand-in table on `socket`: it lets the window join, refuses its read of the seat,
+    /// as a table refuses a window that no longer plays it, and accepts what it sends.
+    fn stand_in_table(socket: &Path) {
+        let listener = UnixListener::bind(socket).unwrap();
+        std::thread::spawn(move || {
+            for connection in listener.incoming() {
+                let mut connection = connection.unwrap();
+                let mut line = String::new();
+                BufReader::new(&connection).read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let answer = match request["op"].as_str() {
+                    Some("join") => json!({"status": "joined", "identity": "window-1"}),
+                    Some("context") => json!({"status": "refused", "reason": "Gone."}),
+                    _ => json!({"status": "accepted", "text": "Said."}),
+                };
+                writeln!(connection, "{answer}").unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn each_thing_the_table_tells_the_window_wakes_it_once_after_it_is_posted() {
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("table.sock");
+        stand_in_table(&socket);
+        let launch = Launch {
+            socket,
+            credential: "offered".to_owned(),
+            seat: "Ilse Varrow".to_owned(),
+            folder: folder.path().to_owned(),
+            drafts: folder.path().join("drafts"),
+            reading: folder.path().join("reading"),
+        };
+        let posted_when_woken = Arc::new(Mutex::new(Vec::new()));
+        let (wakes, posted) = (posted_when_woken.clone(), Arc::new(OnceLock::new()));
+        let seen: Arc<OnceLock<Arc<AtomicU64>>> = posted.clone();
+        let waker: Waker = Arc::new(move || {
+            let count = seen.get().map_or(0, |posted| posted.load(Ordering::SeqCst));
+            wakes.lock().unwrap().push(count);
+        });
+        let mut table = Table::join(launch, Some(waker));
+        let _ = posted.set(table.posted.clone());
+
+        // The table refuses the window's read: that is posted. Then the window sends a say,
+        // whose answer is posted too.
+        let mut heard = Vec::new();
+        let started = Instant::now();
+        while heard.is_empty() {
+            heard.extend(table.take());
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "Nothing posted"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        table.send(json!({"op": "say"}));
+        while heard.len() < 2 {
+            heard.extend(table.take());
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "No answer posted"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(matches!(&heard[0], Heard::Gone(reason) if reason == "Gone."));
+        assert!(matches!(&heard[1], Heard::Answered(Ok(text)) if text == "Said."));
+        assert_eq!(
+            *posted_when_woken.lock().unwrap(),
+            [1, 2],
+            "Each post woke the window once, after it was posted"
+        );
+    }
+}

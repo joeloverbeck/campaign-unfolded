@@ -13,6 +13,7 @@
 //! read: the console showed it.
 
 use crate::draw::{LINE, Viewport};
+use crate::kept;
 use crate::look::Look;
 use crate::shown::{Shown, State};
 use bevy::input::mouse::MouseScrollUnit;
@@ -22,7 +23,7 @@ use bevy::prelude::*;
 use bevy::window::RequestRedraw;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The mark's words.
 pub const MARK: &str = "New since you last read";
@@ -403,15 +404,11 @@ pub fn settle(
     }
 }
 
-/// Where the window keeps how far each seat's conversation was read: a file in the table's
-/// private data folder.
+/// Where the window keeps how far each seat's conversation at one table was read: a file
+/// beside the table's store, as the drafts are, so another store's history opens at its
+/// own start.
 #[derive(Resource)]
-pub struct Kept {
-    path: PathBuf,
-}
-
-/// The file's name.
-pub const FILE: &str = "window-reading.json";
+pub struct Kept(kept::Kept<BTreeMap<String, Stored>>);
 
 /// How far one seat's conversation was read, and in which scene.
 #[derive(Serialize, Deserialize)]
@@ -422,51 +419,30 @@ struct Stored {
 }
 
 impl Kept {
-    /// The reading positions kept in `folder`, the table's private data folder.
-    pub fn in_folder(folder: &Path) -> Self {
-        Self {
-            path: folder.join(FILE),
-        }
+    /// The reading positions kept in the file at `path`.
+    pub fn at(path: &Path) -> Self {
+        Self(kept::Kept::new(path, "reading positions"))
     }
 
     /// How many entries of `pc`'s conversation in `scene` were read, when the window kept
     /// it.
     pub fn read(&self, pc: &str, scene: &str) -> Result<Option<usize>, String> {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(format!("cannot read {}: {error}", self.path.display())),
-        };
-        let stored: BTreeMap<String, Stored> = serde_json::from_str(&text).map_err(|error| {
-            format!(
-                "{} holds no reading positions: {error}",
-                self.path.display()
-            )
-        })?;
-        Ok(stored
-            .get(pc)
-            .filter(|stored| stored.scene == scene)
-            .map(|stored| stored.read))
+        Ok(self.0.read()?.and_then(|stored| {
+            stored
+                .get(pc)
+                .filter(|stored| stored.scene == scene)
+                .map(|stored| stored.read)
+        }))
     }
 
     /// Keep that `read` entries of `pc`'s conversation in `scene` were read, readable by the
     /// owner alone, beside what the other seats keep.
     pub fn write(&self, pc: &str, scene: &str, read: usize) -> Result<(), String> {
-        campaign_table::private::update(&self.path, |text| {
-            // The window alone writes the file: what it cannot read as reading positions,
-            // which it said when it started, it replaces.
-            let mut stored: BTreeMap<String, Stored> = text
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default();
-            stored.insert(
-                pc.to_owned(),
-                Stored {
-                    scene: scene.to_owned(),
-                    read,
-                },
-            );
-            let text = serde_json::to_string(&stored).map_err(|error| error.to_string())?;
-            Ok(format!("{text}\n"))
+        self.0.change(|stored| {
+            let mut stored = stored.unwrap_or_default();
+            let scene = scene.to_owned();
+            stored.insert(pc.to_owned(), Stored { scene, read });
+            stored
         })
     }
 }
@@ -621,12 +597,15 @@ mod tests {
     #[test]
     fn how_far_each_seat_read_is_kept_readable_by_the_owner_alone_and_read_back() {
         let folder = tempfile::tempdir().unwrap();
-        let kept = Kept::in_folder(folder.path());
+        let file = folder.path().join("free-play.reading");
+        let kept = Kept::at(&file);
         let (pc, scene) = conversation();
         assert_eq!(kept.read(&pc, &scene), Ok(None), "Nothing kept yet");
         kept.write(&pc, &scene, 31).unwrap();
         kept.write("Garrow Teague", &scene, 30).unwrap();
-        let file = folder.path().join(FILE);
+        // Another store's history of the same scene is not this one: it opens at its start.
+        let fresh = Kept::at(&folder.path().join("rehearsal.reading"));
+        assert_eq!(fresh.read(&pc, &scene), Ok(None));
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "Only the owner reads it");
         assert_eq!(kept.read(&pc, &scene), Ok(Some(31)));
@@ -649,7 +628,11 @@ mod tests {
         // Another scene's conversation is not this one; what is not a reading position is
         // refused.
         assert_eq!(kept.read(&pc, "The Ford at Hollin's Reach"), Ok(None));
-        std::fs::write(&file, "{\"Ilse Varrow\": {\"read\": \"far\"}}").unwrap();
+        let unreadable = "{\"Ilse Varrow\": {\"read\": \"far\"}}";
+        std::fs::write(&file, unreadable).unwrap();
         assert!(kept.read(&pc, &scene).is_err());
+        // A file the window cannot read is left as it is.
+        assert!(kept.write(&pc, &scene, 34).is_err(), "It is not replaced");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), unreadable);
     }
 }

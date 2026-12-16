@@ -23,7 +23,7 @@ use crate::composer::Named;
 use crate::draw::{Drawing, Viewport, named};
 use crate::faces::{NAMES, SPOKEN, Set, TABLE};
 use crate::reading::{Entry, Reading};
-use crate::shown::{Rolled, Shown, State, Who, kind_name};
+use crate::shown::{Rolled, Shown, State, Who, first_name, kind_name};
 use crate::table::Table;
 use crate::theme::{DARK, tray};
 use bevy::input_focus::InputFocus;
@@ -767,10 +767,6 @@ fn difficulty(difficulty: Difficulty) -> &'static str {
         Difficulty::Uncertain => "Uncertain",
         Difficulty::Unlikely => "Unlikely",
     }
-}
-
-fn first_name(pc: &str) -> &str {
-    pc.split_whitespace().next().unwrap_or(pc)
 }
 
 /// The tray's line about the choice: who makes it, or where it stands.

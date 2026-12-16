@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use support::free::{ENDED, SEATED, Wakes, after, at, number_in, stands_in, until_sessions_wait};
-use support::free::{acts, woke_for, work};
+use support::free::{ITS_ANSWER, acts, woke_for, work};
+use support::holds;
 use support::play::Agent;
 use support::window::{self, Window};
 
@@ -172,6 +173,206 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
         "The GM was woken by each beat's last say: {gm_woke:?}"
     );
     assert_eq!(gm_woke[3], ENDED, "{gm_woke:?}");
+}
+
+/// What the stand-in seat `name` does with what it reads of its seat, `seen`, when the PCs
+/// wait in the other orders a seat may: in each beat Garrow asks the GM alone before his say
+/// and waits while his question waits, then attempts something; Maren waits once before
+/// her say, then passes. The GM takes a moment over each question, so that its asker is
+/// waiting when the answer comes, then answers it; it opens each beat and resolves each
+/// attempt. Whether it did anything.
+fn waits_in_each_order(
+    name: &'static str,
+) -> impl FnMut(&mut Agent, &str) -> bool + Send + 'static {
+    // The last beat in which Maren waited before her say.
+    let mut waited_before = 0;
+    move |agent, seen| {
+        match work(seen) {
+            Some(work) if work.starts_with("Answer question ") => {
+                std::thread::sleep(Duration::from_millis(200));
+                let question = number_in(&work["Answer question ".len()..]);
+                let answer = json!({"question": question, "kind": "can_tell", "words": "Nothing more than you see."});
+                acts(agent, "answer_question", answer);
+            }
+            Some(work) if work.starts_with("Open beat ") => {
+                let beat = number_in(&work["Open beat ".len()..]);
+                let parts = json!([{"words": format!("Beat {beat}: the rain does not let up.")}]);
+                acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+            }
+            Some(work) if work.starts_with("Resolve ") => {
+                let pc = &work["Resolve ".len()..at(work, "'s attempt in beat ")];
+                let beat = number_in(after(work, "'s attempt in beat "));
+                let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
+                let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
+                acts(agent, "narrate_outcome", resolved);
+            }
+            Some(work) if work.starts_with("Your say in beat ") => {
+                let beat = number_in(&work["Your say in beat ".len()..]);
+                if name == "Garrow" && seen.contains(": 0 of 3.") {
+                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?", "alone": true});
+                    acts(agent, "ask_gm", question);
+                } else if name == "Garrow" && seen.contains("Your question ") {
+                    // His question waits for the GM's answer: he waits for the answer.
+                    return false;
+                } else if name == "Garrow" {
+                    let say = json!({"beat": beat, "attempt": "Try the barred door again."});
+                    acts(agent, "say", say);
+                } else if waited_before < beat {
+                    // Maren waits before her say.
+                    waited_before = beat;
+                    return false;
+                } else {
+                    acts(agent, "say", json!({"beat": beat, "pass": true}));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Whether Ilse's own question waits for the GM's answer in the view `view`.
+fn own_question_waits(view: &Value) -> bool {
+    view["questions"]["waiting"]
+        .as_array()
+        .is_some_and(|waiting| waiting.iter().any(|asked| asked["by"] == "Ilse Varrow"))
+}
+
+#[test]
+fn stand_ins_and_the_window_that_wait_before_their_say_and_while_their_question_waits_are_woken_once_by_what_is_theirs_and_fall_quiet()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = window::launch(data.path(), SEATED);
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    owner.sees("Nothing needs your response now.");
+    let file = window::opens(&mut owner, data.path());
+    let window = Window::joins(&file);
+    owner.sees("You play Ilse Varrow in the window now.");
+    let wakes = Wakes::default();
+    let garrow = stands_in(&garrow, "Garrow", &wakes, waits_in_each_order("Garrow"));
+    let maren = stands_in(&maren, "Maren", &wakes, waits_in_each_order("Maren"));
+    until_sessions_wait(&mut owner, 2);
+    let gm = stands_in(&gm, "GM", &wakes, waits_in_each_order("GM"));
+
+    // In each beat the window asks the GM before Ilse's say and follows while her question
+    // waits; once it is answered, it has her say, in the first three beats.
+    let read = window.context();
+    let mut told = entries(&read["view"], "history");
+    let mut view = read["view"].clone();
+    let never = Arc::new(AtomicBool::new(false));
+    let (mut follows, mut while_asking) = (0, 0);
+    loop {
+        let asked = view["questions"]["asked"].as_u64();
+        match say_owed(&view) {
+            Some(beat) if asked == Some(0) => {
+                let ask = json!({"op": "ask", "key": format!("window-ask-{beat}"), "beat": beat,
+                    "words": "Is the loft door barred?", "alone": false});
+                let asked = window.asks(ask);
+                assert_eq!(asked["status"], "accepted", "{asked}");
+            }
+            Some(_) if own_question_waits(&view) => while_asking += 1,
+            // In beat 4 she holds her say once every other PC has had theirs.
+            Some(4) if view["beat"]["owed"] == json!(["Ilse Varrow"]) => break,
+            Some(4) => {}
+            Some(beat) => {
+                let say = json!({"op": "say", "key": format!("window-say-{beat}"), "beat": beat,
+                    "attempt": "Look for another way up."});
+                let said = window.asks(say);
+                assert_eq!(said["status"], "accepted", "{said}");
+            }
+            None => {}
+        }
+        let woken = window.follows(&never).join().unwrap().unwrap();
+        assert_eq!(woken["status"], "woken", "{woken}");
+        assert_ne!(
+            woken["view"], view,
+            "A follow answered with nothing changed"
+        );
+        told.extend(entries(&woken, "new"));
+        view = woken["view"].clone();
+        follows += 1;
+        assert!(follows < 200, "The window was told of changes without end");
+    }
+
+    // Ilse holds her say in beat 4: every other seat has had its say and waits, and so does
+    // the window's follow.
+    until_sessions_wait(&mut owner, 3);
+    let holding = wakes.lock().unwrap().len();
+    let stop = Arc::new(AtomicBool::new(false));
+    let held = window.follows(&stop);
+    std::thread::sleep(Duration::from_millis(500));
+    until_sessions_wait(&mut owner, 3);
+    let quiet = wakes.lock().unwrap().len();
+    let followed_on = held.is_finished();
+    owner.types("/stop");
+    owner.sees("The party stops here.");
+    let ended = held
+        .join()
+        .unwrap()
+        .expect("The end answers the window's follow");
+    told.extend(entries(&ended, "new"));
+    for seat in [garrow, maren, gm] {
+        seat.join().expect("Each seat played to the end");
+    }
+    stop.store(true, Ordering::SeqCst);
+    let last = window.context();
+    owner.leaves();
+
+    assert_eq!(
+        quiet, holding,
+        "Nothing woke a seat while Ilse held her say"
+    );
+    assert!(
+        !followed_on,
+        "Nothing answered the window while Ilse held her say"
+    );
+    assert!(
+        while_asking >= 4,
+        "The window followed while its own question waited in each beat: {while_asking}"
+    );
+    assert_eq!(
+        told,
+        entries(&last["view"], "history"),
+        "The window was told every entry of Ilse's seat, each once and in order"
+    );
+    // Garrow is woken by each beat opening, the answer to his own question and the end
+    // alone, never at once while his question waited.
+    let woke = woke_for(&wakes, "Garrow");
+    let work: Vec<&String> = woke.iter().filter(|wake| *wake != ITS_ANSWER).collect();
+    let says = [
+        "Your say in beat 1",
+        "Your say in beat 2",
+        "Your say in beat 3",
+        "Your say in beat 4",
+    ];
+    assert_eq!(work, [&says[..], &[ENDED]].concat(), "{woke:?}");
+    assert_eq!(
+        woke.iter().filter(|wake| *wake == ITS_ANSWER).count(),
+        4,
+        "Garrow was woken once by each answer: {woke:?}"
+    );
+    // Maren is woken by each beat opening, then answered at once with the say she owes when
+    // she waits before it, and by the end.
+    let twice: Vec<&str> = says.iter().flat_map(|say| [*say, *say]).collect();
+    assert_eq!(
+        woke_for(&wakes, "Maren"),
+        [&twice[..], &[ENDED]].concat(),
+        "Maren was answered once in each beat for the say she owed"
+    );
+    let gm_woke = woke_for(&wakes, "GM");
+    assert_eq!(
+        gm_woke.last().map(String::as_str),
+        Some(ENDED),
+        "{gm_woke:?}"
+    );
+    for work in &gm_woke[..gm_woke.len() - 1] {
+        assert!(
+            work.starts_with("Answer question ") || work.starts_with("Resolve "),
+            "The GM was woken by a question or a beat's last say alone: {gm_woke:?}"
+        );
+    }
 }
 
 /// The public scene of free play with the owner as Ilse, the stand-in window program as the
@@ -359,10 +560,15 @@ fn only_the_window_follows_every_entry_and_the_window_does_not_wait_as_an_agent_
     owner.leaves();
 
     assert_eq!(followed["status"], "refused", "{followed}");
+    // An agent seat is told in neutral seat terms (UI-06): no owner, window or human.
+    let reason = followed["reason"].as_str().unwrap();
     assert_eq!(
-        followed["reason"],
-        "Only the owner's window follows every entry. Wait for the table instead."
+        reason,
+        "A seat waits for the table; it does not follow every entry."
     );
+    for word in ["owner", "window", "human", "console"] {
+        assert!(!holds(reason, word), "{word:?} in {reason:?}");
+    }
     assert_eq!(waited["status"], "refused", "{waited}");
     assert_eq!(
         waited["reason"],

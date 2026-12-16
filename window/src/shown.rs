@@ -119,7 +119,7 @@ pub struct Shown {
     view: Option<View>,
     gone: Option<String>,
     revision: u64,
-    turn: Option<Turn>,
+    asks: Option<Asks>,
     /// How many times the table has told the window something.
     heard: u64,
 }
@@ -127,7 +127,7 @@ pub struct Shown {
 /// What the seat is asked to do: the table's pending decision's revision, whether the
 /// scene has ended and whether the window still plays the seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Turn {
+struct Asks {
     pending: Option<u64>,
     ended: bool,
     gone: bool,
@@ -142,7 +142,7 @@ impl Shown {
             Heard::Answered(_) | Heard::Chose(_) => return,
         }
         self.heard += 1;
-        let turn = Turn {
+        let asks = Asks {
             pending: self
                 .view
                 .as_ref()
@@ -150,8 +150,8 @@ impl Shown {
             ended: self.view.as_ref().is_some_and(|view| view.ended),
             gone: self.gone.is_some(),
         };
-        if self.turn != Some(turn) {
-            self.turn = Some(turn);
+        if self.asks != Some(asks) {
+            self.asks = Some(asks);
             self.revision += 1;
         }
     }
@@ -624,6 +624,11 @@ pub fn kind_name(kind: Kind) -> &'static str {
 
 pub(crate) fn is_gm(name: &str) -> bool {
     name.eq_ignore_ascii_case("the gm") || name == campaign_table::scene::GM
+}
+
+/// A PC's first name, as the composer and the tray call them.
+pub(crate) fn first_name(pc: &str) -> &str {
+    pc.split_whitespace().next().unwrap_or(pc)
 }
 
 fn gm_status(beat: &BeatView) -> String {

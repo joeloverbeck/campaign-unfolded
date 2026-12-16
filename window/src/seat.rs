@@ -311,6 +311,18 @@ fn whole(world: &World, entity: Entity, bounds: Rect) -> bool {
         && children_whole
 }
 
+/// The text drawn in `entity` and everything in it, in order, as `texts`.
+fn drawn_texts(world: &World, entity: Entity, texts: &mut Vec<String>) {
+    if let Some(text) = world.get::<Text>(entity) {
+        texts.push(text.0.clone());
+    }
+    if let Some(children) = world.get::<Children>(entity) {
+        for child in children.iter() {
+            drawn_texts(world, child, texts);
+        }
+    }
+}
+
 /// Where the stream stands in the window, in logical pixels, how tall what it holds is,
 /// where its view stands, which entries show in it, whether its newest entry is in view and
 /// where the mark is drawn; where each control and the count at the rail's edge stand and
@@ -400,11 +412,31 @@ fn layout(world: &mut World) -> Value {
         .iter(world)
         .find(|(_, node)| node.display != Display::None)
         .map(|(entity, _)| entity);
-    let composer = dock.and_then(|dock| area(world, dock)).map(|at| {
-        json!({"left": at.min.x, "top": at.min.y, "width": at.width(), "height": at.height(),
-               "whole": dock.is_some_and(|dock| whole(world, dock, bounds))})
-    });
+    let composer = dock
+        .and_then(|dock| Some((dock, area(world, dock)?)))
+        .map(|(dock, at)| {
+            let mut texts = Vec::new();
+            drawn_texts(world, dock, &mut texts);
+            json!({"left": at.min.x, "top": at.min.y, "width": at.width(), "height": at.height(),
+               "whole": whole(world, dock, bounds), "texts": texts})
+        });
+    // The controls of a tray that waits for the owner's choice, in the stream.
+    let mut tray: Vec<(Entity, String)> = world
+        .query::<(Entity, &Named)>()
+        .iter(world)
+        .filter(|(_, named)| [tray::ROLL, tray::WITHDRAW].contains(&named.0.as_str()))
+        .map(|(entity, named)| (entity, named.0.clone()))
+        .collect();
+    tray.sort_by(|one, other| one.1.cmp(&other.1));
+    let tray: Vec<Value> = tray
+        .into_iter()
+        .map(|(entity, name)| {
+            json!({"name": name, "at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        })
+        .collect();
     json!({"viewport": viewport.map(|size| [size.x, size.y]), "stream": stream,
            "view": view.map(corners), "in_view": in_view, "follows_newest": follows,
-           "mark": mark, "new_below": new_below, "controls": controls, "composer": composer})
+           "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
+           "tray": tray})
 }
