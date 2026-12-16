@@ -40,7 +40,7 @@
 
 **UI-03:** A player can type a natural-language intention, ask for clarification, speak in character, discuss out of character, respond to a prompt, or choose a legal mechanical option. Do not expose implementation terminology such as database revisions or capability tokens in normal play.
 
-**UI-04:** Preserve drafts while other messages arrive. Do not force-scroll away from text being read, steal focus, or impose response countdowns. Indicate unread activity and provide keyboard-friendly navigation, scalable text, selection/copy, and accessible contrast.
+**UI-04:** Preserve drafts while other messages arrive. Do not force-scroll away from text being read, steal focus, or impose response countdowns. Indicate unread activity and provide keyboard-friendly navigation, scalable text, selection/copy, and accessible contrast. A sent answer to the GM's clarification, or its withdrawal, holds the answer's field: it takes no keys until the table refuses it or the view moves on, because the attempt allows no second answer for them to start (owner, 2026-12-16, #77).
 
 **UI-05:** Switching between the owner's controlled PCs changes the active character context and private view conspicuously. Prevent accidental submission as the wrong PC. Spectator/administrative views are visibly distinct and never mirrored into agent payloads.
 
