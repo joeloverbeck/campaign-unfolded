@@ -16,7 +16,11 @@ The issue tracker and triage label vocabulary should have been provided to you. 
 
 Check with the user that these seams match their expectations.
 
-3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
+3. Write the spec as a draft outside the checkout, using the template below.
+
+4. Have one reviewer sub-agent with a fresh context window check the draft before it is published, at the root instructions' choice for code reviewers. Give it the draft, the decision log when a grilling session kept one, and the foundations, studies and code the draft cites. Its brief: "Report each place where the draft contradicts or misattributes a source, leaves out a decision the user made, or states something about today's code that the code does not bear out. Quote the draft's line and the source's. Under 400 words." Check each finding against its source and correct the draft.
+
+5. Publish the spec to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
 
 <spec-template>
 

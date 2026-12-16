@@ -13,6 +13,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Link to a repository file** in an issue, a comment or a pull request body with a blob URL at a full commit (`https://github.com/<owner>/<repo>/blob/<sha>/<path>`). A relative link does not resolve there.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
+- **An issue that a spec covers** stays open with its label until the owner accepts the work. Comment on it with the spec's number, and have the spec's last ticket say that the issue closes with it. `/triage` reads an issue without a label as never triaged.
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
