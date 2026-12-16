@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # The table's pin of a client, as `PINNED` in table/src/admission.rs gives it. Sourced by
-# scripts/check-clients and scripts/compare-claude-versions from the checkout's root.
+# scripts/check-clients, scripts/check-workspace and scripts/compare-claude-versions from
+# the checkout's root.
 
 # Print the version pinned for client $1, claude or codex.
 pin_of() {
@@ -18,4 +19,28 @@ pin_of() {
     found && /^ *}/ { exit }
     found && /version: "/ { sub(/.*version: "/, ""); sub(/".*/, ""); print; exit }
   ' table/src/admission.rs
+}
+
+# Succeed when the installed client $1 is the version the table pins; otherwise say how it
+# differs, as the calling script, and fail.
+at_pin() {
+  local client=$1 pin installed caller=${0##*/}
+  pin=$(pin_of "$client")
+  if [[ -z $pin ]]; then
+    echo "$caller: no $client pin found in PINNED in table/src/admission.rs." >&2
+    return 1
+  fi
+  # Read as the table reads it (admission.rs): Claude Code's first word, Codex's last.
+  installed=$("$client" --version 2>/dev/null | awk -v last="$([[ $client == codex ]] && echo 1)" '
+    NF { if (!seen) { first = $1; seen = 1 } final = $NF }
+    END { print (last ? final : first) }') || installed=""
+  if [[ -z $installed ]]; then
+    echo "$caller: $client is not installed, or printed no version." >&2
+    return 1
+  fi
+  if [[ $installed != "$pin" ]]; then
+    echo "$caller: $client $installed is installed, and the table admits $pin alone." \
+      "Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
+    return 1
+  fi
 }

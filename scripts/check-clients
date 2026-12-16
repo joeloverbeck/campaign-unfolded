@@ -43,28 +43,6 @@ done
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 
-at_pin() {
-  local client=$1 pin installed
-  pin=$(pin_of "$client")
-  if [[ -z $pin ]]; then
-    echo "check-clients: no $client pin found in PINNED in table/src/admission.rs." >&2
-    return 1
-  fi
-  # Read as the table reads it (admission.rs): Claude Code's first word, Codex's last.
-  installed=$("$client" --version 2>/dev/null | awk -v last="$([[ $client == codex ]] && echo 1)" '
-    NF { if (!seen) { first = $1; seen = 1 } final = $NF }
-    END { print (last ? final : first) }') || installed=""
-  if [[ -z $installed ]]; then
-    echo "check-clients: $client is not installed, or printed no version." >&2
-    return 1
-  fi
-  if [[ $installed != "$pin" ]]; then
-    echo "check-clients: $client $installed is installed, and the table admits $pin alone." \
-      "Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
-    return 1
-  fi
-}
-
 logs=target/tmp/check-clients
 mkdir -p "$logs"
 cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
