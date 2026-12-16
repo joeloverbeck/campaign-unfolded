@@ -13,6 +13,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The command that builds the table's programs, with the dep-info beside each.
+const BUILD: &str = "`cargo build --locked -p campaign-table`";
+
 /// The table's program `name`, `campaign-table` or `campaign-seat`: Cargo's own in the
 /// table's tests, and the one beside the window program in the window's tests, which share
 /// this support.
@@ -31,7 +34,7 @@ pub fn program(name: &str) -> PathBuf {
         .expect("The table's tests or the window's run this");
     assert!(
         program.exists(),
-        "{} is not built: build it with `cargo build --locked -p campaign-table`",
+        "{} is not built: build it with {BUILD}",
         program.display()
     );
     // Cargo builds its own programs for the table's tests, but the window's tests take the
@@ -43,8 +46,7 @@ pub fn program(name: &str) -> PathBuf {
             let table_program = program.with_file_name(table_program);
             if let Some(changed) = built_before(&table_program) {
                 panic!(
-                    "{} was built before {} changed: rebuild it with \
-                     `cargo build --locked -p campaign-table`",
+                    "{} was built before {} changed: rebuild it with {BUILD}",
                     table_program.display(),
                     changed.display()
                 );
@@ -64,8 +66,8 @@ pub fn built_before(program: &Path) -> Option<PathBuf> {
     let info = program.with_extension("d");
     let dep_info = std::fs::read_to_string(&info).unwrap_or_else(|error| {
         panic!(
-            "cannot read {}, which Cargo writes beside {}: {error}. Build it with \
-             `cargo build --locked -p campaign-table`",
+            "cannot read {} ({error}), which Cargo writes beside {} when it builds it: build \
+             it with {BUILD}",
             info.display(),
             program.display()
         )
