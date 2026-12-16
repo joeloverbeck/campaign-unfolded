@@ -130,28 +130,38 @@
 //! The Claude Code pin moved from 2.1.348 to 2.1.349 on 2026-12-16, with no live run
 //! between. Checked with `scripts/compare-claude-versions 2.1.348 2.1.349`: `claude --help`
 //! is the same text, and no name the table relies on is gone from 2.1.349. Eight of those
-//! names are on a different number of the lines that `strings -n 6` prints:
-//! `--resume`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `HTTP_PROXY`,
-//! `crossSessionInbound`, `enabledPlugins`, `mcpServers` and `subscriptionType`. The 60
-//! characters on either side of each place they occur were compared as for 2.1.348.
-//! `ANTHROPIC_API_KEY`, `HTTP_PROXY`, `enabledPlugins` and `subscriptionType` occur as
-//! often in both, with other strings stored next to them. `--resume` occurs as often too,
+//! names are on a different number of the lines that `strings -n 6` prints from the
+//! program, which is what the script counts: `--resume`, `ANTHROPIC_API_KEY`,
+//! `ANTHROPIC_BASE_URL`, `HTTP_PROXY`, `crossSessionInbound`, `enabledPlugins`,
+//! `mcpServers` and `subscriptionType`. For each, the 60 characters on either side of
+//! every place it occurs in those lines were compared between the two releases. Four
+//! occur as often in both, with other strings stored next to them: `ANTHROPIC_API_KEY`,
+//! `HTTP_PROXY`, `enabledPlugins` and `subscriptionType`. `--resume` occurs as often too,
 //! with one new message beside it, on `claude agents --json`. `mcpServers` is in one place
 //! more, a message about invalid entries in an MCP configuration. `ANTHROPIC_BASE_URL` is
-//! in four places more: three messages that say to set it on a runner, around auto mode
-//! and its safety check, and one pattern that matches the name. A seat runs in `dontAsk`
-//! mode and never inherits the variable. `crossSessionInbound` is in three places
-//! more, all messages for a peer message refused from a session of another config
-//! directory, which is what the profile's `refuse` asks for.
+//! in four places more: three messages that say to set it on a runner rather than in a
+//! repository's settings, and one pattern that matches the name. A seat never inherits
+//! that variable. `crossSessionInbound` is in three places more, all messages that name a
+//! message from a session of another config directory as refused or not delivered.
 //!
-//! The one variable the script lists as gone, `CLAUDE_CODE_REMOTE_TOOLS_SERVEM`, is again
-//! `CLAUDE_CODE_REMOTE_TOOLS_SERVE` cut one letter late, and both releases have that name.
-//! The profile sets none of the twelve variables new in 2.1.349, and a session inherits
-//! only `INHERITED`. The documentation's list of variables, read the same day at
-//! https://code.claude.com/docs/en/env-vars, names none of them. Claude Code's changelog,
-//! read at
+//! Of the environment variables the script lists as new or gone, the one gone,
+//! `CLAUDE_CODE_REMOTE_TOOLS_SERVEM`, is again `CLAUDE_CODE_REMOTE_TOOLS_SERVE` cut one
+//! letter late, and both releases have that name. The profile sets none of the twelve new
+//! ones, and a session inherits only `INHERITED`.
+//!
+//! Claude Code's changelog, read at
 //! https://github.com/anthropics/claude-code/blob/6db6a63d593b8ec418e01b68639f16b63ca2f21c/CHANGELOG.md,
-//! has no entry for 2.1.349 yet: its newest is 2.1.348.
+//! has no entry for 2.1.349 yet: its newest is 2.1.348. So what changed in 2.1.349 is
+//! known here only from the program's strings, which show that a name exists, not what it
+//! does. The documentation, read the same day and not versioned, at
+//! https://code.claude.com/docs/en/env-vars, https://code.claude.com/docs/en/settings,
+//! https://code.claude.com/docs/en/settings-reference,
+//! https://code.claude.com/docs/en/sessions, https://code.claude.com/docs/en/cli-reference,
+//! https://code.claude.com/docs/en/mcp and https://code.claude.com/docs/en/authentication,
+//! names none of the variables new in 2.1.349. It still names each of the profile's flags
+//! and settings, its tool server's entry and each Claude Code variable the profile sets,
+//! but for `ANTHROPIC_CONFIG_DIR`, which none of those pages names. Its settings reference
+//! says `crossSessionInbound: "refuse"` drops a message from another Claude Code session.
 //!
 //! The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.349 as
 //! `scripts/check-clients claude --no-record` on 2026-12-16, passed, its full-paths
