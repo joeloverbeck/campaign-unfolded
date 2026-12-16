@@ -52,7 +52,7 @@
 
 ### The first window
 
-The owner settled this boundary on 15 December 2026 for the spec that follows G1 ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). That spec builds the first part of UI-01 to UI-07, the conversation for one seat. The rest of this section stays with G4.
+The owner settled this boundary on 15 December 2026 for the spec that follows G1 ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). That spec builds the first part of UI-01 to UI-07, the conversation for one seat. The rest of this section stays with G4. The owner has since changed how a sitting starts, stops and loses a seat: where [a sitting at the window](#a-sitting-at-the-window) differs from the table below, it governs.
 
 The owner plays one PC in the window while agent seats play the GM and the other PCs. The scene has no prepared decisions and moves by [the beats of free play](time-and-recovery.md#free-play).
 
@@ -79,3 +79,48 @@ Some of what a table does out of character stays out of this spec, each by the o
 The owner raised no objection to these assumptions when they were put on 15 December 2026, and the spec starts from them. The whole party is in one scene. The state of a beat survives a restart and a handover. The spec decides the stand-in check's dice and numbers, and where the check runs.
 
 Prove this in two steps, as G1 did. First play a new, original scene of free play with stand-in characters and both clients, and prove the pacing there without the window before building the window. Then rehearse privately with the owner's four PCs in a new situation, with the owner at the window. Leave the expedition's authored opening unused and keep rehearsal events out of campaign history. The owner's ceiling for that rehearsal is one live session of about three hours. A rerun after a repair is a new activation.
+
+### A sitting at the window
+
+The owner settled this boundary on 16 December 2026 for the spec that follows [#40](https://github.com/joeloverbeck/campaign-unfolded/issues/40). One spec covers [#82](https://github.com/joeloverbeck/campaign-unfolded/issues/82) and [#83](https://github.com/joeloverbeck/campaign-unfolded/issues/83): the owner plays a sitting at the window from start to stop, with a journal beside the conversation.
+
+| Where | What |
+| --- | --- |
+| In the window | Seats arriving as the sitting starts. A notice, for the owner alone, when a seat's client drops, and a control that brings the seat back. Leaving for now. Ending the scene. The journal. |
+| In the terminal | The one command that starts a sitting. Now and then, the checks of a new client version and of extra usage. Preparing a rehearsal. Handing a seat over, taking it back, and changing which character the owner plays. |
+
+**Starting.** One command starts the table, the seats' clients and the window. The owner names the table, their character and the clients for the other seats once, when setting the table up. After that the bare command reopens the last table with the same arrangement, and the owner can still name another. Each seat continues its own client session. A seat whose session cannot continue gets a fresh one, brought up to date from what that seat knows. If a check fails, the command says so and stops before it opens anything.
+
+**Leaving and ending are two acts.**
+
+- **Leave for now** saves in the middle of the beat, closes the clients' sessions and stops the table. Closing the window does the same. The same command later goes on from there.
+- **End the scene** is a control of its own that asks once more. It tells every seat that the scene is over, gives each a moment to read that, and closes their sessions. The owner can read the scene and use the journal until they close the window.
+
+**What the sitting panel says.** It names a seat only when that seat is missing or still arriving, and says nothing about seats while everyone is at the table. Both follow UI-06: no agent receives the notice.
+
+#### The journal
+
+The journal is a convenience for the owner as a player. It never reaches the table, the GM, a companion, any agent, a transcript or an export.
+
+- **Whose it is.** There is one journal for each character in each campaign. It carries across sittings, and changing character changes the journal. A rehearsal keeps its own, never mixed with the campaign's. It is kept as the window's drafts are, in the table's private data folder.
+- **Keeping words.** The owner drags over words within one entry of the conversation, or keeps the whole entry with one click. Both work from the keyboard, and Ctrl+C copies the selected words. A selection does not span entries.
+- **An entry** is text the owner can edit freely, under a small label they cannot edit: who said it, in which beat, and whether it was private. Clicking the label goes to that moment in the conversation. The owner can also write a note of their own from nothing. Nothing done in the journal changes the conversation.
+- **Order.** Entries stand in the order they were added, newest at the bottom. The owner can move one up or down, and can delete one and undo that.
+- **Out of scope:** headings, tags, search and export.
+
+#### How it looks, and at what size
+
+The owner selected the visual direction on 16 December 2026: [the notebook and the sitting](../../art/rounds/02-journal/README.md#f-the-notebook-and-the-sitting-selected). The journal stands on the left and shows whole notes, the conversation stays in the centre and never moves, and the sitting panel stands at the upper right. The text size and theme controls move into that panel, so the rail holds only the scene and its seats. A character sheet, when it comes, goes below the panel.
+
+The first window draws its text smaller than the selected studies do. On the owner's display the studies give the conversation 45% of the width, and the window gives it 23% at its first size and 35% at its largest. The rail does not grow with the text. The owner plays at full screen, so this spec corrects it.
+
+- The window opens filling the screen, and starts at the studies' proportions on whatever screen it opens.
+- The rail, the journal, the sitting panel and the conversation grow together.
+- A− and A+ adjust from there, to larger sizes than today's largest.
+- The choice is remembered for every table, wherever its store is.
+
+When the sides are too narrow for the journal and the panel, as in a small window with large text, both fold away: the journal to a ribbon at the left edge, and the panel to one button that is marked when a seat is missing. Either opens over the conversation without moving it and closes with Escape. Words can be kept while the journal is folded.
+
+#### Proof
+
+One private sitting in a new situation, not the one of #56's rehearsal, which was already wrapping up when the owner left it. The owner starts it with the one command, keeps notes, leaves partway, comes back, and ends the scene from the window. The ceiling is about 90 minutes, and it needs its own activation. Its events stay out of campaign history.

@@ -44,7 +44,7 @@ Keep three complementary layers:
 
 1. **Canonical records:** immutable accepted events, current mechanical state, world facts and their revisions, audience history, commitments and unresolved decisions.
 2. **Retrieval indexes:** entity/alias references, locations, topics, fictional time, relationships, objectives, and source links. Begin with local full-text and structured queries; do not require a paid embedding service.
-3. **Derived memory:** per-seat recaps, summaries and character journals, all with provenance and version. These are replaceable aids, not substitutes for the underlying records.
+3. **Derived memory:** per-seat recaps, summaries and seat notes, all with provenance and version. These are replaceable aids, not substitutes for the underlying records.
 
 **MEM-01:** A context packet contains the seat's role and character, current scene, relevant state, outstanding requests, recent visible events, active motives/relationships, and retrieved earlier material. It need not contain the whole campaign.
 
