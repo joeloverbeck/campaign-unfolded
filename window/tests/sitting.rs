@@ -325,6 +325,9 @@ struct Machine {
     /// How many seconds a sitting gives a seat's client to call the table, where a test
     /// shortens it.
     patience: Option<u64>,
+    /// How many seconds a sitting gives each seat to read the end of the scene, where a
+    /// test shortens it.
+    ending_limit: Option<u64>,
 }
 
 impl Machine {
@@ -356,6 +359,7 @@ impl Machine {
             dir,
             terminal: Mutex::default(),
             patience: None,
+            ending_limit: None,
         };
         let test = std::env::current_exe().unwrap();
         machine.signs_in(true);
@@ -387,8 +391,9 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS=
 # for the window on a display, which runs until it closes: it lives as long as the seat,
 # whose process it keeps in window.pid, and a stop ends the seat with it. A seat runs its
 # frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
-# what the window keeps, it has kept as it changed.
-'{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
+# what the window keeps, it has kept as it changed. It is given no display: what it copies
+# stays out of the desktop's clipboard.
+env -u DISPLAY -u WAYLAND_DISPLAY '{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
 launcher=$!
 seat=
 while kill -0 "$launcher" 2>/dev/null; do
@@ -483,6 +488,9 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS
         ];
         if let Some(seconds) = self.patience {
             env.push(("CAMPAIGN_SEAT_PATIENCE", seconds.to_string().into()));
+        }
+        if let Some(seconds) = self.ending_limit {
+            env.push(("CAMPAIGN_ENDING_LIMIT", seconds.to_string().into()));
         }
         env
     }
@@ -1462,6 +1470,279 @@ fn a_window_that_fails_leaves_in_the_middle_of_a_beat() {
         .unwrap();
     assert!(killed.success());
     mid.left(&scene);
+}
+
+/// What the table tells a seat when the scene has ended.
+const SCENE_ENDED: &str = "The scene has ended.";
+
+/// What the scene records as the owner ends it.
+const STOPPED: &str = "The party stops here.";
+
+/// The processes of `seat`'s stand-in: its client and its tool server.
+fn processes_of(machine: &Machine, seat: &str) -> Vec<u32> {
+    machine
+        .log(seat)
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("pid ")
+                .or_else(|| line.strip_prefix("bridge "))
+        })
+        .map(|pid| pid.parse().unwrap())
+        .collect()
+}
+
+/// Wait until every process of `seat`'s stand-in has ended.
+fn until_closed(machine: &Machine, sitting: &Sitting, seat: &str) {
+    let started = Instant::now();
+    while processes_of(machine, seat)
+        .into_iter()
+        .any(|pid| !ended(pid))
+    {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "{seat}'s client was never closed:\n{}",
+            sitting.everything()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether `seat`'s stand-in has been told that the scene has ended, in any answer.
+fn read_the_ending(machine: &Machine, seat: &str) -> bool {
+    machine
+        .answers(seat)
+        .iter()
+        .any(|answer| answer["text"].as_str().unwrap_or("").contains(SCENE_ENDED))
+}
+
+#[test]
+fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the_table_opens_again_for_reading()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const LIMIT: u64 = 20;
+    let mut machine = Machine::new();
+    machine.patience = Some(20);
+    machine.ending_limit = Some(LIMIT);
+    // Maren's client opens and never calls the table: she is missing.
+    machine.part("maren", "silent");
+    let mut sitting = machine.starts(&SET_UP);
+    for seat in ["gm", "garrow"] {
+        machine.directs(seat, "get_context", json!({}));
+    }
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    sitting.shows_all(&[
+        "The GM's inspection after its first call passed.".to_owned(),
+        "Garrow Teague's inspection after its first call passed.".to_owned(),
+        "Maren Esk's client is open but has not called the table in 20 seconds".to_owned(),
+    ]);
+    for seat in ["gm", "garrow"] {
+        let started = Instant::now();
+        while machine.answers(seat).is_empty() {
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{seat} never read its context"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    // The GM opens the beat and goes about its work without waiting; Garrow has his say
+    // and waits.
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+    machine.plays(
+        "garrow",
+        "say",
+        json!({"beat": 1, "words": "I take the yard.", "pass": true}),
+    );
+    machine.directs("garrow", "wait_for_event", json!({}));
+    window.until("Garrow's say", |report| {
+        report.to_string().contains("I take the yard.")
+    });
+    std::thread::sleep(Duration::from_secs(1));
+
+    // Nothing ends at the first press.
+    window.presses("end-scene");
+    let asked = window.settled();
+    assert_eq!(
+        acts_of(&asked),
+        ["leave-for-now", "go-on-playing", "end-it-for-everyone"],
+        "{:#}",
+        asked["table"]["sitting"]
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!machine.scene().contains(STOPPED), "{}", machine.scene());
+    assert!(!read_the_ending(&machine, "garrow"));
+    for seat in ["gm", "garrow", "maren"] {
+        let processes = processes_of(&machine, seat);
+        assert!(
+            !processes.is_empty() && processes.iter().all(|pid| !ended(*pid)),
+            "{seat}'s client ended at the first press"
+        );
+    }
+
+    window.presses("end-it-for-everyone");
+    let ending = Instant::now();
+    // Garrow has read the ending before his client is closed; Maren, missing, holds up
+    // nothing.
+    until_closed(&machine, &sitting, "garrow");
+    assert!(
+        read_the_ending(&machine, "garrow"),
+        "Garrow's client was closed before he read the ending: {:#?}",
+        machine.answers("garrow")
+    );
+    until_closed(&machine, &sitting, "maren");
+    assert!(machine.scene().contains(STOPPED), "{}", machine.scene());
+    sitting.shows_all(&[
+        "Garrow Teague's client is closed: its session has read the ending".to_owned(),
+        "Maren Esk's client is closed: its session has read the ending, or is not at the table"
+            .to_owned(),
+    ]);
+    // The GM, which never reads the ending, is closed at the limit and not before.
+    assert!(
+        ending.elapsed() < Duration::from_secs(LIMIT - 5),
+        "Garrow and Maren waited for the limit"
+    );
+    let gm = processes_of(&machine, "gm");
+    assert!(
+        gm.iter().all(|pid| !ended(*pid)),
+        "The GM's client was closed before the limit"
+    );
+    until_closed(&machine, &sitting, "gm");
+    assert!(
+        ending.elapsed() >= Duration::from_secs(LIMIT - 1),
+        "The GM's client was closed after {:?}, before the limit",
+        ending.elapsed()
+    );
+    assert!(!read_the_ending(&machine, "gm"));
+    sitting.sees(&format!(
+        "The GM's session has not read the ending in {LIMIT} seconds: its client is closed."
+    ));
+    sitting.sees("Every seat's client is closed.");
+    assert!(
+        !machine.tmux_serves(),
+        "The table's tmux server runs on after every client is closed"
+    );
+
+    // The window stays open with the conversation, and the journal still keeps a note.
+    let ended_window = window.settled();
+    assert_eq!(
+        ended_window["observation"]["notice"]["title"], "The scene has ended",
+        "{:#}",
+        ended_window["observation"]
+    );
+    assert!(ended_window.to_string().contains("I take the yard."));
+    assert_eq!(acts_of(&ended_window), ["close-window"]);
+    assert!(
+        ended_window["table"]["sitting"]["panel"]["texts"]
+            .to_string()
+            .contains("Your journal is kept."),
+        "{:#}",
+        ended_window["table"]["sitting"]["panel"]
+    );
+    let pressed = window.activates("journal:write");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    window.settled();
+    let note = "The yard stays wet";
+    let noted = window.types("journal:note:0", note);
+    assert_eq!(noted["observation"]["journal"]["notes"][0]["text"], note);
+
+    // Closing the window ends the command, and nothing of the table runs.
+    let closed = window.presses("close-window");
+    assert_eq!(closed["status"], "exited", "{closed:#}");
+    let shown = sitting.ends();
+    assert!(
+        shown.contains("the scene has ended") && shown.contains("To read it again: campaign\n"),
+        "{shown}"
+    );
+    machine.nothing_runs(&sitting);
+    assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+    assert!(!machine.store().with_extension("sock").exists());
+
+    // Opened again, the table shows the whole scene with the journal, starts no client and
+    // makes no client check: Claude Code is signed out, which would stop any other start.
+    let scene = machine.scene();
+    machine.signs_in(false);
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("The table mill is open");
+    sitting.sees("The window opens for Ilse Varrow");
+    sitting.sees("The scene has ended: the window opens for you to read it");
+    let window = Window::opened(&machine);
+    let reopened = window.until("the whole scene", |report| {
+        let shown = report.to_string();
+        shown.contains(MILL) && shown.contains("I take the yard.")
+    });
+    assert_eq!(
+        reopened["observation"]["notice"]["title"],
+        "The scene has ended"
+    );
+    assert_eq!(acts_of(&reopened), ["close-window"]);
+    assert_eq!(
+        reopened["observation"]["journal"]["notes"][0]["text"], note,
+        "The journal is kept"
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    let opened = sitting.everything();
+    assert!(
+        !opened.contains("Starting") && !opened.contains("Continuing"),
+        "{opened}"
+    );
+    assert_eq!(
+        std::fs::read_dir(machine.path("logs")).unwrap().count(),
+        0,
+        "A client was started"
+    );
+    assert!(!machine.tmux_serves(), "A tmux server runs for no client");
+    assert_eq!(window.presses("close-window")["status"], "exited");
+    sitting.ends();
+    machine.nothing_runs(&sitting);
+    assert_eq!(machine.scene(), scene, "Reading the scene changed it");
+}
+
+#[test]
+fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_once_it_has_read_the_ending()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::new();
+    for seat in ["gm", "garrow", "maren"] {
+        assert!(!read_the_ending(&mid.machine, seat));
+    }
+    writeln!(mid.sitting.typing.as_mut().unwrap(), "/stop").unwrap();
+    // Every seat waits, so each reads the ending at once, and its client is closed then,
+    // long before the limit.
+    mid.sitting.sees("Every seat's client is closed.");
+    for seat in ["gm", "garrow", "maren"] {
+        until_closed(&mid.machine, &mid.sitting, seat);
+        assert!(
+            read_the_ending(&mid.machine, seat),
+            "{seat}'s client was closed before it read the ending: {:#?}",
+            mid.machine.answers(seat)
+        );
+    }
+    assert!(
+        mid.machine.scene().contains(STOPPED),
+        "{}",
+        mid.machine.scene()
+    );
+    assert!(!mid.machine.tmux_serves());
+    let ended_window = mid.window.until("the end", |report| {
+        report["notice"]["title"] == "The scene has ended"
+    });
+    assert_eq!(acts_of(&ended_window), ["close-window"]);
+    assert_eq!(mid.window.presses("close-window")["status"], "exited");
+    let shown = mid.sitting.ends();
+    assert!(shown.contains("To read it again: campaign\n"), "{shown}");
+    mid.machine.nothing_runs(&mid.sitting);
+    assert!(!mid.machine.tmux_serves());
+    assert!(!mid.machine.store().with_extension("sock").exists());
 }
 
 #[test]

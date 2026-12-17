@@ -38,7 +38,12 @@ To leave for now, press Leave for now in the window's panel, or close the window
 window and every client close, the table stops, and everything is kept as it stands.
 Ctrl-C here, or closing this terminal, does the same. The same command goes on from there:
 each seat continues its own client session, or gets one fresh session when its client ends
-before it calls the table."
+before it calls the table.
+
+To end the scene, press End the scene in the window's panel, or type /stop here: every seat
+is told, and each seat's client is closed once it has read the ending, or after 60 seconds.
+The window stays open for you to read; close it to finish. A table whose scene has ended
+opens for reading, with your journal, and starts no client."
         .to_owned()
 }
 
@@ -372,8 +377,13 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     })?;
     std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
-    let playing = playing(&table, scene, character, setting_up.as_ref())?;
-    ready(&playing, &folder)?;
+    // A table whose scene has ended opens for reading: it starts no client, so no client
+    // is checked.
+    let ended = table.ended();
+    if !ended {
+        let playing = playing(&table, scene, character, setting_up.as_ref())?;
+        ready(&playing, &folder)?;
+    }
 
     table.record_waits(&store.with_extension("waits.jsonl"))?;
     if let Some(set_up) = &setting_up {
@@ -406,7 +416,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     let handing = Handing::new(&store, &socket, &bridge);
     let mut seats = Vec::new();
     for control in &handed {
-        let Some(client) = control.client else {
+        let Some(client) = control.client.filter(|_| !ended) else {
             continue;
         };
         seats.push(Seat {
@@ -428,6 +438,13 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     {
         supervisor = supervisor.patience(std::time::Duration::from_secs(seconds));
     }
+    // How long each seat has to read the end of the scene; the sitting's tests shorten it.
+    if let Some(seconds) = std::env::var("CAMPAIGN_ENDING_LIMIT")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+    {
+        supervisor = supervisor.ending_limit(std::time::Duration::from_secs(seconds));
+    }
     println!(
         "The table {name} is open: {}, kept in {}.",
         scene.title,
@@ -440,6 +457,12 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         "{}",
         supervisor.open_window(&windowing, &credential, &capitalized(character.name))?
     );
+    if ended {
+        println!(
+            "The scene has ended: the window opens for you to read it, with your journal, and \
+             no client is started."
+        );
+    }
     match supervisor.start_clients(&seats) {
         Ok(said) => print!("{said}"),
         Err(why) => {

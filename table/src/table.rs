@@ -1419,6 +1419,10 @@ pub struct Table {
     told_owing: HashMap<&'static str, Owed>,
     /// The owner's window for the seat they play: [`window`].
     windows: window::Windows,
+    /// The sessions whose waits were answered with the end of the scene.
+    told_the_end: HashSet<String>,
+    /// The sessions whose clients stopped waiting and have not called since.
+    stopped_waiting: HashSet<String>,
 }
 
 /// A response a seat owes in free play, as the owner is told of it.
@@ -1493,6 +1497,8 @@ impl Table {
             lapses: Vec::new(),
             told_owing: HashMap::new(),
             windows: window::Windows::default(),
+            told_the_end: HashSet::new(),
+            stopped_waiting: HashSet::new(),
         })
     }
 
@@ -1672,7 +1678,8 @@ impl Table {
             },
             now,
         );
-        for (_, seat) in frame.hung_up {
+        for (identity, seat) in frame.hung_up {
+            self.stopped_waiting.insert(identity);
             self.lapses.push((seat, Lapse::StoppedWaiting));
         }
         for woken in frame.answers {
@@ -1688,6 +1695,9 @@ impl Table {
     /// The answer to a wait: what is new to the session since it last looked, and its
     /// seat as it stands.
     fn woken(&mut self, identity: &str, view: View, shown: usize) -> serde_json::Value {
+        if view.ended {
+            self.told_the_end.insert(identity.to_owned());
+        }
         let new = view.history[shown.min(view.history.len())..].to_vec();
         let shown = self.shows(identity, view.history.len());
         json!({"status": "woken", "new": new, "view": view, "shown": shown})
@@ -1725,6 +1735,8 @@ impl Table {
                     reply.send(json!({"status": "unseated", "reason": UNSEATED}).to_string());
                     return;
                 }
+                // A session heard from again is at the table again.
+                self.stopped_waiting.remove(identity);
                 match self.seats.hear(identity, self.clock.now()) {
                     Heard::Seated(&seat) => Some(seat),
                     Heard::Ended(_) | Heard::Unknown => None,
@@ -2042,6 +2054,7 @@ impl Table {
             && (view.beat.is_none() || view.ended))
             || answered(&view, shown);
         if view.ended && !news {
+            self.told_the_end.insert(identity.to_owned());
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
         }
@@ -2382,6 +2395,28 @@ impl Table {
     /// Whether the scene has ended: nothing more happens in it.
     pub fn ended(&self) -> bool {
         self.play.ended()
+    }
+
+    /// The seats whose sessions have yet to read that the scene has ended: each seat whose
+    /// session is at the table and has not had a wait answered with the end. A seat with no
+    /// session, or whose session stopped waiting and has not called since, is missing, and
+    /// is not among them. None before the scene ends.
+    pub fn yet_to_read_the_end(&self) -> Vec<&'static str> {
+        if !self.play.ended() {
+            return Vec::new();
+        }
+        self.play
+            .scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| match self.seats.holder(seat) {
+                Holder::Session(identity) => {
+                    !self.told_the_end.contains(&identity)
+                        && !self.stopped_waiting.contains(&identity)
+                }
+                _ => false,
+            })
+            .collect()
     }
 
     /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM

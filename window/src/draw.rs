@@ -477,7 +477,7 @@ const CARD_NAME: Set = Set::new(NAMES, 13.5, 600);
 pub(crate) const NAME: Set = Set::new(NAMES, 14.5, 600);
 pub(crate) const SMALL: Set = Set::new(TABLE, 11.0, 400);
 const CAPS: Set = Set::new(TABLE, 10.0, 700);
-const SAID: Set = Set::new(SPOKEN, 17.5, 400);
+pub(crate) const SAID: Set = Set::new(SPOKEN, 17.5, 400);
 /// The height of a line of what is said, at the selected direction's text size.
 pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
@@ -1085,6 +1085,7 @@ impl Drawing<'_> {
 
     fn line(&self, stream: &mut ChildSpawnerCommands, entry: Entry, line: &Line) {
         let palette = self.palette;
+        let index = entry.0;
         stream
             .spawn((
                 entry,
@@ -1179,16 +1180,16 @@ impl Drawing<'_> {
                                     palette.soft,
                                     &format!("Only {names} see this"),
                                 );
-                                self.content(private, line);
+                                self.content(private, index, line);
                             });
                     }
-                    None => self.content(content, line),
+                    None => self.content(content, index, line),
                 });
             });
     }
 
-    /// What an entry says, as its kind shows it.
-    fn content(&self, content: &mut ChildSpawnerCommands, line: &Line) {
+    /// What an entry says, as its kind shows it: the entry at `index` of the seat's history.
+    fn content(&self, content: &mut ChildSpawnerCommands, index: usize, line: &Line) {
         let palette = self.palette;
         let label = line.label.as_deref().unwrap_or_default();
         match line.kind {
@@ -1213,7 +1214,7 @@ impl Drawing<'_> {
                     ))
                     .with_children(|strip| {
                         self.label(strip, mark, edge, label);
-                        self.text(strip, SAID.italic(), palette.ink, &line.text);
+                        self.said(strip, SAID.italic(), palette.ink, index, &line.text);
                     });
             }
             Kind::Pass => {
@@ -1242,7 +1243,7 @@ impl Drawing<'_> {
                     .with_children(|box_| {
                         self.label(box_, mark, palette.question, label);
                         let set = if asks { SAID } else { SAID.italic() };
-                        self.text(box_, set, palette.ink, &line.text);
+                        self.said(box_, set, palette.ink, index, &line.text);
                     });
             }
             // A check and its roll stand in the dice tray (`tray`); this is only for one
@@ -1263,16 +1264,32 @@ impl Drawing<'_> {
                     ))
                     .with_children(|felt| {
                         self.caps(felt, tray::LABEL, label);
-                        self.text(felt, TOLD, tray::TEXT, &line.text);
+                        self.said(felt, TOLD, tray::TEXT, index, &line.text);
                     });
             }
             Kind::Outcome => {
                 self.label(content, self.marks.outcome.clone(), palette.soft, label);
             }
             Kind::Said | Kind::Opening | Kind::Narration | Kind::Speech | Kind::Words => {
-                self.text(content, SAID, palette.ink, &line.text);
+                self.said(content, SAID, palette.ink, index, &line.text);
             }
         }
+    }
+
+    /// What the entry at `index` says, in words the owner can select.
+    fn said(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        set: Set,
+        colour: Color,
+        index: usize,
+        words: &str,
+    ) {
+        self.text_with(parent, set, colour, words, Justify::Left, 1.4)
+            .insert(crate::selection::Said {
+                entry: index,
+                text: self.faces.shown(words),
+            });
     }
 
     /// What the table waits for, at the stream's end.

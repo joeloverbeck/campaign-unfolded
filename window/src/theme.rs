@@ -55,6 +55,8 @@ pub struct Palette {
     pub strip: Color,
     /// A question's box.
     pub question_fill: Color,
+    /// Words selected in the conversation, as the selected direction draws them.
+    pub selected: Color,
     /// The track of the rail's switch.
     pub field: Color,
     /// Rules, edges and the outlines of the rail's keys.
@@ -123,6 +125,7 @@ pub const DARK: Palette = Palette {
     page: hex(0x1E1913),
     strip: hex(0x2D251D),
     question_fill: hex(0x192126),
+    selected: hex(0x5A4320),
     field: hex(0x1A1511),
     line: hex(0x3A3027),
     ink: hex(0xF1E7D3),
@@ -149,6 +152,7 @@ pub const LIGHT: Palette = Palette {
     page: hex(0xFBF6EA),
     strip: hex(0xF8EED9),
     question_fill: hex(0xE8EDEA),
+    selected: hex(0xE9C9A0),
     field: hex(0xFFFDF7),
     line: hex(0xD3C5A8),
     ink: hex(0x2B2118),
@@ -241,6 +245,13 @@ mod tests {
                 "accent",
                 palette.accent,
             );
+            pair(
+                theme.name(),
+                "ink",
+                palette.ink,
+                "selected",
+                palette.selected,
+            );
         }
         // The tray is the same in both themes: its words on its fill and on the felt, and
         // the names of who rolls in their dark colours.
@@ -260,7 +271,7 @@ mod tests {
         pair("tray", "felt", tray::DEEP, "the roll's button", tray::INK);
         assert_eq!(
             pairs,
-            2 * (7 * 11 + 1) + 2 * 8 + 3,
+            2 * (7 * 11 + 2) + 2 * 8 + 3,
             "Every pair is computed"
         );
         assert!(short.is_empty(), "{short:#?}");

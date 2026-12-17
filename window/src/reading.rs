@@ -286,6 +286,13 @@ impl Reading {
         self.edge = Some((count, self.visit.is_some()));
     }
 
+    /// The reader moved the view by `by` logical pixels, down when it is more than nothing,
+    /// as far as the stream lets it.
+    pub fn moved(&mut self, by: f32, node: &ComputedNode, position: &mut ScrollPosition) {
+        let view = View::of(node);
+        self.scrolled((view.scroll + by).clamp(0.0, view.end), view, position);
+    }
+
     /// The reader moved `view` to `to`, in logical pixels: at its end, the reader is at the
     /// newest entry, which the stream then follows. A reader reading around a moment is
     /// still there, and the stream follows nothing until they return.
