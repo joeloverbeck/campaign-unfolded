@@ -1369,6 +1369,21 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     // log; that line stands for the owner's own sight of the window, which a window on a
     // display does not write.
     assert!(!mid.sitting.everything().contains(PLANTED));
+    let window_log = mid.machine.data().join("mill.window.log");
+    // A report like the agent seat's, holding the note, anywhere else is a leak the search
+    // must find.
+    let decoy = mid.machine.path("logs/decoy");
+    let report = std::fs::read_to_string(&window_log)
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with("{\"adapter\"") && line.contains("\"mode\":\"seat\""))
+        .expect("The window's log holds its seat's report")
+        .to_owned();
+    assert!(
+        report.contains(PLANTED),
+        "The seat's report shows the journal"
+    );
+    std::fs::write(&decoy, format!("{report}\n")).unwrap();
     let mut holding = Vec::new();
     let mut folders = vec![mid.machine.path("")];
     while let Some(folder) = folders.pop() {
@@ -1384,12 +1399,18 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
             }
             let bytes = std::fs::read(found.path()).unwrap();
             let text = String::from_utf8_lossy(&bytes);
-            let telling: Vec<String> = text
-                .lines()
-                .filter(|line| line.contains(PLANTED))
-                .filter(|line| {
-                    !line.starts_with("{\"adapter\"") || !line.contains("\"mode\":\"seat\"")
+            let mut lines: Vec<&str> = text.lines().collect();
+            // The one report the agent seat writes, in the window's log alone.
+            if found.path() == window_log
+                && let Some(report) = lines.iter().position(|line| {
+                    line.starts_with("{\"adapter\"") && line.contains("\"mode\":\"seat\"")
                 })
+            {
+                lines.remove(report);
+            }
+            let telling: Vec<String> = lines
+                .into_iter()
+                .filter(|line| line.contains(PLANTED))
                 .map(|line| line.get(..200).unwrap_or(line).to_owned())
                 .collect();
             if !telling.is_empty() {
@@ -1398,7 +1419,11 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         }
     }
     let journal = mid.machine.store().with_extension("journal");
-    holding.retain(|(file, _)| *file != journal);
+    assert!(
+        holding.iter().any(|(file, _)| *file == decoy),
+        "The search missed a report like the seat's outside the window's log"
+    );
+    holding.retain(|(file, _)| *file != journal && *file != decoy);
     assert!(
         holding.is_empty(),
         "Only the journal holds the owner's note: {holding:#?}"
