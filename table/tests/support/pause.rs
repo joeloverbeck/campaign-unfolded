@@ -625,30 +625,23 @@ pub fn routes_in_env(env: &str) -> Vec<String> {
 
 /// The files in `home` whose names end with one of `endings`, or any file when `endings`
 /// is empty, that hold any of `words`, with the word: an API key, a key helper or the
-/// owner's own keys in the seats' home.
+/// owner's own keys in the seats' home. A link is not followed. Fails naming what it cannot
+/// read, `home` included when it does not exist, as `walk` does.
 pub fn words_in_home(home: &Path, endings: &[&str], words: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
-    let mut folders = vec![home.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let path: PathBuf = entry.path();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                folders.push(path);
-            } else if kind.is_file()
-                && (endings.is_empty()
-                    || endings
-                        .iter()
-                        .any(|ending| path.to_string_lossy().ends_with(ending)))
-                && let Ok(text) = std::fs::read(&path)
-            {
-                let text = String::from_utf8_lossy(&text);
-                for word in words {
-                    if text.contains(word) {
-                        found.push(format!("{}: {word}", path.display()));
-                    }
+    for (path, held) in super::files::walk(home) {
+        let super::files::Held::Bytes(text) = held else {
+            continue;
+        };
+        if endings.is_empty()
+            || endings
+                .iter()
+                .any(|ending| path.to_string_lossy().ends_with(ending))
+        {
+            let text = String::from_utf8_lossy(&text);
+            for word in words {
+                if text.contains(word) {
+                    found.push(format!("{}: {word}", path.display()));
                 }
             }
         }

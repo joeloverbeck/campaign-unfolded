@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use support::files::{Held, read_at, walk};
 
 /// One sitting at a time: each window renders on the GPU.
 static ONE_SITTING: Mutex<()> = Mutex::new(());
@@ -789,18 +790,13 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS
             .ok()
     }
 
-    /// Whether a tmux server still runs in this machine's tmux folder.
+    /// Whether a tmux server still runs on a socket in this machine's tmux folder. Fails
+    /// naming what it cannot read there, as `walk` does.
     fn tmux_serves(&self) -> bool {
-        let mut sockets = Vec::new();
-        for folder in std::fs::read_dir(self.path("tmux")).unwrap() {
-            for socket in std::fs::read_dir(folder.unwrap().path())
-                .into_iter()
-                .flatten()
-            {
-                sockets.push(socket.unwrap().path());
-            }
-        }
-        sockets.iter().any(|socket| {
+        let mut sockets = walk(&self.path("tmux"))
+            .into_iter()
+            .filter(|(_, held)| *held == Held::Socket);
+        sockets.any(|(socket, _)| {
             Command::new("tmux")
                 .arg("-S")
                 .arg(socket)
@@ -884,14 +880,21 @@ impl Drop for Machine {
                 .stderr(Stdio::null())
                 .status();
         }
-        for folder in std::fs::read_dir(self.path("tmux")).into_iter().flatten() {
-            for socket in std::fs::read_dir(folder.unwrap().path())
+        // Best effort: a cleanup ends what it can find, and must not fail.
+        for folder in std::fs::read_dir(self.path("tmux"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            // Best effort: a cleanup ends what it can find, and must not fail.
+            for socket in std::fs::read_dir(folder.path())
                 .into_iter()
+                .flatten()
                 .flatten()
             {
                 let _ = Command::new("tmux")
                     .arg("-S")
-                    .arg(socket.unwrap().path())
+                    .arg(socket.path())
                     .arg("kill-server")
                     .stderr(Stdio::null())
                     .status();
@@ -2028,31 +2031,12 @@ impl Machine {
     /// Every file in the private data folder, with what it holds: what Campaign keeps here.
     /// With no data folder, Campaign keeps nothing.
     fn kept(&self) -> Vec<(PathBuf, Held)> {
-        let mut kept = Vec::new();
-        let mut folders = vec![self.data()];
-        while let Some(folder) = folders.pop() {
-            let listed = match std::fs::read_dir(&folder) {
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::NotFound && folder == self.data() =>
-                {
-                    continue;
-                }
-                listed => read_at(&folder, listed),
-            };
-            for found in listed {
-                let found = read_at(&folder, found);
-                let path = found.path();
-                let kind = read_at(&path, found.file_type());
-                if kind.is_dir() {
-                    folders.push(path);
-                } else {
-                    let held = Held::of(&path, kind);
-                    kept.push((path, held));
-                }
-            }
+        let data = self.data();
+        if read_at(&data, data.try_exists()) {
+            walk(&data)
+        } else {
+            Vec::new()
         }
-        kept.sort();
-        kept
     }
 
     /// Every client the stand-ins logged has ended, within the time closing them takes.
@@ -2251,68 +2235,6 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
     sitting.ends();
     machine.clients_ended(&|| sitting.everything());
-}
-
-/// What one file Campaign keeps holds, in `Machine::kept`.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Held {
-    /// A regular file, by its bytes.
-    Bytes(Vec<u8>),
-    /// A symbolic link, by where it points.
-    Link(PathBuf),
-    /// A socket, such as the table's.
-    Socket,
-    /// A named pipe.
-    Fifo,
-    /// A block or character device.
-    Device,
-}
-
-/// A regular file shows its size, a hash of its bytes and the start of its text: a failed
-/// comparison of what Campaign keeps would otherwise print a whole store, byte by byte.
-impl std::fmt::Debug for Held {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use std::hash::{Hash, Hasher};
-        match self {
-            Self::Bytes(bytes) => {
-                let mut hash = std::hash::DefaultHasher::new();
-                bytes.hash(&mut hash);
-                let start = String::from_utf8_lossy(&bytes[..bytes.len().min(60)]);
-                write!(
-                    f,
-                    "Bytes({} bytes, hash {:016x}, starting {start:?})",
-                    bytes.len(),
-                    hash.finish()
-                )
-            }
-            Self::Link(target) => f.debug_tuple("Link").field(target).finish(),
-            Self::Socket => f.write_str("Socket"),
-            Self::Fifo => f.write_str("Fifo"),
-            Self::Device => f.write_str("Device"),
-        }
-    }
-}
-
-impl Held {
-    fn of(path: &Path, kind: std::fs::FileType) -> Self {
-        use std::os::unix::fs::FileTypeExt;
-        if kind.is_file() {
-            Self::Bytes(read_at(path, std::fs::read(path)))
-        } else if kind.is_symlink() {
-            Self::Link(read_at(path, std::fs::read_link(path)))
-        } else if kind.is_socket() {
-            Self::Socket
-        } else if kind.is_fifo() {
-            Self::Fifo
-        } else {
-            Self::Device
-        }
-    }
-}
-
-/// What `read` of `path` gave, or a failure that names `path`.
-fn read_at<T>(path: &Path, read: std::io::Result<T>) -> T {
-    read.unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display()))
 }
 
 /// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what

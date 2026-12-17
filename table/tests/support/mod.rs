@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+pub mod files;
 pub mod free;
 pub mod pause;
 pub mod play;
@@ -305,17 +306,14 @@ pub fn profile_server(launch: &Path) -> Command {
 /// seat server for `launch`.
 fn codex_profile(launch: &Path) -> (String, Vec<String>, Vec<(String, String)>) {
     let home = launch.parent().unwrap().join("clients/codex/seats");
-    let profiles = std::fs::read_dir(&home).unwrap().flat_map(|seat| {
-        std::fs::read_dir(seat.unwrap().path())
-            .into_iter()
-            .flatten()
-    });
-    for entry in profiles {
-        let path = entry.unwrap().path();
+    for (path, held) in files::walk(&home) {
+        let files::Held::Bytes(text) = held else {
+            continue;
+        };
         if !path.to_string_lossy().ends_with(".config.toml") {
             continue;
         }
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = String::from_utf8(text).unwrap();
         let value = |key: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(&format!("{key} = ")))
