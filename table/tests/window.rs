@@ -785,13 +785,31 @@ fn a_table_program_without_cargo_s_dep_info_is_refused() {
     support::built_before(&program);
 }
 
+/// Maren's session ends, the window asks for her to be brought back, and a new session
+/// returns to her seat, which reads its context: that session.
+fn comes_back(
+    owner: &mut support::play::Owner,
+    window: &Window,
+    maren: Agent,
+    file: &std::path::Path,
+) -> Agent {
+    support::free::ends(maren);
+    owner.sees("Only you see this: Maren Esk's session has ended.");
+    window.asks(json!({"op": "bring_back", "seat": "Maren Esk"}));
+    let mut maren = Agent::launch(file);
+    acts(&mut maren, "get_context", json!({}));
+    std::thread::sleep(Duration::from_millis(500));
+    maren
+}
+
 /// What the GM and Garrow observe of one beat while Maren's session comes and goes, or not
 /// at all: each context they read, each answer to their waits and their requests, and each
 /// refusal, in order. The window plays Ilse. The GM waits after opening the beat, Garrow
 /// waits while his own question waits and again after his say, and Maren waits before her
 /// say. With `comes_and_goes`, Maren's session first arrives only after Garrow has asked,
 /// then ends, the window asks to bring her back, and a new session returns to her seat,
-/// all while the GM's and Garrow's waits are held: whether any of that woke them.
+/// all while the GM's and Garrow's waits are held; once Garrow has had his say and waits
+/// after it, her session ends and returns again: whether any of that woke them.
 fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     let data = tempfile::tempdir().unwrap();
     let mut owner = window::launch(data.path(), SEATED);
@@ -830,14 +848,7 @@ fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     owner.until_seats(asking);
     let mut woken = false;
     if comes_and_goes {
-        // Maren's session ends, the window asks for her to be brought back, and a new
-        // session returns to her seat.
-        support::free::ends(maren);
-        owner.sees("Only you see this: Maren Esk's session has ended.");
-        window.asks(json!({"op": "bring_back", "seat": "Maren Esk"}));
-        maren = Agent::launch(&maren_file);
-        acts(&mut maren, "get_context", json!({}));
-        std::thread::sleep(Duration::from_millis(500));
+        maren = comes_back(&mut owner, &window, maren, &maren_file);
         woken = garrow_waits.is_finished();
         if woken {
             owner.leaves();
@@ -854,6 +865,15 @@ fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     seen.push(acts(&mut garrow, "say", say));
     let garrow_waits = support::free::waits(garrow);
     until_sessions_wait(&mut owner, 1);
+    if comes_and_goes {
+        // Garrow waits after his say while Maren's session ends and returns again.
+        maren = comes_back(&mut owner, &window, maren, &maren_file);
+        woken = garrow_waits.is_finished();
+        if woken {
+            owner.leaves();
+            return (seen, woken);
+        }
+    }
     acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
     let said = window.asks(json!({"op": "say", "key": "ilse-1", "beat": 1, "pass": true}));
     assert_eq!(said["status"], "accepted", "{said}");
