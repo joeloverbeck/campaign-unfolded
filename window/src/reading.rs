@@ -5,6 +5,12 @@
 //! with Page Up and Page Down, which never type. A switch of theme or text size, or a change
 //! of the window's size, keeps the entry at the top of the view where it stands.
 //!
+//! From a kept note of the journal the reader goes to its moment: its entry comes into view
+//! and is marked for a moment. There, and reading around it, nothing is read, the mark stays
+//! where it stood and the stream follows nothing; what arrives meanwhile is marked as it
+//! would have been where the reader was. The way back at the rail's edge returns them there
+//! with one press.
+//!
 //! The window remembers how far its seat's conversation was read: how many of the seat's
 //! entries the reader has seen to their end, as the table counts how much of a seat's
 //! history it showed. It keeps that with its seat and scene in the table's private data
@@ -17,6 +23,7 @@ use crate::kept;
 use crate::look::Look;
 use crate::shown::{Shown, State};
 use bevy::input::mouse::MouseScrollUnit;
+use bevy::picking::Pickable;
 use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -47,6 +54,24 @@ pub struct Unread;
 #[derive(Component)]
 pub struct NewBelow;
 
+/// The choice an agent at the window's seat names to press the way back from a moment.
+pub const BACK: &str = "back";
+/// The words of the way back from a moment.
+pub const BACK_WORDS: &str = "Back to where you were";
+
+/// The way back from a moment, at the rail's edge, while the reader is at one.
+#[derive(Component)]
+pub struct Back;
+
+/// The mark on the entry of the moment the reader went to, by its place in the seat's
+/// history, which shows for a moment and fades.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Marked(pub usize);
+
+/// How long, in seconds, the entry of a moment stays marked, the last of it fading.
+const MARKED: f32 = 2.0;
+const FADING: f32 = 0.5;
+
 /// Where the reader is in the seat's conversation.
 #[derive(Resource, Debug)]
 pub struct Reading {
@@ -68,8 +93,21 @@ pub struct Reading {
     place: Option<Place>,
     /// Whether the view is still on its way to its place.
     placing: bool,
-    /// The count the rail's edge shows.
-    edge: Option<usize>,
+    /// The count the rail's edge shows, and whether it shows the way back from a moment.
+    edge: Option<(usize, bool)>,
+    /// The moment the reader went to from a note, and where they were before.
+    visit: Option<Visit>,
+    /// How many times the reader went to a moment.
+    visits: u64,
+}
+
+/// A moment the reader went to from a kept note: its entry, and whether the stream followed
+/// the newest entry and where its view stood before.
+#[derive(Clone, Copy, Debug)]
+struct Visit {
+    entry: usize,
+    follows: bool,
+    place: Option<Place>,
 }
 
 impl Default for Reading {
@@ -84,6 +122,8 @@ impl Default for Reading {
             place: None,
             placing: false,
             edge: None,
+            visit: None,
+            visits: 0,
         }
     }
 }
@@ -95,6 +135,8 @@ struct Place {
     at: Anchor,
     into: f32,
     lead: f32,
+    /// Whether `lead` grows with the window's scale, as the tabs at the rail's edge do.
+    scaled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,16 +171,21 @@ impl Reading {
     /// The seat's history now holds `entries` entries. Those that arrive while the reader is
     /// elsewhere and has read everything before them are marked where they begin.
     pub fn grew(&mut self, entries: usize) {
-        if entries > self.entries && !self.follows && self.read == self.entries {
+        // At a moment, they are marked as they would be where the reader was.
+        let follows = self.visit.map_or(self.follows, |visit| visit.follows);
+        if entries > self.entries && !follows && self.read == self.entries {
             self.mark = Some(self.entries);
         }
         self.entries = entries;
         self.read = self.read.min(entries);
     }
 
-    /// The reader has seen the first `seen` entries to their end.
+    /// The reader has seen the first `seen` entries to their end. At a moment the reader
+    /// went to from a note, nothing is read.
     pub fn saw(&mut self, seen: usize) {
-        self.read = self.read.max(seen.min(self.entries));
+        if self.visit.is_none() {
+            self.read = self.read.max(seen.min(self.entries));
+        }
     }
 
     /// How many entries the reader has not read, all of them below where the reader read
@@ -161,16 +208,19 @@ impl Reading {
         self.placing
     }
 
-    /// Whether the rail's edge shows the count of what the reader has not read.
+    /// Whether the rail's edge shows the count of what the reader has not read, and the way
+    /// back from a moment while the reader is at one.
     pub fn edge_drawn(&self) -> bool {
-        self.edge == Some(self.below())
+        self.edge == Some((self.below(), self.visit.is_some()))
     }
 
-    /// Take the reader to the first entry not read: to the mark when they begin there.
+    /// Take the reader to the first entry not read: to the mark when they begin there. The
+    /// reader goes there from any moment they were at.
     pub fn to_unread(&mut self) {
         if self.below() == 0 {
             return;
         }
+        self.visit = None;
         let at = if self.mark() == Some(self.read) {
             Anchor::Mark
         } else {
@@ -181,18 +231,66 @@ impl Reading {
             at,
             into: 0.0,
             lead: LEAD,
+            scaled: false,
         });
     }
 
-    /// The rail's edge now shows `count`.
+    /// Go to the moment of the entry at `index` of the seat's history, which a kept note
+    /// names: bring it into view, clear of the rail's edge, and remember where the reader
+    /// was, unless they are at another moment already. Whether the history holds it.
+    pub fn visit(&mut self, index: usize) -> bool {
+        if index >= self.entries {
+            return false;
+        }
+        let (follows, place) = match self.visit {
+            Some(visit) => (visit.follows, visit.place),
+            None => (self.follows, self.place),
+        };
+        self.visit = Some(Visit {
+            entry: index,
+            follows,
+            place,
+        });
+        self.visits += 1;
+        self.follows = false;
+        self.place = Some(Place {
+            at: Anchor::Entry(index),
+            into: 0.0,
+            lead: LEAD,
+            scaled: true,
+        });
+        true
+    }
+
+    /// The entry whose moment the reader went to, while they are there.
+    pub fn visiting(&self) -> Option<usize> {
+        self.visit.map(|visit| visit.entry)
+    }
+
+    /// How many times the reader went to a moment, so each going marks its entry afresh.
+    pub fn visits(&self) -> u64 {
+        self.visits
+    }
+
+    /// Return the reader to where they were before they went to a moment.
+    pub fn back(&mut self) {
+        if let Some(visit) = self.visit.take() {
+            self.follows = visit.follows;
+            self.place = visit.place;
+        }
+    }
+
+    /// The rail's edge now shows `count`, and the way back from a moment while the reader
+    /// is at one.
     pub fn drew_edge(&mut self, count: usize) {
-        self.edge = Some(count);
+        self.edge = Some((count, self.visit.is_some()));
     }
 
     /// The reader moved `view` to `to`, in logical pixels: at its end, the reader is at the
-    /// newest entry, which the stream then follows.
+    /// newest entry, which the stream then follows. A reader reading around a moment is
+    /// still there, and the stream follows nothing until they return.
     fn scrolled(&mut self, to: f32, view: View, position: &mut ScrollPosition) {
-        self.follows = view.at_end(to);
+        self.follows = view.at_end(to) && self.visit.is_none();
         self.place = None;
         self.placing = false;
         position.y = if self.follows { f32::MAX } else { to };
@@ -303,6 +401,90 @@ pub fn press(click: On<PointerClick>, mut reading: ResMut<Reading>) {
     }
 }
 
+/// A click on the way back from a moment.
+pub fn press_back(click: On<PointerClick>, mut reading: ResMut<Reading>) {
+    if click.button == PointerButton::Primary {
+        reading.back();
+    }
+}
+
+/// Mark the entry of the moment the reader went to, for a moment: a card's ground behind it
+/// and an edge in the colour of what asks for the owner, which fade at the end. Each going
+/// marks it afresh. The stream may be drawn again meanwhile, and the mark with it. The
+/// window on a display draws on until the mark is gone.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
+pub fn moment(
+    mut commands: Commands,
+    reading: Res<Reading>,
+    time: Res<Time>,
+    look: Res<Look>,
+    entries: Query<(Entity, &Entry)>,
+    mut marks: Query<(Entity, &ChildOf, &mut BackgroundColor, &mut BorderColor), With<Marked>>,
+    mut began: Local<Option<(u64, std::time::Duration)>>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let now = time.elapsed();
+    if reading.visiting().is_some() && began.is_none_or(|(visit, _)| visit != reading.visits()) {
+        *began = Some((reading.visits(), now));
+    }
+    let strength = reading.visiting().zip(*began).and_then(|(entry, (_, at))| {
+        let seconds = now.saturating_sub(at).as_secs_f32();
+        (seconds < MARKED).then(|| (entry, ((MARKED - seconds) / FADING).min(1.0)))
+    });
+    let on = strength.and_then(|(index, _)| {
+        entries
+            .iter()
+            .find(|(_, entry)| entry.0 == index)
+            .map(|(entity, _)| entity)
+    });
+    let palette = look.theme.palette();
+    let colours = |strength: f32| {
+        let card = palette.card;
+        (
+            card.with_alpha(card.alpha() * strength),
+            palette.open.with_alpha(strength),
+        )
+    };
+    let mut drawn = false;
+    for (mark, parent, mut ground, mut edge) in &mut marks {
+        match (strength, on) {
+            (Some((_, strength)), Some(on)) if parent.parent() == on && !drawn => {
+                let (fill, line) = colours(strength);
+                ground.0 = fill;
+                *edge = BorderColor::all(line);
+                drawn = true;
+            }
+            _ => commands.entity(mark).despawn(),
+        }
+    }
+    if let (Some((index, strength)), Some(on), false) = (strength, on, drawn) {
+        let scale = look.scale();
+        let (fill, line) = colours(strength);
+        commands.entity(on).with_children(|entry| {
+            entry.spawn((
+                Marked(index),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(-10.0 * scale),
+                    right: px(-10.0 * scale),
+                    top: px(-6.0 * scale),
+                    bottom: px(-6.0 * scale),
+                    border: UiRect::all(px(2)),
+                    border_radius: BorderRadius::all(px(8.0 * scale)),
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor::all(line),
+                ZIndex(-1),
+                Pickable::IGNORE,
+            ));
+        });
+    }
+    if strength.is_some() {
+        redraw.write(RequestRedraw);
+    }
+}
+
 /// While the reader is at the newest entry, the stream's end stays in view, as the layout
 /// places a scroll past it.
 pub fn follow(reading: Res<Reading>, mut viewport: Single<&mut ScrollPosition, With<Viewport>>) {
@@ -319,6 +501,7 @@ pub fn settle(
     entries: Query<(&Entry, &ComputedNode, &UiGlobalTransform)>,
     unread: Query<(&ComputedNode, &UiGlobalTransform), With<Unread>>,
     kept: Res<Kept>,
+    look: Res<Look>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let reading = &mut *reading;
@@ -348,9 +531,13 @@ pub fn settle(
         };
         match anchor {
             Some(anchor) => {
-                let wanted =
-                    (view.scroll + anchor.top + place.into * anchor.height - place.lead - top)
-                        .clamp(0.0, view.end);
+                let lead = if place.scaled {
+                    place.lead * look.scale()
+                } else {
+                    place.lead
+                };
+                let wanted = (view.scroll + anchor.top + place.into * anchor.height - lead - top)
+                    .clamp(0.0, view.end);
                 if (wanted - view.scroll).abs() >= 1.0 {
                     position.y = wanted;
                     reading.placing = true;
@@ -368,7 +555,7 @@ pub fn settle(
         }
     }
     reading.placing = false;
-    if !reading.follows && view.at_end(view.scroll) {
+    if !reading.follows && reading.visit.is_none() && view.at_end(view.scroll) {
         reading.follows = true;
         position.y = f32::MAX;
     }
@@ -384,6 +571,7 @@ pub fn settle(
                 at: Anchor::Entry(*index),
                 into: (top - span.top) / span.height.max(1.0),
                 lead: 0.0,
+                scaled: false,
             })
     };
     let foot = top + view.height + 0.5;
@@ -517,7 +705,8 @@ mod tests {
             Some(Place {
                 at: Anchor::Mark,
                 into: 0.0,
-                lead: LEAD
+                lead: LEAD,
+                scaled: false,
             })
         );
         // A count kept for a longer conversation is read as the whole of this one.
@@ -562,7 +751,8 @@ mod tests {
             Some(Place {
                 at: Anchor::Entry(15),
                 into: 0.0,
-                lead: LEAD
+                lead: LEAD,
+                scaled: false,
             })
         );
         reading.saw(16);
@@ -592,6 +782,83 @@ mod tests {
             "The mark stands where the first unread entry begins"
         );
         assert!(!reading.follows());
+    }
+
+    #[test]
+    fn going_to_a_note_s_moment_marks_nothing_read_moves_no_mark_and_one_press_returns() {
+        // The reader is well up the conversation, with three entries unread below the mark.
+        let mut reading = Reading::default();
+        reading.opened(conversation(), 12, None);
+        reading.follows = false;
+        let was = Place {
+            at: Anchor::Entry(6),
+            into: 0.25,
+            lead: 0.0,
+            scaled: false,
+        };
+        reading.place = Some(was);
+        reading.grew(15);
+        assert_eq!((reading.mark(), reading.below()), (Some(12), 3));
+
+        // Going to the moment of entry 13 brings it into view, clear of the rail's edge.
+        assert!(reading.visit(13));
+        assert_eq!(reading.visiting(), Some(13));
+        assert_eq!(
+            reading.place,
+            Some(Place {
+                at: Anchor::Entry(13),
+                into: 0.0,
+                lead: LEAD,
+                scaled: true,
+            })
+        );
+        assert!(!reading.follows());
+        // There, nothing is read, and the mark stays.
+        reading.saw(15);
+        assert_eq!((reading.mark(), reading.below()), (Some(12), 3));
+        // Another moment, from there, keeps the place to return to.
+        assert!(reading.visit(2));
+        assert_eq!(reading.visiting(), Some(2));
+        // An entry the history does not hold is no moment.
+        assert!(!reading.visit(15));
+        assert_eq!(reading.visiting(), Some(2));
+
+        // One press returns the reader to where they were.
+        reading.back();
+        assert_eq!(reading.visiting(), None);
+        assert_eq!(reading.place, Some(was));
+        assert!(!reading.follows());
+        assert_eq!((reading.mark(), reading.below()), (Some(12), 3));
+        reading.saw(14);
+        assert_eq!(reading.below(), 1, "Back at their place, the reader reads");
+    }
+
+    #[test]
+    fn a_reader_at_the_newest_entry_returns_to_it_and_what_arrived_meanwhile_is_not_marked() {
+        let mut reading = Reading::default();
+        reading.opened(conversation(), 12, None);
+        assert!(reading.follows());
+        assert!(reading.visit(3));
+        assert!(!reading.follows(), "The stream does not follow while there");
+        // Entries arrive while the reader is at the moment: they are counted below, not
+        // read, and marked only as they would have been where the reader was.
+        reading.grew(14);
+        reading.saw(14);
+        assert_eq!((reading.mark(), reading.below()), (None, 2));
+        reading.back();
+        assert!(reading.follows(), "The reader is at the newest entry again");
+        assert_eq!(reading.place, None);
+        reading.saw(14);
+        assert_eq!((reading.mark(), reading.below()), (None, 0));
+
+        // Taken to the unread entries from a moment, the reader has gone elsewhere: there is
+        // no moment to return from.
+        reading.follows = false;
+        reading.grew(16);
+        assert!(reading.visit(3));
+        reading.to_unread();
+        assert_eq!(reading.visiting(), None);
+        assert_eq!(reading.mark(), Some(14));
     }
 
     #[test]

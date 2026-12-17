@@ -74,6 +74,10 @@ DARK = dict(
         "journal": "journal-dark",
         "note": "note-dark",
         "keep": "keep-dark",
+        "goto": "goto-dark",
+        "up": "up-dark",
+        "down": "down-dark",
+        "remove": "remove-dark",
     },
     spine="a-spine-dark",
     ribbon="b-ribbon-dark",
@@ -107,6 +111,10 @@ LIGHT = dict(
         "journal": "journal-paper",
         "note": "note-paper",
         "keep": "keep-paper",
+        "goto": "goto-paper",
+        "up": "up-paper",
+        "down": "down-paper",
+        "remove": "remove-paper",
     },
     spine="a-spine-paper",
     ribbon="b-ribbon-paper",
@@ -115,7 +123,8 @@ LIGHT = dict(
 
 def sitting(theme) -> None:
     """The sitting panel's marks, ending the scene and leaving, and the journal's, its book,
-    a note of the owner's own and keeping, from round 2's drawn elements
+    a note of the owner's own, keeping, and going to a note's moment, moving it up or down
+    and deleting it, from round 2's drawn elements
     (`art/rounds/02-journal/elements/`), as direction F draws them; and the journal's stitched
     spine and the ribbon it folds to, at half their drawn size."""
     for name, element in theme["sitting"].items():

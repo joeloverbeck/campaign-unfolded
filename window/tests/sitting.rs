@@ -74,10 +74,10 @@ fn stand_in_client() {
 
 mod stand_in {
     //! How a stand-in client plays, from the files the test writes beside it: its part,
-    //! `parts/<seat>.json`, with its `mode` (`plays`, `silent`, `refuses`, `ends` or
-    //! `leaks`); the calls it is told to make, one JSON line each in
-    //! `directions/<seat>-<epoch>`, or `{"drop": true}` to end; and, while a file `hold`
-    //! lies there, nothing at all. It logs, in `logs/<seat>-<epoch>`, the client it stands
+    //! `parts/<seat>.json`, with its `mode` (`plays`, `silent`, `refuses`, `ends`, `leaks`
+    //! or `resembles`); the calls it is told to make, one JSON line each in
+    //! `directions/<seat>-<epoch>`, or `{"drop": true}` to end; and, while a file `hold`, or
+    //! `hold-<seat>` for its seat alone, lies there, nothing at all. It logs, in `logs/<seat>-<epoch>`, the client it stands
     //! for, its process, its arguments, its tool server's process, the line typed into it
     //! or the opening it was given at launch, and each answer, as JSON lines in
     //! `answers/<seat>-<epoch>`.
@@ -186,7 +186,7 @@ mod stand_in {
             note(&log, "ended");
             std::process::exit(1);
         }
-        while root.join("hold").exists() {
+        while root.join("hold").exists() || root.join(format!("hold-{seat}")).exists() {
             std::thread::sleep(Duration::from_millis(100));
         }
         // The seat's tool server, as its profile names it. It runs in a process group of
@@ -226,12 +226,16 @@ mod stand_in {
         let mut agent = Agent::start(bridge);
         note(&log, &format!("bridge {}", agent.bridge.id()));
         agent.request("tools/list", json!({}));
-        if mode == "leaks" {
+        let planted = match mode {
             // Its seat was told the GM's own fact.
+            "leaks" => Some(super::PASSAGE),
+            // Its seat was told words like the GM's fact, which hold none of its sentences.
+            "resembles" => Some(super::RESEMBLING),
+            _ => None,
+        };
+        if let Some(planted) = planted {
             let told = json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
-                [{"type": "text", "text": "Hobb Carrow owes the Marlow moneylender forty \
-                  silver. The men in grey mean to frighten him into paying, not to kill him, \
-                  unless someone draws steel on them."}]}}});
+                [{"type": "text", "text": planted}]}}});
             note(&folder.with_extension("jsonl"), &told.to_string());
         }
         print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
@@ -293,6 +297,11 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
+        Self::at("1280x720")
+    }
+
+    /// A machine whose window sits its agent seat at `size`, as `WIDTHxHEIGHT`.
+    fn at(size: &str) -> Self {
         let tmux = Command::new("tmux").arg("-V").output();
         assert!(
             tmux.is_ok_and(|out| out.status.success()),
@@ -317,21 +326,7 @@ impl Machine {
             patience: None,
         };
         let test = std::env::current_exe().unwrap();
-        support::install_script(
-            &machine.path("bin/claude"),
-            &format!(
-                r#"#!/bin/sh
-here=$(dirname "$0")
-case "$1" in
-  --version) echo "{version}"; exit 0 ;;
-  auth) printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
-esac
-CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stand_in_client --include-ignored --nocapture --test-threads 1 -q
-"#,
-                version = support::version_line(Client::ClaudeCode),
-                test = test.display()
-            ),
-        );
+        machine.signs_in(true);
         // Codex answers its version, its sign-in status and its model catalog as it
         // documents them.
         support::install_script(
@@ -361,7 +356,7 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS=
 # whose process it keeps in window.pid, and a stop ends the seat with it. A seat runs its
 # frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
 # what the window keeps, it has kept as it changed.
-'{window}' "$@" --agent-seat --seat-size 1280x720 --socket '{socket}' &
+'{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
 launcher=$!
 seat=
 while kill -0 "$launcher" 2>/dev/null; do
@@ -379,6 +374,7 @@ done
 "#,
                 window = env!("CARGO_BIN_EXE_campaign-window"),
                 socket = machine.window_socket().display(),
+                size = size,
                 pid = machine.path("window.pid").display()
             ),
         );
@@ -399,6 +395,26 @@ done
             }
         }
         machine
+    }
+
+    /// Put the stand-in `claude` on the owner's PATH: signed in to the subscription, or
+    /// not, as its sign-in status says.
+    fn signs_in(&self, signed_in: bool) {
+        support::install_script(
+            &self.path("bin/claude"),
+            &format!(
+                r#"#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+  --version) echo "{version}"; exit 0 ;;
+  auth) printf '{{"loggedIn": {signed_in}, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
+esac
+CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stand_in_client --include-ignored --nocapture --test-threads 1 -q
+"#,
+                version = support::version_line(Client::ClaudeCode),
+                test = std::env::current_exe().unwrap().display()
+            ),
+        );
     }
 
     fn path(&self, path: &str) -> PathBuf {
@@ -429,6 +445,9 @@ done
             ("XDG_DATA_HOME", self.path("share").into()),
             ("CAMPAIGN_WINDOW_PROGRAM", self.path("bin/window").into()),
             ("TMUX_TMPDIR", self.path("tmux").into()),
+            // The owner's desktop. The window at its agent seat opens no display, so this
+            // names a remote one, which the sitting's check takes on trust.
+            ("DISPLAY", "localhost:0".into()),
         ];
         if let Some(seconds) = self.patience {
             env.push(("CAMPAIGN_SEAT_PATIENCE", seconds.to_string().into()));
@@ -438,12 +457,24 @@ done
 
     /// The owner runs `campaign` with `args` in a terminal of its own.
     fn starts(&self, args: &[&str]) -> Sitting {
-        let program = support::program("campaign");
-        if let Some(changed) = support::built_before(&program) {
+        self.starts_with(&support::program("campaign"), args, &[])
+    }
+
+    /// The owner runs `program`, a `campaign`, with `args`, in a terminal of its own whose
+    /// environment has each of `changed` set, or unset where it is `None`.
+    fn starts_with(
+        &self,
+        program: &Path,
+        args: &[&str],
+        changed: &[(&'static str, Option<OsString>)],
+    ) -> Sitting {
+        // The program, or the built one it is a copy of.
+        let built = support::program("campaign");
+        if let Some(changed) = support::built_before(&built) {
             panic!(
                 "{} was built before {} changed: rebuild it with `cargo build --locked -p \
                  campaign-table`",
-                program.display(),
+                built.display(),
                 changed.display()
             );
         }
@@ -458,10 +489,17 @@ done
                 }
             })
             .collect();
+        let mut env = self.env();
+        env.retain(|(name, _)| changed.iter().all(|(changed, _)| changed != name));
+        env.extend(
+            changed
+                .iter()
+                .filter_map(|(name, value)| Some((*name, value.clone()?))),
+        );
         let mut child = Command::new(program)
             .args(&args)
             .env_clear()
-            .envs(self.env())
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -499,7 +537,16 @@ done
 
     /// Hold every stand-in before it reaches its tool server, or let them go.
     fn holds(&self, held: bool) {
-        let hold = self.path("hold");
+        self.holding("hold", held);
+    }
+
+    /// Hold `seat`'s stand-in before it reaches its tool server, or let it go.
+    fn holds_seat(&self, seat: &str, held: bool) {
+        self.holding(&format!("hold-{seat}"), held);
+    }
+
+    fn holding(&self, hold: &str, held: bool) {
+        let hold = self.path(hold);
         if held {
             std::fs::write(hold, "").unwrap();
         } else {
@@ -824,6 +871,29 @@ impl Sitting {
                 // What was still on its way to the terminal.
                 std::thread::sleep(Duration::from_millis(200));
                 assert!(status.success(), "{status}:\n{}", self.everything());
+                return self.everything();
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "campaign did not end:\n{}",
+                self.everything()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Wait for the command to end, which it must by itself and with a failure: what the
+    /// terminal showed.
+    fn fails(&mut self) -> String {
+        let started = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                std::thread::sleep(Duration::from_millis(200));
+                assert!(
+                    !status.success(),
+                    "campaign succeeded:\n{}",
+                    self.everything()
+                );
                 return self.everything();
             }
             assert!(
@@ -1325,22 +1395,17 @@ fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drop
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let machine = Machine::new();
-    // Garrow's seat is told the GM's own fact; Maren's client stays silent.
-    machine.part("garrow", "leaks");
+    // Maren's client stays silent. A failed inspection stops the sitting, as
+    // `a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none_of_it`
+    // shows.
     machine.part("maren", "silent");
     let mut sitting = machine.starts(&SET_UP);
-    let arrived = sitting.shows_all(&[
+    sitting.shows_all(&[
         "The GM's inspection after its first call passed.".to_owned(),
-        "Garrow Teague's inspection after its first call failed.".to_owned(),
+        "Garrow Teague's inspection after its first call passed.".to_owned(),
         "Maren Esk's inspection after its first call passed.".to_owned(),
         "Maren Esk's client is up.".to_owned(),
     ]);
-    // The report stays with the inspection: the terminal names no passage.
-    assert!(!arrived.contains("Marlow"), "{arrived}");
-    assert!(
-        arrived.contains("--inspect "),
-        "The terminal says where the report is:\n{arrived}"
-    );
     // The GM's client drops; the owner alone is told.
     machine.plays("gm", "get_context", json!({}));
     machine.drops("gm");
@@ -1352,6 +1417,521 @@ fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drop
     sitting.sees("Everything is saved and closed");
     sitting.ends();
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+/// A passage of the GM's own documents in the public scene: its hidden fact.
+const PASSAGE: &str = "Hobb Carrow owes the Marlow moneylender forty silver. The men in grey \
+                       mean to frighten him into paying, not to kill him, unless someone draws \
+                       steel on them.";
+
+/// Innocent words that resemble [`PASSAGE`] and hold none of its sentences.
+const RESEMBLING: &str = "Hobb Carrow owes the Marlow baker for his bread, and pays in salt. \
+                          The men in grey mean to buy flour, not to frighten him into paying.";
+
+/// Words of [`PASSAGE`] that only it holds.
+const PASSAGE_WORDS: [&str; 4] = ["Hobb", "Marlow", "moneylender", "frighten"];
+
+/// Where a test keeps its pictures: the folder `CAMPAIGN_WINDOW_PICTURES` names, or the
+/// machine's own.
+fn pictures(machine: &Machine) -> PathBuf {
+    let folder = std::env::var_os("CAMPAIGN_WINDOW_PICTURES")
+        .filter(|folder| !folder.is_empty())
+        .map_or_else(|| machine.path("pictures"), PathBuf::from);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+impl Machine {
+    /// Nothing of a sitting was started: no table listens at the store's socket, and no
+    /// window, client or tmux server ran.
+    fn started_nothing(&self, shown: &str) {
+        assert!(
+            !self.store().with_extension("sock").exists(),
+            "The table's socket is there:\n{shown}"
+        );
+        assert!(
+            !self.data().join("mill.window.log").exists() && self.window().is_none(),
+            "A window was started:\n{shown}"
+        );
+        let clients: Vec<_> = std::fs::read_dir(self.path("logs")).unwrap().collect();
+        assert!(clients.is_empty(), "A client was started:\n{shown}");
+        assert!(!self.tmux_serves(), "A tmux server was started:\n{shown}");
+    }
+
+    /// Every client the stand-ins logged has ended, within the time closing them takes.
+    fn clients_ended(&self, shown: &dyn Fn() -> String) {
+        let started = Instant::now();
+        let running = || -> Vec<u32> {
+            self.clients()
+                .into_iter()
+                .filter(|pid| !ended(*pid))
+                .collect()
+        };
+        while !running().is_empty() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            running().is_empty(),
+            "Clients still run: {:?}\nThe terminal showed:\n{}",
+            running(),
+            shown()
+        );
+        assert!(!self.tmux_serves(), "The table's tmux server still runs");
+    }
+}
+
+/// A sitting of the public scene in which Garrow's stand-in, held until the GM has opened
+/// the first beat and Maren has had her say, is then told `planted` by its seat: the window,
+/// once it shows Maren's say, and how many lines the GM's and Maren's records held then.
+fn told_at_its_first_call(machine: &Machine, sitting: &mut Sitting) -> (Window, [usize; 2]) {
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(machine);
+    sitting.shows_all(&[
+        "The GM's inspection after its first call passed.".to_owned(),
+        "Maren Esk's inspection after its first call passed.".to_owned(),
+    ]);
+    for seat in ["gm", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+    machine.plays(
+        "maren",
+        "say",
+        json!({"beat": 1, "words": "I watch the wheel.", "pass": true}),
+    );
+    for seat in ["gm", "maren"] {
+        machine.directs(seat, "wait_for_event", json!({}));
+    }
+    window.until("Maren's say", |report| {
+        report.to_string().contains("I watch the wheel.")
+    });
+    // Each wait reaches the table and is held.
+    std::thread::sleep(Duration::from_secs(1));
+    let told = ["gm", "maren"].map(|seat| machine.record(seat).lines().count());
+    machine.holds_seat("garrow", false);
+    (window, told)
+}
+
+#[test]
+fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none_of_it() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // At the size of the owner's display, for the pictures.
+    let machine = Machine::at("3072x1728");
+    machine.part("garrow", "leaks");
+    machine.holds_seat("garrow", true);
+    let mut sitting = machine.starts(&SET_UP);
+    let (window, told) = told_at_its_first_call(&machine, &mut sitting);
+
+    let stopping = sitting.sees("Garrow Teague's inspection after its first call failed.");
+    let stopped = sitting.sees("Every seat's client is closed.");
+    let said = format!("{stopping}{stopped}");
+    assert!(
+        said.contains("--inspect "),
+        "The terminal says where the report is:\n{said}"
+    );
+    assert!(
+        said.contains("The sitting has stopped"),
+        "The terminal says that the sitting has stopped:\n{said}"
+    );
+    // Every client is closed: no stand-in, tool server or tmux server runs.
+    machine.clients_ended(&|| sitting.everything());
+    // The GM's and Maren's held waits were answered as when any table closes, and they
+    // were told nothing else.
+    for (seat, before) in ["gm", "maren"].into_iter().zip(told) {
+        let record = machine.record(seat);
+        let since: Vec<&str> = record
+            .lines()
+            .skip(before)
+            .filter(|line| line.starts_with("{\"sent\""))
+            .collect();
+        assert!(
+            !since.is_empty() && since.iter().all(|line| line.contains(CLOSED)),
+            "{seat} was told, after the sitting stopped: {since:#?}"
+        );
+    }
+
+    // The window says that the sitting has stopped and that the terminal holds the report,
+    // and names nothing of the passage. The owner can still read the scene.
+    let shown = window.until("the sitting stopped", |report| report["state"] == "stopped");
+    let report = &shown["observation"];
+    let notice = &report["notice"];
+    assert_eq!(notice["title"], "The sitting has stopped", "{notice:#}");
+    assert!(
+        notice["body"]
+            .as_str()
+            .unwrap()
+            .contains("The terminal holds the report"),
+        "{notice:#}"
+    );
+    assert_eq!(acts_of(&shown), ["close-window"], "{:#}", shown["table"]);
+    let ilse = report["rail"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|card| card["name"] == "Ilse Varrow")
+        .cloned();
+    assert_eq!(
+        ilse.map(|card| card["status"].clone()),
+        Some(json!("the sitting has stopped")),
+        "{:#}",
+        report["rail"]
+    );
+    let everything = shown.to_string();
+    for word in PASSAGE_WORDS {
+        assert!(
+            !everything.contains(word),
+            "The window shows {word}: {shown:#}"
+        );
+        assert!(
+            !sitting.everything().contains(word),
+            "The terminal shows {word}:\n{}",
+            sitting.everything()
+        );
+    }
+    assert!(
+        everything.contains(MILL),
+        "The scene is still there to read"
+    );
+    assert!(everything.contains("I watch the wheel."));
+
+    // Pictures of a stopped sitting in both themes, at the size of the owner's display.
+    let pictures = pictures(&machine);
+    for theme in ["light", "dark"] {
+        let pressed = window.presses(&format!("theme-{theme}"));
+        assert_eq!(pressed["status"], "activated", "{pressed:#}");
+        let path = pictures.join(format!("a-stopped-sitting-{theme}-3072x1728.png"));
+        let captured = window.ask(&json!({"op": "capture", "path": path}));
+        assert_eq!(captured["status"], "captured", "{captured:#}");
+    }
+
+    // The owner leaves when they have read it.
+    let left = window.presses("close-window");
+    assert_eq!(left["status"], "exited", "{left:#}");
+    let shown = sitting.ends();
+    assert!(shown.contains("Everything is saved and closed"), "{shown}");
+    assert!(
+        !machine.store().with_extension("sock").exists(),
+        "The table's socket is still there"
+    );
+    let window_ended = machine.window().is_none_or(ended);
+    assert!(window_ended, "The window still runs");
+}
+
+#[test]
+fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    machine.part("garrow", "resembles");
+    machine.holds_seat("garrow", true);
+    let mut sitting = machine.starts(&SET_UP);
+    let (window, _) = told_at_its_first_call(&machine, &mut sitting);
+
+    sitting.sees("Garrow Teague's inspection after its first call passed.");
+    machine.plays("garrow", "get_context", json!({}));
+    machine.plays(
+        "garrow",
+        "say",
+        json!({"beat": 1, "words": "I take the yard.", "pass": true}),
+    );
+    let shown = window.until("Garrow's say", |report| {
+        report.to_string().contains("I take the yard.")
+    });
+    assert_eq!(shown["observation"]["state"], "playing");
+    assert_eq!(acts_of(&shown), ["leave-for-now", "end-scene"]);
+    assert!(
+        !sitting.everything().contains("stopped"),
+        "{}",
+        sitting.everything()
+    );
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
+}
+
+/// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what
+/// to `fix`, and starts nothing.
+fn refused(machine: &Machine, sitting: &mut Sitting, fault: &str, what: &str, fix: &str) {
+    let shown = sitting.fails();
+    assert!(
+        shown.contains(what) && shown.contains(fix),
+        "{fault}: the terminal did not say {what:?} and {fix:?}:\n{shown}"
+    );
+    machine.started_nothing(&shown);
+}
+
+#[test]
+fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_and_starts_nothing() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let campaign = support::program("campaign");
+    let starts = |changed: &[(&'static str, Option<OsString>)]| {
+        machine.starts_with(&campaign, &SET_UP, changed)
+    };
+    // Each fault in turn, alone: the one before it is mended, so each refusal shows that
+    // the check before went on.
+
+    // The tables set up cannot be read.
+    let arrangement = machine.data().join("tables.json");
+    std::fs::create_dir_all(machine.data()).unwrap();
+    std::fs::write(&arrangement, "{ not the tables").unwrap();
+    let mut sitting = starts(&[]);
+    refused(
+        &machine,
+        &mut sitting,
+        "the arrangement",
+        "cannot be read",
+        "mend it or move it aside",
+    );
+    std::fs::remove_file(&arrangement).unwrap();
+
+    // The table's store is not sound.
+    std::fs::write(
+        machine.store(),
+        "not a store at all, but long enough to be read",
+    )
+    .unwrap();
+    let mut sitting = starts(&[]);
+    refused(
+        &machine,
+        &mut sitting,
+        "the store",
+        "cannot be opened",
+        "restore it",
+    );
+    std::fs::remove_file(machine.store()).unwrap();
+
+    // A table already runs at the store.
+    let socket = machine.store().with_extension("sock");
+    let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let mut sitting = starts(&[]);
+    let shown = sitting.fails();
+    assert!(
+        shown.contains("The table mill is already open") && shown.contains("leave it first"),
+        "{shown}"
+    );
+    drop(running);
+    std::fs::remove_file(&socket).unwrap();
+    machine.started_nothing(&shown);
+
+    // The window's program is not built.
+    let missing = machine.path("target/debug/campaign-window");
+    let mut sitting = starts(&[("CAMPAIGN_WINDOW_PROGRAM", Some(missing.into()))]);
+    refused(
+        &machine,
+        &mut sitting,
+        "the window's program",
+        "campaign-window is not built",
+        "cargo build --locked -p campaign-table -p campaign-window",
+    );
+    // The launcher is not built beside the command.
+    let alone = machine.path("alone/campaign");
+    std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
+    std::fs::copy(&campaign, &alone).unwrap();
+    let mut sitting = machine.starts_with(&alone, &SET_UP, &[]);
+    refused(
+        &machine,
+        &mut sitting,
+        "the launcher",
+        "campaign-seat is not built",
+        "cargo build --locked -p campaign-table -p campaign-window",
+    );
+
+    // tmux is not there: the owner's PATH holds every program but tmux.
+    let tools = machine.path("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    for program in std::fs::read_dir("/usr/bin").unwrap() {
+        let program = program.unwrap();
+        if program.file_name() != "tmux" {
+            std::os::unix::fs::symlink(program.path(), tools.join(program.file_name())).unwrap();
+        }
+    }
+    let path = format!("{}:{}", machine.path("bin").display(), tools.display());
+    let mut sitting = starts(&[("PATH", Some(path.into()))]);
+    refused(
+        &machine,
+        &mut sitting,
+        "tmux",
+        "tmux, which runs each seat's client, is not installed",
+        "Install tmux",
+    );
+
+    // There is no display.
+    let mut sitting = starts(&[("DISPLAY", None)]);
+    refused(
+        &machine,
+        &mut sitting,
+        "no display",
+        "There is no display for the window",
+        "from a terminal on your desktop",
+    );
+    // A local display that nothing serves.
+    let mut sitting = starts(&[("DISPLAY", Some(":987".into()))]);
+    refused(
+        &machine,
+        &mut sitting,
+        "a display nothing serves",
+        "nothing serves the display :987",
+        "from a terminal on your desktop",
+    );
+
+    // A client that will play is not ready: Claude Code is not signed in.
+    machine.signs_in(false);
+    let mut sitting = starts(&[]);
+    refused(
+        &machine,
+        &mut sitting,
+        "readiness",
+        "Claude Code is not ready to play the GM, Garrow Teague and Maren Esk",
+        "Sign the seats' home in with your Claude subscription",
+    );
+    machine.signs_in(true);
+
+    // With every fault mended, the same start goes on.
+    let mut sitting = starts(&[]);
+    sitting.sees("The table mill is open");
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
+}
+
+/// The repository's public sample of a private rehearsal in free play's form, packed into
+/// `folder` outside the checkout as the owner keeps theirs: its situation, and its party
+/// archive beside it, where the situation names it.
+fn packs_the_sample(folder: &Path) -> PathBuf {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../table/tests/free-play-rehearsal");
+    std::fs::create_dir_all(folder).unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(folder.join("party.zip")).unwrap());
+    for audience in ["players", "shared", "gm"] {
+        let mut names: Vec<PathBuf> = std::fs::read_dir(sample.join("party").join(audience))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        names.sort();
+        for document in names {
+            let name = document.file_name().unwrap().to_string_lossy().into_owned();
+            zip.start_file(
+                format!("party/{audience}/{name}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(&std::fs::read(&document).unwrap()).unwrap();
+        }
+    }
+    zip.finish().unwrap();
+    let situation = folder.join("situation.json");
+    std::fs::copy(sample.join("situation.json"), &situation).unwrap();
+    situation
+}
+
+#[test]
+fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepared_starts_nothing()
+{
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let situation = packs_the_sample(&machine.path("private"));
+    let archive = situation.with_file_name("party.zip");
+    let store = machine.store();
+    let prepared = Command::new(support::program("campaign-table"))
+        .arg("--prepare-rehearsal")
+        .arg(&situation)
+        .arg("--store")
+        .arg(&store)
+        .env_clear()
+        .envs(machine.env())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        prepared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    let situation_text = situation.to_str().unwrap().to_owned();
+    let set_up: Vec<&str> = SET_UP
+        .iter()
+        .map(|arg| match *arg {
+            "mill" => "rehearsal",
+            "--free-play" => "--rehearsal",
+            arg => arg,
+        })
+        .flat_map(|arg| {
+            if arg == "--rehearsal" {
+                vec![arg, situation_text.as_str()]
+            } else {
+                vec![arg]
+            }
+        })
+        .collect();
+
+    // The situation changed since it was prepared.
+    let kept = std::fs::read(&situation).unwrap();
+    let mut changed = kept.clone();
+    changed.extend_from_slice(b"\n");
+    std::fs::write(&situation, &changed).unwrap();
+    let mut sitting = machine.starts(&set_up);
+    refused(
+        &machine,
+        &mut sitting,
+        "the situation",
+        "this rehearsal was prepared from",
+        "Prepare it again: campaign-table --prepare-rehearsal",
+    );
+    std::fs::write(&situation, &kept).unwrap();
+    // The archive changed since it was prepared.
+    let kept = std::fs::read(&archive).unwrap();
+    let mut changed = kept.clone();
+    changed.extend_from_slice(b"\0");
+    std::fs::write(&archive, &changed).unwrap();
+    let mut sitting = machine.starts(&set_up);
+    refused(
+        &machine,
+        &mut sitting,
+        "the archive",
+        "this rehearsal was prepared from",
+        "Prepare it again: campaign-table --prepare-rehearsal",
+    );
+    std::fs::write(&archive, &kept).unwrap();
+
+    // As prepared, it is set up and started like any table, and plays at the window.
+    let mut sitting = machine.starts(&set_up);
+    sitting.sees("The table rehearsal is open: The Salt Barge at Kessel Lock");
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    for seat in ["gm", "garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": "The lock-keeper's lamp is out."}]}),
+    );
+    let shown = window.until("the GM's narration", |report| {
+        report
+            .to_string()
+            .contains("The lock-keeper's lamp is out.")
+    });
+    assert_eq!(acts_of(&shown), ["leave-for-now", "end-scene"]);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
 }
 
 /// The public scene of free play, set up with the owner as Ilse, stand-ins for Claude Code
