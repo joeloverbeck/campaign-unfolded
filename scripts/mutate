@@ -32,6 +32,12 @@ shift 4
 [[ -f $file && -w $file ]] || fail "no writable file $file."
 [[ $original != *$'\n'* && $mutant != *$'\n'* ]] || fail "the original and the mutant are one line each."
 [[ $original != "$mutant" ]] || fail "the mutant is the original line."
+# A shell script's pipe ends with its last command's status, so a check capped with `| tail`
+# reads green on any mutant.
+pipe='(^|[^|])[|]([^|]|$)'
+if [[ $1 =~ ^(.*/)?(ba|da|z)?sh$ && ${2-} =~ ^-[a-z]*c[a-z]*$ && ${3-} =~ $pipe && ${3-} != *pipefail* ]]; then
+  fail "the command's script pipes without pipefail, so its status is the last command's: start it with set -o pipefail;"
+fi
 
 count_of() { grep -cxF -- "$1" "$file" || true; }
 found=$(count_of "$original")

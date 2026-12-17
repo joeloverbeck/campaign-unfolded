@@ -1486,7 +1486,9 @@ impl Table {
     }
 
     /// Open the table stored at `path` for `scene`, starting it when the store is new. A
-    /// store that holds another scene is refused.
+    /// store that holds another scene is refused. A program that changes the store claims
+    /// the table's socket first, with `Running::open`, so that a table already running on
+    /// the store keeps it and the program stops before touching the store.
     pub fn open_scene(
         path: &Path,
         scene: &'static Scene,
