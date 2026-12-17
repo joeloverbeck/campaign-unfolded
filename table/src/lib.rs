@@ -29,7 +29,7 @@ pub mod waits;
 
 pub use clock::Clock;
 pub use console::{Console, Resume, Windowing};
-pub use running::{Running, Wake};
+pub use running::{Running, Unclaimed, Wake};
 pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};
 pub use table::{

@@ -12,7 +12,8 @@ use campaign_table::scene::{FREE_PLAY, GM, Pc, Scene};
 use campaign_table::signals::catch_signals;
 use campaign_table::supervisor::{Seat, Supervisor};
 use campaign_table::{
-    Caller, Clock, Controller, Controls, Running, Table, Windowing, capitalized, rehearsal,
+    Caller, Clock, Controller, Controls, Running, Table, Unclaimed, Windowing, capitalized,
+    rehearsal,
 };
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
@@ -493,9 +494,14 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     }
 
     // Every check is made before anything opens: the first that fails is told with what
-    // to do, and nothing has started.
+    // to do, and nothing has started. The first claims the table's socket, as a table
+    // does: a table already running on this store keeps it, and this start stops before
+    // touching the store. A check that fails after it lets the socket go.
     let socket = store.with_extension("sock");
-    opening::no_table_runs(&name, &socket)?;
+    let running = Running::open(&socket).map_err(|unclaimed| match unclaimed {
+        Unclaimed::Runs(socket) => opening::already_open(&name, &socket),
+        failed @ Unclaimed::Failed(_) => failed.to_string(),
+    })?;
     let bridge = std::env::current_exe()
         .map_err(|error| format!("cannot find campaign-seat: {error}"))?
         .with_file_name("campaign-seat");
@@ -577,8 +583,6 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     // The signals that end a sitting are caught from here, and kept until the sitting can
     // hear them.
     let signals = catch_signals()?;
-    // Claim the socket: a table that started at this store since the check keeps it.
-    let running = Running::open(&socket)?;
     let handing = Handing::new(&store, &socket, &bridge);
     let mut seats = Vec::new();
     for control in &handed {

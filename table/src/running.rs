@@ -10,8 +10,9 @@ use crate::console::Console;
 use crate::supervisor::{Supervisor, Told};
 use crate::table::Table;
 use serde_json::json;
+use std::fmt;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use unfolded_agent_transport::socket::Unclaimable;
 use unfolded_agent_transport::{Protocol, Transport, Unopened, Waker};
@@ -74,9 +75,37 @@ pub struct Running {
     sender: mpsc::Sender<Arrival>,
 }
 
+/// Why the table's socket was not claimed.
+#[derive(Debug)]
+pub enum Unclaimed {
+    /// A table already runs at the socket: something answers there.
+    Runs(PathBuf),
+    /// The socket cannot be claimed, for the reason given.
+    Failed(String),
+}
+
+impl fmt::Display for Unclaimed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Runs(socket) => write!(
+                f,
+                "a table already runs at {}; play there or quit it first",
+                socket.display()
+            ),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl From<Unclaimed> for String {
+    fn from(unclaimed: Unclaimed) -> Self {
+        unclaimed.to_string()
+    }
+}
+
 impl Running {
     /// Claim `socket`, a path only the owner reaches, for agent seats.
-    pub fn open(socket: &Path) -> Result<Self, String> {
+    pub fn open(socket: &Path) -> Result<Self, Unclaimed> {
         let (sender, arrivals) = mpsc::channel();
         let waking = sender.clone();
         let waker: Waker = Arc::new(move || {
@@ -87,12 +116,9 @@ impl Running {
                 Unopened::Unclaimed(unclaimed)
                     if matches!(unclaimed.cause(), Unclaimable::Answered) =>
                 {
-                    format!(
-                        "a table already runs at {}; play there or quit it first",
-                        socket.display()
-                    )
+                    Unclaimed::Runs(socket.to_owned())
                 }
-                other => other.to_string(),
+                other => Unclaimed::Failed(other.to_string()),
             })?;
         Ok(Self {
             transport,

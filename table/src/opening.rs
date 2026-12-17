@@ -1,8 +1,9 @@
-//! What `campaign` checks before a sitting opens anything: that no table runs at the store,
-//! that the table's programs are built, that `tmux` is there and that there is a display.
-//! With the checks of the arrangement, the store, a rehearsal's preparation and each
-//! client's readiness, which `campaign` makes with the table's own code, the first that
-//! fails is told with what to do, and nothing has started.
+//! What `campaign` checks before a sitting opens anything: that the table's programs are
+//! built, that `tmux` is there and that there is a display, and what it says when the
+//! table's socket is claimed already. With the claim of that socket and the checks of the
+//! arrangement, the store, a rehearsal's preparation and each client's readiness, which
+//! `campaign` makes with the table's own code, the first that fails is told with what to
+//! do, and nothing has started.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -14,13 +15,17 @@ pub const BUILD: &str = "cargo build --locked -p campaign-table -p campaign-wind
 /// Whether a table runs at `socket`, the socket of the table `name`: one answers there.
 pub fn no_table_runs(name: &str, socket: &Path) -> Result<(), String> {
     if std::os::unix::net::UnixStream::connect(socket).is_ok() {
-        return Err(format!(
-            "The table {name} is already open: a table runs at {}. Play there, or leave it \
-             first.",
-            socket.display()
-        ));
+        return Err(already_open(name, socket));
     }
     Ok(())
+}
+
+/// What the owner is told when the table `name` already runs at `socket`.
+pub fn already_open(name: &str, socket: &Path) -> String {
+    format!(
+        "The table {name} is already open: a table runs at {}. Play there, or leave it first.",
+        socket.display()
+    )
 }
 
 /// Whether `program` is built: a file anyone may run.
