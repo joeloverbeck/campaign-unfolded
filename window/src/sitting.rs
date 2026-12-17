@@ -1,6 +1,7 @@
 //! The sitting panel, as the selected direction, F, draws it (`art/rounds/02-journal`): at
 //! the upper right, beside the conversation, what the sitting needs of the owner, over the
-//! window's own settings. It holds "End the scene", which asks once more in its place with
+//! window's own settings. In a sitting `campaign` started, it holds "Leave for now", which
+//! closes the window as closing it does, and the sitting with it. It holds "End the scene", which asks once more in its place with
 //! "Go on playing" as the choice that stands out, and the text size and the theme, which
 //! left the rail. Once the scene has ended it offers "Close the window", and the window
 //! stays open to read. Only the owner's window may ask the table to end the scene.
@@ -43,6 +44,9 @@ const EDGE: f32 = board(20.0);
 pub(crate) const TOP: f32 = board(136.0);
 /// The width of the ribbon the journal folds to at the window's left edge (`journal`).
 pub(crate) const RIBBON: f32 = board(64.0);
+/// What "Leave for now" does, in the studies' words.
+const LEAVE: &str =
+    "Saves here, in the middle of the beat, and closes the table. Start it again to go on.";
 
 /// Where the panels stand beside the column, in logical pixels, in a window of one width.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,6 +111,9 @@ pub struct Panel;
 pub enum Act {
     /// The rail's button that opens the folded panel over the conversation.
     Open,
+    /// Leave the sitting for now, as closing the window does: only a sitting's window
+    /// offers it.
+    Leave,
     /// End the scene: the panel asks once more.
     End,
     /// The panel asked once more, and the owner goes on playing.
@@ -118,8 +125,9 @@ pub enum Act {
 }
 
 impl Act {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Open,
+        Self::Leave,
         Self::End,
         Self::GoOn,
         Self::EndForEveryone,
@@ -130,6 +138,7 @@ impl Act {
     pub fn choice(self) -> &'static str {
         match self {
             Self::Open => "sitting",
+            Self::Leave => "leave-for-now",
             Self::End => "end-scene",
             Self::GoOn => "go-on-playing",
             Self::EndForEveryone => "end-it-for-everyone",
@@ -141,6 +150,7 @@ impl Act {
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => "This sitting",
+            Self::Leave => "Leave for now",
             Self::End => "End the scene",
             Self::GoOn => "Go on playing",
             Self::EndForEveryone => "End it for everyone",
@@ -162,11 +172,17 @@ pub struct Sitting {
     accepted: bool,
     /// Why the table did not end the scene, in its words.
     refused: Option<String>,
+    /// The window is a sitting's, and offers to leave it for now.
+    leaves: bool,
 }
 
 impl Sitting {
-    pub fn add(app: &mut App) {
-        app.insert_resource(Self::default());
+    /// The panel of a window that `leaves` a sitting, or of the console's window.
+    pub fn add(app: &mut App, leaves: bool) {
+        app.insert_resource(Self {
+            leaves,
+            ..Self::default()
+        });
     }
 
     /// The table's answer to the owner's request to end the scene.
@@ -229,7 +245,8 @@ pub fn press(
                 table.end_scene();
             }
         }
-        Act::Close => {
+        // Leaving for now is closing the window: the sitting closes everything else.
+        Act::Close | Act::Leave => {
             exit.write(AppExit::Success);
         }
     }
@@ -352,6 +369,9 @@ impl Drawing<'_> {
                 });
                 self.text(heading, SMALL, palette.soft, "only you see this");
             });
+        if sitting.leaves && *state == State::Playing {
+            self.act(panel, Act::Leave, self.marks.leave.clone(), LEAVE);
+        }
         match state {
             State::Playing if sitting.asked => self.asked(panel, sitting),
             State::Playing => self.act(
