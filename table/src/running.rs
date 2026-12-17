@@ -185,6 +185,7 @@ impl Running {
         };
         let mut closed = false;
         let mut stopped = false;
+        sitting.stand(table);
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
                 Arrival::Typed(line) => say(sitting.typed(table, &line)),
@@ -199,6 +200,8 @@ impl Running {
                 }
                 Arrival::Told(told) => say(sitting.told(told)),
             }
+            // The owner's window alone learns where the seats stand.
+            sitting.stand(table);
             if sitting.is_leaving() && !closed {
                 table.close();
                 closed = true;

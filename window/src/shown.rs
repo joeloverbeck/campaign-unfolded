@@ -1,13 +1,15 @@
 //! What the window shows, from the last view the table sent its seat: the rail, the
 //! stream from top to bottom, the words for what the table waits for, and the notice of a
 //! scene that has ended, a sitting that has stopped or a seat the window no longer plays.
-//! It is the window's report to an agent seat as well as what it draws, so the two cannot
+//! In a sitting, the rail also shows each seat that is not at the table: arriving, empty,
+//! or on its way back, as the table tells the owner's window alone. It is the window's
+//! report to an agent seat as well as what it draws, so the two cannot
 //! differ.
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
 use campaign_table::beats::{BeatView, Reply, Stage};
-use campaign_table::{Entry, Kind, View};
+use campaign_table::{Entry, Kind, Presence, SeatPresence, View};
 use serde_json::{Value, json};
 
 /// The GM, as the window names it.
@@ -78,6 +80,8 @@ pub struct Card {
     pub you: bool,
     pub status: String,
     pub mark: Mark,
+    /// In a sitting, where the seat stands while it is not at the table.
+    pub away: Option<Presence>,
 }
 
 /// The mark beside a seat's status.
@@ -127,6 +131,8 @@ pub struct Shown {
     asks: Option<Asks>,
     /// How many times the table has told the window something.
     heard: u64,
+    /// In a sitting, each seat that is not at the table and where it stands.
+    standing: Vec<SeatPresence>,
 }
 
 /// What the seat is asked to do: the table's pending decision's revision, whether the
@@ -147,9 +153,16 @@ impl Shown {
                 self.gone = Some(reason);
                 self.stopped = true;
             }
+            // Where the seats stand asks nothing of the window's seat.
+            Heard::Seats(standing) => {
+                self.standing = standing;
+                return;
+            }
             // The table's answer to what the window sent is the composer's, the tray's or
             // the sitting panel's.
-            Heard::Answered(_) | Heard::Chose(_) | Heard::Stopped(_) => return,
+            Heard::Answered(_) | Heard::Chose(_) | Heard::Stopped(_) | Heard::BroughtBack(_) => {
+                return;
+            }
         }
         self.heard += 1;
         let asks = Asks {
@@ -272,6 +285,33 @@ impl Shown {
         }
     }
 
+    /// Where the seat named `name` stands, while the sitting it plays in goes on and the
+    /// seat is not at the table.
+    pub fn away(&self, name: &str) -> Option<Presence> {
+        if self.state() != State::Playing {
+            return None;
+        }
+        self.standing
+            .iter()
+            .find(|seat| seat.name.eq_ignore_ascii_case(name))
+            .map(|seat| seat.standing)
+    }
+
+    /// The seats that are not at the table, in the rail's order, as the rail shows them.
+    pub fn not_at_the_table(&self) -> Vec<Card> {
+        self.rail()
+            .into_iter()
+            .filter(|card| card.away.is_some())
+            .collect()
+    }
+
+    /// Whether a seat is missing, while the sitting goes on.
+    pub fn missing(&self) -> bool {
+        self.rail()
+            .iter()
+            .any(|card| card.away.is_some_and(Presence::missing))
+    }
+
     /// The rail's seats: the GM, then each PC.
     pub fn rail(&self) -> Vec<Card> {
         let Some(view) = &self.view else {
@@ -287,6 +327,7 @@ impl Shown {
                 Some(Stage::Opening | Stage::Resolving) => Mark::Owed,
                 _ => Mark::None,
             },
+            away: None,
         };
         let pcs = self.pcs();
         let mut cards = vec![gm];
@@ -317,7 +358,27 @@ impl Shown {
                 } else {
                     Mark::None
                 },
+                away: None,
             });
+        }
+        // A seat that is not at the table shows where it stands in place of what it owes.
+        for card in &mut cards {
+            let away = if card.who == Who::Gm {
+                self.away(campaign_table::scene::GM_NAME)
+            } else {
+                self.away(&card.name)
+            };
+            let Some(away) = away else {
+                continue;
+            };
+            card.away = Some(away);
+            (card.status, card.mark) = match away {
+                Presence::Arriving => ("taking their seat".to_owned(), Mark::Owed),
+                Presence::Returning => ("on their way back".to_owned(), Mark::Owed),
+                Presence::Missing | Presence::NotBroughtBack => {
+                    ("seat is empty".to_owned(), Mark::None)
+                }
+            };
         }
         cards
     }

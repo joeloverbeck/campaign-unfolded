@@ -6,6 +6,14 @@
 //! left the rail. Once the scene has ended, or a failed inspection has stopped the sitting,
 //! it offers "Close the window", and the window stays open to read. Only the owner's window may ask the table to end the scene.
 //!
+//! In a sitting, the panel names a seat only while it is not at the table, above
+//! everything else: one still arriving, which the owner may read and write meanwhile; one
+//! whose seat is empty, with "Bring back"; one on its way back, whose control takes no
+//! second press; and one that could not be brought back, whose reason is the terminal's.
+//! With everyone at the table it names none. An empty seat's notice has its card's dashed
+//! outline in the seat's colour, as F draws it. Folded, the panel's button in the rail is
+//! marked while a seat is missing.
+//!
 //! The panel folds when a side of the conversation is narrower than the panels need at the
 //! window's scale: the width a side has in the smallest window's study, where the column
 //! leaves 280 of 1280. Folded, the panel is one button in the rail. Pressed, the panel opens
@@ -16,16 +24,17 @@
 //! since the studies give the conversation's column 1380 pixels where the window's measure
 //! is 720 units.
 
-use crate::draw::{Drawing, KEY, MEASURE, Marks, NAME, NOTICE, SMALL, SMALLEST};
+use crate::draw::{Drawing, KEY, MEASURE, Marks, NAME, NOTICE, SMALL, SMALLEST, named};
 use crate::faces::Faces;
 use crate::look::{Look, STUDY_COLUMN};
-use crate::shown::{Shown, State};
+use crate::shown::{Card, Shown, State};
 use crate::table::Table;
 use bevy::picking::Pickable;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::text::LetterSpacing;
+use campaign_table::Presence;
 
 /// `pixels` of a study, in the window's units.
 pub(crate) const fn board(pixels: f32) -> f32 {
@@ -106,6 +115,14 @@ impl Sides {
 #[derive(Component)]
 pub struct Panel;
 
+/// The rail's button that opens the folded panel, marked while a seat is missing.
+#[derive(Component)]
+pub struct Marked;
+
+/// The seat a "Bring back" brings back, by the name the window shows.
+#[derive(Component, Clone, Debug)]
+pub struct Brings(pub String);
+
 /// What the owner does in the sitting panel, and with the button that opens it folded.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -122,11 +139,14 @@ pub enum Act {
     EndForEveryone,
     /// The scene has ended, or the window no longer plays its seat: close the window.
     Close,
+    /// Bring back the missing seat the control's [`Brings`] names.
+    BringBack,
 }
 
 impl Act {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Open,
+        Self::BringBack,
         Self::Leave,
         Self::End,
         Self::GoOn,
@@ -143,6 +163,7 @@ impl Act {
             Self::GoOn => "go-on-playing",
             Self::EndForEveryone => "end-it-for-everyone",
             Self::Close => "close-window",
+            Self::BringBack => "bring-back",
         }
     }
 
@@ -155,6 +176,7 @@ impl Act {
             Self::GoOn => "Go on playing",
             Self::EndForEveryone => "End it for everyone",
             Self::Close => "Close the window",
+            Self::BringBack => "Bring back",
         }
     }
 }
@@ -174,6 +196,10 @@ pub struct Sitting {
     refused: Option<String>,
     /// The window is a sitting's, and offers to leave it for now.
     leaves: bool,
+    /// The seat whose return the window asked for, while the request is on its way.
+    bringing: Option<String>,
+    /// Why the table did not bring a seat back, in its words, by the seat's name.
+    not_brought: Option<(String, String)>,
 }
 
 impl Sitting {
@@ -194,8 +220,20 @@ impl Sitting {
         }
     }
 
+    /// The table's answer to the owner's request to bring a seat back. Once accepted, the
+    /// table tells the window that the seat is on its way.
+    pub fn brought_back(&mut self, answer: Result<String, String>) {
+        let seat = self.bringing.take();
+        if let (Err(reason), Some(seat)) = (answer, seat) {
+            self.not_brought = Some((seat, reason));
+        }
+    }
+
     /// What the window waits for from the table for the panel, if anything.
     pub fn on_its_way(&self) -> Option<&'static str> {
+        if self.bringing.is_some() {
+            return Some("The request to bring a seat back is on its way to the table.");
+        }
         self.sending
             .then_some("The request to end the scene is on its way to the table.")
     }
@@ -212,9 +250,11 @@ impl Sitting {
 }
 
 /// A click on one of the panel's acts, or on the rail's button that opens it.
+#[allow(clippy::too_many_arguments)] // A Bevy observer: its parameters are what it reads and changes.
 pub fn press(
     event: On<PointerClick>,
     acts: Query<&Act>,
+    brings: Query<&Brings>,
     shown: Res<Shown>,
     table: Res<Table>,
     mut sitting: ResMut<Sitting>,
@@ -249,6 +289,17 @@ pub fn press(
         Act::Close | Act::Leave => {
             exit.write(AppExit::Success);
         }
+        Act::BringBack => {
+            // One request at a time, for a seat that is still missing.
+            let Ok(Brings(seat)) = brings.get(event.entity) else {
+                return;
+            };
+            if sitting.bringing.is_none() && shown.away(seat).is_some_and(Presence::missing) {
+                sitting.bringing = Some(seat.clone());
+                sitting.not_brought = None;
+                table.bring_back(seat);
+            }
+        }
     }
 }
 
@@ -281,6 +332,8 @@ pub struct Shape {
     state: State,
     look: Look,
     sides: Option<Sides>,
+    /// The seats that are not at the table.
+    away: Vec<Card>,
 }
 
 /// Place the panel beside the column and draw it again whenever the sitting, the window's
@@ -306,11 +359,13 @@ pub fn panel(
     if !folded && sitting.open {
         sitting.open = false;
     }
+    let away = shown.not_at_the_table();
     let now = Shape {
         sitting: sitting.clone(),
         state: shown.state(),
         look: *look,
         sides,
+        away: away.clone(),
     };
     if drawn.as_ref() == Some(&now) {
         return;
@@ -347,13 +402,19 @@ pub fn panel(
     }
     commands
         .entity(*panel)
-        .with_children(|panel| draw.sitting(panel, &sitting, &shown.state()));
+        .with_children(|panel| draw.sitting(panel, &sitting, &shown.state(), &away));
 }
 
 impl Drawing<'_> {
     /// What the panel holds: its heading, what the sitting offers now, and the window's
     /// text size and theme.
-    fn sitting(&self, panel: &mut ChildSpawnerCommands, sitting: &Sitting, state: &State) {
+    fn sitting(
+        &self,
+        panel: &mut ChildSpawnerCommands,
+        sitting: &Sitting,
+        state: &State,
+        away: &[Card],
+    ) {
         let palette = self.palette;
         panel
             .spawn(Node {
@@ -369,6 +430,11 @@ impl Drawing<'_> {
                 });
                 self.text(heading, SMALL, palette.soft, "only you see this");
             });
+        // The seats that are not at the table come first, as F draws them; `away` is empty
+        // once the sitting no longer goes on.
+        for card in away {
+            self.seat(panel, card, sitting);
+        }
         if sitting.leaves && *state == State::Playing {
             self.act(panel, Act::Leave, self.marks.leave.clone(), LEAVE);
         }
@@ -408,6 +474,108 @@ impl Drawing<'_> {
                 ..default()
             })
             .with_children(|row| self.look(row));
+    }
+
+    /// A seat that is not at the table: where it stands, and for one that is missing,
+    /// "Bring back", which takes no second press while the seat is on its way.
+    fn seat(&self, panel: &mut ChildSpawnerCommands, card: &Card, sitting: &Sitting) {
+        let palette = self.palette;
+        let Some(away) = card.away else {
+            return;
+        };
+        let colour = named(palette, card.who);
+        let name = &card.name;
+        let asking = sitting.bringing.as_deref() == Some(name.as_str());
+        let refused = sitting
+            .not_brought
+            .as_ref()
+            .filter(|(seat, _)| seat == name)
+            .map(|(_, reason)| reason.as_str());
+        let (title, words) = match away {
+            Presence::Arriving => (
+                format!("{name} is taking their seat"),
+                "You can read and write meanwhile.".to_owned(),
+            ),
+            Presence::Returning => (
+                format!("{name} is on their way back"),
+                "Their client is starting again. Nothing is lost, and the table waits.".to_owned(),
+            ),
+            Presence::Missing => (
+                format!("{name}\u{2019}s seat is empty"),
+                refused
+                    .unwrap_or("Nothing is lost, and the table waits.")
+                    .to_owned(),
+            ),
+            Presence::NotBroughtBack => (
+                format!("{name} could not be brought back"),
+                refused
+                    .unwrap_or("The terminal says why. Nothing more was started; the table waits.")
+                    .to_owned(),
+            ),
+        };
+        let empty = away.missing();
+        let (fill, edge) = if empty {
+            (Color::NONE, Color::NONE)
+        } else {
+            (palette.card, palette.line)
+        };
+        panel
+            .spawn((
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(board(14.0)),
+                    padding: UiRect::new(
+                        self.px(board(16.0)),
+                        self.px(board(16.0)),
+                        self.px(board(14.0)),
+                        self.px(board(16.0)),
+                    ),
+                    border: UiRect::all(px(if empty { 0.0 } else { 1.0 })),
+                    border_radius: BorderRadius::all(self.px(board(12.0))),
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor::all(edge),
+            ))
+            .with_children(|notice| {
+                if empty {
+                    self.dashed(notice, colour);
+                    self.tinted(notice, self.marks.vacant.clone(), 22.0, colour);
+                } else {
+                    self.image(notice, self.marks.token(card.who), 22.0);
+                }
+                notice
+                    .spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: px(0),
+                            min_width: px(0),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: self.px(board(2.0)),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|words_of| {
+                        self.text_with(words_of, NAME, palette.ink, &title, Justify::Left, 1.3);
+                        self.text_with(words_of, SMALL, palette.soft, &words, Justify::Left, 1.4);
+                    });
+                if away == Presence::Returning || asking {
+                    // On its way: the control says so, and takes no press.
+                    self.text_with(
+                        notice,
+                        KEY,
+                        palette.soft,
+                        "On its way\u{2026}",
+                        Justify::Center,
+                        1.4,
+                    )
+                    .insert(LetterSpacing::Px(0.0));
+                } else if empty {
+                    self.answer(notice, Act::BringBack, true)
+                        .insert(Brings(name.clone()));
+                }
+            });
     }
 
     /// One act of the panel: its mark, its name and what it does, as one control.
@@ -515,32 +683,36 @@ impl Drawing<'_> {
 
     /// One answer to the panel's asking once more: the one that stands out filled, the
     /// other outlined.
-    fn answer(&self, answers: &mut ChildSpawnerCommands, act: Act, stands_out: bool) {
+    fn answer<'p>(
+        &self,
+        answers: &'p mut ChildSpawnerCommands,
+        act: Act,
+        stands_out: bool,
+    ) -> EntityCommands<'p> {
         let palette = self.palette;
         let (fill, edge, ink) = if stands_out {
             (palette.accent, palette.accent, palette.on_accent)
         } else {
             (Color::NONE, palette.accent, palette.ink)
         };
-        answers
-            .spawn((
-                act,
-                Node {
-                    padding: UiRect::axes(self.px(board(14.0)), self.px(board(9.0))),
-                    border: UiRect::all(px(1.5)),
-                    border_radius: BorderRadius::all(self.px(board(10.0))),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                BackgroundColor(fill),
-                BorderColor::all(edge),
-            ))
-            .observe(press)
-            .with_children(|button| {
-                // Words, not capitals: set without the capitals' spacing.
-                self.text_with(button, KEY, ink, act.label(), Justify::Center, 1.4)
-                    .insert((Pickable::IGNORE, LetterSpacing::Px(0.0)));
-            });
+        let mut button = answers.spawn((
+            act,
+            Node {
+                padding: UiRect::axes(self.px(board(14.0)), self.px(board(9.0))),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(self.px(board(10.0))),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(edge),
+        ));
+        button.observe(press).with_children(|button| {
+            // Words, not capitals: set without the capitals' spacing.
+            self.text_with(button, KEY, ink, act.label(), Justify::Center, 1.4)
+                .insert((Pickable::IGNORE, LetterSpacing::Px(0.0)));
+        });
+        button
     }
 
     /// An act's mark, which the pointer passes through.
