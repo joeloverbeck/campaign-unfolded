@@ -793,19 +793,19 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS
     /// Whether a tmux server still runs on a socket in this machine's tmux folder. Fails
     /// naming what it cannot read there, as `walk` does.
     fn tmux_serves(&self) -> bool {
-        let mut sockets = walk(&self.path("tmux"))
+        walk(&self.path("tmux"))
             .into_iter()
-            .filter(|(_, held)| *held == Held::Socket);
-        sockets.any(|(socket, _)| {
-            Command::new("tmux")
-                .arg("-S")
-                .arg(socket)
-                .arg("list-sessions")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        })
+            .filter(|(_, held)| *held == Held::Socket)
+            .any(|(socket, _)| {
+                Command::new("tmux")
+                    .arg("-S")
+                    .arg(socket)
+                    .arg("list-sessions")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            })
     }
 
     /// Wait until no client the stand-ins logged, and not the window, still runs, as after

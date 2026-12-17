@@ -57,7 +57,7 @@ fn the_walk_fails_with_the_path_of_an_entry_whose_kind_it_cannot_read() {
     let failed = std::panic::catch_unwind(|| {
         Held::of(path, Err(std::io::Error::other("no kind for this entry")))
     });
-    said_path(failed, path);
+    failure_names(failed, path);
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn the_check_for_keys_in_a_seats_home_fails_with_the_path_of_a_home_that_does_no
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let failed = std::panic::catch_unwind(|| words_in_home(&home, &[], &["sk-proj"]));
-    said_path(failed, &home);
+    failure_names(failed, &home);
 }
 
 /// With `path` closed to everyone, `walks` fails and names `path`. `path` gets `mode` back
@@ -80,11 +80,11 @@ fn fails_naming(path: &Path, mode: u32, walks: impl FnOnce() -> Vec<(PathBuf, He
         "This user can open {} with no permissions, so the test shows nothing",
         path.display()
     );
-    said_path(failed, path);
+    failure_names(failed, path);
 }
 
 /// `failed` is a failure that names `path`.
-fn said_path<T: std::fmt::Debug>(failed: std::thread::Result<T>, path: &Path) {
+fn failure_names<T: std::fmt::Debug>(failed: std::thread::Result<T>, path: &Path) {
     let Err(failure) = failed else {
         panic!("{} was passed over as {failed:?}", path.display());
     };
