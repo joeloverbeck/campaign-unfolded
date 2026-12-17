@@ -3565,9 +3565,70 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
     let shown = machine.starts(&[]).fails();
     assert!(
         shown.contains("no other character is yours to play at the window")
-            && shown.contains("/take-back"),
+            && shown.contains("\n  campaign --take-back garrow\n  campaign\n"),
         "{shown}"
     );
     machine.started_nothing(&shown);
     assert_eq!(machine.kept(), before, "{shown}");
+}
+
+#[test]
+fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_command_the_refusal_names_and_the_bare_command_opens_it()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    // Ilse, the one character the owner holds, is handed over, and the owner leaves.
+    sitting.types("/hand-over ilse=codex");
+    let handed = sitting.sees("Ilse Varrow's client is up.");
+    assert!(!handed.contains("The next start opens"), "{handed}");
+    window.until("that it no longer plays Ilse", |report| {
+        report["state"] == "not yours"
+    });
+    assert_eq!(window.presses("close-window")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    all_closed(&machine, &mut sitting);
+
+    // Starting again is refused, and the refusal names the command that takes a seat back,
+    // then the one that starts the table.
+    machine.starts_afresh();
+    let shown = machine.starts(&[]).fails();
+    machine.started_nothing(&shown);
+    let lines: Vec<&str> = shown.lines().map(str::trim).collect();
+    let at = lines
+        .iter()
+        .position(|line| line.starts_with("campaign --take-back "))
+        .unwrap_or_else(|| panic!("The refusal names no command that takes a seat back:\n{shown}"));
+    assert_eq!(lines[at], "campaign --take-back ilse", "{shown}");
+    assert_eq!(lines.get(at + 1), Some(&"campaign"), "{shown}");
+
+    // That command takes Ilse's seat back and starts nothing.
+    let args: Vec<&str> = lines[at].split_whitespace().skip(1).collect();
+    let taken = machine.starts(&args).ends();
+    assert!(
+        taken.contains("Ilse Varrow's seat is yours again")
+            && taken.contains("The next start opens Ilse Varrow at the window."),
+        "{taken}"
+    );
+    machine.started_nothing(&taken);
+
+    // The bare command opens the sitting at the window with Ilse, and starts every other
+    // seat's client but hers.
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("The window opens for Ilse Varrow");
+    let started = sitting.shows_all(&[
+        "The GM's client is up.".to_owned(),
+        "Garrow Teague's client is up.".to_owned(),
+        "Maren Esk's client is up.".to_owned(),
+    ]);
+    assert!(!started.contains("Ilse Varrow's client"), "{started}");
+    let window = Window::opened(&machine);
+    let ilse = window.until("Ilse's window", |report| report["plays"] == "Ilse Varrow");
+    assert_eq!(ilse["observation"]["state"], "playing");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
 }
