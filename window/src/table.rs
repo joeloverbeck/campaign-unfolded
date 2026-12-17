@@ -35,6 +35,9 @@ pub struct Launch {
     /// The file in that folder that keeps how far each seat's conversation at this table
     /// was read.
     pub reading: PathBuf,
+    /// The file in that folder that keeps the owner's journal at this table, each
+    /// character's notes apart. The window alone reads and writes it.
+    pub journal: PathBuf,
 }
 
 impl Launch {
@@ -281,6 +284,7 @@ mod tests {
             folder: folder.path().to_owned(),
             drafts: folder.path().join("drafts"),
             reading: folder.path().join("reading"),
+            journal: folder.path().join("journal"),
         };
         let posted_when_woken = Arc::new(Mutex::new(Vec::new()));
         let (wakes, posted) = (posted_when_woken.clone(), Arc::new(OnceLock::new()));

@@ -14,6 +14,7 @@ pub mod composer;
 pub mod drafts;
 pub mod draw;
 pub mod faces;
+pub mod journal;
 pub mod kept;
 pub mod look;
 pub mod reading;
@@ -242,6 +243,7 @@ fn shared(
     composer::Composer::add(app, drafts::Drafts::new(&launch.drafts, &launch.seat));
     tray::Rolling::add(app);
     sitting::Sitting::add(app);
+    journal::Journal::add(app, journal::Book::at(&launch.journal));
     app.insert_resource(ClearColor(look.theme.palette().background))
         .insert_resource(look)
         .insert_resource(kept)

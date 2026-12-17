@@ -550,7 +550,7 @@ impl Shown {
             State::Ended => Some(Notice {
                 ended: true,
                 title: "The scene has ended".to_owned(),
-                body: "You can still read it.".to_owned(),
+                body: "You can still read it, and keep notes from it.".to_owned(),
             }),
             State::Joining | State::Playing => None,
         }
