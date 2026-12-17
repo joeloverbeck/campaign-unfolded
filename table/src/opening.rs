@@ -3,7 +3,8 @@
 //! table's socket is claimed already. With the claim of that socket and the checks of the
 //! arrangement, the store, a rehearsal's preparation and each client's readiness, which
 //! `campaign` makes with the table's own code, the first that fails is told with what to
-//! do, and nothing has started.
+//! do, and nothing has started. Taking a seat back asks first whether a table runs at the
+//! store, so that it can name the sitting's own command.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

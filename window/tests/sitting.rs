@@ -2413,8 +2413,8 @@ fn a_start_that_loses_the_tables_socket_to_one_already_running_changes_nothing_i
     let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let before = machine.kept();
     let shown = machine.starts(&SET_UP).fails();
-    // The store, its seats' credentials and the tables set up are the running table's to
-    // change: this start leaves them as they were.
+    // What Campaign keeps is the running table's to change: this start makes no store,
+    // hands no seat over and names no table set up.
     assert_eq!(
         machine.kept(),
         before,
