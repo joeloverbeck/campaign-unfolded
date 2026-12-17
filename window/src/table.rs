@@ -35,6 +35,10 @@ pub struct Launch {
     /// The file in that folder that keeps how far each seat's conversation at this table
     /// was read.
     pub reading: PathBuf,
+    /// Whether the window is a sitting's, which `campaign` opened: closing it leaves the
+    /// sitting, and its panel offers "Leave for now".
+    #[serde(default)]
+    pub sitting: bool,
 }
 
 impl Launch {
@@ -281,6 +285,7 @@ mod tests {
             folder: folder.path().to_owned(),
             drafts: folder.path().join("drafts"),
             reading: folder.path().join("reading"),
+            sitting: false,
         };
         let posted_when_woken = Arc::new(Mutex::new(Vec::new()));
         let (wakes, posted) = (posted_when_woken.clone(), Arc::new(OnceLock::new()));

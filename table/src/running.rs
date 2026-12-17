@@ -2,9 +2,12 @@
 //! agent seats' socket in the order their input arrives. The socket is
 //! `unfolded-agent-transport`'s; each request line it carries reaches the table through
 //! [`Table::receive`], the same entry point the seat's tools use in process, with the
-//! reply the table may hold. A held wait whose client hangs up wakes the loop too.
+//! reply the table may hold. A held wait whose client hangs up wakes the loop too. In a
+//! sitting, what the sitting's supervisor hears, of signals, the window and the seats'
+//! clients, wakes it as well.
 
 use crate::console::Console;
+use crate::supervisor::{Supervisor, Told};
 use crate::table::Table;
 use serde_json::json;
 use std::io::{self, BufRead, Write};
@@ -21,6 +24,34 @@ enum Arrival {
     Ended,
     /// Requests have arrived on the socket.
     Requests,
+    /// The sitting's supervisor heard something.
+    Told(Told),
+}
+
+/// What wakes the running table from another thread with what it was told.
+#[derive(Clone)]
+pub struct Wake(mpsc::Sender<Arrival>);
+
+impl Wake {
+    /// Tell the running table `told`. Once it has stopped, nothing hears it.
+    pub fn tell(&self, told: Told) {
+        let _ = self.0.send(Arrival::Told(told));
+    }
+}
+
+/// Send each line the owner types into `input` to `typing`, then that it ended.
+fn typed_into(input: impl BufRead + Send + 'static, typing: mpsc::Sender<Arrival>) {
+    std::thread::spawn(move || {
+        for line in input.lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if typing.send(Arrival::Typed(line)).is_err() {
+                return;
+            }
+        }
+        let _ = typing.send(Arrival::Ended);
+    });
 }
 
 /// The table's words where the transport answers for it.
@@ -80,18 +111,7 @@ impl Running {
         input: impl BufRead + Send + 'static,
         mut output: impl Write,
     ) -> io::Result<()> {
-        let typing = self.sender;
-        std::thread::spawn(move || {
-            for line in input.lines() {
-                let Ok(line) = line else {
-                    break;
-                };
-                if typing.send(Arrival::Typed(line)).is_err() {
-                    return;
-                }
-            }
-            let _ = typing.send(Arrival::Ended);
-        });
+        typed_into(input, self.sender.clone());
         write!(output, "{}{}\n> ", console.show(table), console.help())?;
         output.flush()?;
         while let Ok(arrival) = self.arrivals.recv() {
@@ -104,11 +124,10 @@ impl Running {
                     write!(output, "{answer}{lapses}{}> ", console.show(table))?;
                 }
                 Arrival::Ended => break,
+                // Nothing tells a console's table what a sitting hears.
+                Arrival::Told(_) => {}
                 Arrival::Requests => {
-                    for incoming in self.transport.take() {
-                        table.receive(&incoming.line, incoming.reply);
-                    }
-                    table.tend();
+                    self.serve(table);
                     let mut shown = console.lapses(table);
                     if let Some(news) = console.news(table) {
                         shown.push_str(&news);
@@ -125,5 +144,58 @@ impl Running {
         table.close();
         self.transport.close();
         Ok(())
+    }
+
+    /// Answer the requests that arrived on the socket, and bring the table up to date.
+    fn serve(&self, table: &mut Table) {
+        for incoming in self.transport.take() {
+            table.receive(&incoming.line, incoming.reply);
+        }
+        table.tend();
+    }
+
+    /// What wakes this table from another thread.
+    pub fn wake(&self) -> Wake {
+        Wake(self.sender.clone())
+    }
+
+    /// Play a sitting until it is left: the owner plays at the window `sitting` opened,
+    /// while agent seats' requests are answered as they arrive, and the terminal shows
+    /// `output` what the sitting says. Leaving, by any way the sitting takes, closes its
+    /// window and its clients while the seats' requests are still answered; then the held
+    /// waits are answered as when a table closes, and the socket closes.
+    pub fn sit(
+        self,
+        table: &mut Table,
+        sitting: &mut Supervisor,
+        input: impl BufRead + Send + 'static,
+        mut output: impl Write,
+    ) {
+        typed_into(input, self.sender.clone());
+        // The terminal may be gone, as when it was closed: the sitting goes on to its end.
+        let mut say = |words: String| {
+            if !words.is_empty() {
+                let _ = output.write_all(words.as_bytes());
+                let _ = output.flush();
+            }
+        };
+        while let Ok(arrival) = self.arrivals.recv() {
+            match arrival {
+                Arrival::Typed(line) => say(sitting.typed(&line)),
+                Arrival::Ended => say(sitting.leave()),
+                Arrival::Requests => {
+                    self.serve(table);
+                    say(sitting.tended(table));
+                }
+                Arrival::Told(Told::Closed(closed)) => {
+                    say(closed);
+                    break;
+                }
+                Arrival::Told(told) => say(sitting.told(told)),
+            }
+        }
+        table.close();
+        self.transport.close();
+        say(sitting.farewell(table));
     }
 }

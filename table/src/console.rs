@@ -99,6 +99,8 @@ pub struct Windowing {
     reading: PathBuf,
     /// The table's socket.
     socket: PathBuf,
+    /// Whether the window is a sitting's, where closing it leaves the sitting.
+    sitting: bool,
 }
 
 impl Windowing {
@@ -111,14 +113,32 @@ impl Windowing {
             drafts: store.with_extension("drafts"),
             reading: store.with_extension("reading"),
             socket: socket.to_owned(),
+            sitting: false,
         }
     }
 
+    /// The window of a sitting, which offers to leave it: closing the window leaves too.
+    /// The window runs in a process group of its own, so that an interrupt at the
+    /// sitting's terminal reaches the sitting alone, which then closes the window.
+    pub fn in_a_sitting(mut self) -> Self {
+        self.sitting = true;
+        self
+    }
+
+    /// The command that opens the window by hand.
+    fn command(&self) -> String {
+        format!(
+            "{} --launch {}",
+            crate::admission::shell_word(self.program.display()),
+            crate::admission::shell_word(self.launch.display())
+        )
+    }
+
     /// Write the launch file, readable only by the owner, for the window that joins with
-    /// `credential` to play `pc`, and open the window program with it: what to tell the owner.
-    fn open(&self, credential: &str, pc: &str) -> Result<String, String> {
+    /// `credential` to play `pc`, and start the window program with it.
+    pub fn start(&self, credential: &str, pc: &str) -> Result<std::process::Child, String> {
         let folder = self.launch.parent().unwrap_or(Path::new("."));
-        let launch = serde_json::json!({
+        let mut launch = serde_json::json!({
             "socket": self.socket,
             "credential": credential,
             "seat": pc,
@@ -126,30 +146,46 @@ impl Windowing {
             "drafts": self.drafts,
             "reading": self.reading,
         });
+        if self.sitting {
+            launch["sitting"] = true.into();
+        }
         crate::private::write(&self.launch, &format!("{launch}\n"))?;
-        let command = format!(
-            "{} --launch {}",
-            crate::admission::shell_word(self.program.display()),
-            crate::admission::shell_word(self.launch.display())
-        );
         if !self.program.exists() {
-            return Ok(format!(
+            return Err(format!(
                 "The window program is not built. Build it with `cargo build --locked -p \
-                 campaign-window`, then open the window:\n  {command}\n"
+                 campaign-window`, then open the window:\n  {}\n",
+                self.command()
             ));
         }
         let log = crate::private::append(&self.log)?;
         let errors = log
             .try_clone()
             .map_err(|error| format!("cannot keep {}: {error}", self.log.display()))?;
-        let mut window = Command::new(&self.program)
+        let mut window = Command::new(&self.program);
+        window
             .arg("--launch")
             .arg(&self.launch)
             .stdin(Stdio::null())
             .stdout(log)
-            .stderr(errors)
+            .stderr(errors);
+        if self.sitting {
+            use std::os::unix::process::CommandExt;
+            window.process_group(0);
+        }
+        window
             .spawn()
-            .map_err(|error| format!("cannot open the window: {error}"))?;
+            .map_err(|error| format!("cannot open the window: {error}"))
+    }
+
+    /// Write the launch file, readable only by the owner, for the window that joins with
+    /// `credential` to play `pc`, and open the window program with it: what to tell the owner.
+    fn open(&self, credential: &str, pc: &str) -> Result<String, String> {
+        let mut window = match self.start(credential, pc) {
+            Ok(window) => window,
+            // A window program that is not built is the owner's to build.
+            Err(unbuilt) if !self.program.exists() => return Ok(unbuilt),
+            Err(error) => return Err(error),
+        };
         // The window runs beside the table; its end is collected here.
         std::thread::spawn(move || window.wait());
         Ok(format!(
