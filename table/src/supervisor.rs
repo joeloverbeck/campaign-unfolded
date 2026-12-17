@@ -556,7 +556,7 @@ impl Supervisor {
     }
 
     /// What the owner may do with `seat` now that nobody plays it: in words for them.
-    fn unplayed(table: &Table, seat: &str, name: &str) -> String {
+    pub fn unplayed(table: &Table, seat: &str, name: &str) -> String {
         let sit = if table.view(Caller::Owner { seat }).is_ok() {
             format!("/sit {seat} plays it at the window, and ")
         } else {
@@ -626,6 +626,24 @@ impl Supervisor {
                  the sitting. To play another of your characters there, take its seat back, \
                  /take-back SEAT, then /sit SEAT.\n"
             ));
+            // The arrangement names a character the owner still holds, if any, so that the
+            // next start opens it.
+            if let Some(next) = table.owners_pcs().first().copied() {
+                let data = changing.data.clone();
+                let table_name = self.name.clone();
+                let kept = Arrangement::change(&data, |arrangement| {
+                    if let Some(arranged) = arrangement.tables.get_mut(&table_name) {
+                        arranged.character = next.to_owned();
+                    }
+                });
+                match (kept, Self::name_of(table, next)) {
+                    (Ok(()), Some(next)) => {
+                        out.push_str(&format!("The next start opens {next} at the window.\n"))
+                    }
+                    (Err(error), _) => out.push_str(&format!("{error}\n")),
+                    (Ok(()), None) => {}
+                }
+            }
         }
         out
     }

@@ -3288,8 +3288,23 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
     let window = Window::opened(&machine);
+    // The owner takes Garrow's and Maren's seats back, and plays neither yet.
+    for (seat, name) in [("garrow", "Garrow Teague"), ("maren", "Maren Esk")] {
+        sitting.types(&format!("/take-back {seat}"));
+        sitting.sees(&format!("{name}'s client has closed."));
+    }
     sitting.types("/hand-over ilse=claude");
-    sitting.sees("Ilse Varrow's client is up.");
+    let handed = sitting.sees("Ilse Varrow's client is up.");
+    // The arrangement names a character the owner still holds, the first in the party.
+    assert_eq!(
+        machine.arrangement()["tables"]["mill"]["character"],
+        "garrow",
+        "{handed}"
+    );
+    assert!(
+        handed.contains("The next start opens Garrow Teague at the window."),
+        "{handed}"
+    );
     let told = window.until("that it no longer plays Ilse", |report| {
         report["state"] == "not yours"
     });
@@ -3309,4 +3324,54 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
         "{left}"
     );
     all_closed(&machine, &mut sitting);
+
+    // The next start opens the character the arrangement names, with Ilse's client and
+    // the GM's, and says that nobody plays Maren, whose seat the owner took back.
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    let opened = sitting.sees("maren=claude or =codex hands the seat over.");
+    assert!(
+        opened.contains("The window opens for Garrow Teague")
+            && opened.contains(
+                "Nobody plays Maren Esk now: /sit maren plays it at the window, and /hand-over \
+             maren=claude or =codex hands the seat over."
+            ),
+        "{opened}"
+    );
+    let started = sitting.shows_all(&[
+        "The GM's client is up.".to_owned(),
+        "Ilse Varrow's client is up.".to_owned(),
+    ]);
+    assert!(
+        !started.contains("Garrow Teague's client") && !started.contains("Maren Esk's client"),
+        "{started}"
+    );
+    let window = Window::opened(&machine);
+    let garrow = window.until("Garrow's window", |report| {
+        report["plays"] == "Garrow Teague"
+    });
+    assert_eq!(garrow["observation"]["state"], "playing");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+
+    // With every character handed over, nothing starts, and the terminal says what to do.
+    let store = machine.store();
+    {
+        let mut table =
+            campaign_table::Table::open_scene(&store, &FREE_PLAY, campaign_table::Clock::system())
+                .unwrap();
+        for seat in ["garrow", "maren"] {
+            table.hand_over_to(seat, Some(Client::Codex)).unwrap();
+        }
+    }
+    machine.starts_afresh();
+    let before = machine.kept();
+    let shown = machine.starts(&[]).fails();
+    assert!(
+        shown.contains("no other character is yours to play at the window")
+            && shown.contains("/take-back"),
+        "{shown}"
+    );
+    machine.started_nothing(&shown);
+    assert_eq!(machine.kept(), before, "{shown}");
 }

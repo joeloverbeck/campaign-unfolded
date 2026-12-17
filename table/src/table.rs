@@ -1651,6 +1651,21 @@ impl Table {
             .collect()
     }
 
+    /// The scene's PCs the owner holds, none of them handed over, in the party's order.
+    pub fn owners_pcs(&self) -> Vec<&'static str> {
+        self.controls()
+            .into_iter()
+            .filter(|control| control.seat != GM)
+            .filter(|control| {
+                matches!(
+                    control.controller,
+                    Controller::Window | Controller::Console | Controller::Owner
+                )
+            })
+            .map(|control| control.seat)
+            .collect()
+    }
+
     fn pending_revision(&self, seat: &str) -> Option<u64> {
         self.play.pending(seat)
     }
