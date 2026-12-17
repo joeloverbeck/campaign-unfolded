@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Merge an implementer's branch into the integration branch, as implement-spec's step 5 says:
+# a --no-ff merge, the repository's check at the merge commit, and a push only if it passes.
+# A merge whose tree is the tree of the head where the implementer's check passed takes that
+# run. The last line names the merge commit and the run it rests on, for the ticket's comment:
+# a tree hash printed beside a commit once went into a comment as the merge (#105's session).
+#
+# usage: scripts/merge-ticket INTEGRATION BRANCH CHECKED-HEAD MESSAGE
+#
+# BRANCH is the implementer's branch on origin, and CHECKED-HEAD the commit its report names
+# as the one `scripts/check-workspace` passed at. A merge that conflicts is aborted, for a
+# merger subagent.
+set -euo pipefail
+
+if (($# != 4)); then
+  echo "usage: scripts/merge-ticket INTEGRATION BRANCH CHECKED-HEAD MESSAGE" >&2
+  exit 2
+fi
+integration=$1 branch=$2 checked=$3 message=$4
+
+cd "$(git rev-parse --show-toplevel)"
+if [[ -n $(git status --porcelain) ]]; then
+  echo "The checkout has uncommitted changes: commit or stash them, then merge." >&2
+  exit 1
+fi
+git fetch -q origin
+git switch -q "$integration"
+git merge -q --ff-only "origin/$integration"
+if [[ -n $(git rev-list "origin/$integration..$integration") ]]; then
+  echo "$integration holds commits origin/$integration lacks: push or drop them, then merge." >&2
+  exit 1
+fi
+checked=$(git rev-parse --verify "$checked^{commit}")
+if ! git merge-base --is-ancestor "$checked" "origin/$branch"; then
+  echo "$checked, the checked head, is not on origin/$branch." >&2
+  exit 1
+fi
+if ! git merge -q --no-ff -m "$message" "origin/$branch"; then
+  git merge --abort
+  echo "Merging origin/$branch into $integration conflicts: hand it to a merger subagent." >&2
+  exit 1
+fi
+merge=$(git rev-parse HEAD)
+if [[ $(git rev-parse "$merge^{tree}") == $(git rev-parse "$checked^{tree}") ]]; then
+  rests_on="took the run of $checked"
+else
+  echo "merge-ticket: the merge's tree is not the checked head's; running scripts/check-workspace"
+  if ! scripts/check-workspace; then
+    git reset -q --hard "origin/$integration"
+    echo "The check failed at the merge $merge, which is dropped and not pushed: $integration is back at origin/$integration." >&2
+    exit 1
+  fi
+  rests_on="check passed at the merge"
+fi
+git push -q origin "$integration"
+echo "merge-ticket: merge $merge into $integration, $rests_on"
