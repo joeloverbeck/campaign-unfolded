@@ -689,6 +689,7 @@ fn write_pressed(_: On<Activate>, shown: Res<Shown>, mut journal: ResMut<Journal
 }
 
 /// A press of the keep control keeps its entry whole.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and changes.
 fn keep_pressed(
     event: On<PointerClick>,
     controls: Query<&KeepControl>,

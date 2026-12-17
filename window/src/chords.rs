@@ -174,7 +174,6 @@ pub fn untyped(
             text.queue_edit(typed);
         }
     }
-    drop(field);
     let Some((mut text, mode, disabled)) =
         focus.get().and_then(|entity| fields.get_mut(entity).ok())
     else {

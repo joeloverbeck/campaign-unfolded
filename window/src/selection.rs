@@ -282,7 +282,7 @@ impl Selection {
     }
 
     /// Whether what had focus when the selection began is a note of the journal.
-    fn from_journal(&self, notes: &Query<(), With<NoteField>>) -> bool {
+    fn began_in_journal(&self, notes: &Query<(), With<NoteField>>) -> bool {
         self.returns.as_ref().is_some_and(|(entity, name)| {
             notes.contains(*entity)
                 || name.as_deref().is_some_and(|name| {
@@ -343,7 +343,7 @@ impl<'a> Laid<'a> {
         transform: &'a UiGlobalTransform,
     ) -> Option<Self> {
         let layout = block.buffer();
-        (layout.len() > 0 && node.size().x > 0.0).then_some(Self {
+        (!layout.is_empty() && node.size().x > 0.0).then_some(Self {
             layout,
             node,
             transform,
@@ -811,7 +811,7 @@ impl Acting<'_, '_> {
         let Some(entry) = selection.entry else {
             return;
         };
-        let writing = selection.from_journal(&self.notes);
+        let writing = selection.began_in_journal(&self.notes);
         let span = selection
             .selected()
             .map(|(_, range)| range)
@@ -869,22 +869,25 @@ fn keeps_focus(mut acquire: On<AcquireFocus>) {
     acquire.propagate(false);
 }
 
+/// An entry's text as it is painted: its words, how they are set, and what of them is painted.
+type Paintable = (
+    Entity,
+    &'static Said,
+    &'static mut Text,
+    &'static TextFont,
+    &'static TextColor,
+    &'static LineHeight,
+    &'static LetterSpacing,
+    Option<&'static Painted>,
+);
+
 /// Paint the selected words of each entry's text with the selection's ground, as a span of the
 /// text, and take the span away once they are no longer selected.
 fn paint(
     mut commands: Commands,
     selection: Res<Selection>,
     look: Res<Look>,
-    mut texts: Query<(
-        Entity,
-        &Said,
-        &mut Text,
-        &TextFont,
-        &TextColor,
-        &LineHeight,
-        &LetterSpacing,
-        Option<&Painted>,
-    )>,
+    mut texts: Query<Paintable>,
 ) {
     let selected = look.theme.palette().selected;
     for (entity, said, mut text, font, colour, height, spacing, painted) in &mut texts {
@@ -918,6 +921,7 @@ fn paint(
 }
 
 /// Outline the entry marked from the keyboard.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn outline(
     mut commands: Commands,
     selection: Res<Selection>,
