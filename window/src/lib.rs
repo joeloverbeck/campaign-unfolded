@@ -275,6 +275,7 @@ fn shared(
                 sitting::panel,
                 tray::animate,
                 draw::edge,
+                reading::moment,
                 reading::follow,
                 look::keep,
             )
