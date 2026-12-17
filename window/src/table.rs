@@ -38,6 +38,10 @@ pub struct Launch {
     /// The file in that folder that keeps the owner's journal at this table, each
     /// character's notes apart. The window alone reads and writes it.
     pub journal: PathBuf,
+    /// Whether the window is a sitting's, which `campaign` opened: closing it leaves the
+    /// sitting, and its panel offers "Leave for now".
+    #[serde(default)]
+    pub sitting: bool,
 }
 
 impl Launch {
@@ -285,6 +289,7 @@ mod tests {
             drafts: folder.path().join("drafts"),
             reading: folder.path().join("reading"),
             journal: folder.path().join("journal"),
+            sitting: false,
         };
         let posted_when_woken = Arc::new(Mutex::new(Vec::new()));
         let (wakes, posted) = (posted_when_woken.clone(), Arc::new(OnceLock::new()));

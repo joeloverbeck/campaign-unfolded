@@ -189,6 +189,21 @@ While it runs, the table keeps your diagnostics of the seats' waits and calls be
 
 `target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, private words and questions for the GM alone among them, each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
 
+## Sit at the window with one command
+
+`campaign` starts a whole sitting: the table, then your window, then every other seat's client, each through the launcher with all its checks, in a tmux window of the table's own server. Build both packages, have tmux installed, and record each client's checks as under [Play a seat with Claude Code or Codex](#play-a-seat-with-claude-code-or-codex). Set a table up once, naming it, its scene, the character you play and the client of every other seat:
+
+```sh
+cargo build --locked -p campaign-table -p campaign-window
+target/debug/campaign --set-up mill --free-play --play ilse --hand-over gm=claude --hand-over garrow=claude --hand-over maren=codex
+target/debug/campaign                # the table you opened last
+target/debug/campaign mill           # that table
+```
+
+`--rehearsal SITUATION` in place of `--free-play` sets up a private rehearsal you prepared with `campaign-table --prepare-rehearsal`; the window shows free play only. The table is kept in `$XDG_DATA_HOME/campaign-unfolded/NAME.sqlite` unless you give `--store PATH`. The tables you set up are remembered beside it in `tables.json`, which only you can read and which holds no credential and nothing of the fiction; who plays each seat stays in the table's store. The window opens first and takes your draft at once. The terminal says when each client starts, whether each seat's inspection after its first call passed (a failed one names the `--inspect` command that shows its report), and, to you alone, when a client ends or a session stops waiting. `tmux -L … attach`, which it prints, shows the clients' windows.
+
+To leave for now, press Leave for now in the window's panel, or close the window. Ctrl-C in the terminal, closing the terminal or the window failing does the same. Every held wait is answered as when a table closes, and no seat is told that you left; then the window and every client close as `scripts/seat-windows close` closes them, the table stops, and the terminal says what was kept: the scene as it stands, mid-beat included, your drafts, your journal and where you stopped reading. Run `campaign` again to go on. `scripts/seat-windows` now runs the same code through `target/debug/campaign --seat-windows`, so it needs the `campaign` program built. The sitting's tests, `cargo test -p campaign-window --test sitting`, play stand-in clients through the real bridge and fail without tmux or a GPU; the local workspace check runs them.
+
 ## Rehearse with your own party
 
 The same table plays a private rehearsal with your four PCs, from your party archive and a situation file you write privately, at a table of its own. The [private rehearsal runbook](docs/runbooks/private-rehearsal.md) gives the steps:

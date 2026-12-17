@@ -242,7 +242,7 @@ fn shared(
     app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
     composer::Composer::add(app, drafts::Drafts::new(&launch.drafts, &launch.seat));
     tray::Rolling::add(app);
-    sitting::Sitting::add(app);
+    sitting::Sitting::add(app, launch.sitting);
     journal::Journal::add(app, journal::Book::at(&launch.journal));
     app.insert_resource(ClearColor(look.theme.palette().background))
         .insert_resource(look)

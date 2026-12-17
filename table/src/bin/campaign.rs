@@ -1,0 +1,371 @@
+//! `campaign`: a sitting at the window with one command. It starts the table, then the
+//! owner's window, then every other seat's client at once, and stops them all when the
+//! owner leaves. See `usage` for its uses; the README says how to set up a table, start it
+//! and leave it.
+
+use campaign_table::admission::Client;
+use campaign_table::arrangement::{Arranged, Arrangement, Played, nameable};
+use campaign_table::clients::Start;
+use campaign_table::handing::Handing;
+use campaign_table::private::data_folder;
+use campaign_table::scene::{FREE_PLAY, GM, Scene};
+use campaign_table::supervisor::{Seat, Supervisor, catch_signals};
+use campaign_table::{Caller, Clock, Running, Table, Windowing, capitalized, rehearsal};
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+fn usage() -> String {
+    "usage: campaign
+       campaign NAME
+       campaign --set-up NAME (--free-play | --rehearsal SITUATION) --play SEAT
+                --hand-over SEAT=claude|codex... [--store PATH]
+
+Starts a sitting at the window: the table, then your window, then each other seat's client,
+every one through the launcher with its checks, each in a terminal of the table's own tmux
+server. Bare, it opens the table you opened last; with a NAME, that table.
+
+--set-up names a table and starts it. Its scene is the public scene of free play, or the
+situation of a private rehearsal you prepared at its store with campaign-table
+--prepare-rehearsal; the window shows free play only. --play names the character's seat you
+play at the window, and --hand-over the client of every other seat. The table is kept in
+PATH, by default $XDG_DATA_HOME/campaign-unfolded/NAME.sqlite; the tables you set up are
+remembered beside it, in tables.json, readable by you alone. Who plays each seat is kept in
+the table's store, which stays right when the two disagree.
+
+To leave for now, press Leave for now in the window's panel, or close the window: the
+window and every client close, the table stops, and everything is kept as it stands.
+Ctrl-C here, or closing this terminal, does the same. The same command goes on from there."
+        .to_owned()
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("--seat-windows") {
+        args.next();
+        return campaign_table::seat_windows::run(args);
+    }
+    match sit(args.collect()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("campaign: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A table being set up.
+struct SetUp {
+    name: String,
+    played: Played,
+    character: String,
+    hand_over: Vec<(String, Client)>,
+    store: Option<PathBuf>,
+}
+
+/// What the command line asks for.
+enum Asked {
+    /// The table opened last.
+    Last,
+    /// The table of that name.
+    Named(String),
+    /// A table to set up and start.
+    SetUp(SetUp),
+}
+
+fn asked(args: Vec<String>) -> Result<Option<Asked>, String> {
+    let mut args = args.into_iter();
+    let Some(first) = args.next() else {
+        return Ok(Some(Asked::Last));
+    };
+    match first.as_str() {
+        "-h" | "--help" => {
+            println!("{}", usage());
+            return Ok(None);
+        }
+        "--set-up" => {}
+        name if !name.starts_with('-') => {
+            return match args.next() {
+                None => Ok(Some(Asked::Named(name.to_owned()))),
+                Some(_) => Err(usage()),
+            };
+        }
+        _ => return Err(usage()),
+    }
+    let name = args.next().ok_or_else(usage)?;
+    let mut played = None;
+    let mut character = None;
+    let mut hand_over = Vec::new();
+    let mut store = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--free-play" | "--rehearsal" => {
+                if played.is_some() {
+                    return Err("Name one scene: --free-play, or --rehearsal SITUATION.".to_owned());
+                }
+                played =
+                    Some(if arg == "--free-play" {
+                        Played::FreePlay
+                    } else {
+                        let situation = PathBuf::from(args.next().ok_or_else(usage)?);
+                        Played::Rehearsal(std::path::absolute(&situation).map_err(|error| {
+                            format!("cannot find {}: {error}", situation.display())
+                        })?)
+                    });
+            }
+            "--play" => character = Some(args.next().ok_or_else(usage)?),
+            "--hand-over" => {
+                let named = args.next().ok_or_else(usage)?;
+                let (seat, client) = named.split_once('=').ok_or_else(|| {
+                    format!("Name the client of {named}: {named}=claude or {named}=codex.")
+                })?;
+                let client = Client::named(client)
+                    .ok_or_else(|| format!("no client {client}; use claude or codex"))?;
+                hand_over.push((seat.to_owned(), client));
+            }
+            "--store" => store = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
+            _ => return Err(usage()),
+        }
+    }
+    if !nameable(&name) {
+        return Err(format!(
+            "A table's name is letters, digits, - and _, starting with a letter or a digit, \
+             not {name:?}."
+        ));
+    }
+    Ok(Some(Asked::SetUp(SetUp {
+        name,
+        played: played.ok_or("Name its scene: --free-play, or --rehearsal SITUATION.")?,
+        character: character.ok_or("Name the seat you play at the window: --play SEAT.")?,
+        hand_over,
+        store,
+    })))
+}
+
+/// The scene a table plays, as its store must hold it.
+fn scene_of(arranged: &Arranged) -> Result<&'static Scene, String> {
+    let scene: &'static Scene = match &arranged.scene {
+        Played::FreePlay => &FREE_PLAY,
+        Played::Rehearsal(situation) => {
+            let rehearsal = rehearsal::load(situation, &arranged.store).map_err(|why| {
+                if rehearsal::prepared(&arranged.store) {
+                    why
+                } else {
+                    format!(
+                        "{why}\nPrepare the rehearsal at the table's store first: \
+                         campaign-table --prepare-rehearsal {} --store {}",
+                        campaign_table::admission::shell_word(situation.display()),
+                        campaign_table::admission::shell_word(arranged.store.display())
+                    )
+                }
+            })?;
+            rehearsal.scene
+        }
+    };
+    if !scene.free() {
+        return Err(
+            "The window shows free play only, and this rehearsal moves by its decisions: \
+             play it with campaign-table --rehearsal."
+                .to_owned(),
+        );
+    }
+    Ok(scene)
+}
+
+fn sit(args: Vec<String>) -> Result<(), String> {
+    let Some(asked) = asked(args)? else {
+        return Ok(());
+    };
+    let data = data_folder()?;
+    campaign_table::private::make_folder(&data)?;
+    let arrangement = Arrangement::read(&data)?;
+    let (name, arranged, setting_up) = match asked {
+        Asked::Last => {
+            let name = arrangement.last.clone().ok_or_else(|| {
+                format!(
+                    "No table is set up yet. Set one up and start it with:\n  {}",
+                    usage().lines().nth(2).unwrap_or_default().trim_start()
+                )
+            })?;
+            let arranged = arrangement.tables.get(&name).cloned().ok_or_else(|| {
+                format!("The table {name} you opened last is not set up any more.")
+            })?;
+            (name, arranged, None)
+        }
+        Asked::Named(name) => {
+            let arranged = arrangement.tables.get(&name).cloned().ok_or_else(|| {
+                let known: Vec<&str> = arrangement.tables.keys().map(String::as_str).collect();
+                if known.is_empty() {
+                    format!("No table is called {name}: set it up first with --set-up {name}.")
+                } else {
+                    format!(
+                        "No table is called {name}. The tables set up are: {}. Set up \
+                         another with --set-up {name}.",
+                        known.join(", ")
+                    )
+                }
+            })?;
+            (name, arranged, None)
+        }
+        Asked::SetUp(set_up) => {
+            let store = match &set_up.store {
+                Some(store) => std::path::absolute(store)
+                    .map_err(|error| format!("cannot find {}: {error}", store.display()))?,
+                None => data.join(format!("{}.sqlite", set_up.name)),
+            };
+            let arranged = Arranged {
+                store,
+                scene: set_up.played.clone(),
+                character: set_up.character.clone(),
+            };
+            (set_up.name.clone(), arranged, Some(set_up))
+        }
+    };
+    let store = arranged.store.clone();
+    let folder = store.parent().ok_or("the store needs a folder")?.to_owned();
+    campaign_table::private::make_folder(&folder)?;
+    let scene = scene_of(&arranged)?;
+    let character = scene
+        .seat(&arranged.character)
+        .filter(|seat| seat.id != GM)
+        .ok_or_else(|| {
+            let pcs: Vec<&str> = scene.pcs.iter().map(|pc| pc.id).collect();
+            format!(
+                "You play a character at the window: one of {}, not {}.",
+                pcs.join(", "),
+                arranged.character
+            )
+        })?;
+    if let Some(set_up) = &setting_up {
+        let others: Vec<&str> = scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| *seat != character.id)
+            .collect();
+        for (seat, _) in &set_up.hand_over {
+            if !others.contains(&seat.as_str()) {
+                return Err(format!(
+                    "Hand over the other seats, {}; not {seat}.",
+                    others.join(", ")
+                ));
+            }
+        }
+        let missing: Vec<&str> = others
+            .iter()
+            .copied()
+            .filter(|seat| !set_up.hand_over.iter().any(|(held, _)| held == seat))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "Name a client for each other seat: --hand-over SEAT=claude or =codex for {}.",
+                missing.join(", ")
+            ));
+        }
+    }
+
+    // The signals that end a sitting are caught from the start, and kept until the
+    // sitting can hear them.
+    let signals = catch_signals()?;
+    // Claim the socket first: a table already running on this store keeps it.
+    let socket = store.with_extension("sock");
+    let running = Running::open(&socket)?;
+    let mut table =
+        Table::open_scene(&store, scene, Clock::system()).map_err(|error| error.to_string())?;
+    std::fs::set_permissions(&store, Permissions::from_mode(0o600))
+        .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
+    table.record_waits(&store.with_extension("waits.jsonl"))?;
+    if let Some(set_up) = &setting_up {
+        let prior = table.handed_over().map_err(|refused| refused.0)?;
+        for (seat, client) in &set_up.hand_over {
+            let current = prior.iter().find(|control| control.seat == seat);
+            if current.is_none_or(|control| control.client != Some(*client)) {
+                table
+                    .hand_over_to(seat, Some(*client))
+                    .map_err(|refused| refused.0)?;
+            }
+        }
+    }
+    // The store says who plays each seat.
+    let handed = table.handed_over().map_err(|refused| refused.0)?;
+    if handed.iter().any(|control| control.seat == character.id) {
+        return Err(format!(
+            "{} is handed over, so you cannot play it at the window.",
+            capitalized(character.name)
+        ));
+    }
+    if let Some(unplayed) = scene
+        .seats()
+        .filter(|seat| seat.id != character.id)
+        .find(|seat| {
+            !handed
+                .iter()
+                .any(|control| control.seat == seat.id && control.client.is_some())
+        })
+    {
+        return Err(format!(
+            "{} is not handed over to a client, so nothing would play it. Set the table up \
+             again with --hand-over {}=claude or =codex.",
+            capitalized(unplayed.name),
+            unplayed.id
+        ));
+    }
+    if let Err(refused) = table.view(Caller::Owner { seat: character.id }) {
+        return Err(refused.0);
+    }
+    table.sit(character.id);
+    Arrangement::change(&data, |arrangement| {
+        arrangement.tables.insert(name.clone(), arranged.clone());
+        arrangement.last = Some(name.clone());
+    })?;
+
+    let bridge = std::env::current_exe()
+        .map_err(|error| format!("cannot find campaign-seat: {error}"))?
+        .with_file_name("campaign-seat");
+    let handing = Handing::new(&store, &socket, &bridge);
+    let mut seats = Vec::new();
+    for control in &handed {
+        let Some(client) = control.client else {
+            continue;
+        };
+        seats.push(Seat {
+            seat: control.seat.to_owned(),
+            name: capitalized(control.pc),
+            client,
+            file: handing.write_launch(control)?,
+            start: Start::Fresh,
+        });
+    }
+    let window = std::env::var_os("CAMPAIGN_WINDOW_PROGRAM")
+        .filter(|program| !program.is_empty())
+        .map_or_else(|| bridge.with_file_name("campaign-window"), PathBuf::from);
+    let windowing = Windowing::new(&store, &socket, &window).in_a_sitting();
+    let credential = table
+        .offer_window(character.id)
+        .map_err(|refused| refused.0)?;
+    let mut supervisor = Supervisor::new(&name, &store, &bridge, running.wake());
+    println!(
+        "The table {name} is open: {}, kept in {}.",
+        scene.title,
+        store.display()
+    );
+    print!(
+        "{}",
+        supervisor.open_window(&windowing, &credential, &capitalized(character.name))?
+    );
+    match supervisor.start_clients(&seats) {
+        Ok(said) => print!("{said}"),
+        Err(why) => {
+            supervisor.end_window_now();
+            return Err(why);
+        }
+    }
+    signals.tell(running.wake());
+    running.sit(
+        &mut table,
+        &mut supervisor,
+        std::io::BufReader::new(std::io::stdin()),
+        std::io::stdout(),
+    );
+    Ok(())
+}
