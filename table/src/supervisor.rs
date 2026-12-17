@@ -65,7 +65,7 @@
 use crate::admission::Client;
 use crate::arrangement::Arrangement;
 use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals};
-use crate::console::Windowing;
+use crate::console::{Change, Windowing, client_named, command_of};
 use crate::handing::Handing;
 use crate::running::Wake;
 use crate::seat_windows::Captures;
@@ -538,14 +538,13 @@ impl Supervisor {
                     same.\n"
                 .to_owned();
         }
-        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let rest = rest.trim();
-        match (command, rest) {
-            ("", "") => String::new(),
-            ("/hand-over", named) if !named.is_empty() => self.hands_over(table, named),
-            ("/take-back", seat) if !seat.is_empty() => self.takes_back(table, seat),
-            ("/sit", seat) if !seat.is_empty() => self.sits(table, seat),
-            ("/stop", "") => Self::stops(table),
+        let (command, rest) = command_of(line);
+        match Change::read(command, rest) {
+            None if line.is_empty() => String::new(),
+            Some(Ok(Change::HandOver { seat, client })) => self.hands_over(table, seat, client),
+            Some(Ok(Change::TakeBack(seat))) => self.takes_back(table, seat),
+            Some(Ok(Change::Sit(seat))) => self.sits(table, seat),
+            Some(Ok(Change::Stop)) => Self::stops(table),
             _ => SITTING_HELP.to_owned(),
         }
     }
@@ -568,21 +567,21 @@ impl Supervisor {
         )
     }
 
-    /// The owner hands the seat `named`, `SEAT=CLIENT`, over to a client that is ready:
-    /// a new controller, whose client starts once the old one has closed. What to tell the
-    /// owner.
-    fn hands_over(&mut self, table: &mut Table, named: &str) -> String {
+    /// The owner hands `seat` over to the client `client` names, if it is ready: a new
+    /// controller, whose client starts once the old one has closed. What to tell the owner.
+    fn hands_over(&mut self, table: &mut Table, seat: &str, client: Option<&str>) -> String {
         let Some(changing) = &self.seats else {
             return SITTING_HELP.to_owned();
         };
-        let Some((seat, client)) = named.split_once('=') else {
+        let Some(client) = client else {
             return format!(
-                "In a sitting a client plays each seat you hand over: /hand-over {named}=claude \
+                "In a sitting a client plays each seat you hand over: /hand-over {seat}=claude \
                  or =codex.\n"
             );
         };
-        let Some(client) = Client::named(client) else {
-            return format!("There is no client {client}; name claude or codex.\n");
+        let client = match client_named(client) {
+            Ok(client) => client,
+            Err(words) => return words,
         };
         let Some(name) = Self::name_of(table, seat) else {
             return format!("There is no seat {seat}.\n");
