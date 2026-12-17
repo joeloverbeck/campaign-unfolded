@@ -91,7 +91,7 @@ mod stand_in {
     //! line when continued (`resume --last`).
     //!
     //! `refuses` ends at once when asked to continue, before its tool server starts, with
-    //! the words Claude Code 2.1.349 holds for a folder with no conversation to continue
+    //! the words Claude Code 2.1.351 holds for a folder with no conversation to continue
     //! (`table/src/clients.rs` says what is known of each client); started fresh, it plays.
     //! `ends` ends at once however it is started.
     //!
