@@ -59,10 +59,12 @@ use std::time::Duration;
 /// The journal's controls and fields, as an agent at the window's seat names them.
 pub const RIBBON_NAME: &str = "journal:ribbon";
 pub const WRITE: &str = "journal:write";
+/// How the name of every note's field begins, before the note's place.
+pub const NOTE: &str = "journal:note:";
 
 /// The name of the field of the note at `place` in the journal, counted from the first.
 pub fn note(place: usize) -> String {
-    format!("journal:note:{place}")
+    format!("{NOTE}{place}")
 }
 
 /// The name of the control that keeps the entry at `index` of the seat's history whole.
