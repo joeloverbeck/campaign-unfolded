@@ -2776,6 +2776,7 @@ mod tests {
             folder: folder.to_owned(),
             drafts: folder.join("free-play.drafts"),
             reading: folder.join("free-play.reading"),
+            journal: folder.join("free-play.journal"),
             sitting: false,
         };
         app.insert_resource(Look::default())

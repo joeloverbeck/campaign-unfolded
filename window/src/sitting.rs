@@ -10,7 +10,7 @@
 //! window's scale: the width a side has in the smallest window's study, where the column
 //! leaves 280 of 1280. Folded, the panel is one button in the rail. Pressed, the panel opens
 //! over the conversation at the upper right and moves nothing; Escape closes it. The journal
-//! will stand at the left (#108) and folds with it: the sides are the same width.
+//! stands at the left (`journal`) and folds with it: the sides are the same width.
 //!
 //! Lengths are the studies': a pixel of a study is `MEASURE / 1380` of the window's units,
 //! since the studies give the conversation's column 1380 pixels where the window's measure
@@ -28,7 +28,7 @@ use bevy::prelude::*;
 use bevy::text::LetterSpacing;
 
 /// `pixels` of a study, in the window's units.
-const fn board(pixels: f32) -> f32 {
+pub(crate) const fn board(pixels: f32) -> f32 {
     pixels * MEASURE / STUDY_COLUMN
 }
 
@@ -41,7 +41,9 @@ const WIDE: f32 = board(718.0);
 /// the smallest window's study.
 const EDGE: f32 = board(20.0);
 /// Where the panel's top stands in every study: 136 pixels from the window's top.
-const TOP: f32 = board(136.0);
+pub(crate) const TOP: f32 = board(136.0);
+/// The width of the ribbon the journal folds to at the window's left edge (`journal`).
+pub(crate) const RIBBON: f32 = board(64.0);
 /// What "Leave for now" does, in the studies' words.
 const LEAVE: &str =
     "Saves here, in the middle of the beat, and closes the table. Start it again to go on.";
@@ -90,10 +92,10 @@ impl Sides {
 
     /// How far past the column an open dice tray may reach on each side: only into the gap
     /// before a panel, and never closer to it than the smallest study's edge. With the
-    /// panels folded it may reach to near the window's edge.
+    /// panels folded it may reach to near the journal's ribbon at the window's left edge.
     pub fn room(self) -> f32 {
         if self.folded {
-            self.side - 16.0
+            self.side - RIBBON * self.scale - 16.0
         } else {
             self.right - EDGE * self.scale
         }
@@ -382,7 +384,7 @@ impl Drawing<'_> {
                 panel,
                 Act::Close,
                 self.marks.leave.clone(),
-                "Everyone has been told that the scene is over.",
+                "Everyone has been told that the scene is over. Your journal is kept.",
             ),
             State::NotYours(_) => self.act(
                 panel,
@@ -482,7 +484,7 @@ impl Drawing<'_> {
                     card,
                     SMALL,
                     palette.soft,
-                    "Nothing more can happen in this scene once it ends.",
+                    "Nothing more can happen in this scene once it ends. Your journal stays.",
                 );
                 if sitting.sending || sitting.accepted {
                     self.text(card, SMALL, palette.soft, "Ending the scene\u{2026}");

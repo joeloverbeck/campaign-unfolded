@@ -68,7 +68,15 @@ DARK = dict(
         "question": "m-question-dark",
         "answer": "m-answer-dark",
     },
-    sitting={"end": "end-dark", "leave": "leave-dark"},
+    sitting={
+        "end": "end-dark",
+        "leave": "leave-dark",
+        "journal": "journal-dark",
+        "note": "note-dark",
+        "keep": "keep-dark",
+    },
+    spine="a-spine-dark",
+    ribbon="b-ribbon-dark",
 )
 LIGHT = dict(
     folder=HERE / "light",
@@ -93,15 +101,29 @@ LIGHT = dict(
         "question": "m-question-paper",
         "answer": "m-answer-paper",
     },
-    sitting={"end": "end-paper", "leave": "leave-paper"},
+    sitting={
+        "end": "end-paper",
+        "leave": "leave-paper",
+        "journal": "journal-paper",
+        "note": "note-paper",
+        "keep": "keep-paper",
+    },
+    spine="a-spine-paper",
+    ribbon="b-ribbon-paper",
 )
 
 
 def sitting(theme) -> None:
-    """The sitting panel's marks, ending the scene and leaving, from round 2's drawn elements
-    (`art/rounds/02-journal/elements/`), as direction F draws them."""
+    """The sitting panel's marks, ending the scene and leaving, and the journal's, its book,
+    a note of the owner's own and keeping, from round 2's drawn elements
+    (`art/rounds/02-journal/elements/`), as direction F draws them; and the journal's stitched
+    spine and the ribbon it folds to, at half their drawn size."""
     for name, element in theme["sitting"].items():
         reduce_from(JOURNAL / f"{element}.png", theme["folder"] / f"{name}.png", NOTICE)
+    for name in ("spine", "ribbon"):
+        image = Image.open(JOURNAL / f"{theme[name]}.png").convert("RGBA")
+        half = (image.width // 2, image.height // 2)
+        image.resize(half, Image.LANCZOS).save(theme["folder"] / f"{name}.png")
 
 
 def reduce(path: Path, element: str, size: int) -> None:
