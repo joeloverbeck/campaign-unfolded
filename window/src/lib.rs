@@ -205,6 +205,8 @@ fn seated(launch: table::Launch, size: UVec2) -> App {
         Duration::ZERO,
     ));
     capture::install::<Camera2d>(&mut app, size);
+    app.insert_resource(seat::Desktop(size))
+        .add_systems(Update, seat::desktop.after(look::keys).before(look::fit));
     app
 }
 

@@ -315,6 +315,82 @@ fn stream_region(picture: &image::RgbImage, response: &Value) -> image::RgbImage
 }
 
 /// The first and the last entry of the seat's history that the stream's view shows.
+/// The reader's place in a report: the first entry that shows in the view, and how far
+/// into it, as a share of its height, the view's top is.
+fn place(response: &Value) -> (u64, f64) {
+    let top = &response["table"]["top"];
+    (
+        top["entry"].as_u64().unwrap_or_else(|| panic!("{top}")),
+        top["into"].as_f64().unwrap_or_else(|| panic!("{top}")),
+    )
+}
+
+#[test]
+fn well_up_the_conversation_the_reader_keeps_their_place_as_f11_changes_the_window_between_full_screen_and_maximized()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The owner's desktop, at the size the window is drawn at the studies' share.
+    let moment = Moment::rebuilt("3072x1728");
+    let newest = moment.seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(newest["table"]["viewport"], json!([3072.0, 1728.0]));
+
+    // The reader goes well up the conversation, to a place inside an entry.
+    let mut back = moment.seat.scrolls(2.0);
+    for _ in 0..200 {
+        let (entry, into) = place(&back);
+        if entry <= 12 && (0.1..0.9).contains(&into) {
+            break;
+        }
+        back = moment.seat.scrolls(2.0);
+    }
+    println!("Well up the conversation: {:?}", place(&back));
+    assert_eq!(back["table"]["follows_newest"], false);
+    let (entry, into) = place(&back);
+    assert!(entry > 0, "The view is not at the conversation's start");
+    moment
+        .seat
+        .captures(&moment.picture("reading-well-up-3072x1728.png"));
+
+    // F11 makes the window maximized: smaller by the desktop's bars, which the seat's
+    // desktop leaves clear as the owner's does, and drawn at a smaller scale. The reader's
+    // place stays where it was; and F11 again brings back the full screen, with the place.
+    // The shared seat has no request that resizes its window, so this change of mode is
+    // also the route's change of size.
+    for (way, viewport) in [
+        ("maximized", [3005.0, 1696.0]),
+        ("full screen", [3072.0, 1728.0]),
+    ] {
+        let changed = moment.seat.keys("F11");
+        assert_eq!(changed["table"]["viewport"], json!(viewport), "{way}");
+        assert!(
+            (changed["observation"]["scale"].as_f64().unwrap()
+                - back["observation"]["scale"].as_f64().unwrap())
+            .abs()
+                > 0.01
+                || way == "full screen",
+            "{way}: the scale changes with the window"
+        );
+        let (kept, kept_into) = place(&changed);
+        assert_eq!(
+            kept, entry,
+            "{way}: the same entry stands at the top of the view"
+        );
+        assert!(
+            (kept_into - into).abs() < 0.02,
+            "{way}: the view's top stands as far into it: {kept_into} for {into}"
+        );
+        assert_eq!(changed["table"]["follows_newest"], false, "{way}");
+        moment.seat.captures(&moment.picture(&format!(
+            "reading-well-up-{}-3072x1728.png",
+            way.replace(' ', "-")
+        )));
+    }
+}
+
 fn in_view(response: &Value) -> (u64, u64) {
     let in_view = &response["table"]["in_view"];
     (
