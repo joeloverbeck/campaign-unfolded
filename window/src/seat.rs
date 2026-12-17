@@ -2,14 +2,16 @@
 //! agent reads what the window shows, in the words it draws, lets it settle and captures
 //! its picture. It presses the rail's controls of the theme and the text size, and the
 //! count of the entries below at the rail's edge, by their choices; it turns the wheel over
-//! the stream, the component `stream`, and presses Page Up and Page Down. It presses the
+//! the stream, the component `stream`, and presses Page Up and Page Down, and F11, which
+//! changes the window between full screen and maximized on a stand-in for the owner's
+//! desktop and so changes its size. It presses the
 //! composer's controls and fields by their names as components, and types into its fields
 //! with the shared seat's typed keys. The layout says where the stream's view stands, which
-//! entries it shows, where each control stands and whether it is whole, inside the window
-//! and unclipped, and where the composer stands.
+//! entries it shows and the reader's place among them, where each control stands and
+//! whether it is whole, inside the window and unclipped, and where the composer stands.
 
 use crate::composer::{Composer, Dock, Named};
-use crate::draw::{MEASURE, Stream, Viewport};
+use crate::draw::{MEASURE, Rail, SMALLEST, Stream, Viewport};
 use crate::faces::Faces;
 use crate::look::{Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
@@ -19,9 +21,11 @@ use crate::tray::{self, Rolling};
 use bevy::input::keyboard::Key;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy::render::render_resource::Extent3d;
 use bevy::ui::CalculatedClip;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
+use unfolded_tabletop::capture::Surface;
 use unfolded_tabletop::seat::{
     Admission, Focus, Game, Hit, Interrupt, Logical, Name, Observed, SeatKey, TYPED_KEYS, ui_target,
 };
@@ -34,7 +38,8 @@ pub struct Seated;
 
 /// The keys an agent presses in the window: the shared printable keys, which type their
 /// text into the focused field, Space, Enter and Backspace, and Page Up and Page Down, which
-/// move the stream's view a page and never type. None commits: Enter makes a new line, and
+/// move the stream's view a page and never type, and F11, which types nothing either. None
+/// commits: Enter makes a new line, and
 /// only Ctrl+Enter, which the seat cannot press, or the send control sends.
 static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
     let named = |name, code, key| SeatKey {
@@ -52,9 +57,50 @@ static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
             named("Backspace", KeyCode::Backspace, Key::Backspace),
             named("PageUp", KeyCode::PageUp, Key::PageUp),
             named("PageDown", KeyCode::PageDown, Key::PageDown),
+            named("F11", KeyCode::F11, Key::F11),
         ])
         .collect()
 });
+
+/// The owner's desktop's bars, in logical pixels, which a maximized window leaves clear:
+/// on the owner's 3072×1728 display, #106's probe found the work area 3005×1696.
+pub const BARS: UVec2 = UVec2::new(67, 32);
+
+/// The desktop the seat's window stands on, which a seat has none of: full screen, the
+/// window has the seat's whole size; maximized, that size less the desktop's [`BARS`], as
+/// the owner's desktop gives it. So F11 changes the window's size at the seat as on the
+/// desktop.
+#[derive(Resource)]
+pub struct Desktop(pub UVec2);
+
+/// Give the seat's window, and the surface it draws on, the size its desktop gives it.
+pub fn desktop(
+    desktop: Res<Desktop>,
+    look: Res<Look>,
+    surface: Res<Surface>,
+    mut images: ResMut<Assets<Image>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let size = if look.full_screen {
+        desktop.0
+    } else {
+        desktop.0.saturating_sub(BARS).max(SMALLEST)
+    };
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    if Vec2::new(window.width(), window.height()) == size.as_vec2() {
+        return;
+    }
+    window.resolution.set(size.x as f32, size.y as f32);
+    if let Some(mut image) = images.get_mut(&surface.image()) {
+        image.resize(Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        });
+    }
+}
 
 impl Game for Seated {
     fn observe(&self, world: &mut World) -> Observed {
@@ -69,7 +115,10 @@ impl Game for Seated {
         };
         let look = *world.resource::<Look>();
         report["theme"] = json!(look.theme.name());
-        report["text_size"] = json!(look.scale());
+        // The owner's step, and the scale the window draws at: the step times what the
+        // window's size gives.
+        report["text_size"] = json!(look.step());
+        report["scale"] = json!(look.scale());
         tray::report(world, &mut report);
         // The mark where the unread entries begin stands in the stream, before the first of
         // them; the count of the entries below stands at the rail's edge.
@@ -379,6 +428,16 @@ fn layout(world: &mut World) -> Value {
         .iter(world)
         .map(|(entity, entry)| (entity, entry.0))
         .collect();
+    // The reader's place: the first entry that shows in the view, and how far into it, as
+    // a share of its height, the view's top is.
+    let top = view.and_then(|view| {
+        let (at, index) = entries
+            .iter()
+            .filter_map(|(entity, index)| Some((area(world, *entity)?, *index)))
+            .filter(|(at, _)| at.max.y > view.min.y + 0.5)
+            .min_by_key(|(_, index)| *index)?;
+        Some(json!({"entry": index, "into": (view.min.y - at.min.y) / at.height().max(1.0)}))
+    });
     let in_view = view.and_then(|view| {
         let shown: Vec<usize> = entries
             .into_iter()
@@ -435,8 +494,15 @@ fn layout(world: &mut World) -> Value {
                    "whole": whole(world, entity, bounds)})
         })
         .collect();
-    json!({"viewport": viewport.map(|size| [size.x, size.y]), "stream": stream,
-           "view": view.map(corners), "in_view": in_view, "follows_newest": follows,
+    // The rail across the top.
+    let rail = world
+        .query_filtered::<Entity, With<Rail>>()
+        .iter(world)
+        .next()
+        .and_then(|entity| area(world, entity))
+        .map(corners);
+    json!({"viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
+           "view": view.map(corners), "in_view": in_view, "top": top, "follows_newest": follows,
            "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
            "tray": tray})
 }

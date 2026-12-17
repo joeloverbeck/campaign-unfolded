@@ -26,10 +26,13 @@ use support::holds;
 use support::play::{Agent, Owner};
 use unfolded_dev_tools::window_capture;
 use x11rb::connection::Connection;
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, MapState, Window,
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux, ConnectionExt,
+    EventMask, MapState, PropMode, Window,
 };
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// How long an idle window has to show an entry the table has accepted. The control waits
 /// this long for an entry it must not show.
@@ -155,6 +158,90 @@ impl Display {
     }
 }
 
+/// A window manager's part in full screen, for a display that runs none, as Xvfb does: a
+/// window that asks the window manager for full screen is given the whole screen, as
+/// GNOME gives it on the owner's desktop (#106). It hears the request as a window manager
+/// does, sent to the screen's root, and changes nothing else. Without it a window that asks
+/// for full screen keeps its size.
+struct FullScreenGrants {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    granting: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FullScreenGrants {
+    fn start() -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = stop.clone();
+        let (connection, screen) = RustConnection::connect(None).expect("The display answers");
+        let granting = std::thread::spawn(move || {
+            let root = connection.setup().roots[screen].clone();
+            let atom = |name: &str| {
+                connection
+                    .intern_atom(false, name.as_bytes())
+                    .unwrap()
+                    .reply()
+                    .unwrap()
+                    .atom
+            };
+            let (state, full) = (atom("_NET_WM_STATE"), atom("_NET_WM_STATE_FULLSCREEN"));
+            connection
+                .change_window_attributes(
+                    root.root,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
+                )
+                .unwrap();
+            connection.flush().unwrap();
+            while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                let Some(event) = connection.poll_for_event().unwrap() else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                let Event::ClientMessage(message) = event else {
+                    continue;
+                };
+                // _NET_WM_STATE's data: the action, 1 to add, and the states it names.
+                let [action, first, second, ..] = message.data.as_data32();
+                if message.type_ != state || action != 1 || ![first, second].contains(&full) {
+                    continue;
+                }
+                connection
+                    .configure_window(
+                        message.window,
+                        &ConfigureWindowAux::new()
+                            .x(0)
+                            .y(0)
+                            .width(u32::from(root.width_in_pixels))
+                            .height(u32::from(root.height_in_pixels)),
+                    )
+                    .unwrap();
+                connection
+                    .change_property32(
+                        PropMode::REPLACE,
+                        message.window,
+                        state,
+                        AtomEnum::ATOM,
+                        &[full],
+                    )
+                    .unwrap();
+                connection.flush().unwrap();
+            }
+        });
+        Self {
+            stop,
+            granting: Some(granting),
+        }
+    }
+}
+
+impl Drop for FullScreenGrants {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(granting) = self.granting.take() {
+            let _ = granting.join();
+        }
+    }
+}
+
 /// One run of the route: the public scene of free play with the GM and Garrow played by
 /// scripted seats, the GM's opening of beat 1 told, and the owner's window open on Ilse
 /// Varrow on the display.
@@ -172,11 +259,21 @@ impl<'a> Run<'a> {
     /// The owner types `/window` and the console opens the real window program on the
     /// display, with its waker unless `woken` is false.
     fn opened(display: &'a Display, woken: bool) -> Self {
+        Self::opened_in(display, woken, None)
+    }
+
+    /// The same, with `look` the look the owner kept, when one is given.
+    fn opened_in(display: &'a Display, woken: bool, look: Option<&str>) -> Self {
         let folder = tempfile::Builder::new()
             .prefix("cw-x11-")
             .tempdir()
             .unwrap();
         let data = folder.path();
+        if let Some(look) = look {
+            let kept = data.join("campaign-unfolded");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join(campaign_window::look::FILE), look).unwrap();
+        }
         let program = data.join("window-program");
         let recorded = data.join("window.pid");
         // The program the console opens: the window itself, which first records its
@@ -415,6 +512,79 @@ fn an_idle_window_shows_a_new_entry_by_itself_and_its_control_without_the_waker_
         "With its waker, the idle window showed Garrow's say {after:?} after the table accepted \
          it, with no input. Without the waker, it still showed its idle frame {SHOWN_WITHIN:?} \
          later, and drew the say only once exposed."
+    );
+}
+
+/// Whether `shown` is `colour`, as the frame reads it.
+fn is(shown: [u8; 3], colour: bevy::color::Color) -> bool {
+    let [red, green, blue, _] = colour.to_srgba().to_u8_array();
+    shown
+        .iter()
+        .zip([red, green, blue])
+        .all(|(shown, colour)| shown.abs_diff(colour) <= 2)
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn the_window_asks_for_full_screen_when_it_opens_and_fills_the_display_it_is_given() {
+    let display = Display::connect();
+    let root = &display.connection.setup().roots[0];
+    let screen = (root.width_in_pixels, root.height_in_pixels);
+    let grants = FullScreenGrants::start();
+    let size = |run: &Run| {
+        window_capture::geometry(&display.connection, run.window)
+            .unwrap_or_else(|error| panic!("The window's geometry: {error:#}"))
+            .size
+    };
+
+    // The window opens asking for full screen, and once given the whole screen it draws
+    // across all of it: the rail reaches the screen's right edge, over the ground.
+    let run = Run::opened(&display, true);
+    until("the window filling the display", || {
+        (size(&run) == screen).then_some(())
+    });
+    let full = run.drawn();
+    keep(&full, "full-screen.png");
+    assert_eq!(
+        (full.width(), full.height()),
+        (u32::from(screen.0), u32::from(screen.1))
+    );
+    let palette = Theme::Dark.palette();
+    let right = full.width() - 4;
+    assert!(
+        is(full.get_pixel(right, 8).0, palette.rail),
+        "The rail reaches the screen's right edge: {:?}",
+        full.get_pixel(right, 8).0
+    );
+    assert!(
+        is(
+            full.get_pixel(right, full.height() - 4).0,
+            palette.background
+        ),
+        "The ground fills the screen's lower right corner"
+    );
+    run.closes();
+
+    // The control: a window the owner left maximized does not ask for full screen, and
+    // keeps a smaller size on a display that grants only full screen.
+    let control = Run::opened_in(
+        &display,
+        true,
+        Some("{\"theme\":\"dark\",\"step\":1.0,\"full_screen\":false}\n"),
+    );
+    let _ = control.drawn();
+    std::thread::sleep(Duration::from_secs(2));
+    let kept = size(&control);
+    assert!(
+        kept.0 < screen.0 && kept.1 < screen.1,
+        "The maximized window was given full screen: {kept:?}"
+    );
+    control.closes();
+    drop(grants);
+    println!(
+        "The window asked for full screen as it opened and, given the {}\u{d7}{} screen, drew \
+         across all of it; one left maximized asked for none and kept {}\u{d7}{}.",
+        screen.0, screen.1, kept.0, kept.1
     );
 }
 
