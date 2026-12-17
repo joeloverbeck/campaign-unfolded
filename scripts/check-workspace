@@ -70,6 +70,25 @@ if grep -n '^struct Owner' table/tests/*.rs; then
   exit 1
 fi
 
+# A test's walk of folders that passes over a folder it cannot list passes on input it never
+# saw: the check that no key reached a seat's home read a missing home as one with no key
+# (#133). `support::files::walk` fails naming what it cannot read. A listing whose line just
+# above is a comment starting `// Best effort:` is a cleanup that must not fail. rustfmt
+# splits the chain, so the search spans lines. It finds this one form only: a reader that
+# skips in another, such as `let Ok(..) = read_dir(..) else`, passes it.
+if ! find table/tests window/tests -name '*.rs' -exec perl -0777 -ne '
+  while (/read_dir\([^;{]*?\)\s*\.into_iter\(\)\s*\.flatten\(\)/g) {
+    my @before = split /\n/, substr($_, 0, $-[0]), -1;
+    next if @before > 1 && $before[-2] =~ m{^\s*// Best effort:};
+    print "$ARGV:", scalar(@before), ": read_dir(...).into_iter().flatten()\n";
+    $skips = 1;
+  }
+  END { exit($skips ? 1 : 0) }
+' {} +; then
+  echo "error: a test walks a folder and skips what it cannot list: use support::files::walk, or mark a cleanup // Best effort:" >&2
+  exit 1
+fi
+
 # rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
 # test's or a build's failure (#86's session): the last line names the step.
 cargo fmt --all --check -- --color never || {

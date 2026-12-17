@@ -569,23 +569,19 @@ fn on_machine(dir: &Path, program: &str, args: &[&str], typed: &str) -> (bool, S
     )
 }
 
-/// Every file under `folder`, with its text. A link is not followed: what it names is
-/// found where it lies, as a Codex seat's sign-in is in the clients' root.
+/// Every regular file under `folder`, with its text. A link is not followed: what it names
+/// is found where it lies, as a Codex seat's sign-in is in the clients' root. Fails naming
+/// what it cannot read, as `walk` does.
 fn files_under(folder: &Path) -> Vec<(PathBuf, String)> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_symlink() {
-            continue;
-        }
-        if path.is_dir() {
-            found.extend(files_under(&path));
-        } else {
-            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
-            found.push((path, text));
-        }
-    }
-    found
+    support::files::walk(folder)
+        .into_iter()
+        .filter_map(|(path, held)| match held {
+            support::files::Held::Bytes(bytes) => {
+                Some((path, String::from_utf8_lossy(&bytes).into_owned()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]

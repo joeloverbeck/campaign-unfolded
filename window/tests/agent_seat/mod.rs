@@ -79,6 +79,7 @@ impl AgentSeat {
 pub fn end_windows_at(socket: &Path) {
     let listening = format!("\0--socket\0{}\0", socket.display());
     let windows = || -> Vec<u32> {
+        // Best effort: a cleanup ends what it can find, and must not fail.
         std::fs::read_dir("/proc")
             .into_iter()
             .flatten()
