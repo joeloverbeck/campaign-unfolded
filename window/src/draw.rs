@@ -20,7 +20,7 @@
 use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
-use crate::reading::{self, Entry, NewBelow, Reading, Unread};
+use crate::reading::{self, Back, Entry, NewBelow, Reading, Unread};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
 use crate::sitting::{Act, Panel, Sides, Sitting};
 use crate::table::{Heard, Table};
@@ -77,6 +77,12 @@ pub struct Drawn {
     pub(crate) keep: Handle<Image>,
     pub(crate) spine: Handle<Image>,
     pub(crate) ribbon: Handle<Image>,
+    /// A note's controls: going to its moment, which turned back is the way back from it,
+    /// moving it up or down, and deleting it.
+    pub(crate) goto: Handle<Image>,
+    pub(crate) up: Handle<Image>,
+    pub(crate) down: Handle<Image>,
+    pub(crate) remove: Handle<Image>,
 }
 
 macro_rules! art {
@@ -121,6 +127,10 @@ macro_rules! drawn {
             keep: art!($images, $folder, "keep"),
             spine: art!($images, $folder, "spine"),
             ribbon: art!($images, $folder, "ribbon"),
+            goto: art!($images, $folder, "goto"),
+            up: art!($images, $folder, "up"),
+            down: art!($images, $folder, "down"),
+            remove: art!($images, $folder, "remove"),
         }
     };
 }
@@ -284,6 +294,7 @@ fn edge_node(scale: f32) -> Node {
         left: px(0),
         right: px(0),
         justify_content: JustifyContent::Center,
+        column_gap: px(8.0 * scale),
         ..default()
     }
 }
@@ -409,7 +420,8 @@ pub fn draw(
 }
 
 /// Draw the count of the entries below at the rail's edge again whenever it or the
-/// window's look changes: nothing while the reader has read everything.
+/// window's look changes: nothing while the reader has read everything. Beside it, while the
+/// reader is at a note's moment, stands the way back to where they were.
 pub fn edge(
     mut commands: Commands,
     mut reading: ResMut<Reading>,
@@ -424,13 +436,19 @@ pub fn edge(
     }
     reading.drew_edge(below);
     commands.entity(*edge).despawn_related::<Children>();
-    if below == 0 {
+    let back = reading.visiting().is_some();
+    if below == 0 && !back {
         return;
     }
     let draw = Drawing::new(&faces, &marks, *look);
-    commands
-        .entity(*edge)
-        .with_children(|edge| draw.new_below(edge, below));
+    commands.entity(*edge).with_children(|edge| {
+        if back {
+            draw.back(edge);
+        }
+        if below > 0 {
+            draw.new_below(edge, below);
+        }
+    });
 }
 
 /// What the window is drawn with: its faces, the theme's marks and colours, and the scale
@@ -928,6 +946,49 @@ impl Drawing<'_> {
             ));
             let words = reading::below(count).to_uppercase();
             self.text_with(tab, KEY, palette.open, &words, Justify::Left, 1.4)
+                .insert(Pickable::IGNORE);
+        });
+    }
+
+    /// The way back from a note's moment to where the reader was, hanging from the rail's
+    /// edge as a tab of the rail, with the arrow that went there turned back.
+    fn back(&self, edge: &mut ChildSpawnerCommands) {
+        let palette = self.palette;
+        edge.spawn((
+            Back,
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: self.px(6.0),
+                padding: UiRect::new(self.px(12.0), self.px(12.0), self.px(4.0), self.px(5.0)),
+                border: UiRect {
+                    left: px(1),
+                    right: px(1),
+                    bottom: px(1),
+                    top: px(0),
+                },
+                border_radius: BorderRadius::bottom(self.px(8.0)),
+                ..default()
+            },
+            BackgroundColor(palette.rail),
+            BorderColor::all(palette.line),
+        ))
+        .observe(reading::press_back)
+        .with_children(|tab| {
+            tab.spawn((
+                ImageNode {
+                    flip_x: true,
+                    ..ImageNode::new(self.marks.goto.clone())
+                },
+                Node {
+                    width: self.px(12.0),
+                    height: self.px(12.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            let words = reading::BACK_WORDS.to_uppercase();
+            self.text_with(tab, KEY, palette.ink, &words, Justify::Left, 1.4)
                 .insert(Pickable::IGNORE);
         });
     }

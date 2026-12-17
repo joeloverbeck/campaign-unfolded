@@ -15,7 +15,7 @@
 use crate::Clock;
 use crate::admission::Session;
 use crate::bridge::Launch;
-use crate::scene::{GM, ORIGINAL, Scene, Secret};
+use crate::scene::{FREE_PLAY, GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -219,7 +219,11 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     let launch = Launch::read(file)?;
     let store = launch.socket.with_extension("sqlite");
     let rehearsal = match crate::store::recorded_scene(&store) {
-        Ok(Some(held)) if held != ORIGINAL.id => Some(crate::rehearsal::inspected(&store, &held)?),
+        // The table's own scenes, the original and the public scene of free play, name
+        // their seats themselves; every other scene is a rehearsal's.
+        Ok(Some(held)) if held != ORIGINAL.id && held != FREE_PLAY.id => {
+            Some(crate::rehearsal::inspected(&store, &held)?)
+        }
         Ok(Some(_)) => None,
         // The rehearsal's store is made, holding its scene, on the table's first run. Without
         // the scene, the seat's name and the passages to look for are unknown: the report
@@ -251,7 +255,13 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         // The seats of the table's own scene are named by it, whatever its store holds.
         Ok(None) | Err(_) => None,
     };
-    let scene: &'static Scene = rehearsal.as_ref().map_or(&ORIGINAL, |found| found.scene);
+    let held = crate::store::recorded_scene(&store).ok().flatten();
+    let own = if held.as_deref() == Some(FREE_PLAY.id) {
+        &FREE_PLAY
+    } else {
+        &ORIGINAL
+    };
+    let scene: &'static Scene = rehearsal.as_ref().map_or(own, |found| found.scene);
     let seat = scene
         .seats()
         .find(|seat| {

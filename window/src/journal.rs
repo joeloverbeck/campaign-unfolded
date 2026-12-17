@@ -8,6 +8,14 @@
 //! with Ctrl+N or the line at the journal's foot, each labelled with the beat it was begun in;
 //! one left blank is not kept. The notes scroll on their own, never the conversation.
 //!
+//! A kept note's label, or its arrow, goes to its moment in the conversation, and one press
+//! returns the reader to where they were (`reading`). A note moves one place up or down, and
+//! a deleted one leaves a line in its place, "Note deleted", with "Undo", until another note
+//! is deleted or the window closes. A note's controls show while the pointer rests on it or
+//! it is being written. From the keyboard, in a note, Ctrl+Up and Ctrl+Down move it, Ctrl+M
+//! goes to its moment and back, and Ctrl+D deletes it and leaves the focus on "Undo", which
+//! Enter or Space presses.
+//!
 //! The journal folds with the sitting panel (`sitting`), to a ribbon at the window's left edge
 //! that shows how many notes it holds. The ribbon and Ctrl+B open it over the conversation,
 //! where it moves nothing, and Escape closes it. Entries are kept while it is folded.
@@ -28,7 +36,7 @@ use crate::draw::{Drawing, Frame, Marks};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::kept;
 use crate::look::Look;
-use crate::reading::Entry;
+use crate::reading::{Entry, Reading};
 use crate::shown::{GM, Item, Shown, State, Who, is_gm, kind_name, listed};
 use crate::sitting::{RIBBON, Sides, TOP, board};
 use bevy::input::mouse::MouseScrollUnit;
@@ -65,6 +73,44 @@ pub fn keep(index: usize) -> String {
 /// The name an agent at the window's seat points at the entry at `index` by.
 pub fn entry(index: usize) -> String {
     format!("entry:{index}")
+}
+
+/// The name of the label of the kept note at `place`, which goes to its moment.
+pub fn label(place: usize) -> String {
+    format!("journal:label:{place}")
+}
+
+/// The name of the line a deleted note leaves, with "Undo".
+pub const UNDO: &str = "journal:undo";
+/// The words of that line.
+pub const DELETED: &str = "Note deleted";
+
+/// What one of a note's controls does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Go to the kept note's moment in the conversation.
+    Go,
+    Up,
+    Down,
+    Delete,
+}
+
+impl Does {
+    pub const ALL: [Does; 4] = [Does::Go, Does::Up, Does::Down, Does::Delete];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Does::Go => "go",
+            Does::Up => "up",
+            Does::Down => "down",
+            Does::Delete => "delete",
+        }
+    }
+
+    /// The name of this control of the note at `place`.
+    pub fn of(self, place: usize) -> String {
+        format!("journal:{}:{place}", self.name())
+    }
 }
 
 /// Where a note's words came from, written when they were kept and never changed.
@@ -198,6 +244,19 @@ pub struct Journal {
     reveal: bool,
     /// Whether a note's field is still being fitted to its lines.
     fitting: bool,
+    /// The note deleted last, whose line stands in its place with "Undo" until another is
+    /// deleted or the window closes.
+    deleted: Option<Deleted>,
+    /// Whether the line of the note deleted last is to have focus once it is drawn: the
+    /// note had it.
+    focus_undo: bool,
+}
+
+/// A deleted note, with the place it had and the window's name for it.
+struct Deleted {
+    place: usize,
+    id: u64,
+    note: Note,
 }
 
 impl Journal {
@@ -216,6 +275,8 @@ impl Journal {
             follows: true,
             reveal: false,
             fitting: false,
+            deleted: None,
+            focus_undo: false,
         }
     }
 
@@ -224,7 +285,7 @@ impl Journal {
             .add_systems(Startup, spawn.after(crate::draw::frame))
             .add_systems(
                 Update,
-                (arrive, keys, point, page, ribbon, fit, follow)
+                (arrive, keys, point, page, controls, ribbon, fit, follow)
                     .chain()
                     .after(crate::draw::draw)
                     .after(crate::look::fit),
@@ -357,6 +418,66 @@ impl Journal {
         self.reveal = true;
     }
 
+    /// Whether the note at `place` stands under a rule: every note but the first does, and
+    /// the first too under the line of a note deleted there.
+    fn ruled(&self, place: usize) -> bool {
+        place > 0 || self.deleted.as_ref().is_some_and(|line| line.place == 0)
+    }
+
+    /// Where the note the window names `id` stands, counted from the first.
+    fn place_of(&self, id: u64) -> Option<usize> {
+        self.notes.iter().position(|(named, _)| *named == id)
+    }
+
+    /// The entry of the seat's history the note `id` was kept from, for a kept one.
+    fn source(&self, id: u64) -> Option<usize> {
+        let place = self.place_of(id)?;
+        self.notes[place].1.kept.as_ref().map(|source| source.entry)
+    }
+
+    /// Move the note `id` one place up, or down: whether it moved.
+    pub fn shift(&mut self, id: u64, up: bool) -> bool {
+        let Some(at) = self.place_of(id) else {
+            return false;
+        };
+        let to = if up {
+            at.checked_sub(1)
+        } else {
+            Some(at + 1).filter(|to| *to < self.notes.len())
+        };
+        let Some(to) = to else {
+            return false;
+        };
+        self.notes.swap(at, to);
+        self.again += 1;
+        true
+    }
+
+    /// Delete the note `id`: a line stands in its place, with "Undo", in place of the line
+    /// of any note deleted before it, which is gone for good.
+    pub fn delete(&mut self, id: u64) -> bool {
+        let Some(place) = self.place_of(id) else {
+            return false;
+        };
+        let (id, note) = self.notes.remove(place);
+        self.deleted = Some(Deleted { place, id, note });
+        self.again += 1;
+        true
+    }
+
+    /// Put the note deleted last back, with its text and label, in the place its line
+    /// stands, and give it focus.
+    pub fn undo(&mut self) -> bool {
+        let Some(Deleted { place, id, note }) = self.deleted.take() else {
+            return false;
+        };
+        self.notes.insert(place.min(self.notes.len()), (id, note));
+        self.focus_next = Some(id);
+        self.focus_undo = false;
+        self.again += 1;
+        true
+    }
+
     /// Keep the notes as they stand, if they changed: a journal the window could not read
     /// is not replaced.
     fn save(&mut self) {
@@ -394,10 +515,15 @@ impl Journal {
                        "kept": note.kept, "own": note.kept.is_none()})
             })
             .collect();
+        let deleted = self
+            .deleted
+            .as_ref()
+            .map(|line| json!({"place": line.place, "words": DELETED, "label": line.note.label()}));
         json!({
             "plays": self.whose.as_ref().map(|(pc, _)| pc),
             "notes": notes,
             "count": self.notes.len(),
+            "deleted": deleted,
             "notice": self.notice(),
             "trouble": self.trouble,
         })
@@ -423,6 +549,30 @@ pub struct NoteField(u64);
 /// The control that keeps the entry at its index of the seat's history.
 #[derive(Component, Clone, Copy)]
 pub struct KeepControl(pub usize);
+
+/// A note on the page, by the window's own name for it.
+#[derive(Component, Clone, Copy)]
+pub struct NoteBody(u64);
+
+/// A kept note's label, which goes to its moment.
+#[derive(Component, Clone, Copy)]
+pub struct NoteLabel(u64);
+
+/// A note's controls, which show while the pointer rests on the note or its field has
+/// focus.
+#[derive(Component, Clone, Copy)]
+pub struct NoteControls(u64);
+
+/// One of a note's controls.
+#[derive(Component, Clone, Copy)]
+pub struct NoteControl {
+    id: u64,
+    pub does: Does,
+}
+
+/// The line a deleted note leaves, with "Undo".
+#[derive(Component)]
+pub struct DeletedLine;
 
 /// Spawn the page and the ribbon over the window's frame, at its left.
 fn spawn(mut commands: Commands, frame: Single<Entity, With<Frame>>) {
@@ -467,16 +617,30 @@ fn sides(look: &Look, windows: &Query<&Window, With<PrimaryWindow>>) -> Option<S
 }
 
 /// Ctrl+N starts a note of the owner's own, opening the folded journal; Ctrl+B opens the
-/// folded journal over the conversation and closes it; Escape closes it.
+/// folded journal over the conversation and closes it; Escape closes it. With a note's
+/// field in focus, Ctrl+Up and Ctrl+Down move the note one place, Ctrl+D deletes it and
+/// gives its line's "Undo" the focus, for Enter or Space to undo, and Ctrl+M goes to a kept
+/// note's moment. Ctrl+M again, or anywhere but in another kept note, returns the reader to
+/// where they were.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and moves.
 fn keys(
     mut chords: crate::chords::Chords,
     pressed: Res<ButtonInput<KeyCode>>,
     look: Res<Look>,
     windows: Query<&Window, With<PrimaryWindow>>,
     shown: Res<Shown>,
+    focus: Res<InputFocus>,
+    fields: Query<&NoteField>,
     mut journal: ResMut<Journal>,
+    mut reading: ResMut<Reading>,
 ) {
     let folded = sides(&look, &windows).is_some_and(|sides| sides.folded);
+    let focused = || {
+        focus
+            .get()
+            .and_then(|entity| fields.get(entity).ok())
+            .map(|field| field.0)
+    };
     for code in chords.pressed() {
         match code {
             KeyCode::KeyN => {
@@ -486,6 +650,24 @@ fn keys(
                 }
             }
             KeyCode::KeyB if folded => journal.open = !journal.open,
+            KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                if let Some(id) = focused() {
+                    journal.shift(id, code == KeyCode::ArrowUp);
+                }
+            }
+            KeyCode::KeyD => {
+                if let Some(id) = focused()
+                    && journal.delete(id)
+                {
+                    journal.focus_undo = true;
+                }
+            }
+            KeyCode::KeyM => match focused().and_then(|id| journal.source(id)) {
+                Some(entry) if reading.visiting() != Some(entry) => {
+                    reading.visit(entry);
+                }
+                _ => reading.back(),
+            },
             _ => {}
         }
     }
@@ -537,6 +719,127 @@ fn keep_pressed(
 /// note keeps it.
 fn keeps_focus(mut acquire: On<AcquireFocus>) {
     acquire.propagate(false);
+}
+
+/// A press of a kept note's label goes to its moment.
+fn label_pressed(
+    mut event: On<PointerClick>,
+    labels: Query<&NoteLabel>,
+    journal: Res<Journal>,
+    mut reading: ResMut<Reading>,
+) {
+    event.propagate(false);
+    if event.button != PointerButton::Primary {
+        return;
+    }
+    if let Ok(label) = labels.get(event.entity)
+        && let Some(entry) = journal.source(label.0)
+    {
+        reading.visit(entry);
+    }
+}
+
+/// A press of one of a note's controls: going to its moment, moving it, or deleting it.
+/// Deleting the note being written gives its line's "Undo" the focus.
+fn control_pressed(
+    mut event: On<PointerClick>,
+    controls: Query<&NoteControl>,
+    focus: Res<InputFocus>,
+    fields: Query<&NoteField>,
+    mut journal: ResMut<Journal>,
+    mut reading: ResMut<Reading>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    event.propagate(false);
+    if event.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(&NoteControl { id, does }) = controls.get(event.entity) else {
+        return;
+    };
+    match does {
+        Does::Go => {
+            if let Some(entry) = journal.source(id) {
+                reading.visit(entry);
+            }
+        }
+        Does::Up | Does::Down => {
+            journal.shift(id, does == Does::Up);
+        }
+        Does::Delete => {
+            let writing = focus
+                .get()
+                .and_then(|entity| fields.get(entity).ok())
+                .is_some_and(|field| field.0 == id);
+            if journal.delete(id) && writing {
+                journal.focus_undo = true;
+            }
+        }
+    }
+    redraw.write(RequestRedraw);
+}
+
+/// "Undo" on the line of a deleted note, pressed or activated from the keyboard, puts the
+/// note back.
+fn undo_pressed(_: On<Activate>, mut journal: ResMut<Journal>) {
+    journal.undo();
+}
+
+/// Show the controls of the note the pointer rests on and of the note whose field has
+/// focus, each on the ground of a card, as the studies draw the note in hand.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
+fn controls(
+    hover: Option<Res<HoverMap>>,
+    parents: Query<&ChildOf>,
+    bodies: Query<&NoteBody>,
+    focus: Res<InputFocus>,
+    fields: Query<&NoteField>,
+    look: Res<Look>,
+    mut shown: Query<(&NoteControls, &mut Visibility)>,
+    mut grounds: Query<(&NoteBody, &mut BackgroundColor)>,
+) {
+    let mut lit: Vec<u64> = focus
+        .get()
+        .and_then(|entity| fields.get(entity).ok())
+        .map(|field| field.0)
+        .into_iter()
+        .collect();
+    let hits = hover
+        .as_ref()
+        .and_then(|hover| hover.get(&PointerId::Mouse))
+        .into_iter()
+        .flat_map(|hits| hits.keys());
+    for hit in hits {
+        let mut at = Some(*hit);
+        while let Some(entity) = at {
+            if let Ok(body) = bodies.get(entity) {
+                lit.push(body.0);
+                break;
+            }
+            at = parents.get(entity).ok().map(ChildOf::parent);
+        }
+    }
+    for (controls, mut visibility) in &mut shown {
+        let wanted = if lit.contains(&controls.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
+    }
+    let card = look.theme.palette().card;
+    for (body, mut ground) in &mut grounds {
+        let wanted = if lit.contains(&body.0) {
+            card
+        } else {
+            Color::NONE
+        };
+        if ground.0 != wanted {
+            ground.0 = wanted;
+        }
+    }
 }
 
 /// The wheel turned over the notes scrolls them, and only them.
@@ -676,7 +979,8 @@ fn page(
             .collect();
         commands.entity(list).with_children(|list| {
             for (place, (id, note)) in journal.notes.iter().enumerate().skip(first) {
-                spawned.push((*id, draw.note(list, place, *id, note, &shown)));
+                let ruled = journal.ruled(place);
+                spawned.push((*id, draw.note(list, place, *id, note, ruled, &shown)));
             }
         });
         give_focus(&mut journal, &mut focus, &spawned, None, &mut commands);
@@ -727,6 +1031,7 @@ fn page(
     // The smallest study draws no spine: there the page is too narrow to spare it.
     let spined = sides.width >= board(600.0) * scale;
     let mut spawned = Vec::new();
+    let mut undo = None;
     let journal_now = &*journal;
     commands.entity(*page).with_children(|page| {
         if spined {
@@ -744,9 +1049,15 @@ fn page(
                 Pickable::IGNORE,
             ));
         }
-        spawned = draw.journal(page, journal_now, &shown, spined);
+        (spawned, undo) = draw.journal(page, journal_now, &shown, spined);
     });
     give_focus(&mut journal, &mut focus, &spawned, focused, &mut commands);
+    // The note deleted from the keyboard leaves the focus to its line's "Undo".
+    if std::mem::take(&mut journal.focus_undo)
+        && let Some(undo) = undo
+    {
+        focus.set(undo, FocusCause::Navigated);
+    }
 }
 
 /// Give focus to the note that is to have it, among those just drawn, or back to the one
@@ -938,15 +1249,16 @@ const KEEP: Set = Set::new(TABLE, board(19.0), 700);
 const COUNT: Set = Set::new(TABLE, board(22.0), 700);
 
 impl Drawing<'_> {
-    /// The page's heading, its notes and the line at its foot: the notes' fields, by the
-    /// window's names for them.
+    /// The page's heading, its notes, the line of a deleted note in its place and the line
+    /// at its foot: the notes' fields, by the window's names for them, and the deleted
+    /// note's "Undo".
     fn journal(
         &self,
         page: &mut ChildSpawnerCommands,
         journal: &Journal,
         shown: &Shown,
         spined: bool,
-    ) -> Vec<(u64, Entity)> {
+    ) -> (Vec<(u64, Entity)>, Option<Entity>) {
         let palette = self.palette;
         let padding = if spined {
             UiRect::new(
@@ -964,6 +1276,7 @@ impl Drawing<'_> {
             )
         };
         let mut spawned = Vec::new();
+        let mut undo = None;
         page.spawn(Node {
             width: percent(100),
             min_width: px(0),
@@ -1025,50 +1338,191 @@ impl Drawing<'_> {
                 ))
                 .observe(wheel)
                 .with_children(|list| {
+                    let deleted = journal.deleted.as_ref().map(|line| line.place);
                     for (place, (id, note)) in journal.notes.iter().enumerate() {
-                        spawned.push((*id, self.note(list, place, *id, note, shown)));
+                        if deleted == Some(place) {
+                            undo = Some(self.deleted_line(list, place > 0, place));
+                        }
+                        let ruled = journal.ruled(place);
+                        spawned.push((*id, self.note(list, place, *id, note, ruled, shown)));
+                    }
+                    if let Some(place) = deleted.filter(|place| *place >= journal.notes.len()) {
+                        undo = Some(self.deleted_line(list, place > 0, place));
                     }
                 });
             self.writing_line(column, spined);
         });
-        spawned
+        (spawned, undo)
     }
 
-    /// One note: a rule over it unless it is the first, its label and its text: the field it
-    /// returns.
+    /// The line a deleted note leaves in its place, `ruled` over unless it is the first,
+    /// with "Undo": the control it returns.
+    fn deleted_line(&self, list: &mut ChildSpawnerCommands, ruled: bool, place: usize) -> Entity {
+        let palette = self.palette;
+        let mut undo = Entity::PLACEHOLDER;
+        list.spawn((
+            DeletedLine,
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: self.px(board(10.0)),
+                padding: UiRect::new(
+                    self.px(board(12.0)),
+                    self.px(board(12.0)),
+                    self.px(board(12.0)),
+                    self.px(board(12.0)),
+                ),
+                border: UiRect::top(px(if ruled { 1 } else { 0 })),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BorderColor::all(palette.line),
+        ))
+        .with_children(|line| {
+            self.image(line, self.marks.remove.clone(), board(22.0));
+            self.text_with(
+                line,
+                LABEL.weighing(400).italic(),
+                palette.soft,
+                DELETED,
+                Justify::Left,
+                1.3,
+            );
+            line.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            undo = line
+                .spawn((
+                    Named(UNDO.to_owned()),
+                    Pressable,
+                    TabIndex(place as i32),
+                    Node {
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(self.px(board(14.0)), self.px(board(5.0))),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(self.px(board(8.0))),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(palette.card),
+                    BorderColor::all(palette.open),
+                ))
+                .observe(undo_pressed)
+                .with_children(|control| {
+                    self.text_with(control, KEEP, palette.ink, "Undo", Justify::Left, 1.3)
+                        .insert(Pickable::IGNORE);
+                })
+                .id();
+        });
+        undo
+    }
+
+    /// A note's controls, at the end of its label: going to its moment, for a kept note,
+    /// moving it up and down, and deleting it. They show while the pointer rests on the note
+    /// or its field has focus, and take their room whether they show or not, so the label
+    /// never moves.
+    fn note_controls(&self, label: &mut ChildSpawnerCommands, place: usize, id: u64, kept: bool) {
+        label.spawn((
+            Node {
+                flex_grow: 1.0,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+        label
+            .spawn((
+                NoteControls(id),
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(board(4.0)),
+                    ..default()
+                },
+                Visibility::Hidden,
+            ))
+            .with_children(|controls| {
+                for does in Does::ALL {
+                    if does == Does::Go && !kept {
+                        continue;
+                    }
+                    let mark = match does {
+                        Does::Go => &self.marks.goto,
+                        Does::Up => &self.marks.up,
+                        Does::Down => &self.marks.down,
+                        Does::Delete => &self.marks.remove,
+                    };
+                    controls
+                        .spawn((
+                            NoteControl { id, does },
+                            Named(does.of(place)),
+                            Node {
+                                padding: UiRect::all(self.px(board(5.0))),
+                                border_radius: BorderRadius::all(self.px(board(6.0))),
+                                ..default()
+                            },
+                        ))
+                        .observe(control_pressed)
+                        .observe(keeps_focus)
+                        .with_children(|control| {
+                            control.spawn((
+                                ImageNode::new(mark.clone()),
+                                Node {
+                                    width: self.px(board(24.0)),
+                                    height: self.px(board(24.0)),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                            ));
+                        });
+                }
+            });
+    }
+
+    /// One note: a rule over it when `ruled`, its label with its controls, and its text: the
+    /// field it returns. A kept note's label goes to its moment.
     fn note(
         &self,
         list: &mut ChildSpawnerCommands,
         place: usize,
         id: u64,
         note: &Note,
+        ruled: bool,
         shown: &Shown,
     ) -> Entity {
         let palette = self.palette;
         let mut field = Entity::PLACEHOLDER;
-        list.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: self.px(board(4.0)),
-            padding: UiRect::new(
-                self.px(board(12.0)),
-                self.px(board(12.0)),
-                self.px(board(12.0)),
-                self.px(board(14.0)),
-            ),
-            border: UiRect::top(px(if place == 0 { 0 } else { 1 })),
-            flex_shrink: 0.0,
-            ..default()
-        })
+        list.spawn((
+            NoteBody(id),
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: self.px(board(4.0)),
+                padding: UiRect::new(
+                    self.px(board(12.0)),
+                    self.px(board(12.0)),
+                    self.px(board(12.0)),
+                    self.px(board(14.0)),
+                ),
+                border: UiRect::top(px(if ruled { 1 } else { 0 })),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+        ))
         .insert(BorderColor::all(palette.line))
         .with_children(|body| {
-            body.spawn(Node {
+            let mut label = body.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: self.px(board(10.0)),
                 flex_wrap: FlexWrap::Wrap,
                 row_gap: self.px(board(4.0)),
                 ..default()
-            })
-            .with_children(|label| {
+            });
+            if note.kept.is_some() {
+                label
+                    .insert((NoteLabel(id), Named(self::label(place))))
+                    .observe(label_pressed)
+                    .observe(keeps_focus);
+            }
+            label.with_children(|label| {
                 let mark = match &note.kept {
                     Some(source) => self.marks.token(whom(source, shown)),
                     None => self.marks.note.clone(),
@@ -1101,6 +1555,7 @@ impl Drawing<'_> {
                             );
                         });
                 }
+                self.note_controls(label, place, id, note.kept.is_some());
             });
             let (set, ink) = if note.kept.is_some() {
                 (WRITTEN, palette.ink)
@@ -1374,6 +1829,8 @@ mod tests {
         app.insert_resource(look)
             .insert_resource(shown)
             .insert_resource(journal)
+            .insert_resource(Reading::default())
+            .init_resource::<InputFocus>()
             .add_systems(Update, keys);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
         app.update();
@@ -1451,6 +1908,151 @@ mod tests {
         let mut app = keyboard(folder.path(), 0);
         press(&mut app, KeyCode::KeyB, true);
         assert!(!app.world().resource::<Journal>().open());
+    }
+
+    /// A journal opened on `notes`, each named by its place counted from one.
+    fn holding(folder: &Path, notes: Vec<Note>) -> Journal {
+        let mut journal = Journal::new(Book::at(&folder.join("free-play.journal")));
+        journal.opened("Ilse Varrow", "Mill");
+        for note in notes {
+            journal.push(note);
+        }
+        journal
+    }
+
+    fn ids(journal: &Journal) -> Vec<u64> {
+        journal.notes.iter().map(|(id, _)| *id).collect()
+    }
+
+    #[test]
+    fn a_note_moves_one_place_and_a_deleted_one_comes_back_where_its_line_stands_each_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let book = Book::at(&folder.path().join("free-play.journal"));
+        let (first, second, third) = (
+            kept(5, "Garrow Teague", 2, Some(&["you", "the GM"])),
+            own("Watch the wheel.", 3),
+            kept(9, "The GM", 3, None),
+        );
+        let mut journal = holding(
+            folder.path(),
+            vec![first.clone(), second.clone(), third.clone()],
+        );
+        assert!(journal.shift(3, true));
+        assert_eq!(ids(&journal), [1, 3, 2]);
+        assert!(journal.shift(3, true));
+        assert!(!journal.shift(3, true), "The first note moves no higher");
+        assert!(!journal.shift(2, false), "The last no lower");
+        assert_eq!(ids(&journal), [3, 1, 2]);
+        journal.save();
+        assert_eq!(
+            book.notes("Ilse Varrow", "Mill"),
+            Ok(vec![third.clone(), first.clone(), second.clone()]),
+            "The order is kept"
+        );
+
+        // A deleted note leaves its line in its place, and is not kept.
+        assert!(journal.delete(1));
+        assert_eq!(ids(&journal), [3, 2]);
+        assert_eq!(journal.deleted.as_ref().map(|line| line.place), Some(1));
+        journal.save();
+        assert_eq!(
+            book.notes("Ilse Varrow", "Mill"),
+            Ok(vec![third.clone(), second.clone()])
+        );
+        // Undo puts back its text, its label and its place, and gives it focus.
+        assert!(journal.undo());
+        assert_eq!(ids(&journal), [3, 1, 2]);
+        assert_eq!(journal.notes[1].1, first);
+        assert_eq!(journal.notes[1].1.label(), "Garrow Teague \u{b7} beat 2");
+        assert_eq!(journal.focus_next, Some(1));
+        assert!(journal.deleted.is_none(), "The line is gone");
+        assert!(!journal.undo(), "There is nothing more to undo");
+        journal.save();
+        assert_eq!(
+            book.notes("Ilse Varrow", "Mill"),
+            Ok(vec![third.clone(), first.clone(), second.clone()])
+        );
+
+        // Another deletion takes the place of the line: the note deleted first is gone.
+        journal.delete(3);
+        journal.delete(2);
+        assert_eq!(ids(&journal), [1]);
+        assert!(journal.undo());
+        assert_eq!(
+            ids(&journal),
+            [1, 2],
+            "Only the note deleted last comes back"
+        );
+        journal.save();
+        assert_eq!(book.notes("Ilse Varrow", "Mill"), Ok(vec![first, second]));
+    }
+
+    #[test]
+    fn from_the_keyboard_a_note_moves_goes_to_its_moment_and_back_and_is_deleted() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path(), 0);
+        let journal = holding(
+            folder.path(),
+            vec![
+                kept(5, "Garrow Teague", 2, None),
+                own("Watch the wheel.", 3),
+                kept(9, "The GM", 3, None),
+            ],
+        );
+        let mut reading = Reading::default();
+        reading.opened(("Ilse Varrow".to_owned(), "Mill".to_owned()), 12, None);
+        app.insert_resource(journal).insert_resource(reading);
+        let focus = |app: &mut App, id: u64| {
+            let field = app.world_mut().spawn(NoteField(id)).id();
+            app.world_mut()
+                .resource_mut::<InputFocus>()
+                .set(field, FocusCause::Navigated);
+        };
+        let order = |app: &App| ids(app.world().resource::<Journal>());
+        let visiting = |app: &App| app.world().resource::<Reading>().visiting();
+
+        // Ctrl+Up and Ctrl+Down move the note with focus.
+        focus(&mut app, 3);
+        press(&mut app, KeyCode::ArrowUp, true);
+        assert_eq!(order(&app), [1, 3, 2]);
+        press(&mut app, KeyCode::ArrowUp, true);
+        press(&mut app, KeyCode::ArrowUp, true);
+        assert_eq!(order(&app), [3, 1, 2]);
+        press(&mut app, KeyCode::ArrowDown, true);
+        assert_eq!(order(&app), [1, 3, 2]);
+        press(&mut app, KeyCode::ArrowDown, false);
+        assert_eq!(
+            order(&app),
+            [1, 3, 2],
+            "An arrow alone moves the caret only"
+        );
+
+        // Ctrl+M goes to the moment of the note with focus, and again returns.
+        press(&mut app, KeyCode::KeyM, true);
+        assert_eq!(visiting(&app), Some(9));
+        assert!(!app.world().resource::<Reading>().follows());
+        focus(&mut app, 1);
+        press(&mut app, KeyCode::KeyM, true);
+        assert_eq!(visiting(&app), Some(5), "Another note's moment, from there");
+        press(&mut app, KeyCode::KeyM, true);
+        assert_eq!(visiting(&app), None);
+        assert!(
+            app.world().resource::<Reading>().follows(),
+            "Back where the reader was, at the newest entry"
+        );
+        // A note of the owner's own has no moment.
+        focus(&mut app, 2);
+        press(&mut app, KeyCode::KeyM, true);
+        assert_eq!(visiting(&app), None);
+
+        // Ctrl+D deletes the note with focus, and its line is to have focus, for Enter to
+        // undo.
+        focus(&mut app, 3);
+        press(&mut app, KeyCode::KeyD, true);
+        let journal = app.world().resource::<Journal>();
+        assert_eq!(ids(journal), [1, 2]);
+        assert_eq!(journal.deleted.as_ref().map(|line| line.place), Some(1));
+        assert!(journal.focus_undo);
     }
 
     #[test]

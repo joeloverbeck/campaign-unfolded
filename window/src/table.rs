@@ -38,6 +38,10 @@ pub struct Launch {
     /// The file in that folder that keeps the owner's journal at this table, each
     /// character's notes apart. The window alone reads and writes it.
     pub journal: PathBuf,
+    /// Whether the window is a sitting's, which `campaign` opened: closing it leaves the
+    /// sitting, and its panel offers "Leave for now".
+    #[serde(default)]
+    pub sitting: bool,
 }
 
 impl Launch {
@@ -55,6 +59,9 @@ pub enum Heard {
     Seat(Box<View>),
     /// The window no longer plays its seat, or cannot reach the table: the table's words.
     Gone(String),
+    /// The sitting stopped after a seat's inspection failed: nothing more reaches the
+    /// window, which reads on. The table's words.
+    SittingStopped(String),
     /// The table's answer to what the window sent: its words when it did what the window
     /// asked, or why it did not.
     Answered(Result<String, String>),
@@ -205,6 +212,7 @@ fn follow(launch: &Launch, identity: &OnceLock<String>, posting: &Posting) {
                 }
             }
             Some("replaced") => {}
+            Some("stopped") => return posting.post(Heard::SittingStopped(reason(&answer))),
             _ => return posting.post(Heard::Gone(reason(&answer))),
         }
         request = json!({"op": "follow", "identity": joined});
@@ -285,6 +293,7 @@ mod tests {
             drafts: folder.path().join("drafts"),
             reading: folder.path().join("reading"),
             journal: folder.path().join("journal"),
+            sitting: false,
         };
         let posted_when_woken = Arc::new(Mutex::new(Vec::new()));
         let (wakes, posted) = (posted_when_woken.clone(), Arc::new(OnceLock::new()));

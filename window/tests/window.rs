@@ -3949,6 +3949,361 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     let _ = &mut moment.owner;
 }
 
+impl Seat {
+    /// Rest the pointer on the component `name`: the window's response once it has settled.
+    fn points(&self, name: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let pointed = self.ask(&json!({"op": "point", "revision": revision, "component": name}));
+        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
+        self.settled()
+    }
+
+    /// Rest the pointer on the note at `place`, and press its control `does` that shows
+    /// there: the window's response once it has settled.
+    fn presses_on_note(&self, place: usize, does: &str) -> Value {
+        self.points(&format!("journal:note:{place}"));
+        self.presses_in_composer(&format!("journal:{does}:{place}"))
+    }
+}
+
+/// The names of the note controls that show, as a response's layout gives them.
+fn note_controls(response: &Value) -> Vec<String> {
+    journal_layout(response)["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|control| control["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The texts of the journal's notes, in order, as a response's report gives them.
+fn note_texts(response: &Value) -> Vec<String> {
+    notes(response)
+        .iter()
+        .map(|note| note["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The texts of the notes kept in the journal's file, in order.
+fn kept_texts(data: &Path) -> Vec<String> {
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(journal_file(data)).unwrap()).unwrap();
+    on_disk["Ilse Varrow"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .map_or_else(Vec::new, |notes| {
+            notes
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|note| note["text"].as_str().unwrap().to_owned())
+                .collect()
+        })
+}
+
+/// The window is at the moment of the entry at `index`: the entry shows in the view and is
+/// marked, and the way back stands whole at the rail's edge.
+fn at_the_moment(response: &Value, index: usize) {
+    let report = &response["observation"];
+    assert_eq!(
+        report["visiting"]["entry"], index,
+        "{:#}",
+        report["visiting"]
+    );
+    assert_eq!(report["visiting"]["back"], "Back to where you were");
+    assert_eq!(report["marked"], index, "The entry is marked");
+    let (first, last) = in_view(response);
+    assert!(
+        first as usize <= index && index <= last as usize,
+        "The entry {index} is in view: {:?}",
+        (first, last)
+    );
+    assert_eq!(
+        response["table"]["back"]["whole"], true,
+        "{:#}",
+        response["table"]["back"]
+    );
+    assert_eq!(response["table"]["follows_newest"], false);
+}
+
+#[test]
+fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_returns_the_reader_with_nothing_read()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        gm: _gm,
+        mut garrow,
+        mut maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+
+    // An entry from the conversation's start is kept, and a note of the owner's own is
+    // written. The reader returns to the newest entry, where the kept one is out of view.
+    let mut start = seat.scrolls(32.0);
+    for _ in 0..20 {
+        if start["table"]["top"]["entry"] == 0 && start["table"]["top"]["into"] == 0.0 {
+            break;
+        }
+        start = seat.scrolls(32.0);
+    }
+    let stream = by_entry(&start["observation"]);
+    let (first, last) = in_view(&start);
+    let early = (first as usize..=last as usize)
+        .find(|index| {
+            stream[*index]["rule"].is_null()
+                && stream[*index]["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+        })
+        .expect("An entry at the start");
+    seat.keeps(early);
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:1", "Who keeps the wheel");
+    seat.presses_in_composer(WORDS);
+    let mut newest = seat.scrolls(-32.0);
+    for _ in 0..20 {
+        if newest["table"]["follows_newest"] == true {
+            break;
+        }
+        newest = seat.scrolls(-32.0);
+    }
+    assert_eq!(newest["table"]["follows_newest"], true);
+    assert!(
+        (in_view(&newest).0 as usize) > early,
+        "The kept entry is out of view"
+    );
+    assert_eq!(newest["observation"]["below"], Value::Null);
+
+    // A note of the owner's own has no arrow to a moment; a kept note has.
+    let own = seat.points("journal:note:1");
+    assert_eq!(
+        note_controls(&own),
+        ["journal:delete:1", "journal:down:1", "journal:up:1"]
+    );
+    let kept = seat.points("journal:note:0");
+    assert_eq!(
+        note_controls(&kept),
+        [
+            "journal:delete:0",
+            "journal:down:0",
+            "journal:go:0",
+            "journal:up:0"
+        ]
+    );
+    seat.captures(&pictures.join("note-in-hand-dark-3072x1728.png"));
+
+    // At the newest entry, the arrow brings the kept entry into view and marks it. Nothing
+    // is read and nothing is marked unread.
+    let reading_file = data.join("campaign-unfolded/free-play.reading");
+    let read = std::fs::read(&reading_file).unwrap();
+    let went = seat.presses_on_note(0, "go");
+    at_the_moment(&went, early);
+    assert_eq!(went["observation"]["below"], Value::Null);
+    assert_eq!(mark_of(&went["observation"]), None);
+    std::fs::create_dir_all(&pictures).unwrap();
+    seat.captures(&pictures.join("moment-marked-dark-3072x1728.png"));
+    seat.looks("theme-light");
+    let again = seat.presses_on_note(0, "go");
+    at_the_moment(&again, early);
+    seat.captures(&pictures.join("moment-marked-light-3072x1728.png"));
+    // The mark is for a moment: it is gone two seconds later, and the reader is still there.
+    let later = seat.advances(150);
+    assert_eq!(later["observation"]["marked"], Value::Null);
+    assert_eq!(later["observation"]["visiting"]["entry"], early);
+    seat.looks("theme-dark");
+    // One press returns the reader to the newest entry.
+    let back = seat.presses("back");
+    assert_eq!(back["table"]["follows_newest"], true);
+    assert_eq!(
+        in_view(&back),
+        in_view(&newest),
+        "The reader is where they were"
+    );
+    assert_eq!(back["observation"]["visiting"], Value::Null);
+    assert_eq!(back["table"]["back"], Value::Null, "The way back is gone");
+    assert_eq!(back["observation"]["below"], Value::Null);
+    assert_eq!(std::fs::read(&reading_file).unwrap(), read);
+
+    // Up the conversation, with an entry unread below the mark, the note's label goes to the
+    // moment too. The reader reads around it, and nothing is read or marked; one press
+    // returns them to their place.
+    seat.scrolls(6.0);
+    acts(
+        &mut maren,
+        "ask_gm",
+        json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
+    );
+    let up = seat.until("Maren's question", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): question")
+    });
+    assert_eq!(up["observation"]["below"]["count"], 1);
+    let mark = mark_of(&up["observation"]);
+    assert!(mark.is_some(), "The arrival is marked");
+    let read = std::fs::read(&reading_file).unwrap();
+    let went = seat.presses_in_composer("journal:label:0");
+    at_the_moment(&went, early);
+    let around = seat.scrolls(-2.0);
+    assert_eq!(around["observation"]["visiting"]["entry"], early);
+    for response in [&went, &around] {
+        assert_eq!(response["observation"]["below"], up["observation"]["below"]);
+        assert_eq!(mark_of(&response["observation"]), mark, "The mark stays");
+    }
+    assert_eq!(
+        std::fs::read(&reading_file).unwrap(),
+        read,
+        "Nothing at the moment is read"
+    );
+    let back = seat.presses("back");
+    assert_eq!(back["table"]["top"]["entry"], up["table"]["top"]["entry"]);
+    let into = |response: &Value| response["table"]["top"]["into"].as_f64().unwrap();
+    assert!(
+        (into(&back) - into(&up)).abs() < 0.02,
+        "The reader is where they were: {} {}",
+        back["table"]["top"],
+        up["table"]["top"]
+    );
+    assert_eq!(in_view(&back), in_view(&up));
+    assert_eq!(back["table"]["follows_newest"], false);
+    assert_eq!(back["observation"]["below"], up["observation"]["below"]);
+    assert_eq!(mark_of(&back["observation"]), mark);
+
+    // After the window closes and opens again, and new entries arrive, the note finds its
+    // entry.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    seat.until("the journal", |report| report["journal"]["count"] == 2);
+    says(
+        &mut garrow,
+        4,
+        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
+    );
+    seat.until("Garrow's say", garrow_has_spoken);
+    let went = seat.presses_on_note(0, "go");
+    at_the_moment(&went, early);
+    assert_eq!(
+        by_entry(&went["observation"])[early]["text"],
+        notes(&went)[0]["text"],
+        "It is the entry the note was kept from"
+    );
+}
+
+#[test]
+fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_when_the_window_opens_again()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        gm: _gm,
+        garrow: _garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    let stream = by_entry(&first["observation"]);
+    let (top, bottom) = in_view(&first);
+    let chosen: Vec<usize> = (top as usize + 1..bottom as usize)
+        .filter(|index| stream[*index]["rule"].is_null())
+        .take(3)
+        .collect();
+    assert_eq!(chosen.len(), 3);
+    for index in &chosen {
+        seat.keeps(*index);
+    }
+    let start = seat.settled();
+    let [a, b, c] = <[String; 3]>::try_from(note_texts(&start)).unwrap();
+    let (a, b, c) = (a.as_str(), b.as_str(), c.as_str());
+
+    // Each moves one place, down or up.
+    let moved = seat.presses_on_note(0, "down");
+    assert_eq!(note_texts(&moved), [b, a, c]);
+    let moved = seat.presses_on_note(2, "up");
+    assert_eq!(note_texts(&moved), [b, c, a]);
+    assert_eq!(kept_texts(&data), [b, c, a]);
+
+    // The order is kept when the window closes and opens again.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("the journal", |report| report["journal"]["count"] == 3);
+    assert_eq!(note_texts(&reopened), [b, c, a]);
+
+    // A deleted note leaves a line in its place, with "Undo", and is not kept.
+    let deleted = seat.presses_on_note(1, "delete");
+    assert_eq!(note_texts(&deleted), [b, a]);
+    assert_eq!(journal(&deleted)["deleted"]["place"], 1);
+    let line = &journal_layout(&deleted)["deleted"];
+    assert_eq!(line["texts"], json!(["Note deleted", "Undo"]), "{line:#}");
+    let fields = journal_layout(&deleted)["notes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let y = |at: &Value| rect(at)[1];
+    assert!(
+        y(&fields[0]["at"]) < y(&line["at"]) && y(&line["at"]) < y(&fields[1]["at"]),
+        "The line stands in the note's place: {line:#} {fields:#?}"
+    );
+    assert_eq!(kept_texts(&data), [b, a]);
+    in_both_themes(&seat, &pictures, "note-deleted");
+
+    // Undo puts back its text, its label and its place.
+    let undone = seat.presses_in_composer("journal:undo");
+    assert_eq!(notes(&undone), notes(&reopened), "As it was");
+    assert_eq!(journal(&undone)["deleted"], Value::Null);
+    assert_eq!(journal_layout(&undone)["deleted"], Value::Null);
+    assert_eq!(kept_texts(&data), [b, c, a]);
+
+    // Another deletion takes the place of the line: the note deleted first is gone.
+    seat.presses_on_note(0, "delete");
+    let twice = seat.presses_on_note(0, "delete");
+    assert_eq!(note_texts(&twice), [a]);
+    assert_eq!(journal(&twice)["deleted"]["place"], 0);
+    let undone = seat.presses_in_composer("journal:undo");
+    assert_eq!(note_texts(&undone), [c, a]);
+
+    // Deleting the note being written gives its line's "Undo" the focus, and Enter undoes.
+    seat.presses_in_composer("journal:note:0");
+    let deleted = seat.presses_on_note(0, "delete");
+    assert_eq!(note_texts(&deleted), [a]);
+    assert_eq!(deleted["observation"]["composer"]["focus"], "journal:undo");
+    let undone = seat.keys("Enter");
+    assert_eq!(note_texts(&undone), [c, a]);
+    assert_eq!(
+        undone["observation"]["composer"]["focus"], "journal:note:0",
+        "The note has the focus again"
+    );
+
+    // A note deleted when the window closes stays deleted, and its line is gone.
+    seat.presses_in_composer(WORDS);
+    seat.presses_on_note(1, "delete");
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("the journal", |report| report["journal"]["count"] == 1);
+    assert_eq!(note_texts(&reopened), [c]);
+    assert_eq!(journal(&reopened)["deleted"], Value::Null);
+    assert_eq!(journal_layout(&reopened)["deleted"], Value::Null);
+}
+
 /// The selection, as a response's report gives it.
 fn selection(response: &Value) -> &Value {
     &response["observation"]["selection"]
