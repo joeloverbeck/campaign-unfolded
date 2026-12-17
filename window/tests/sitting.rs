@@ -3582,6 +3582,21 @@ fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_c
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
     let window = Window::opened(&machine);
+    // While the sitting runs, the command takes no seat back, named table or not: the
+    // sitting's terminal does. Maren stays handed over, as the refusal below shows.
+    for args in [
+        &["mill", "--take-back", "maren"][..],
+        &["--take-back", "maren"],
+    ] {
+        let refused = machine.starts(args).fails();
+        assert!(
+            refused.contains(
+                "The table mill is open: take the seat back at its terminal, /take-back maren."
+            ),
+            "{refused}"
+        );
+    }
+    machine.plays("maren", "get_context", json!({}));
     // Ilse, the one character the owner holds, is handed over, and the owner leaves.
     sitting.types("/hand-over ilse=codex");
     let handed = sitting.sees("Ilse Varrow's client is up.");

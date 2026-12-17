@@ -214,14 +214,10 @@ fn arranged_table(
     Ok((name, arranged))
 }
 
-/// The command that starts the table `name` again: bare where it is the table opened last,
-/// `last`, as the owner started it.
-fn start_command(name: &str, last: bool) -> String {
-    if last {
-        "campaign".to_owned()
-    } else {
-        format!("campaign {name}")
-    }
+/// The command that starts a table again as the owner named it: bare for the table opened
+/// last, or with the table's name, `named`.
+fn start_command(named: Option<&str>) -> String {
+    named.map_or_else(|| "campaign".to_owned(), |name| format!("campaign {name}"))
 }
 
 /// The owner takes `seat` back at the table `name`, which `again` starts, while no sitting
@@ -230,11 +226,12 @@ fn take_back(name: &str, arranged: &Arranged, seat: &str, again: &str) -> Result
     let scene = scene_of(arranged)?;
     let store = &arranged.store;
     let socket = store.with_extension("sock");
-    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
-        return Err(format!(
-            "The table {name} is open: take the seat back at its terminal, /take-back {seat}."
-        ));
-    }
+    opening::no_table_runs(name, &socket).map_err(|_| {
+        format!("The table {name} is open: take the seat back at its terminal, /take-back {seat}.")
+    })?;
+    // Claim the socket while the store changes, as a table does: a sitting of the table
+    // that starts meanwhile finds it open, and starts nothing.
+    let _claimed = Running::open(&socket)?;
     if !store.exists() {
         return Err(format!(
             "The table's store, {}, is not there, so no seat of it can be taken back. Restore \
@@ -425,21 +422,18 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     let (name, arranged, setting_up, again) = match asked {
         Asked::Last => {
             let (name, arranged) = arranged_table(&arrangement, None)?;
-            let again = start_command(&name, true);
+            let again = start_command(None);
             (name, arranged, None, Some(again))
         }
         Asked::Named(name) => {
+            let again = start_command(Some(&name));
             let (name, arranged) = arranged_table(&arrangement, Some(name))?;
-            let again = start_command(&name, false);
             (name, arranged, None, Some(again))
         }
         Asked::TakeBack { table, seat } => {
-            let last = table.is_none();
+            let again = start_command(table.as_deref());
             let (name, arranged) = arranged_table(&arrangement, table)?;
-            print!(
-                "{}",
-                take_back(&name, &arranged, &seat, &start_command(&name, last))?
-            );
+            print!("{}", take_back(&name, &arranged, &seat, &again)?);
             return Ok(());
         }
         Asked::SetUp(set_up) => {
