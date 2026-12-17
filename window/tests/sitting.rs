@@ -1200,6 +1200,10 @@ impl MidBeat {
             shown.contains("To come back to it: campaign\n"),
             "The terminal did not say how to come back:\n{shown}"
         );
+        assert!(
+            shown.contains("your drafts, your journal and where you stopped reading"),
+            "The terminal did not say what was saved:\n{shown}"
+        );
         self.machine.nothing_runs(&self.sitting);
         assert!(
             !self.machine.tmux_serves(),

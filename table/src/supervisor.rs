@@ -6,12 +6,13 @@
 //!
 //! **Leaving.** "Leave for now" in the window's panel closes the window, and closing the
 //! window is the same act. So is the end of the terminal's input, an interrupt, the
-//! terminal's hang-up, a stop signal, and a window that fails. Each closes the window if it
-//! still runs, then ends every client as `scripts/seat-windows close` does, while the table
-//! goes on answering the seats' requests, each recorded whole or not at all; then the held
-//! waits are answered as when any table closes, so no seat is told that the owner left,
-//! and the table stops. What the window keeps, the drafts and how far the conversation was
-//! read, it saves as the owner goes, so a window that fails loses none of it.
+//! terminal's hang-up, a stop signal, and a window that fails. Each answers the held waits
+//! at once, as when any table closes, so no seat is told that the owner left
+//! ([`crate::Running::sit`]); then it closes the window if it still runs and ends every
+//! client as `scripts/seat-windows close` does, while the table goes on answering the
+//! seats' requests, each recorded whole or not at all; and the table stops. What the window
+//! keeps, the drafts, the journal and how far the conversation was read, it saves as the
+//! owner goes, so a window that fails loses none of it.
 //!
 //! **Going on or starting afresh.** Each seat's client continues its earlier session under
 //! the seat's present controller, where it has one ([`Start::of`]). One whose launcher
@@ -1288,8 +1289,8 @@ impl Supervisor {
             .held_beat()
             .map_or_else(String::new, |beat| format!(" {beat}"));
         format!(
-            "Everything is saved and closed: the scene as it stands, your drafts and where \
-             you stopped reading. No window, client or table of {name} runs.{beat}\nTo come \
+            "Everything is saved and closed: the scene as it stands, your drafts, your journal \
+             and where you stopped reading. No window, client or table of {name} runs.{beat}\nTo come \
              back to it: campaign\n(or campaign {name} once you have opened another table)\n",
             name = self.name
         )
