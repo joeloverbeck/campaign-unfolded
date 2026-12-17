@@ -12,6 +12,18 @@
 //! waits are answered as when any table closes, so no seat is told that the owner left,
 //! and the table stops. What the window keeps, the drafts and how far the conversation was
 //! read, it saves as the owner goes, so a window that fails loses none of it.
+//!
+//! **Going on or starting afresh.** Each seat's client continues its earlier session under
+//! the seat's present controller, where it has one ([`Start::of`]). One whose launcher
+//! ends before its session calls the table, as when it refuses to continue, gets one fresh
+//! session, which the table brings up to date when it calls; a fresh session that does the
+//! same gets nothing more. A client still open that has not called the table in time is
+//! left open: the owner is told how to look at it. Nothing retries by itself.
+//!
+//! **Coming back after a sitting that was killed.** The window ends with the command,
+//! however it ends ([`Windowing::in_a_sitting`]); the clients do not. The next start of
+//! the table ends what its own `tmux` server still runs before its clients start
+//! ([`Supervisor::end_what_was_left`]), and touches no other server.
 
 use crate::admission::Client;
 use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals};
@@ -58,7 +70,12 @@ pub struct Seat {
     pub client: Client,
     /// The seat's launch file for its present controller.
     pub file: PathBuf,
-    pub start: Start,
+}
+
+/// A seat whose client the sitting started, and how its latest session started.
+struct Started {
+    seat: Seat,
+    start: Start,
 }
 
 /// The owner's window, while the sitting holds it.
@@ -83,6 +100,10 @@ pub struct Supervisor {
     leaving: bool,
     /// Where the launchers' lines to type are kept while the clients start.
     captures: Arc<Captures>,
+    /// The seats whose clients the sitting started.
+    started: Vec<Started>,
+    /// How long a seat's client has, from its start, to call the table.
+    patience: Duration,
 }
 
 impl Supervisor {
@@ -99,7 +120,33 @@ impl Supervisor {
             stopped: Arc::new(AtomicBool::new(false)),
             leaving: false,
             captures: Arc::new(Captures::new()),
+            started: Vec::new(),
+            patience: PATIENCE,
         }
+    }
+
+    /// Give each seat's client `patience`, from its start, to call the table, in place of
+    /// [`PATIENCE`].
+    pub fn patience(mut self, patience: Duration) -> Self {
+        self.patience = patience;
+        self
+    }
+
+    /// End the clients an earlier sitting of this table left running on its `tmux` server,
+    /// as a sitting that was killed leaves them, and the server: what to tell the owner.
+    /// No other server is touched.
+    pub fn end_what_was_left(&self) -> String {
+        let left = self.terminals.windows();
+        self.terminals.close(&left);
+        self.terminals.end();
+        if left.is_empty() {
+            return String::new();
+        }
+        format!(
+            "An earlier sitting of {} left clients running at {}: they are closed now.\n",
+            self.name,
+            left.join(", ")
+        )
     }
 
     /// Open the owner's window, which joins with `credential` to play `pc`, and hear when
@@ -131,16 +178,18 @@ impl Supervisor {
         Ok(format!("The window opens for {pc}: play there.\n"))
     }
 
-    /// Start every seat's client at once, each in its own terminal, and hear what becomes
-    /// of each as it starts. A client that cannot be opened closes those already opened.
+    /// Start every seat's client at once, each in its own terminal, continuing its earlier
+    /// session where it has one, and hear what becomes of each as it starts. A client that
+    /// cannot be opened closes those already opened.
     pub fn start_clients(&mut self, seats: &[Seat]) -> Result<String, String> {
         let mut arriving = Vec::new();
         let mut said = String::new();
         for seat in seats {
+            let start = Start::of(&seat.file);
             let opened = self.terminals.open(
                 &seat.seat,
                 &self.launcher,
-                seat.start,
+                start,
                 &seat.file,
                 &self.captures.0,
             );
@@ -154,10 +203,18 @@ impl Supervisor {
                 }
             }
             said.push_str(&format!(
-                "Starting {}'s {} session.\n",
+                "{} {}'s {} session.\n",
+                match start {
+                    Start::Fresh => "Starting",
+                    Start::Resumed => "Continuing",
+                },
                 seat.name,
                 seat.client.title()
             ));
+            self.started.push(Started {
+                seat: seat.clone(),
+                start,
+            });
         }
         if !arriving.is_empty() {
             said.push_str(&format!("{}\n", self.terminals.watching()));
@@ -168,30 +225,35 @@ impl Supervisor {
         Ok(said)
     }
 
-    /// Hear, on a thread of its own, what becomes of `arriving`'s client as it starts.
+    /// Hear, on a thread of its own, what becomes of `arriving`'s client as it starts, up
+    /// to its session's first call to the table.
     fn arrive(&self, name: String, arriving: Arriving) {
         let terminals = self.terminals.clone();
         let inspector = self.launcher.clone();
         let stopped = self.stopped.clone();
         let wake = self.wake.clone();
+        let patience = self.patience;
         // The captures are kept until every client has started.
         let captures = self.captures.clone();
         std::thread::spawn(move || {
             let _captures = captures;
             let file = arriving.file.clone();
-            terminals.arrive(
-                &arriving,
-                &inspector,
-                PATIENCE,
-                &|| stopped.load(Ordering::SeqCst),
-                &mut |heard| {
-                    wake.tell(Told::Seat(SeatNews {
-                        name: name.clone(),
-                        file: file.clone(),
-                        heard,
-                    }));
-                },
-            );
+            let stopped = || stopped.load(Ordering::SeqCst);
+            let mut tell = |heard| {
+                wake.tell(Told::Seat(SeatNews {
+                    name: name.clone(),
+                    file: file.clone(),
+                    heard,
+                }));
+            };
+            let mut up = false;
+            terminals.arrive(&arriving, &inspector, patience, &stopped, &mut |heard| {
+                up |= matches!(heard, Heard::Up(_));
+                tell(heard);
+            });
+            if up {
+                terminals.first_call(&arriving, patience, &stopped, &mut tell);
+            }
         });
     }
 
@@ -232,8 +294,12 @@ impl Supervisor {
     }
 
     /// What became of a seat's client as it started, in words for the owner.
-    fn seat_news(&self, news: SeatNews) -> String {
+    fn seat_news(&mut self, news: SeatNews) -> String {
         let SeatNews { name, file, heard } = news;
+        let seat = self
+            .started
+            .iter()
+            .position(|started| started.seat.file == file);
         let file = crate::admission::shell_word(file.display());
         let launcher = crate::admission::shell_word(self.launcher.display());
         match heard {
@@ -245,13 +311,48 @@ impl Supervisor {
                  only: {launcher} --inspect {file}\n"
             ),
             Heard::Up(_) => format!("{name}'s client is up.\n"),
-            Heard::EndedBeforeReady => format!(
-                "{name}'s client ended before its session was ready. To see why, run it by \
-                 hand: {launcher} --launch {file}\n"
-            ),
+            Heard::EndedBeforeCalling => match seat {
+                Some(seat) if self.started[seat].start == Start::Resumed => {
+                    self.started[seat].start = Start::Fresh;
+                    let seat = self.started[seat].seat.clone();
+                    match self.terminals.open(
+                        &seat.seat,
+                        &self.launcher,
+                        Start::Fresh,
+                        &seat.file,
+                        &self.captures.0,
+                    ) {
+                        Ok(arriving) => {
+                            self.arrive(seat.name, arriving);
+                            format!(
+                                "{name}'s session could not be continued: its client ended \
+                                 before it called the table. Starting one fresh session for \
+                                 it, which the table brings up to date.\n"
+                            )
+                        }
+                        Err(why) => format!(
+                            "{name}'s session could not be continued, and no fresh one could \
+                             be started: {why}\n"
+                        ),
+                    }
+                }
+                _ => format!(
+                    "{name}'s client ended before it called the table, and nothing more is \
+                     started for it. To see why, run it by hand: {launcher} --launch {file}\n"
+                ),
+            },
             Heard::NotReady(missing) => format!(
                 "{name} was not ready after {} seconds: {missing}. Its client stays open.\n{}\n",
-                PATIENCE.as_secs(),
+                self.patience.as_secs(),
+                self.terminals.watching()
+            ),
+            Heard::Called => String::new(),
+            Heard::Silent => format!(
+                "{name}'s client is open but has not called the table in {} seconds, as when \
+                 it is at a usage limit. Nothing replaces it, and its session stays open: look \
+                 at it in its window, {}.\n{}\n",
+                self.patience.as_secs(),
+                seat.map_or("", |seat| self.started[seat].seat.seat.as_str()),
                 self.terminals.watching()
             ),
         }

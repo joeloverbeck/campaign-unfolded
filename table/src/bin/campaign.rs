@@ -5,7 +5,6 @@
 
 use campaign_table::admission::Client;
 use campaign_table::arrangement::{Arranged, Arrangement, Played, nameable};
-use campaign_table::clients::Start;
 use campaign_table::handing::Handing;
 use campaign_table::private::data_folder;
 use campaign_table::scene::{FREE_PLAY, GM, Scene};
@@ -36,7 +35,9 @@ the table's store, which stays right when the two disagree.
 
 To leave for now, press Leave for now in the window's panel, or close the window: the
 window and every client close, the table stops, and everything is kept as it stands.
-Ctrl-C here, or closing this terminal, does the same. The same command goes on from there."
+Ctrl-C here, or closing this terminal, does the same. The same command goes on from there:
+each seat continues its own client session, or gets one fresh session when its client ends
+before it calls the table."
         .to_owned()
 }
 
@@ -333,7 +334,6 @@ fn sit(args: Vec<String>) -> Result<(), String> {
             name: capitalized(control.pc),
             client,
             file: handing.write_launch(control)?,
-            start: Start::Fresh,
         });
     }
     let window = std::env::var_os("CAMPAIGN_WINDOW_PROGRAM")
@@ -344,11 +344,21 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         .offer_window(character.id)
         .map_err(|refused| refused.0)?;
     let mut supervisor = Supervisor::new(&name, &store, &bridge, running.wake());
+    // How long each seat's client has to call the table; the sitting's tests shorten it.
+    if let Some(seconds) = std::env::var("CAMPAIGN_SEAT_PATIENCE")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+    {
+        supervisor = supervisor.patience(std::time::Duration::from_secs(seconds));
+    }
     println!(
         "The table {name} is open: {}, kept in {}.",
         scene.title,
         store.display()
     );
+    // The table's socket is claimed, so no sitting of it runs: whatever its server still
+    // runs, a sitting that was killed left.
+    print!("{}", supervisor.end_what_was_left());
     print!(
         "{}",
         supervisor.open_window(&windowing, &credential, &capitalized(character.name))?

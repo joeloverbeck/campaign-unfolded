@@ -123,7 +123,9 @@ impl Windowing {
 
     /// The window of a sitting, which offers to leave it: closing the window leaves too.
     /// The window runs in a process group of its own, so that an interrupt at the
-    /// sitting's terminal reaches the sitting alone, which then closes the window.
+    /// sitting's terminal reaches the sitting alone, which then closes the window. It is
+    /// asked to stop when the thread that opened it ends, as when the sitting's command is
+    /// killed outright and closes nothing itself.
     pub fn in_a_sitting(mut self) -> Self {
         self.sitting = true;
         self
@@ -176,6 +178,16 @@ impl Windowing {
         if self.sitting {
             use std::os::unix::process::CommandExt;
             window.process_group(0);
+            // SAFETY: `prctl` is async-signal-safe, and nothing else runs in the child
+            // between its fork and its exec.
+            unsafe {
+                window.pre_exec(|| {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
         }
         window
             .spawn()

@@ -1,11 +1,12 @@
 //! A sitting started with the one command, `campaign`, as the owner starts it: the real
 //! `campaign` program in a scratch data folder, with the real table, the real seat bridge
 //! and the real window, which sits an agent seat in place of a display. Stand-in clients
-//! take the place of Claude Code: the real launcher, `campaign-seat --launch`, admits and
-//! starts each in a terminal of the table's own `tmux` server, as it would start Claude
-//! Code, and each shows a prompt, takes the line typed into it, and plays through the
-//! seat's real bridge, which its profile names. A stand-in can be told to drop, to refuse
-//! to continue, to stay silent and to leak.
+//! take the place of Claude Code and Codex: the real launcher, `campaign-seat --launch` or
+//! `--resume`, admits and starts each in a terminal of the table's own `tmux` server, as it
+//! would start the client, and each shows its client's prompt, takes the line typed into
+//! it or the opening given at launch, and plays through the seat's real bridge, which its
+//! profile names. A stand-in can be told to drop, to refuse to continue, to end before it
+//! calls the table, to stay silent and to leak.
 //!
 //! It needs `tmux` and a Vulkan adapter, so it runs in the local workspace check and not
 //! in hosted CI, as the window's other tests do. A missing tool fails it.
@@ -13,7 +14,7 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
-use campaign_table::admission::{Client, OPENING};
+use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
 use campaign_window::composer::WORDS;
 use serde_json::{Value, json};
@@ -57,25 +58,40 @@ const SET_UP: [&str; 13] = [
     "",
 ];
 
-/// The stand-in client: an ignored test of this binary, which the stand-in `claude` on
-/// the owner's PATH runs in place of a session, and which does nothing otherwise.
+/// The stand-in client: an ignored test of this binary, which the stand-in `claude` or
+/// `codex` on the owner's PATH runs in place of a session, and which does nothing
+/// otherwise.
 #[test]
-#[ignore = "the stand-in for Claude Code that a sitting's launcher starts; it does nothing alone"]
+#[ignore = "the stand-in for a client that a sitting's launcher starts; it does nothing alone"]
 fn stand_in_client() {
     let Some(here) = std::env::var_os("CAMPAIGN_STAND_IN") else {
         return;
     };
+    let client = std::env::var("CAMPAIGN_STAND_IN_CLIENT").unwrap_or_default();
     let args = std::env::var("CAMPAIGN_STAND_IN_ARGS").unwrap_or_default();
-    stand_in::play(Path::new(&here), &args);
+    stand_in::play(Path::new(&here), &client, &args);
 }
 
 mod stand_in {
     //! How a stand-in client plays, from the files the test writes beside it: its part,
-    //! `parts/<seat>.json`, with its `mode` (`plays`, `silent`, `refuses` or `leaks`); the
-    //! calls it is told to make, one JSON line each in `directions/<seat>-<epoch>`, or
-    //! `{"drop": true}` to end; and, while a file `hold` lies there, nothing at all. It
-    //! logs, in `logs/<seat>-<epoch>`, its process, its tool server's, the line typed into
-    //! it, and each answer, as JSON lines in `answers/<seat>-<epoch>`.
+    //! `parts/<seat>.json`, with its `mode` (`plays`, `silent`, `refuses`, `ends` or
+    //! `leaks`); the calls it is told to make, one JSON line each in
+    //! `directions/<seat>-<epoch>`, or `{"drop": true}` to end; and, while a file `hold`
+    //! lies there, nothing at all. It logs, in `logs/<seat>-<epoch>`, the client it stands
+    //! for, its process, its arguments, its tool server's process, the line typed into it
+    //! or the opening it was given at launch, and each answer, as JSON lines in
+    //! `answers/<seat>-<epoch>`.
+    //!
+    //! It starts as its client does (`admission::started`): Claude Code finds its tool
+    //! server in `mcp.json` in its folder, shows `❯` and takes a typed line, whether fresh
+    //! or continued (`--continue`); Codex finds it in the profile `--profile` names in its
+    //! home, shows `›`, and takes its opening as its last argument when fresh, or a typed
+    //! line when continued (`resume --last`).
+    //!
+    //! `refuses` ends at once when asked to continue, before its tool server starts, with
+    //! the words Claude Code 2.1.349 holds for a folder with no conversation to continue
+    //! (`table/src/clients.rs` says what is known of each client); started fresh, it plays.
+    //! `ends` ends at once however it is started.
 
     use super::support::play::Agent;
     use serde_json::{Value, json};
@@ -94,7 +110,50 @@ mod stand_in {
         writeln!(file, "{line}").unwrap();
     }
 
-    pub fn play(bin: &Path, args: &str) {
+    /// The seat's tool server as Codex's profile `profile` in its home names it: its
+    /// program, arguments and environment. The table writes each as a TOML basic string,
+    /// which reads as a JSON string.
+    fn codex_server(profile: &str) -> (String, Vec<String>, Vec<(String, String)>) {
+        let home = std::env::var_os("CODEX_HOME").expect("Codex is given its home");
+        let text = std::fs::read_to_string(Path::new(&home).join(format!("{profile}.config.toml")))
+            .unwrap();
+        let section = text
+            .split_once("[mcp_servers.campaign-seat]")
+            .expect("The profile names the seat's tool server")
+            .1;
+        let value = |key: &str| {
+            section
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{key} = ")))
+                .unwrap_or_else(|| panic!("The profile's tool server has no {key}"))
+                .to_owned()
+        };
+        let strings = |text: &str| -> Vec<String> {
+            let mut found = Vec::new();
+            let mut rest = text;
+            while let Some(start) = rest.find('"') {
+                let mut stream = serde_json::Deserializer::from_str(&rest[start..]).into_iter();
+                let string: String = stream.next().unwrap().unwrap();
+                rest = &rest[start + stream.byte_offset()..];
+                found.push(string);
+            }
+            found
+        };
+        let command = strings(&value("command")).remove(0);
+        let args = strings(&value("args"));
+        let env = value("env");
+        let (name, word) = env
+            .trim_start_matches(['{', ' '])
+            .split_once(" = ")
+            .unwrap();
+        (
+            command,
+            args,
+            vec![(name.to_owned(), strings(word).remove(0))],
+        )
+    }
+
+    pub fn play(bin: &Path, client: &str, args: &str) {
         let root = bin.parent().unwrap();
         let folder = std::env::current_dir().unwrap();
         let me = folder.file_name().unwrap().to_string_lossy().into_owned();
@@ -104,6 +163,7 @@ mod stand_in {
         std::panic::set_hook(Box::new(move |panic| {
             note(&logged, &format!("panic {panic}"))
         }));
+        note(&log, &format!("client {client}"));
         note(&log, &format!("pid {}", std::process::id()));
         note(&log, &format!("args {args}"));
         let part: Value = std::fs::read_to_string(root.join("parts").join(format!("{seat}.json")))
@@ -111,8 +171,19 @@ mod stand_in {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_else(|| json!({"mode": "plays"}));
         let mode = part["mode"].as_str().unwrap_or("plays");
-        if mode == "refuses" && args.contains("--continue") {
+        let codex = client == "codex";
+        let continued = if codex {
+            args.starts_with("resume --last ")
+        } else {
+            args.split_whitespace().any(|arg| arg == "--continue")
+        };
+        if mode == "refuses" && continued {
             eprintln!("No conversation found to continue");
+            note(&log, "refused");
+            std::process::exit(1);
+        }
+        if mode == "ends" {
+            note(&log, "ended");
             std::process::exit(1);
         }
         while root.join("hold").exists() {
@@ -121,27 +192,37 @@ mod stand_in {
         // The seat's tool server, as its profile names it. It runs in a process group of
         // its own, as a client's server may, so that an interrupt in the client's terminal
         // reaches the client alone.
-        let mcp: Value =
-            serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap())
-                .unwrap();
-        let server = &mcp["mcpServers"]["campaign-seat"];
-        let mut bridge = Command::new(server["command"].as_str().unwrap());
-        bridge
-            .args(
+        let (program, server_args, server_env) = if codex {
+            let words: Vec<&str> = args.split_whitespace().collect();
+            let profile = words
+                .iter()
+                .position(|word| *word == "--profile")
+                .map(|at| words[at + 1])
+                .expect("Codex is given its profile");
+            codex_server(profile)
+        } else {
+            let mcp: Value =
+                serde_json::from_str(&std::fs::read_to_string(folder.join("mcp.json")).unwrap())
+                    .unwrap();
+            let server = &mcp["mcpServers"]["campaign-seat"];
+            (
+                server["command"].as_str().unwrap().to_owned(),
                 server["args"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|arg| arg.as_str().unwrap()),
-            )
-            .envs(
+                    .map(|arg| arg.as_str().unwrap().to_owned())
+                    .collect(),
                 server["env"]
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .map(|(key, value)| (key, value.as_str().unwrap())),
+                    .map(|(key, value)| (key.clone(), value.as_str().unwrap().to_owned()))
+                    .collect(),
             )
-            .process_group(0);
+        };
+        let mut bridge = Command::new(program);
+        bridge.args(server_args).envs(server_env).process_group(0);
         let mut agent = Agent::start(bridge);
         note(&log, &format!("bridge {}", agent.bridge.id()));
         agent.request("tools/list", json!({}));
@@ -153,11 +234,18 @@ mod stand_in {
                   unless someone draws steel on them."}]}}});
             note(&folder.with_extension("jsonl"), &told.to_string());
         }
-        print!("\u{276f} ");
+        print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
         std::io::stdout().flush().unwrap();
-        let mut typed = String::new();
-        std::io::stdin().lock().read_line(&mut typed).unwrap();
-        note(&log, &format!("typed {}", typed.trim_end()));
+        if codex && !continued {
+            // A fresh Codex takes its opening as its last argument, after its folder.
+            let (_, after) = args.split_once(" --cd ").unwrap();
+            let (_, opening) = after.split_once(' ').unwrap_or((after, ""));
+            note(&log, &format!("opening {opening}"));
+        } else {
+            let mut typed = String::new();
+            std::io::stdin().lock().read_line(&mut typed).unwrap();
+            note(&log, &format!("typed {}", typed.trim_end()));
+        }
         if mode == "silent" {
             loop {
                 std::thread::sleep(Duration::from_secs(3600));
@@ -191,13 +279,16 @@ mod stand_in {
     }
 }
 
-/// A scratch machine for one sitting: the owner's PATH with the stand-in `claude`, their
-/// data folder, the window program sitting an agent seat in place of a display, and a tmux
-/// folder of its own.
+/// A scratch machine for one sitting: the owner's PATH with the stand-in `claude` and
+/// `codex`, their data folder, the window program sitting an agent seat in place of a
+/// display, and a tmux folder of its own.
 struct Machine {
     dir: support::Scratch,
     /// What the terminal of the sitting started last showed, for a failure to tell.
     terminal: Mutex<Arc<Mutex<String>>>,
+    /// How many seconds a sitting gives a seat's client to call the table, where a test
+    /// shortens it.
+    patience: Option<u64>,
 }
 
 impl Machine {
@@ -223,7 +314,9 @@ impl Machine {
         let machine = Self {
             dir,
             terminal: Mutex::default(),
+            patience: None,
         };
+        let test = std::env::current_exe().unwrap();
         support::install_script(
             &machine.path("bin/claude"),
             &format!(
@@ -233,10 +326,29 @@ case "$1" in
   --version) echo "{version}"; exit 0 ;;
   auth) printf '{{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "configDirectory": "%s"}}\n' "$CLAUDE_CONFIG_DIR"; exit 0 ;;
 esac
-CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stand_in_client --include-ignored --nocapture --test-threads 1 -q
+CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stand_in_client --include-ignored --nocapture --test-threads 1 -q
 "#,
                 version = support::version_line(Client::ClaudeCode),
-                test = std::env::current_exe().unwrap().display()
+                test = test.display()
+            ),
+        );
+        // Codex answers its version, its sign-in status and its model catalog as it
+        // documents them.
+        support::install_script(
+            &machine.path("bin/codex"),
+            &format!(
+                r#"#!/bin/sh
+here=$(dirname "$0")
+case "$1 $2" in
+  "--version ") echo "{version}"; exit 0 ;;
+  "login status") echo "Logged in using ChatGPT" >&2; exit 0 ;;
+  "debug models") echo '{{"models": [{{"slug": "{model}", "tool_mode": "code_mode_only"}}]}}'; exit 0 ;;
+esac
+CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stand_in_client --include-ignored --nocapture --test-threads 1 -q
+"#,
+                version = support::version_line(Client::Codex),
+                model = Client::Codex.pin().model,
+                test = test.display()
             ),
         );
         support::install_script(
@@ -270,19 +382,21 @@ done
                 pid = machine.path("window.pid").display()
             ),
         );
-        for flag in ["--confirm-no-extra-usage", "--record-client-check"] {
-            let out = Command::new(support::program("campaign-table"))
-                .args([flag, "claude"])
-                .env_clear()
-                .envs(machine.env())
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{flag}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+        for client in ["claude", "codex"] {
+            for flag in ["--confirm-no-extra-usage", "--record-client-check"] {
+                let out = Command::new(support::program("campaign-table"))
+                    .args([flag, client])
+                    .env_clear()
+                    .envs(machine.env())
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{flag} {client}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
         }
         machine
     }
@@ -306,7 +420,7 @@ done
 
     /// The owner's environment on this machine.
     fn env(&self) -> Vec<(&'static str, OsString)> {
-        vec![
+        let mut env = vec![
             (
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.path("bin").display()).into(),
@@ -315,7 +429,11 @@ done
             ("XDG_DATA_HOME", self.path("share").into()),
             ("CAMPAIGN_WINDOW_PROGRAM", self.path("bin/window").into()),
             ("TMUX_TMPDIR", self.path("tmux").into()),
-        ]
+        ];
+        if let Some(seconds) = self.patience {
+            env.push(("CAMPAIGN_SEAT_PATIENCE", seconds.to_string().into()));
+        }
+        env
     }
 
     /// The owner runs `campaign` with `args` in a terminal of its own.
@@ -397,8 +515,12 @@ done
                 std::fs::remove_file(file.unwrap().path()).unwrap();
             }
         }
-        for gone in [self.data().join("mill.window.log"), self.path("window.pid")] {
-            std::fs::remove_file(gone).unwrap();
+        std::fs::remove_file(self.path("window.pid")).unwrap();
+        for file in std::fs::read_dir(self.data()).unwrap() {
+            let file = file.unwrap().path();
+            if file.to_string_lossy().ends_with(".window.log") {
+                std::fs::remove_file(file).unwrap();
+            }
         }
     }
 
@@ -411,29 +533,30 @@ done
         .unwrap();
     }
 
-    /// Tell `seat`'s stand-in of controller 1 to end, as a client that drops does.
+    /// Tell `seat`'s stand-in to end, as a client that drops does. Here and below, `seat`
+    /// is that of controller 1, or `<seat>-<epoch>` for another.
     fn drops(&self, seat: &str) {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.path(&format!("directions/{seat}-1")))
+            .open(self.path(&format!("directions/{}", controlled(seat))))
             .unwrap();
         writeln!(file, "{}", json!({"drop": true})).unwrap();
     }
 
-    /// Tell `seat`'s stand-in of controller 1 to call `tool` with `arguments`.
+    /// Tell `seat`'s stand-in to call `tool` with `arguments`.
     fn directs(&self, seat: &str, tool: &str, arguments: Value) {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.path(&format!("directions/{seat}-1")))
+            .open(self.path(&format!("directions/{}", controlled(seat))))
             .unwrap();
         writeln!(file, "{}", json!({"tool": tool, "arguments": arguments})).unwrap();
     }
 
-    /// The answers `seat`'s stand-in of controller 1 has had.
+    /// The answers `seat`'s stand-in has had.
     fn answers(&self, seat: &str) -> Vec<Value> {
-        std::fs::read_to_string(self.path(&format!("answers/{seat}-1")))
+        std::fs::read_to_string(self.path(&format!("answers/{}", controlled(seat))))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -461,9 +584,26 @@ done
         }
     }
 
-    /// What `seat`'s stand-in of controller 1 logged.
+    /// What `seat`'s stand-ins logged.
     fn log(&self, seat: &str) -> String {
-        std::fs::read_to_string(self.path(&format!("logs/{seat}-1"))).unwrap_or_default()
+        std::fs::read_to_string(self.path(&format!("logs/{}", controlled(seat))))
+            .unwrap_or_default()
+    }
+
+    /// What `seat`'s stand-ins logged, one session each: how each was started and what it
+    /// did.
+    fn sessions(&self, seat: &str) -> Vec<String> {
+        let log = self.log(seat);
+        let mut sessions: Vec<String> = Vec::new();
+        for line in log.lines() {
+            if line.starts_with("client ") || sessions.is_empty() {
+                sessions.push(String::new());
+            }
+            let last = sessions.last_mut().unwrap();
+            last.push_str(line);
+            last.push('\n');
+        }
+        sessions
     }
 
     /// The processes the stand-ins logged: each client and its tool server.
@@ -482,10 +622,13 @@ done
         pids
     }
 
-    /// The record of the conversations of `seat`'s sessions of controller 1.
+    /// The record of the conversations of `seat`'s sessions.
     fn record(&self, seat: &str) -> String {
-        std::fs::read_to_string(self.data().join(format!("mill.seats/{seat}-1.jsonl")))
-            .unwrap_or_default()
+        std::fs::read_to_string(
+            self.data()
+                .join(format!("mill.seats/{}.jsonl", controlled(seat))),
+        )
+        .unwrap_or_default()
     }
 
     /// The window's process, once its seat is ready.
@@ -518,6 +661,62 @@ done
                 .status()
                 .is_ok_and(|status| status.success())
         })
+    }
+
+    /// Wait until no client the stand-ins logged, and not the window, still runs, as after
+    /// `sitting` was left.
+    fn nothing_runs(&self, sitting: &Sitting) {
+        let started = Instant::now();
+        let running = || {
+            let mut running: Vec<u32> = self
+                .clients()
+                .into_iter()
+                .filter(|pid| !ended(*pid))
+                .collect();
+            running.extend(self.window().filter(|pid| !ended(*pid)));
+            running
+        };
+        while !running().is_empty() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let still: Vec<String> = running().into_iter().map(described).collect();
+        assert!(
+            still.is_empty(),
+            "A client or the window still runs: {still:?}\nThe terminal showed:\n{}",
+            sitting.everything()
+        );
+    }
+
+    /// Run tmux on the server `server` in this machine's tmux folder: whether it succeeded.
+    fn tmux(&self, server: &str, args: &[&str]) -> bool {
+        Command::new("tmux")
+            .args(["-L", server, "-f", "/dev/null"])
+            .args(args)
+            .env("TMUX_TMPDIR", self.path("tmux"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// The name of the tmux server of the clients of the table kept in `store`, in a
+    /// folder that exists, as `scripts/seat-windows` has always named it:
+    /// `seats-<store's name>-<the start of the SHA-256 of its resolved path>`.
+    fn server_of(store: &Path) -> String {
+        use sha2::{Digest, Sha256};
+        let resolved = std::fs::canonicalize(store.parent().unwrap())
+            .unwrap()
+            .join(store.file_name().unwrap());
+        let digest = Sha256::digest(resolved.as_os_str().as_encoded_bytes());
+        format!(
+            "seats-{}-{:02x}{:02x}{:02x}{:02x}",
+            store.file_stem().unwrap().to_string_lossy(),
+            digest[0],
+            digest[1],
+            digest[2],
+            digest[3]
+        )
     }
 
     /// The scene as the store holds it, as the owner's report of free play gives it.
@@ -655,6 +854,25 @@ impl Drop for Sitting {
     }
 }
 
+/// Process `pid` and its command line.
+fn described(pid: u32) -> String {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    format!(
+        "{pid}: {}",
+        String::from_utf8_lossy(&line).replace('\0', " ")
+    )
+}
+
+/// The stand-ins' own name for `seat`: `<seat>-<epoch>`, controller 1's where `seat` names
+/// no epoch.
+fn controlled(seat: &str) -> String {
+    if seat.contains('-') {
+        seat.to_owned()
+    } else {
+        format!("{seat}-1")
+    }
+}
+
 /// Whether process `pid` has ended: gone, or ended and not yet collected.
 fn ended(pid: u32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -675,7 +893,12 @@ struct Window {
 impl Window {
     /// The window the sitting opened, once its seat is ready.
     fn opened(machine: &Machine) -> Self {
-        let log = machine.data().join("mill.window.log");
+        Self::opened_at(machine, "mill")
+    }
+
+    /// The window the sitting of the table `table` opened, once its seat is ready.
+    fn opened_at(machine: &Machine, table: &str) -> Self {
+        let log = machine.data().join(format!("{table}.window.log"));
         let started = Instant::now();
         loop {
             let said = std::fs::read_to_string(&log).unwrap_or_default();
@@ -850,35 +1073,7 @@ impl MidBeat {
             shown.contains("To come back to it: campaign\n"),
             "The terminal did not say how to come back:\n{shown}"
         );
-        let started = Instant::now();
-        let running = || {
-            let mut running: Vec<u32> = self
-                .machine
-                .clients()
-                .into_iter()
-                .filter(|pid| !ended(*pid))
-                .collect();
-            running.extend(self.machine.window().filter(|pid| !ended(*pid)));
-            running
-        };
-        while !running().is_empty() && started.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let still: Vec<String> = running()
-            .into_iter()
-            .map(|pid| {
-                let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-                format!(
-                    "{pid}: {}",
-                    String::from_utf8_lossy(&line).replace('\0', " ")
-                )
-            })
-            .collect();
-        assert!(
-            still.is_empty(),
-            "A client or the window still runs: {still:?}\nThe terminal showed:\n{}",
-            self.sitting.everything()
-        );
+        self.machine.nothing_runs(&self.sitting);
         assert!(
             !self.machine.tmux_serves(),
             "The table's tmux server still runs"
@@ -1157,4 +1352,413 @@ fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drop
     sitting.sees("Everything is saved and closed");
     sitting.ends();
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+/// The public scene of free play, set up with the owner as Ilse, stand-ins for Claude Code
+/// at the GM's and Garrow's seats, and one for Codex at Maren's.
+const MIXED: [&str; 13] = [
+    "--set-up",
+    "mill",
+    "--free-play",
+    "--play",
+    "ilse",
+    "--hand-over",
+    "gm=claude",
+    "--hand-over",
+    "garrow=claude",
+    "--hand-over",
+    "maren=codex",
+    "--store",
+    "",
+];
+
+/// A PC's open work while the beat waits for its say, as its context states it.
+const SAY_OWED: &str = "Your say in beat 1";
+
+/// Wait for each of `seats` to have its context, then the GM opens the first beat: the
+/// PCs among them each owe their say.
+fn opens_the_beat(machine: &Machine, seats: &[&str]) {
+    for seat in seats {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+}
+
+/// The lines `session`'s stand-in logged with `label`, without it.
+fn logged<'a>(session: &'a str, label: &str) -> Vec<&'a str> {
+    session
+        .lines()
+        .filter_map(|line| line.strip_prefix(label))
+        .collect()
+}
+
+#[test]
+fn each_seat_goes_on_with_its_own_session_and_one_its_launcher_refuses_starts_afresh_once_knowing_its_open_work()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&MIXED);
+    sitting.shows_all(&[
+        "Starting The GM's Claude Code session.".to_owned(),
+        "Starting Garrow Teague's Claude Code session.".to_owned(),
+        "Starting Maren Esk's Codex session.".to_owned(),
+    ]);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    let window = Window::opened(&machine);
+    opens_the_beat(&machine, &["gm", "garrow", "maren"]);
+    for seat in ["garrow", "maren"] {
+        let owed = machine.plays(seat, "get_context", json!({}));
+        assert!(owed.contains(SAY_OWED), "{seat}: {owed}");
+    }
+    // A fresh Codex took its opening at launch, and nothing was typed into it.
+    let maren = machine.sessions("maren");
+    assert_eq!(maren.len(), 1, "{maren:#?}");
+    assert_eq!(logged(&maren[0], "opening "), [OPENING], "{}", maren[0]);
+    assert!(logged(&maren[0], "typed ").is_empty(), "{}", maren[0]);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+    machine.nothing_runs(&sitting);
+
+    // Another table is set up and played since, so mill is no longer the last one opened.
+    machine.starts_afresh();
+    let yard = machine.data().join("yard.sqlite");
+    let mut other = machine.starts(&[
+        "--set-up",
+        "yard",
+        "--free-play",
+        "--play",
+        "garrow",
+        "--hand-over",
+        "gm=claude",
+        "--hand-over",
+        "ilse=claude",
+        "--hand-over",
+        "maren=claude",
+        "--store",
+        yard.to_str().unwrap(),
+    ]);
+    other.sees("The table yard is open");
+    other.sees("The window opens for Garrow Teague");
+    other.shows_all(
+        &["The GM", "Ilse Varrow", "Maren Esk"]
+            .map(|name| format!("{name}'s inspection after its first call passed.")),
+    );
+    let window = Window::opened_at(&machine, "yard");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    other.sees("Everything is saved and closed");
+    other.ends();
+    machine.nothing_runs(&other);
+
+    // The owner opens mill by its name. Garrow's launcher refuses to continue his session.
+    machine.part("garrow", "refuses");
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&["mill"]);
+    sitting.sees("The table mill is open");
+    sitting.sees("The window opens for Ilse Varrow");
+    sitting.shows_all(&[
+        "Continuing The GM's Claude Code session.".to_owned(),
+        "Continuing Garrow Teague's Claude Code session.".to_owned(),
+        "Continuing Maren Esk's Codex session.".to_owned(),
+    ]);
+    let mut arrived = vec![
+        "Garrow Teague's session could not be continued: its client ended before it called \
+         the table."
+            .to_owned(),
+    ];
+    arrived.extend(NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    sitting.shows_all(&arrived);
+    let window = Window::opened(&machine);
+    // Each seat plays on from where the table stands: the GM's open beat, and the PCs'
+    // owed says, the fresh session's among them.
+    let gm = machine.plays("gm", "get_context", json!({}));
+    assert!(gm.contains(MILL), "{gm}");
+    for seat in ["garrow", "maren"] {
+        let owed = machine.plays(seat, "get_context", json!({}));
+        assert!(owed.contains(SAY_OWED), "{seat}: {owed}");
+    }
+    window.until("the open beat", |report| report.to_string().contains(MILL));
+    // Nothing retries by itself.
+    std::thread::sleep(Duration::from_secs(2));
+
+    // The GM's Claude Code session was continued, and asked to return.
+    let gm = machine.sessions("gm");
+    assert_eq!(gm.len(), 1, "{gm:#?}");
+    assert!(
+        logged(&gm[0], "args ")[0]
+            .split_whitespace()
+            .any(|arg| arg == "--continue"),
+        "{}",
+        gm[0]
+    );
+    assert_eq!(logged(&gm[0], "typed "), [RESUMING], "{}", gm[0]);
+    // Garrow's launcher refused to continue his: he got exactly one fresh session, asked
+    // to take his seat.
+    let garrow = machine.sessions("garrow");
+    assert_eq!(garrow.len(), 2, "{garrow:#?}");
+    assert!(
+        logged(&garrow[0], "args ")[0].contains("--continue")
+            && garrow[0].contains("\nrefused\n")
+            && logged(&garrow[0], "typed ").is_empty(),
+        "{}",
+        garrow[0]
+    );
+    assert!(
+        !logged(&garrow[1], "args ")[0].contains("--continue"),
+        "{}",
+        garrow[1]
+    );
+    assert_eq!(logged(&garrow[1], "typed "), [OPENING], "{}", garrow[1]);
+    // Maren's Codex session was continued, and asked to return.
+    let maren = machine.sessions("maren");
+    assert_eq!(maren.len(), 1, "{maren:#?}");
+    assert!(
+        logged(&maren[0], "args ")[0].starts_with("resume --last "),
+        "{}",
+        maren[0]
+    );
+    assert_eq!(logged(&maren[0], "typed "), [RESUMING], "{}", maren[0]);
+    let shown = sitting.everything();
+    assert_eq!(
+        shown.matches("could not be continued").count(),
+        1,
+        "{shown}"
+    );
+
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+    machine.nothing_runs(&sitting);
+    assert!(!machine.tmux_serves(), "A tmux server still runs");
+}
+
+/// The public scene of free play, set up with the owner as Ilse, stand-ins for Claude Code
+/// at the GM's and Maren's seats, and one for Codex at Garrow's.
+const CODEX_AT_GARROW: [&str; 13] = [
+    "--set-up",
+    "mill",
+    "--free-play",
+    "--play",
+    "ilse",
+    "--hand-over",
+    "gm=claude",
+    "--hand-over",
+    "garrow=codex",
+    "--hand-over",
+    "maren=claude",
+    "--store",
+    "",
+];
+
+#[test]
+fn after_the_command_is_killed_the_next_start_ends_what_it_left_and_opens_each_seat_for_its_present_controller()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut machine = Machine::new();
+    let mut sitting = machine.starts(&CODEX_AT_GARROW);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    Window::opened(&machine);
+    opens_the_beat(&machine, &["gm", "garrow", "maren"]);
+    // Another table's clients, and a tmux server of the owner's own.
+    let mill = Machine::server_of(&machine.store());
+    let another = Machine::server_of(&machine.data().join("another.sqlite"));
+    assert!(
+        machine.tmux(&mill, &["has-session"]),
+        "mill's clients run on {mill}"
+    );
+    assert!(machine.tmux(
+        &another,
+        &[
+            "new-session",
+            "-d",
+            "-s",
+            "seats",
+            "-n",
+            "gm",
+            "sleep",
+            "600"
+        ]
+    ));
+    assert!(machine.tmux("owner", &["new-session", "-d", "sleep", "600"]));
+
+    // The command is killed outright: its window goes with it, and its clients run on.
+    let left = machine.clients();
+    assert_eq!(
+        left.len(),
+        6,
+        "Three clients and their tool servers: {left:?}"
+    );
+    let window = machine.window().expect("The window runs");
+    sitting.child.kill().unwrap();
+    sitting.child.wait().unwrap();
+    let started = Instant::now();
+    while !ended(window) && started.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(ended(window), "The window outlived its command");
+    std::thread::sleep(Duration::from_secs(1));
+    let gone: Vec<String> = left
+        .iter()
+        .copied()
+        .filter(|pid| ended(*pid))
+        .map(described)
+        .collect();
+    assert!(gone.is_empty(), "A client ended with its command: {gone:?}");
+
+    // Since, the owner handed Maren's seat to Codex at the table's console.
+    let store = machine.store();
+    let handed = Command::new(support::program("campaign-table"))
+        .args([
+            "--free-play",
+            "--seat",
+            "ilse",
+            "--hand-over",
+            "maren=codex",
+            "--store",
+        ])
+        .arg(&store)
+        .env_clear()
+        .envs(machine.env())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        handed.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&handed.stdout),
+        String::from_utf8_lossy(&handed.stderr)
+    );
+
+    // The GM's client ends however it starts, Garrow's refuses to continue, and Maren's
+    // new client stays silent.
+    machine.part("gm", "ends");
+    machine.part("garrow", "refuses");
+    machine.part("maren", "silent");
+    machine.starts_afresh();
+    machine.patience = Some(15);
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("they are closed now");
+    let started = Instant::now();
+    while left.iter().any(|pid| !ended(*pid)) && started.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let running: Vec<String> = left
+        .iter()
+        .copied()
+        .filter(|pid| !ended(*pid))
+        .map(described)
+        .collect();
+    assert!(
+        running.is_empty(),
+        "What the killed sitting left runs on: {running:?}"
+    );
+    assert!(
+        machine.tmux(&another, &["has-session"]),
+        "Another table's clients were ended"
+    );
+    assert!(
+        machine.tmux("owner", &["has-session"]),
+        "The owner's own tmux server was ended"
+    );
+    sitting.shows_all(&[
+        "Continuing The GM's Claude Code session.".to_owned(),
+        "Continuing Garrow Teague's Codex session.".to_owned(),
+        "Starting Maren Esk's Codex session.".to_owned(),
+    ]);
+    sitting.shows_all(&[
+        "The GM's session could not be continued".to_owned(),
+        "Garrow Teague's session could not be continued".to_owned(),
+        "Garrow Teague's inspection after its first call passed.".to_owned(),
+        "Maren Esk's inspection after its first call passed.".to_owned(),
+    ]);
+    let window = Window::opened(&machine);
+    // Garrow's one fresh session knows his open work.
+    let owed = machine.plays("garrow", "get_context", json!({}));
+    assert!(owed.contains(SAY_OWED), "{owed}");
+    let silent = sitting.sees("has not called the table");
+    assert!(
+        silent.ends_with("Maren Esk's client is open but has not called the table"),
+        "{silent}"
+    );
+    let told = sitting.sees("Ctrl-b d");
+    assert!(
+        told.contains(&format!("tmux -L {mill} attach")),
+        "The terminal says how to look at Maren's session:\n{told}"
+    );
+    let started = Instant::now();
+    while !sitting
+        .everything()
+        .contains("The GM's client ended before it called the table")
+    {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "The terminal never said that the GM's fresh session ended:\n{}",
+            sitting.everything()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Nothing retries by itself.
+    std::thread::sleep(Duration::from_secs(2));
+
+    // The GM's session could not be continued, and its one fresh session ended too.
+    let gm = machine.sessions("gm");
+    assert_eq!(gm.len(), 2, "{gm:#?}");
+    assert!(
+        logged(&gm[0], "args ")[0].contains("--continue"),
+        "{}",
+        gm[0]
+    );
+    assert!(
+        !logged(&gm[1], "args ")[0].contains("--continue"),
+        "{}",
+        gm[1]
+    );
+    // Garrow's Codex could not continue: its one fresh session took its opening at launch.
+    let garrow = machine.sessions("garrow");
+    assert_eq!(garrow.len(), 2, "{garrow:#?}");
+    assert!(
+        logged(&garrow[0], "args ")[0].starts_with("resume --last ")
+            && garrow[0].contains("\nrefused\n"),
+        "{}",
+        garrow[0]
+    );
+    assert!(
+        !logged(&garrow[1], "args ")[0].starts_with("resume"),
+        "{}",
+        garrow[1]
+    );
+    assert_eq!(logged(&garrow[1], "opening "), [OPENING], "{}", garrow[1]);
+    // Maren's seat was opened for her present controller, Codex, under its own epoch, and
+    // her silent client was not replaced: it runs on.
+    assert!(
+        machine.sessions("maren").is_empty(),
+        "Maren's old controller was started"
+    );
+    let maren = machine.sessions("maren-2");
+    assert_eq!(maren.len(), 1, "{maren:#?}");
+    assert_eq!(logged(&maren[0], "client "), ["codex"], "{}", maren[0]);
+    assert_eq!(logged(&maren[0], "opening "), [OPENING], "{}", maren[0]);
+    let pid: u32 = logged(&maren[0], "pid ")[0].parse().unwrap();
+    assert!(!ended(pid), "Maren's silent client was ended");
+
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+    machine.nothing_runs(&sitting);
+    assert!(
+        !machine.tmux(&mill, &["has-session"]),
+        "mill's tmux server still runs"
+    );
+    assert!(machine.tmux(&another, &["has-session"]));
+    assert!(machine.tmux("owner", &["has-session"]));
 }
