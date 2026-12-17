@@ -11,9 +11,10 @@
 //! entries below stands at the rail's edge.
 //!
 //! The rail ends with the text size and the theme switch. Both themes have one layout:
-//! only colours and drawn marks change between them. The text size scales the stream,
-//! its measure with it, so a line holds as many words at every size; the rail keeps its
-//! size, so its controls stay whole in the smallest window.
+//! only colours and drawn marks change between them. The rail and the stream are drawn at
+//! the look's one scale, the stream's measure with it, so a line holds as many words at
+//! every size. Hairlines stay one pixel wide. In the smallest window the rail holds the
+//! studies' four seats and its controls whole to the step 1.25.
 
 use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
@@ -192,19 +193,7 @@ pub fn frame(mut commands: Commands) {
             },
         ))
         .with_children(|frame| {
-            frame.spawn((
-                Rail,
-                Node {
-                    width: percent(100),
-                    height: px(RAIL),
-                    flex_shrink: 0.0,
-                    padding: UiRect::horizontal(px(24)),
-                    align_items: AlignItems::Center,
-                    column_gap: px(16),
-                    border: UiRect::bottom(px(1)),
-                    ..default()
-                },
-            ));
+            frame.spawn((Rail, rail(1.0)));
             frame
                 .spawn((
                     Viewport,
@@ -242,19 +231,34 @@ pub fn frame(mut commands: Commands) {
             ));
             // Over the stream, hanging from the rail's lower edge, in the middle; only the
             // count in it takes the pointer.
-            frame.spawn((
-                Edge,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(RAIL - 1.0),
-                    left: px(0),
-                    right: px(0),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            frame.spawn((Edge, edge_node(1.0), Pickable::IGNORE));
         });
+}
+
+/// The rail at `scale`.
+fn rail(scale: f32) -> Node {
+    Node {
+        width: percent(100),
+        height: px(RAIL * scale),
+        flex_shrink: 0.0,
+        padding: UiRect::horizontal(px(24.0 * scale)),
+        align_items: AlignItems::Center,
+        column_gap: px(16.0 * scale),
+        border: UiRect::bottom(px(1)),
+        ..default()
+    }
+}
+
+/// Where the count of the entries below hangs, from the rail's lower edge, at `scale`.
+fn edge_node(scale: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        top: px(RAIL * scale - 1.0),
+        left: px(0),
+        right: px(0),
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
 }
 
 /// The stream's column at the text size of `scale`: one measure wide, and narrower only in
@@ -275,25 +279,30 @@ fn stream(scale: f32) -> Node {
     }
 }
 
-/// Paint the frame, the rail and the stream's column in the window's look whenever it
-/// changes.
+/// Paint the frame, the rail and the stream's column in the window's look, and size them
+/// at its scale, whenever it changes.
+#[allow(clippy::type_complexity)] // A Bevy system's queries, each kept apart from the others.
 pub fn paint(
     look: Res<Look>,
     mut clear: ResMut<ClearColor>,
     mut frame: Single<&mut BackgroundColor, (With<Frame>, Without<Rail>)>,
-    mut rail: Single<&mut BackgroundColor, (With<Rail>, Without<Frame>)>,
-    mut edge: Single<&mut BorderColor, With<Rail>>,
-    mut column: Single<&mut Node, With<Stream>>,
+    rail: Single<(&mut BackgroundColor, &mut BorderColor, &mut Node), (With<Rail>, Without<Frame>)>,
+    mut column: Single<&mut Node, (With<Stream>, Without<Rail>, Without<Edge>)>,
+    mut edge: Single<&mut Node, (With<Edge>, Without<Rail>, Without<Stream>)>,
 ) {
     if !look.is_changed() {
         return;
     }
     let palette = look.theme.palette();
+    let scale = look.scale();
     clear.0 = palette.background;
     frame.0 = palette.background;
-    rail.0 = palette.rail;
-    **edge = BorderColor::all(palette.line);
-    **column = stream(look.scale());
+    let (mut fill, mut line, mut node) = rail.into_inner();
+    fill.0 = palette.rail;
+    *line = BorderColor::all(palette.line);
+    *node = self::rail(scale);
+    **column = stream(scale);
+    **edge = edge_node(scale);
 }
 
 /// Take what the table told the window.
@@ -343,18 +352,14 @@ pub fn draw(
     *wide = width;
     let shown = &*shown;
     let look = *look;
-    // The rail keeps its size; the stream is drawn at the text size.
-    let rail_drawing = Drawing {
+    // The rail and the stream are drawn at one scale.
+    let draw = Drawing {
         faces: &faces,
         marks: marks.of(look.theme),
         dice: &marks,
         palette: look.theme.palette(),
         look,
-        scale: 1.0,
-    };
-    let draw = Drawing {
         scale: look.scale(),
-        ..rail_drawing
     };
     if !shown.plays().is_empty() {
         for mut window in &mut windows {
@@ -372,7 +377,7 @@ pub fn draw(
     commands.entity(*rail).despawn_related::<Children>();
     commands
         .entity(*rail)
-        .with_children(|rail| rail_drawing.rail(rail, shown));
+        .with_children(|rail| draw.rail(rail, shown));
     commands.entity(*stream).despawn_related::<Children>();
     commands.entity(*stream).with_children(|stream| {
         draw.stream(stream, shown, reading.mark(), &rolling, reach);
@@ -404,7 +409,7 @@ pub fn edge(
         dice: &marks,
         palette: look.theme.palette(),
         look: *look,
-        scale: 1.0,
+        scale: look.scale(),
     };
     commands
         .entity(*edge)
@@ -524,7 +529,7 @@ impl Drawing<'_> {
             flex_grow: 1.0,
             flex_basis: px(0),
             align_items: AlignItems::Center,
-            column_gap: px(10),
+            column_gap: self.px(10.0),
             overflow: Overflow::clip(),
             ..default()
         })
@@ -533,9 +538,9 @@ impl Drawing<'_> {
             if let Some(beat) = shown.beat() {
                 left.spawn((
                     Node {
-                        padding: UiRect::axes(px(6), px(2)),
+                        padding: UiRect::axes(self.px(6.0), self.px(2.0)),
                         border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(4)),
+                        border_radius: BorderRadius::all(self.px(4.0)),
                         flex_shrink: 0.0,
                         ..default()
                     },
@@ -545,7 +550,7 @@ impl Drawing<'_> {
             }
         });
         rail.spawn(Node {
-            column_gap: px(8),
+            column_gap: self.px(8.0),
             flex_shrink: 0.0,
             ..default()
         })
@@ -559,7 +564,7 @@ impl Drawing<'_> {
             flex_basis: px(0),
             justify_content: JustifyContent::FlexEnd,
             align_items: AlignItems::Center,
-            column_gap: px(14),
+            column_gap: self.px(14.0),
             ..default()
         })
         .with_children(|right| self.look(right));
@@ -571,7 +576,7 @@ impl Drawing<'_> {
         right
             .spawn(Node {
                 align_items: AlignItems::Center,
-                column_gap: px(5),
+                column_gap: self.px(5.0),
                 flex_shrink: 0.0,
                 ..default()
             })
@@ -590,9 +595,9 @@ impl Drawing<'_> {
                     size.spawn((
                         control,
                         Node {
-                            padding: UiRect::axes(px(7), px(2)),
+                            padding: UiRect::axes(self.px(7.0), self.px(2.0)),
                             border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(px(5)),
+                            border_radius: BorderRadius::all(self.px(5.0)),
                             flex_shrink: 0.0,
                             ..default()
                         },
@@ -605,10 +610,10 @@ impl Drawing<'_> {
         right
             .spawn((
                 Node {
-                    padding: UiRect::all(px(2)),
-                    column_gap: px(1),
+                    padding: UiRect::all(self.px(2.0)),
+                    column_gap: self.px(1.0),
                     border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(7)),
+                    border_radius: BorderRadius::all(self.px(7.0)),
                     flex_shrink: 0.0,
                     ..default()
                 },
@@ -629,9 +634,9 @@ impl Drawing<'_> {
                         .spawn((
                             control,
                             Node {
-                                width: px(OPTION),
-                                padding: UiRect::vertical(px(3)),
-                                border_radius: BorderRadius::all(px(5)),
+                                width: self.px(OPTION),
+                                padding: UiRect::vertical(self.px(3.0)),
+                                border_radius: BorderRadius::all(self.px(5.0)),
                                 justify_content: JustifyContent::Center,
                                 flex_shrink: 0.0,
                                 ..default()
@@ -665,10 +670,10 @@ impl Drawing<'_> {
             .spawn((
                 Node {
                     align_items: AlignItems::Center,
-                    column_gap: px(8),
-                    padding: UiRect::axes(px(10), px(5)),
+                    column_gap: self.px(8.0),
+                    padding: UiRect::axes(self.px(10.0), self.px(5.0)),
                     border: UiRect::all(px(if card.you { 1.5 } else { 1.0 })),
-                    border_radius: BorderRadius::all(px(6)),
+                    border_radius: BorderRadius::all(self.px(6.0)),
                     ..default()
                 },
                 BackgroundColor(palette.card),
@@ -691,8 +696,8 @@ impl Drawing<'_> {
                         words
                             .spawn(Node {
                                 align_items: AlignItems::Center,
-                                column_gap: px(4),
-                                min_height: px(14),
+                                column_gap: self.px(4.0),
+                                min_height: self.px(14.0),
                                 ..default()
                             })
                             .with_children(|status| {
@@ -820,15 +825,15 @@ impl Drawing<'_> {
             NewBelow,
             Node {
                 align_items: AlignItems::Center,
-                column_gap: px(6),
-                padding: UiRect::new(px(12), px(12), px(4), px(5)),
+                column_gap: self.px(6.0),
+                padding: UiRect::new(self.px(12.0), self.px(12.0), self.px(4.0), self.px(5.0)),
                 border: UiRect {
                     left: px(1),
                     right: px(1),
                     bottom: px(1),
                     top: px(0),
                 },
-                border_radius: BorderRadius::bottom(px(8)),
+                border_radius: BorderRadius::bottom(self.px(8.0)),
                 ..default()
             },
             BackgroundColor(palette.rail),
@@ -839,8 +844,8 @@ impl Drawing<'_> {
             tab.spawn((
                 ImageNode::new(self.marks.below.clone()),
                 Node {
-                    width: px(12),
-                    height: px(12),
+                    width: self.px(12.0),
+                    height: self.px(12.0),
                     flex_shrink: 0.0,
                     ..default()
                 },

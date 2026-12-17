@@ -1,8 +1,9 @@
 //! Campaign's window: the owner's own seat at the running table, shown as the selected
 //! direction draws it. The console's `/window` starts it with the launch file it wrote;
 //! the window joins the table with that file's credential and plays the owner's seat, so
-//! the console does not, until the window closes. It shows the conversation, in the theme
-//! and at the text size the owner chooses from its rail and keyboard, and keeps the reader's
+//! the console does not, until the window closes. It opens full screen, or maximized as the
+//! owner left it, and shows the conversation, in the theme and at the text size the owner
+//! chooses from its rail and keyboard, at the approved studies' share of the window; it keeps the reader's
 //! place in it, which the wheel and the keyboard move; its composer has the seat's say. On
 //! a display it sleeps between frames, and its input and the table's answers wake it. With
 //! `--agent-seat` it sits an agent at the same window without a display, through the
@@ -135,7 +136,10 @@ pub fn run(options: Options) -> Result<(), String> {
 
 /// The window on the owner's desktop, which the table's answers wake when `woken`.
 fn window(launch: table::Launch, woken: bool) -> App {
+    let (kept, look) = look_of(&launch);
     let mut app = App::new();
+    // It opens full screen, or maximized, as the owner left it; this size is the one a
+    // maximized window returns to when the owner makes it smaller.
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: format!("{} \u{2014} Campaign", launch.seat),
@@ -145,10 +149,11 @@ fn window(launch: table::Launch, woken: bool) -> App {
                 min_height: draw::SMALLEST.y as f32,
                 ..default()
             },
-            ..default()
+            ..look::window(look)
         }),
         ..default()
     }));
+    app.add_systems(Update, (look::screen.after(look::keys), redrawn));
     // The window sleeps until something happens to it: input, a change to the window, or
     // the table telling it something, which wakes it through the shared window waker. No
     // frame runs on a timer, so an idle window draws nothing, and the real-window route's
@@ -160,16 +165,42 @@ fn window(launch: table::Launch, woken: bool) -> App {
     let waker = woken
         .then(|| unfolded_tabletop::agent_transport::window_waker(app.world()))
         .flatten();
-    shared(&mut app, launch, waker);
+    shared(&mut app, launch, waker, (kept, look));
     app
+}
+
+/// How long the window on the desktop goes on drawing after it changes size, comes back to
+/// the front or is uncovered.
+const REDRAWN: Duration = Duration::from_millis(500);
+
+/// Go on drawing for a moment after the window changes size, comes back to the front or is
+/// uncovered. On the owner's desktop, through XWayland, a full-screen window brought back
+/// after F11 was left black until the next input: the frame it drew on coming back was lost,
+/// and a sleeping window draws no other (#106).
+fn redrawn(
+    mut resized: MessageReader<bevy::window::WindowResized>,
+    mut focused: MessageReader<bevy::window::WindowFocused>,
+    mut occluded: MessageReader<bevy::window::WindowOccluded>,
+    time: Res<Time<Real>>,
+    mut until: Local<Duration>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+) {
+    let changed = resized.read().count() + focused.read().count() + occluded.read().count();
+    if changed > 0 {
+        *until = time.elapsed() + REDRAWN;
+    }
+    if time.elapsed() < *until {
+        redraw.write(bevy::window::RequestRedraw);
+    }
 }
 
 /// The window without a display, for the agent seat, at `size` logical pixels.
 fn seated(launch: table::Launch, size: UVec2) -> App {
+    let look = look_of(&launch);
     let mut app = App::new();
     app.add_plugins(capture::windowless(DefaultPlugins));
     // The seat runs the window's frames in its requests: nothing needs waking.
-    shared(&mut app, launch, None);
+    shared(&mut app, launch, None, look);
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         Duration::ZERO,
     ));
@@ -177,20 +208,36 @@ fn seated(launch: table::Launch, size: UVec2) -> App {
     app
 }
 
+/// The look the owner keeps for every table, and where it is kept: in Campaign's private
+/// data folder, whatever folder the table's store is in. Where the folder cannot be named,
+/// the look is kept beside the store.
+fn look_of(launch: &table::Launch) -> (look::Kept, look::Look) {
+    let folder = campaign_table::private::data_folder().unwrap_or_else(|error| {
+        eprintln!("The window keeps its look beside the table's store: {error}");
+        launch.folder.clone()
+    });
+    let kept = look::Kept::in_folder(&folder);
+    let look = kept.read().unwrap_or_else(|error| {
+        eprintln!("The window starts in its first look: {error}");
+        look::Look::default()
+    });
+    (kept, look)
+}
+
 /// What the window is wherever it runs: its faces and marks, its look as it was kept, its
 /// connection to the table, which `waker` wakes it for, what it draws and its composer.
-fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
+fn shared(
+    app: &mut App,
+    launch: table::Launch,
+    waker: Option<Waker>,
+    (kept, look): (look::Kept, look::Look),
+) {
     faces::Faces::add(app);
     draw::Marks::add(app);
     // Tab moves focus between the composer's fields and choices.
     app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
     composer::Composer::add(app, drafts::Drafts::new(&launch.drafts, &launch.seat));
     tray::Rolling::add(app);
-    let kept = look::Kept::in_folder(&launch.folder);
-    let look = kept.read().unwrap_or_else(|error| {
-        eprintln!("The window starts in its first look: {error}");
-        look::Look::default()
-    });
     app.insert_resource(ClearColor(look.theme.palette().background))
         .insert_resource(look)
         .insert_resource(kept)
@@ -213,6 +260,7 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
                 tray::arrive,
                 reading::arrive,
                 look::keys,
+                look::fit,
                 reading::keys,
                 tray::progress,
                 draw::paint,
@@ -233,6 +281,65 @@ fn shared(app: &mut App, launch: table::Launch, waker: Option<Waker>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::message::Messages;
+    use bevy::window::{RequestRedraw, WindowFocused, WindowOccluded, WindowResized};
+    use std::time::Instant;
+
+    #[test]
+    fn the_window_goes_on_drawing_for_a_moment_after_it_changes_size_comes_back_or_is_uncovered() {
+        let start = Instant::now();
+        let mut app = App::new();
+        app.add_message::<WindowResized>()
+            .add_message::<WindowFocused>()
+            .add_message::<WindowOccluded>()
+            .add_message::<RequestRedraw>()
+            .insert_resource(Time::<Real>::new(start))
+            .add_systems(Update, redrawn);
+        // Whether a frame `at` milliseconds after the start asks for another.
+        let asks = |app: &mut App, at: u64| {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .update_with_instant(start + Duration::from_millis(at));
+            app.update();
+            app.world()
+                .resource::<Messages<RequestRedraw>>()
+                .iter_current_update_messages()
+                .count()
+                > 0
+        };
+        assert!(!asks(&mut app, 10), "An idle window sleeps");
+        let window = Entity::PLACEHOLDER;
+        for (at, what) in [(1000, "comes back"), (3000, "resized"), (5000, "uncovered")] {
+            let world = app.world_mut();
+            match what {
+                "comes back" => {
+                    world.write_message(WindowFocused {
+                        window,
+                        focused: true,
+                    });
+                }
+                "resized" => {
+                    world.write_message(WindowResized {
+                        window,
+                        width: 3072.0,
+                        height: 1728.0,
+                    });
+                }
+                _ => {
+                    world.write_message(WindowOccluded {
+                        window,
+                        occluded: false,
+                    });
+                }
+            }
+            assert!(asks(&mut app, at), "{what}");
+            assert!(asks(&mut app, at + 400), "{what}, 400 ms on");
+            assert!(
+                !asks(&mut app, at + 600),
+                "{what}, 600 ms on: it sleeps again"
+            );
+        }
+    }
 
     fn parsed(line: &str) -> Result<Options, String> {
         Options::parse(line.split_whitespace().map(str::to_owned))

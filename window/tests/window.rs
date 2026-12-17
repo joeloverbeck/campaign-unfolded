@@ -50,12 +50,17 @@ impl Seat {
     /// The same, for the window of the PC `pc`, whom the console plays.
     fn opened_as(owner: &mut Owner, data: &Path, socket: &Path, pc: &str) -> Self {
         let log = data.join("campaign-unfolded/free-play.window.log");
-        let earlier = std::fs::read_to_string(&log).unwrap_or_default().len();
+        Self::opened_logging(owner, &log, socket, pc)
+    }
+
+    /// The same, for a table whose window writes `log`.
+    fn opened_logging(owner: &mut Owner, log: &Path, socket: &Path, pc: &str) -> Self {
+        let earlier = std::fs::read_to_string(log).unwrap_or_default().len();
         owner.types("/window");
         owner.sees(&format!("Opening a window for {pc}."));
         let started = Instant::now();
         loop {
-            let said = std::fs::read_to_string(&log).unwrap_or_default();
+            let said = std::fs::read_to_string(log).unwrap_or_default();
             let said = said.get(earlier..).unwrap_or_default();
             if said.contains("\"status\":\"ready\"") {
                 break;
@@ -335,6 +340,10 @@ impl Drop for Seat {
     }
 }
 
+/// Ilse's attempt at her check, and what is at risk in it.
+const HER_ATTEMPT: &str = "Watches her face while she answers, looking for the lie.";
+const HER_RISK: &str = "Odile sees you weighing her, and shuts the door.";
+
 /// The scene at the moment the studies drew, rebuilt from the public scene by scripted
 /// seats, with the owner's window open on it.
 struct Moment {
@@ -518,6 +527,31 @@ impl Moment {
     /// The studies' moment.
     fn rebuilt(size: &str) -> Self {
         Self::played(size, Self::studies_moment)
+    }
+
+    /// In beat 1 the GM has called a check on Ilse's attempt, which waits at the tray for
+    /// the owner to roll or withdraw.
+    fn at_her_check(size: &str) -> Self {
+        Self::played(size, |owner, gm, garrow, maren| {
+            opens(gm, 1, MILL);
+            says(garrow, 1, json!({"pass": true}));
+            says(
+                maren,
+                1,
+                json!({"words": "Someone is up in the mill.", "pass": true}),
+            );
+            owner_says(
+                owner,
+                1,
+                &format!("Mistress Fenn, who else is awake? /attempt {HER_ATTEMPT}"),
+            );
+            acts(
+                gm,
+                "call_check",
+                json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+            );
+            owner.sees("Needs your response: Roll the dice for your attempt in beat 1");
+        })
     }
 
     /// Beat 1 has just opened: nothing has been said, and every PC owes their say.
@@ -861,7 +895,7 @@ fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_t
 }
 
 #[test]
-fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_measure_in_a_larger_window()
+fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_share_in_a_larger_window()
  {
     let _one = ONE_WINDOW
         .lock()
@@ -870,14 +904,16 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_meas
     let open = moment.seat.until("Maren's say in beat 4", |report| {
         entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
     });
-    // A larger window gives the stream no more width: its sides grow.
+    // A larger window gives the stream the studies' share of its width, 1920 × 1380/3072,
+    // in the middle, laid on whole pixels.
     let layout = &open["table"];
     assert_eq!(layout["viewport"], json!([1920.0, 1080.0]));
-    assert_eq!(layout["stream"]["width"], layout["stream"]["measure"]);
+    assert_eq!(layout["stream"]["measure"], 862.5);
     let width = layout["stream"]["width"].as_f64().unwrap();
-    assert_eq!(
-        layout["stream"]["left"].as_f64().unwrap(),
-        (1920.0 - width) / 2.0
+    assert!((width - 862.5).abs() < 1.0, "{layout:#}");
+    assert!(
+        (layout["stream"]["left"].as_f64().unwrap() - (1920.0 - width) / 2.0).abs() < 1.0,
+        "{layout:#}"
     );
     let revision = open["revision"].clone();
     moment
@@ -1793,17 +1829,7 @@ fn look_of(response: &Value) -> (String, f64) {
 /// They are the rail's, the composer's, which shows, and those of a tray that waits for the
 /// owner's choice.
 fn assert_controls_whole(response: &Value) {
-    let composer = &response["table"]["composer"];
-    assert_eq!(
-        composer["whole"], true,
-        "No composer control is clipped: {composer:#}"
-    );
-    for control in response["table"]["tray"].as_array().unwrap() {
-        assert_eq!(
-            control["whole"], true,
-            "No tray control is clipped: {control:#}"
-        );
-    }
+    assert_composer_and_tray_whole(response);
     let controls = response["table"]["controls"].as_array().unwrap();
     let choices: Vec<&str> = controls
         .iter()
@@ -1816,6 +1842,22 @@ fn assert_controls_whole(response: &Value) {
     );
     for control in controls {
         assert_eq!(control["whole"], true, "No control is clipped: {control:#}");
+    }
+}
+
+/// The composer's controls, when it shows, and those of a tray that waits for the owner's
+/// choice, which are all whole.
+fn assert_composer_and_tray_whole(response: &Value) {
+    let composer = &response["table"]["composer"];
+    assert_eq!(
+        composer["whole"], true,
+        "No composer control is clipped: {composer:#}"
+    );
+    for control in response["table"]["tray"].as_array().unwrap() {
+        assert_eq!(
+            control["whole"], true,
+            "No tray control is clipped: {control:#}"
+        );
     }
 }
 
@@ -1836,8 +1878,10 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         garrow_file,
         gm_file,
         _folder,
-    } = Moment::rebuilt("1280x720");
-    let size = "1280x720";
+    } = Moment::rebuilt("1920x1080");
+    // In this window the rail's controls are whole at every step; in the smallest they are
+    // whole to the step 1.25 (see the test of the window's size).
+    let size = "1920x1080";
     // Each look's picture, named for its theme, its text size and the window's size.
     let picture = |response: &Value| {
         let (theme, text) = look_of(response);
@@ -1892,8 +1936,9 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     );
     // A larger text size makes the stream's measure grow with it, and what it holds taller.
     let stream = |response: &Value, what: &str| response["table"]["stream"][what].as_f64().unwrap();
-    assert_eq!(stream(&light_largest, "measure"), 1080.0);
-    assert_eq!(stream(&light_largest, "width"), 1080.0);
+    // At 1920×1080 the first step's measure is the studies' share, 1920 × 1380/3072.
+    assert_eq!(stream(&light_largest, "measure"), 1.5 * 862.5);
+    assert!((stream(&light_largest, "width") - 1.5 * 862.5).abs() < 1.0);
     assert!(stream(&light_largest, "height") > stream(&light_first, "height"));
     assert!(stream(&light_first, "height") > stream(&light_smallest, "height"));
     picture(&light_largest);
@@ -1901,7 +1946,7 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     assert_eq!(dark_largest["table"], light_largest["table"]);
     picture(&dark_largest);
 
-    // The look is kept in the table's private data folder, readable by the owner alone.
+    // The look is kept in Campaign's private data folder, readable by the owner alone.
     let light_kept = seat.presses("theme-light");
     let folder = data.join("campaign-unfolded");
     let kept = folder.join("window-look.json");
@@ -1912,7 +1957,10 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     assert_eq!(mode(&folder), 0o700);
     assert_eq!(mode(&kept), 0o600);
     let held: Value = serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
-    assert_eq!(held, json!({"theme": "light", "text_size": 1.5}));
+    assert_eq!(
+        held,
+        json!({"theme": "light", "step": 1.5, "full_screen": true})
+    );
 
     // Closed and opened again, the window has the look it was left in.
     seat.closes(&mut owner);
@@ -1922,7 +1970,143 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     });
     assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
     assert_eq!(reopened["table"], light_kept["table"]);
+    seat.closes(&mut owner);
+
+    // A second table, whose store is in another folder, opens with the same look: one
+    // look is kept for every table, and none beside the second store.
+    let elsewhere = data.join("elsewhere");
+    let line = format!(
+        "{SEATED} --store {}",
+        elsewhere.join("second.sqlite").display()
+    );
+    let mut second = Owner::launch_with(
+        &data,
+        &args(&line),
+        [(
+            "CAMPAIGN_WINDOW_PROGRAM",
+            data.join("window-program").as_os_str(),
+        )],
+    );
+    for name in ["Garrow Teague", "The GM", "Maren Esk"] {
+        second.seat_file(name);
+    }
+    second.sees("Nothing needs your response now.");
+    let log = elsewhere.join("second.window.log");
+    let seat = Seat::opened_logging(&mut second, &log, &socket, "Ilse Varrow");
+    assert_eq!(look_of(&seat.settled()), ("light".to_owned(), 1.5));
+    assert!(
+        !elsewhere.join("window-look.json").exists(),
+        "No look is kept beside the second store"
+    );
+    seat.closes(&mut second);
+
+    // A look kept before the window grew with its display gives its theme and not its
+    // size: that size made up for a smaller window.
+    std::fs::write(&kept, "{\"theme\":\"light\",\"text_size\":1.5}\n").unwrap();
+    let seat = Seat::opened_logging(&mut second, &log, &socket, "Ilse Varrow");
+    let before = seat.settled();
+    assert_eq!(look_of(&before), ("light".to_owned(), 1.0));
+    assert_eq!(before["table"]["stream"]["measure"], 862.5);
+    seat.closes(&mut second);
     let _ = (gm, garrow, maren, garrow_file, gm_file);
+}
+
+/// What a response lays out at one scale, each a length in logical pixels that the scale
+/// multiplies: the rail's height, how wide its controls stand from the first's left edge
+/// to the last's right, the stream's measure, the composer's height and the height of the
+/// tray's roll.
+fn scaled_lengths(response: &Value) -> [f64; 5] {
+    let table = &response["table"];
+    let height = |at: &Value| rect(at)[3];
+    let roll = table["tray"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|control| control["name"] == ROLL)
+        .unwrap_or_else(|| panic!("The tray waits for the roll: {table:#}"));
+    let (first, last) = (
+        rect(&table["controls"][0]["at"]),
+        rect(&table["controls"][3]["at"]),
+    );
+    [
+        height(&table["rail"]),
+        last[0] + last[2] - first[0],
+        table["stream"]["measure"].as_f64().unwrap(),
+        table["composer"]["height"].as_f64().unwrap(),
+        height(&roll["at"]),
+    ]
+}
+
+#[test]
+fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_by_one_factor_at_every_step()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Worked out from the studies, not from the code: the studies are 3072×1728 and give the
+    // conversation's column 1380 of the width. A window of their shape gives the column the
+    // same share, 1920 × 1380/3072 = 862.5, but never less than the design's measure, 720,
+    // which a 1280×720 window would cut to 575.
+    let steps = [0.875, 1.0, 1.125, 1.25, 1.375, 1.5];
+    for (size, column) in [
+        ("3072x1728", 1380.0),
+        ("1920x1080", 862.5),
+        ("1280x720", 720.0),
+    ] {
+        let moment = Moment::at_her_check(size);
+        let seat = &moment.seat;
+        let first = seat.until("the tray waiting for Ilse", |report| {
+            tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+        });
+        assert_eq!(look_of(&first), ("dark".to_owned(), 1.0), "{size}");
+        // The layout lays each length on whole pixels, so it stands less than a pixel from
+        // its exact share.
+        let stream = &first["table"]["stream"];
+        assert!(
+            (stream["width"].as_f64().unwrap() - column).abs() < 1.0,
+            "At {size} the column is {column} wide: {stream:#}"
+        );
+        // The rail grows with the column: its height is the design's 60 at the column's
+        // scale.
+        let rail = rect(&first["table"]["rail"])[3];
+        assert!(
+            (rail - 60.0 * column / 720.0).abs() < 1.0,
+            "At {size} the rail is {rail} tall"
+        );
+        seat.captures(&moment.picture(&format!("the-check-at-step-1-{size}.png")));
+
+        // Each step multiplies every length by the same factor, from the smallest to the
+        // largest. Hairlines stay one pixel wide at every scale, and each line of text is
+        // laid on whole pixels, so a length may stand two pixels, or 1.5% of a longer
+        // one, from its exact share.
+        let base = scaled_lengths(&first);
+        let mut response = seat.presses("text-smaller");
+        for (at, step) in steps.iter().enumerate() {
+            if at > 0 {
+                response = seat.presses("text-larger");
+            }
+            assert_eq!(look_of(&response).1, *step, "{size}");
+            // In the smallest window the rail holds the studies' four seats and its
+            // controls whole to the step 1.25. At 1.375 and 1.5 its theme switch passes the
+            // window's edge, until the text size and the theme move into the panel (#107).
+            if size == "1280x720" && *step > 1.25 {
+                assert_composer_and_tray_whole(&response);
+            } else {
+                assert_controls_whole(&response);
+            }
+            let lengths = scaled_lengths(&response);
+            for (what, (length, first)) in ["rail", "controls", "measure", "composer", "roll"]
+                .iter()
+                .zip(lengths.iter().zip(base))
+            {
+                assert!(
+                    (length - first * step).abs() <= (0.015 * first * step).max(2.0),
+                    "At {size} and step {step} the {what} is {length}, not {first} × {step}"
+                );
+            }
+        }
+        seat.captures(&moment.picture(&format!("the-check-at-step-1.5-{size}.png")));
+    }
 }
 
 /// How many entries the seat's history holds at the studies' moment: the window's report
@@ -2327,28 +2511,8 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
     let _one = ONE_WINDOW
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let risk = "Odile sees you weighing her, and shuts the door.";
-    let attempt = "Watches her face while she answers, looking for the lie.";
-    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
-        opens(gm, 1, MILL);
-        says(garrow, 1, json!({"pass": true}));
-        says(
-            maren,
-            1,
-            json!({"words": "Someone is up in the mill.", "pass": true}),
-        );
-        owner_says(
-            owner,
-            1,
-            &format!("Mistress Fenn, who else is awake? /attempt {attempt}"),
-        );
-        acts(
-            gm,
-            "call_check",
-            json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": risk}),
-        );
-        owner.sees("Needs your response: Roll the dice for your attempt in beat 1");
-    });
+    let mut moment = Moment::at_her_check("1280x720");
+    let (risk, attempt) = (HER_RISK, HER_ATTEMPT);
     let seat = &moment.seat;
 
     // The tray waits under the last say, with who rolls, how hard it is, the number needed
@@ -2405,7 +2569,7 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         [ROLL, campaign_window::tray::WITHDRAW],
         "{largest:#}"
     );
-    assert_controls_whole(&largest);
+    assert_composer_and_tray_whole(&largest);
     seat.captures(&moment.picture("the-tray-before-the-choice-dark-1.5x-1280x720.png"));
     for _ in 0..4 {
         seat.presses("text-smaller");

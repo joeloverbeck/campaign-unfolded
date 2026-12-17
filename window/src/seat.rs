@@ -9,7 +9,7 @@
 //! and unclipped, and where the composer stands.
 
 use crate::composer::{Composer, Dock, Named};
-use crate::draw::{MEASURE, Stream, Viewport};
+use crate::draw::{MEASURE, Rail, Stream, Viewport};
 use crate::faces::Faces;
 use crate::look::{Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
@@ -69,7 +69,10 @@ impl Game for Seated {
         };
         let look = *world.resource::<Look>();
         report["theme"] = json!(look.theme.name());
-        report["text_size"] = json!(look.scale());
+        // The owner's step, and the scale the window draws at: the step times what the
+        // window's size gives.
+        report["text_size"] = json!(look.step());
+        report["scale"] = json!(look.scale());
         tray::report(world, &mut report);
         // The mark where the unread entries begin stands in the stream, before the first of
         // them; the count of the entries below stands at the rail's edge.
@@ -435,7 +438,14 @@ fn layout(world: &mut World) -> Value {
                    "whole": whole(world, entity, bounds)})
         })
         .collect();
-    json!({"viewport": viewport.map(|size| [size.x, size.y]), "stream": stream,
+    // The rail across the top.
+    let rail = world
+        .query_filtered::<Entity, With<Rail>>()
+        .iter(world)
+        .next()
+        .and_then(|entity| area(world, entity))
+        .map(corners);
+    json!({"viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
            "view": view.map(corners), "in_view": in_view, "follows_newest": follows,
            "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
            "tray": tray})
