@@ -14,6 +14,9 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
+mod agent_seat;
+
+use agent_seat::{AgentSeat, acts_of, panel_texts};
 use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
 use campaign_window::composer::WORDS;
@@ -26,7 +29,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use unfolded_seat_client::Connection;
 
 /// One sitting at a time: each window renders on the GPU.
 static ONE_SITTING: Mutex<()> = Mutex::new(());
@@ -1028,7 +1030,15 @@ fn ended(pid: u32) -> bool {
 
 /// The owner's window at its agent seat.
 struct Window {
-    socket: PathBuf,
+    seat: AgentSeat,
+}
+
+impl std::ops::Deref for Window {
+    type Target = AgentSeat;
+
+    fn deref(&self) -> &AgentSeat {
+        &self.seat
+    }
 }
 
 impl Window {
@@ -1059,44 +1069,9 @@ impl Window {
             std::thread::sleep(Duration::from_millis(50));
         }
         Self {
-            socket: machine.window_socket(),
-        }
-    }
-
-    fn ask(&self, request: &Value) -> Value {
-        let started = Instant::now();
-        let line = Connection::open(&self.socket)
-            .expect("The window's seat listens")
-            .ask(&request.to_string(), || {
-                if started.elapsed() < PATIENCE {
-                    Ok(())
-                } else {
-                    Err("The window's seat did not answer")
-                }
-            })
-            .expect("The window's seat answers")
-            .expect("The window's seat answers with a line");
-        serde_json::from_slice(&line).expect("The window's seat answers in JSON")
-    }
-
-    fn settled(&self) -> Value {
-        self.ask(&json!({"op": "settle"}))
-    }
-
-    /// Settle until the window's report shows what `done` looks for: that response.
-    fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
-        let started = Instant::now();
-        loop {
-            let response = self.settled();
-            if response["settled"] == true && done(&response["observation"]) {
-                return response;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The window never showed {what}: {:#}",
-                response["observation"]
-            );
-            std::thread::sleep(Duration::from_millis(50));
+            seat: AgentSeat {
+                socket: machine.window_socket(),
+            },
         }
     }
 
@@ -1115,27 +1090,11 @@ impl Window {
         self.settled()
     }
 
-    /// Press the control named `name`, as the journal's are: the seat's answer.
-    fn activates(&self, name: &str) -> Value {
-        let revision = self.settled()["revision"].clone();
-        self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
-    }
-
     /// Press the panel's or the rail's control `choice`: the seat's answer.
     fn presses(&self, choice: &str) -> Value {
         let revision = self.settled()["revision"].clone();
         self.ask(&json!({"op": "activate", "revision": revision, "choice": choice}))
     }
-}
-
-/// The words the sitting panel shows in a window's response.
-fn panel_texts(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["panel"]["texts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|text| text.as_str().map(str::to_owned))
-        .collect()
 }
 
 /// The rail's status of the seat `name` in a window's response.
@@ -1158,16 +1117,6 @@ fn act_of(response: &Value, choice: &str) -> Option<Value> {
         .flatten()
         .find(|act| act["choice"] == choice)
         .cloned()
-}
-
-/// The names of the panel's acts in a window's response.
-fn acts_of(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["acts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|act| act["choice"].as_str().map(str::to_owned))
-        .collect()
 }
 
 /// A note the owner writes in the journal, which no client, log or terminal may show.
