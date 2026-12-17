@@ -19,6 +19,7 @@ use campaign_window::composer::WORDS;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -199,6 +200,11 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
+        let tmux = Command::new("tmux").arg("-V").output();
+        assert!(
+            tmux.is_ok_and(|out| out.status.success()),
+            "A sitting's tests need tmux, which runs each seat's client"
+        );
         let dir = support::Scratch::new();
         for folder in [
             "bin", "home", "share", "tmux", "parts", "logs", "directions", "answers",
@@ -231,7 +237,9 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stan
 # The window, sitting an agent seat in place of a display. The command an agent runs
 # returns once the seat it starts is ready, and the seat runs on apart from it; this stands
 # for the window on a display, which runs until it closes: it lives as long as the seat,
-# whose process it keeps in window.pid, and a stop ends the seat with it.
+# whose process it keeps in window.pid, and a stop ends the seat with it. A seat runs its
+# frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
+# what the window keeps, it has kept as it changed.
 '{window}' "$@" --agent-seat --seat-size 1280x720 --socket '{socket}' &
 launcher=$!
 seat=
@@ -242,7 +250,7 @@ done
 wait "$launcher" || exit $?
 [[ -n $seat ]] || exit 1
 echo "$seat" > '{pid}'
-trap 'kill -TERM "$seat" 2>/dev/null' TERM INT HUP
+trap 'kill -TERM "$seat" 2>/dev/null; (sleep 2; kill -KILL "$seat" 2>/dev/null) &' TERM INT HUP
 while kill -0 "$seat" 2>/dev/null; do
   sleep 0.1 &
   wait $!
@@ -366,6 +374,38 @@ done
         }
     }
 
+    /// Forget what the last sitting's window and stand-ins did, for the next sitting's to
+    /// do afresh: a stand-in of a seat reads its directions from the start.
+    fn starts_afresh(&self) {
+        for kept in ["directions", "answers", "logs"] {
+            for file in std::fs::read_dir(self.path(kept)).unwrap() {
+                std::fs::remove_file(file.unwrap().path()).unwrap();
+            }
+        }
+        for gone in [self.data().join("mill.window.log"), self.path("window.pid")] {
+            std::fs::remove_file(gone).unwrap();
+        }
+    }
+
+    /// Give `seat`'s stand-in the part `mode`.
+    fn part(&self, seat: &str, mode: &str) {
+        std::fs::write(
+            self.path(&format!("parts/{seat}.json")),
+            json!({"mode": mode}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Tell `seat`'s stand-in of controller 1 to end, as a client that drops does.
+    fn drops(&self, seat: &str) {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path(&format!("directions/{seat}-1")))
+            .unwrap();
+        writeln!(file, "{}", json!({"drop": true})).unwrap();
+    }
+
     /// Tell `seat`'s stand-in of controller 1 to call `tool` with `arguments`.
     fn directs(&self, seat: &str, tool: &str, arguments: Value) {
         let mut file = std::fs::OpenOptions::new()
@@ -469,8 +509,15 @@ done
 }
 
 impl Drop for Machine {
-    /// End this machine's tmux servers and stand-ins, whatever the test left running.
+    /// End this machine's window, tmux servers and stand-ins, whatever the test left
+    /// running.
     fn drop(&mut self) {
+        if let Some(window) = self.window() {
+            let _ = Command::new("kill")
+                .args(["-KILL", &window.to_string()])
+                .stderr(Stdio::null())
+                .status();
+        }
         for folder in std::fs::read_dir(self.path("tmux")).into_iter().flatten() {
             for socket in std::fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
                 let _ = Command::new("tmux")
@@ -616,7 +663,8 @@ impl Window {
             }
             assert!(
                 !said.contains("\"status\":\"refused\"") && started.elapsed() < PATIENCE,
-                "The window's seat did not start:\n{said}"
+                "The window's seat did not start:\n{said}\n{}",
+                std::fs::read_to_string(machine.path("window.sock.log")).unwrap_or_default()
             );
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -762,7 +810,7 @@ impl MidBeat {
 
     /// The sitting was left: nothing of it runs, and what it kept is as it was left.
     /// `scene` is the scene as the store held it before.
-    fn left(mut self, scene: &str) {
+    fn left(&mut self, scene: &str) {
         let shown = self.sitting.ends();
         assert!(
             shown.contains("Everything is saved and closed"),
@@ -786,7 +834,18 @@ impl MidBeat {
         while !running().is_empty() && started.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert_eq!(running(), Vec::<u32>::new(), "A client or the window still runs");
+        let still: Vec<String> = running()
+            .into_iter()
+            .map(|pid| {
+                let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+                format!("{pid}: {}", String::from_utf8_lossy(&line).replace('\0', " "))
+            })
+            .collect();
+        assert!(
+            still.is_empty(),
+            "A client or the window still runs: {still:?}\nThe terminal showed:\n{}",
+            self.sitting.everything()
+        );
         assert!(!self.machine.tmux_serves(), "The table's tmux server still runs");
         assert!(
             !self.machine.store().with_extension("sock").exists(),
@@ -806,16 +865,20 @@ impl MidBeat {
             reading.to_string().contains("Ilse Varrow"),
             "The reading position is not kept: {reading}"
         );
-        // No seat was told that the owner left: since the sitting was left, a seat was
-        // told nothing but what any table tells a wait it still holds as it closes.
+        // No seat was told that the owner left: since the sitting was left, a seat was told
+        // nothing but what any table tells a wait it holds as it closes, and each seat's
+        // held wait was answered so.
         for (seat, before) in ["gm", "garrow", "maren"].into_iter().zip(&self.told) {
             let record = self.machine.record(seat);
-            for line in record.lines().skip(*before) {
-                assert!(
-                    !line.starts_with("{\"sent\"") || line.contains(CLOSED),
-                    "{seat} was told, after the sitting was left: {line}"
-                );
-            }
+            let told: Vec<&str> = record
+                .lines()
+                .skip(*before)
+                .filter(|line| line.starts_with("{\"sent\""))
+                .collect();
+            assert!(
+                told.iter().all(|line| line.contains(CLOSED)) && !told.is_empty(),
+                "{seat} was told, after the sitting was left: {told:#?}"
+            );
         }
     }
 }
@@ -850,8 +913,146 @@ fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_mid
         "{:#}",
         panel["table"]["sitting"]
     );
+    // The arrangement is kept in the private data folder, for the owner alone, and holds
+    // no credential, no client and nothing of the fiction: the store says who plays each
+    // seat.
+    let arrangement = mid.machine.data().join("tables.json");
+    let mode = std::fs::metadata(&arrangement).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "Only the owner reads the arrangement");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&arrangement).unwrap()).unwrap();
+    assert_eq!(
+        kept,
+        json!({"last": "mill", "tables": {"mill": {
+            "store": mid.machine.store(), "scene": "free-play", "character": "ilse"}}})
+    );
+
+    let mut mid = mid;
     let left = mid.window.presses("leave-for-now");
     // The window closes at once.
     assert_eq!(left["status"], "exited", "{left:#}");
     mid.left(&scene);
+}
+
+#[test]
+fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_whose_window_takes_a_draft_before_any_seat_has_called()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::new();
+    let scene = mid.machine.scene();
+    let closed = mid.window.ask(&json!({"op": "quit"}));
+    assert_eq!(closed["status"], "bye", "{closed:#}");
+    mid.left(&scene);
+
+    // The bare command opens the table last opened. Every stand-in is held before it
+    // reaches its tool server, and the window takes the owner's draft all the same.
+    mid.machine.holds(true);
+    let records = ["gm", "garrow", "maren"].map(|seat| mid.machine.record(seat));
+    mid.machine.starts_afresh();
+    mid.sitting = mid.machine.starts(&[]);
+    mid.sitting.sees("The table mill is open");
+    mid.sitting.sees("The window opens for Ilse Varrow");
+    mid.window = Window::opened(&mid.machine);
+    let reopened = mid.window.until("the kept draft", |report| {
+        report["composer"]["words"] == mid.draft.as_str()
+    });
+    assert!(
+        reopened["observation"].to_string().contains("I watch the wheel."),
+        "The reopened table shows the same beat"
+    );
+    mid.draft.push_str(" and wait");
+    let drafted = mid.window.types(WORDS, " and wait");
+    assert_eq!(drafted["observation"]["composer"]["words"], mid.draft.as_str());
+    for (seat, record) in ["gm", "garrow", "maren"].into_iter().zip(&records) {
+        assert_eq!(&mid.machine.record(seat), record, "{seat} called the table");
+    }
+    mid.machine.holds(false);
+    mid.sitting.shows_all(
+        &NAMES.map(|name| format!("{name}'s inspection after its first call passed.")),
+    );
+    for seat in ["gm", "garrow", "maren"] {
+        mid.machine.plays(seat, "get_context", json!({}));
+        mid.machine.directs(seat, "wait_for_event", json!({}));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    mid.told = ["gm", "garrow", "maren"].map(|seat| mid.machine.record(seat).lines().count());
+    mid.sitting.signals_group("-INT");
+    mid.left(&scene);
+}
+
+#[test]
+fn an_interrupt_at_the_terminal_leaves_in_the_middle_of_a_beat() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::new();
+    let scene = mid.machine.scene();
+    // Ctrl-C reaches the terminal's foreground process group.
+    mid.sitting.signals_group("-INT");
+    mid.left(&scene);
+}
+
+#[test]
+fn closing_the_terminal_leaves_in_the_middle_of_a_beat() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::new();
+    let scene = mid.machine.scene();
+    // The terminal hangs up its foreground process group, and its input ends.
+    mid.sitting.signals_group("-HUP");
+    mid.sitting.typing = None;
+    mid.left(&scene);
+}
+
+#[test]
+fn a_window_that_fails_leaves_in_the_middle_of_a_beat() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::new();
+    let scene = mid.machine.scene();
+    let window = mid.machine.window().expect("The window runs");
+    let killed = Command::new("kill")
+        .args(["-KILL", &window.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    mid.left(&scene);
+}
+
+#[test]
+fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drops() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    // Garrow's seat is told the GM's own fact; Maren's client stays silent.
+    machine.part("garrow", "leaks");
+    machine.part("maren", "silent");
+    let mut sitting = machine.starts(&SET_UP);
+    let arrived = sitting.shows_all(&[
+        "The GM's inspection after its first call passed.".to_owned(),
+        "Garrow Teague's inspection after its first call failed.".to_owned(),
+        "Maren Esk's inspection after its first call passed.".to_owned(),
+        "Maren Esk's client is up.".to_owned(),
+    ]);
+    // The report stays with the inspection: the terminal names no passage.
+    assert!(!arrived.contains("Marlow"), "{arrived}");
+    assert!(
+        arrived.contains("--inspect "),
+        "The terminal says where the report is:\n{arrived}"
+    );
+    // The GM's client drops; the owner alone is told.
+    machine.plays("gm", "get_context", json!({}));
+    machine.drops("gm");
+    sitting.sees("Only you see this: The GM's client has ended.");
+    // Maren's silent client called nothing.
+    assert!(!machine.record("maren").contains("tools/call"));
+    let window = Window::opened(&machine);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+    assert!(!machine.tmux_serves(), "The table's tmux server still runs");
 }

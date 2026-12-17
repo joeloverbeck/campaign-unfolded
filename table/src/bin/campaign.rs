@@ -9,7 +9,7 @@ use campaign_table::clients::Start;
 use campaign_table::handing::Handing;
 use campaign_table::private::data_folder;
 use campaign_table::scene::{FREE_PLAY, GM, Scene};
-use campaign_table::supervisor::{Seat, Supervisor, hold_signals};
+use campaign_table::supervisor::{Seat, Supervisor, catch_signals};
 use campaign_table::{Caller, Clock, Running, Table, Windowing, capitalized, rehearsal};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
@@ -264,9 +264,9 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         }
     }
 
-    // The signals that end a sitting are held before any thread starts, so that one thread
-    // hears them all.
-    let signals = hold_signals()?;
+    // The signals that end a sitting are caught from the start, and kept until the
+    // sitting can hear them.
+    let signals = catch_signals()?;
     // Claim the socket first: a table already running on this store keeps it.
     let socket = store.with_extension("sock");
     let running = Running::open(&socket)?;

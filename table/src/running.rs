@@ -161,9 +161,9 @@ impl Running {
 
     /// Play a sitting until it is left: the owner plays at the window `sitting` opened,
     /// while agent seats' requests are answered as they arrive, and the terminal shows
-    /// `output` what the sitting says. Leaving, by any way the sitting takes, closes its
-    /// window and its clients while the seats' requests are still answered; then the held
-    /// waits are answered as when a table closes, and the socket closes.
+    /// `output` what the sitting says. Leaving, by any way the sitting takes, answers the
+    /// held waits as when a table closes, then closes the window and the clients while the
+    /// seats' requests are still answered; then the socket closes.
     pub fn sit(
         self,
         table: &mut Table,
@@ -179,6 +179,7 @@ impl Running {
                 let _ = output.flush();
             }
         };
+        let mut closed = false;
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
                 Arrival::Typed(line) => say(sitting.typed(&line)),
@@ -192,6 +193,10 @@ impl Running {
                     break;
                 }
                 Arrival::Told(told) => say(sitting.told(told)),
+            }
+            if sitting.is_leaving() && !closed {
+                table.close();
+                closed = true;
             }
         }
         table.close();
