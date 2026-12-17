@@ -11,8 +11,8 @@ An implementer builds one ticket in a worktree of its own, on its own branch, fr
 
 ## Report
 
-The report goes on the ticket as you write it, in a public repository, for the owner to read. Keep it under 30 lines, under these headings:
-- the branch, its head SHA from `git rev-parse`, and the head where `scripts/check-workspace` passed;
+The report goes on the ticket as you write it, in a public repository, for the owner to read. Keep it under 30 lines, in this order:
+- the branch, its head SHA from `git rev-parse`, and the `scripts/check-workspace` result with the head it ran at;
 - **Acceptance criteria**: each one, with the test that shows it and how that test was shown red;
 - **Discrepancies resolved**;
 - **Left open**;

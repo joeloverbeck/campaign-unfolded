@@ -30,14 +30,21 @@ if [[ -n $(git rev-list "origin/$integration..$integration") ]]; then
   echo "$integration holds commits origin/$integration lacks: push or drop them, then merge." >&2
   exit 1
 fi
-checked=$(git rev-parse --verify "$checked^{commit}")
+if ! git rev-parse -q --verify "origin/$branch^{commit}" >/dev/null; then
+  echo "origin/$branch does not exist: push the implementer's branch, or name it as origin has it." >&2
+  exit 1
+fi
+if ! checked=$(git rev-parse -q --verify "$checked^{commit}"); then
+  echo "$3, the checked head, names no commit here." >&2
+  exit 1
+fi
 if ! git merge-base --is-ancestor "$checked" "origin/$branch"; then
   echo "$checked, the checked head, is not on origin/$branch." >&2
   exit 1
 fi
 if ! git merge -q --no-ff -m "$message" "origin/$branch"; then
-  git merge --abort
-  echo "Merging origin/$branch into $integration conflicts: hand it to a merger subagent." >&2
+  git merge --abort 2>/dev/null || true
+  echo "Merging origin/$branch into $integration failed, and is undone: hand a conflict to a merger subagent." >&2
   exit 1
 fi
 merge=$(git rev-parse HEAD)
@@ -52,5 +59,9 @@ else
   fi
   rests_on="check passed at the merge"
 fi
-git push -q origin "$integration"
+if ! git push -q origin "$integration"; then
+  git reset -q --hard "origin/$integration"
+  echo "The push of the merge $merge was refused, so it is dropped: $integration is back at origin/$integration. Fetch and merge again." >&2
+  exit 1
+fi
 echo "merge-ticket: merge $merge into $integration, $rests_on"
