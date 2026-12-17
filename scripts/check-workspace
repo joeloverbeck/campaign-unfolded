@@ -28,6 +28,9 @@ profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs
 claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs table/tests/support)
 codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs table/tests/support)
 changed=()
+# A change to the window runs its real X11 route too. Its keyboard test had broken at #108,
+# when the journal took a Tab stop, and no check ran it until two merges later (#105's retro).
+real_window=false
 if [[ -z ${CI:-} ]] && base=$(git merge-base HEAD origin/main 2>/dev/null); then
   if command -v claude >/dev/null && ! git diff --quiet "$base" -- "${claude_sources[@]}"; then
     changed+=(claude)
@@ -35,10 +38,29 @@ if [[ -z ${CI:-} ]] && base=$(git merge-base HEAD origin/main 2>/dev/null); then
   if command -v codex >/dev/null && ! git diff --quiet "$base" -- "${codex_sources[@]}"; then
     changed+=(codex)
   fi
+  if ! git diff --quiet "$base" -- window/src window/tests/real_window.rs scripts/real-window; then
+    real_window=true
+  fi
 fi
 for client in "${changed[@]}"; do
   at_pin "$client"
 done
+
+# Each test ends the agent-seat windows it starts. One that leaks them leaves GPU memory held
+# in the session's memory scope, and they ignore SIGTERM (#105's review). The windows of this
+# checkout's programs already running are noted here, so that only those this run left are
+# ended at its end.
+target=$(cargo metadata --locked --no-deps --format-version 1 | grep -o '"target_directory":"[^"]*"' | cut -d'"' -f4)
+agent_seat_windows() {
+  local pid
+  for pid in $(pgrep -x campaign-window || true); do
+    if [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == "$target"/* ]] &&
+      tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qx -- '--agent-seat'; then
+      echo "$pid"
+    fi
+  done
+}
+running_before=$(agent_seat_windows)
 
 # The table's tests reach the owner through the one shared `support::play::Owner`. Four
 # test files once carried their own copies, so a change to how the owner leaves needed an
@@ -73,6 +95,25 @@ for client in "${changed[@]}"; do
   echo "check-workspace: $client's launch profile or stand-in checks changed; running scripts/check-clients $client --no-record"
   scripts/check-clients "$client" --no-record
 done
+if $real_window; then
+  echo "check-workspace: the window changed; running scripts/real-window"
+  scripts/real-window
+fi
+
+left_running() {
+  comm -13 <(sort <<<"$running_before") <(agent_seat_windows | sort)
+}
+for _ in 1 2 3 4 5; do
+  [[ -z $(left_running) ]] && break
+  sleep 1
+done
+left=$(left_running)
+if [[ -n $left ]]; then
+  # shellcheck disable=SC2086
+  kill -KILL $left 2>/dev/null || true
+  echo "error: the tests left agent-seat windows running, now ended: $(tr '\n' ' ' <<<"$left")" >&2
+  exit 1
+fi
 
 # A passing run otherwise ends on a test's output, which a capped read cannot tell from a
 # failure in a later step (#100's session).
