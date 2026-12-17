@@ -178,11 +178,18 @@
 //! differently. Claude Code's changelog, read at
 //! https://github.com/anthropics/claude-code/blob/6ddcb4a94cd8e65f335fa2f595f687e28b5d2922/CHANGELOG.md,
 //! says only "Bug fixes and reliability improvements" for both 2.1.350 and 2.1.351. The
-//! documentation, read the same day and not versioned, at the seven pages the 2.1.349 move
-//! names, now names `ANTHROPIC_CONFIG_DIR` too: its environment-variable page says it
-//! overrides the folder that holds the Anthropic profiles the authentication page
-//! describes, a sign-in route, which the table refuses to pass to a seat as it did. The
-//! words "No conversation found to continue" are in both releases' programs, once each.
+//! documentation, read the same day and not versioned, at the same seven pages as the move
+//! before, names each Claude Code name the table relies on but these: Codex's `--last`; the
+//! fields of `claude auth status` the readiness check reads, `loggedIn`, `apiProvider`,
+//! `firstParty` and `subscriptionType`; `hasCompletedOnboarding`, which the table writes
+//! into the seats' configuration; and the two feature flags the README names. It now names
+//! `ANTHROPIC_CONFIG_DIR`, which earlier moves found on none of those pages: its
+//! environment-variable page says the variable overrides the folder that holds the
+//! Anthropic profiles the authentication page describes. That fits the profile's use of it.
+//! The profile points it at the seat's own empty `profiles` folder, so that no Anthropic
+//! profile can take over a lapsed sign-in's billing. The owner's own value is in `ROUTES`,
+//! never inherited. The words "No conversation found to continue" are in both releases'
+//! programs, once each.
 //!
 //! The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.351 as
 //! `scripts/check-clients claude --no-record` on 2026-12-17, passed, its full-paths
