@@ -464,6 +464,45 @@ fn an_inspection_with_no_record_of_the_seats_sessions_to_read_fails() {
 }
 
 #[test]
+fn a_seat_of_the_public_scene_of_free_play_is_inspected_by_that_scene() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(
+        data.path(),
+        &["--free-play", "--seat", "ilse", "--hand-over", "garrow"],
+    );
+    let garrow_file = owner.seat_file("Garrow Teague");
+    owner.sees("You are playing Ilse Varrow.");
+    let mut garrow = Agent::launch(&garrow_file);
+    garrow.calls("get_context", json!({}));
+    drop(garrow);
+    owner.leaves();
+
+    let (passed, report) = inspect(&garrow_file);
+
+    assert!(passed, "{report}");
+    assert!(
+        report.starts_with("Garrow Teague's seat, controller epoch 1."),
+        "{report}"
+    );
+    // The scene's fact for the GM alone, told to Garrow's seat, fails it.
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&garrow_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": "Hobb Carrow owes the Marlow moneylender forty silver. \
+              The men in grey mean to frighten him into paying, not to kill him, unless \
+              someone draws steel on them."}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (passed, report) = inspect(&garrow_file);
+    assert!(!passed, "{report}");
+}
+
+#[test]
 fn the_inspection_claims_only_what_it_matches_word_for_word_and_says_so() {
     let data = tempfile::tempdir().unwrap();
     let mut owner = Owner::launch(data.path(), &["--seat", "maren", "--hand-over", "ilse"]);
