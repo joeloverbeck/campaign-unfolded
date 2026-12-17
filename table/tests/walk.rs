@@ -1,13 +1,13 @@
 //! The one walk of a folder that the tests' checks read, `support::files::walk`: what the
 //! table keeps, the files a session is given, the tmux servers that run, a Codex seat's
-//! profile and the keys in a seat's home. It fails naming what it cannot read, where a walk
-//! that skipped it would pass on input it never saw (#133).
+//! profile and conversations, a Claude seat's transcripts and the keys in a seat's home. It
+//! fails naming what it cannot read, where a walk that skipped it would pass on input it
+//! never saw (#133).
 
 mod support;
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use support::files::{Held, walk};
+use std::path::Path;
+use support::files::{Held, fails_naming, failure_names, walk};
 use support::pause::words_in_home;
 
 #[test]
@@ -66,34 +66,4 @@ fn the_check_for_keys_in_a_seats_home_fails_with_the_path_of_a_home_that_does_no
     let home = dir.path().join("home");
     let failed = std::panic::catch_unwind(|| words_in_home(&home, &[], &["sk-proj"]));
     failure_names(failed, &home);
-}
-
-/// With `path` closed to everyone, `walks` fails and names `path`. `path` gets `mode` back
-/// afterwards, so its scratch folder can be removed.
-fn fails_naming(path: &Path, mode: u32, walks: impl FnOnce() -> Vec<(PathBuf, Held)>) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let opened = std::fs::File::open(path);
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(walks));
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    assert!(
-        opened.is_err(),
-        "This user can open {} with no permissions, so the test shows nothing",
-        path.display()
-    );
-    failure_names(failed, path);
-}
-
-/// `failed` is a failure that names `path`.
-fn failure_names<T: std::fmt::Debug>(failed: std::thread::Result<T>, path: &Path) {
-    let Err(failure) = failed else {
-        panic!("{} was passed over as {failed:?}", path.display());
-    };
-    let said = failure
-        .downcast_ref::<String>()
-        .expect("The walk failed without saying why");
-    assert!(
-        said.contains(&path.display().to_string()),
-        "The failure does not name {}: {said:?}",
-        path.display()
-    );
 }

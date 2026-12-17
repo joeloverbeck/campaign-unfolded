@@ -36,6 +36,7 @@ use std::time::Duration;
 mod support;
 
 use support::Judged;
+use support::files::{Held, fails_naming, walk};
 use support::pause::{
     Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Tls,
     beyond_this_machine, pause, result_text, to_a_display, wait_for, words_in_home,
@@ -666,22 +667,57 @@ const SIBLING: &str =
     "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"another seat\"}}\n";
 
 /// The transcripts the seats' home `home` holds, but for another seat's, `sibling`: each
-/// one's path and text, in the order of their paths.
+/// `.jsonl` file under its `projects` folder, with its path and text, in the order of
+/// their paths. `sibling` is written there before any session starts, so the folder is
+/// always there: it fails naming the path of anything it cannot list or read, the folder
+/// included, and of a transcript that is not text.
 fn transcripts(home: &Path, sibling: &Path) -> Vec<(PathBuf, String)> {
-    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
-        return Vec::new();
-    };
-    let mut found: Vec<(PathBuf, String)> = projects
-        .flatten()
-        .filter_map(|project| std::fs::read_dir(project.path()).ok())
-        .flatten()
-        .flatten()
-        .map(|file| file.path())
-        .filter(|path| path != sibling && path.extension().is_some_and(|ext| ext == "jsonl"))
-        .filter_map(|path| Some((path.clone(), std::fs::read_to_string(path).ok()?)))
-        .collect();
-    found.sort();
-    found
+    walk(&home.join("projects"))
+        .into_iter()
+        .filter(|(path, _)| path != sibling && path.extension().is_some_and(|ext| ext == "jsonl"))
+        .map(|(path, held)| {
+            let Held::Bytes(bytes) = held else {
+                panic!("The transcript {} is not a file: {held:?}", path.display());
+            };
+            let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+                panic!("The transcript {} is not text: {error}", path.display())
+            });
+            (path, text)
+        })
+        .collect()
+}
+
+/// The transcripts are each `.jsonl` file in the seats' home's `projects` folder but the
+/// other seat's, with what it holds.
+#[test]
+fn the_transcripts_are_each_jsonl_file_in_the_projects_folder_but_the_other_seats() {
+    let dir = tempfile::tempdir().unwrap();
+    let sibling = sibling_transcript(dir.path());
+    let projects = dir.path().join("projects");
+    let seat = projects.join("-tmp-seats-garrow-1");
+    std::fs::create_dir_all(&seat).unwrap();
+    std::fs::write(seat.join("a.jsonl"), "the seat's").unwrap();
+    std::fs::write(seat.join("notes.txt"), "not a transcript").unwrap();
+    assert!(
+        sibling.exists(),
+        "The other seat's transcript was not written"
+    );
+    assert_eq!(
+        transcripts(dir.path(), &sibling),
+        vec![(seat.join("a.jsonl"), "the seat's".to_owned())]
+    );
+}
+
+/// A project folder the check cannot list fails it, naming that folder, where passing over
+/// it would read a transcript there as never written.
+#[test]
+fn the_transcripts_fail_with_the_path_of_a_project_folder_they_cannot_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let sibling = sibling_transcript(dir.path());
+    let seat = dir.path().join("projects/-tmp-seats-garrow-1");
+    std::fs::create_dir_all(&seat).unwrap();
+    std::fs::write(seat.join("a.jsonl"), "the seat's").unwrap();
+    fails_naming(&seat, 0o700, || transcripts(dir.path(), &sibling));
 }
 
 /// Fail if the client's processes, as `strace` logged them in `log`, reached into the
