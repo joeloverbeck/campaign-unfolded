@@ -236,6 +236,25 @@ impl Terminals {
         file: &Path,
         captures: &Path,
     ) -> Result<Arriving, String> {
+        let kept = captures.join(seat);
+        let mut arriving = Self::arriving(seat, file, kept.clone())?;
+        // A line an earlier start of the seat showed is not this one's.
+        let _ = std::fs::remove_file(&kept);
+        self.start_window(seat, launcher, start, file, &kept)?;
+        arriving.typed = arriving.client == Client::ClaudeCode || start == Start::Resumed;
+        Ok(arriving)
+    }
+
+    /// `seat`'s client, whose launch file is `file` and whose window is still open, as it
+    /// comes back once the returning line is typed into it again: for
+    /// [`Terminals::first_call`], from now.
+    pub fn returning(&self, seat: &str, file: &Path) -> Result<Arriving, String> {
+        Self::arriving(seat, file, PathBuf::new())
+    }
+
+    /// `seat`'s client, whose launch file is `file`, as it arrives from now, with the line
+    /// its launcher shows kept in `kept`.
+    fn arriving(seat: &str, file: &Path, kept: PathBuf) -> Result<Arriving, String> {
         let text = std::fs::read_to_string(file)
             .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
         let launch: serde_json::Value = serde_json::from_str(&text)
@@ -250,23 +269,16 @@ impl Terminals {
             .as_str()
             .ok_or_else(|| format!("{} names no folder for the seat", file.display()))?;
         let record = crate::boundary::record_path(Path::new(folder));
-        let before = counted(&record, b"tools/list");
-        let calls = counted(&record, b"tools/call");
-        let kept = captures.join(seat);
-        // A line an earlier start of the seat showed is not this one's.
-        let _ = std::fs::remove_file(&kept);
-        let opened = Instant::now();
-        self.start_window(seat, launcher, start, file, &kept)?;
         Ok(Arriving {
             seat: seat.to_owned(),
             client,
             file: file.to_owned(),
+            before: counted(&record, b"tools/list"),
+            calls: counted(&record, b"tools/call"),
             record,
-            before,
-            calls,
-            opened,
+            opened: Instant::now(),
             kept,
-            typed: client == Client::ClaudeCode || start == Start::Resumed,
+            typed: true,
         })
     }
 

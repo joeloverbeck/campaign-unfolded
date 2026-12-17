@@ -658,7 +658,9 @@ fn layout(world: &mut World) -> Value {
         .into_iter()
         .map(|(entity, act)| {
             json!({"choice": act.choice(), "label": act.label(),
-                   "at": area(world, entity).map(corners), "whole": whole(world, entity, bounds)})
+                   "at": area(world, entity).map(corners), "whole": whole(world, entity, bounds),
+                   "marked": world.get::<crate::sitting::Marked>(entity).is_some(),
+                   "brings": world.get::<crate::sitting::Brings>(entity).map(|brings| &brings.0)})
         })
         .collect();
     let panel = world

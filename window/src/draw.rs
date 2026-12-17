@@ -32,7 +32,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::sprite::{BorderRect, SliceScaleMode, TextureSlicer};
 use bevy::text::{LetterSpacing, LineHeight};
-use campaign_table::Kind;
+use campaign_table::{Kind, Presence};
 
 /// The stream's measure at the selected direction's text size, in logical pixels: the left
 /// margin, the token and the content.
@@ -83,6 +83,10 @@ pub struct Drawn {
     pub(crate) up: Handle<Image>,
     pub(crate) down: Handle<Image>,
     pub(crate) remove: Handle<Image>,
+    /// An empty seat's mark and its card's dashed outline, in white, tinted with the
+    /// seat's colour: the same in both themes.
+    pub(crate) vacant: Handle<Image>,
+    pub(crate) outline: Handle<Image>,
 }
 
 macro_rules! art {
@@ -131,6 +135,8 @@ macro_rules! drawn {
             up: art!($images, $folder, "up"),
             down: art!($images, $folder, "down"),
             remove: art!($images, $folder, "remove"),
+            vacant: art!($images, "", "vacant"),
+            outline: art!($images, "", "seat-outline"),
         }
     };
 }
@@ -356,6 +362,7 @@ pub fn hear(
             Heard::Answered(answer) => composer.answered(answer),
             Heard::Chose(answer) => rolling.answered(answer),
             Heard::Stopped(answer) => sitting.answered(answer),
+            Heard::BroughtBack(answer) => sitting.brought_back(answer),
             heard => shown.hear(heard),
         }
     }
@@ -538,6 +545,50 @@ impl Drawing<'_> {
         self.text(parent, CAPS, colour, &words.to_uppercase());
     }
 
+    /// `image`, a white mark, `size` square in `colour`.
+    pub(crate) fn tinted(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        image: Handle<Image>,
+        size: f32,
+        colour: Color,
+    ) {
+        parent.spawn((
+            ImageNode::new(image).with_color(colour),
+            Node {
+                width: self.px(size),
+                height: self.px(size),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    }
+
+    /// A dashed outline in `colour` behind what `parent` holds, the size of the box it
+    /// makes, as an empty seat's card and notice draw it.
+    pub(crate) fn dashed(&self, parent: &mut ChildSpawnerCommands, colour: Color) {
+        parent.spawn((
+            ImageNode::new(self.marks.outline.clone())
+                .with_color(colour)
+                .with_mode(NodeImageMode::Sliced(TextureSlicer {
+                    border: BorderRect::all(12.0),
+                    center_scale_mode: SliceScaleMode::Stretch,
+                    sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
+                    max_corner_scale: 1.0,
+                })),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    }
+
     pub(crate) fn image(&self, parent: &mut ChildSpawnerCommands, image: Handle<Image>, size: f32) {
         parent.spawn((
             ImageNode::new(image),
@@ -631,33 +682,52 @@ impl Drawing<'_> {
         })
         .with_children(|right| {
             if folded {
-                self.key(right, Act::Open, palette.ink);
+                // Marked while a seat is missing.
+                self.key(right, Act::Open, palette.ink, shown.missing());
             }
         });
     }
 
     /// A key of the window's own: its words in a hairline outline, which the pointer
-    /// presses.
-    pub(crate) fn key(&self, parent: &mut ChildSpawnerCommands, act: Act, ink: Color) {
-        parent
-            .spawn((
-                act,
-                Node {
-                    padding: UiRect::axes(self.px(10.0), self.px(3.0)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(self.px(5.0)),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                BackgroundColor(self.palette.card),
-                BorderColor::all(self.palette.line),
-            ))
-            .observe(crate::sitting::press)
-            .with_children(|key| {
-                // Words, not capitals: set without the capitals' spacing.
-                self.text_with(key, KEY, ink, act.label(), Justify::Center, 1.4)
-                    .insert((Pickable::IGNORE, LetterSpacing::Px(0.0)));
-            });
+    /// presses. `marked`, it has the mark of an empty seat in the open colour, as the
+    /// folded panel's button has while a seat is missing.
+    pub(crate) fn key(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        act: Act,
+        ink: Color,
+        marked: bool,
+    ) {
+        let edge = if marked {
+            self.palette.open
+        } else {
+            self.palette.line
+        };
+        let mut key = parent.spawn((
+            act,
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: self.px(5.0),
+                padding: UiRect::axes(self.px(10.0), self.px(3.0)),
+                border: UiRect::all(px(if marked { 1.5 } else { 1.0 })),
+                border_radius: BorderRadius::all(self.px(5.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(self.palette.card),
+            BorderColor::all(edge),
+        ));
+        if marked {
+            key.insert(crate::sitting::Marked);
+        }
+        key.observe(crate::sitting::press).with_children(|key| {
+            if marked {
+                self.tinted(key, self.marks.vacant.clone(), 14.0, self.palette.open);
+            }
+            // Words, not capitals: set without the capitals' spacing.
+            self.text_with(key, KEY, ink, act.label(), Justify::Center, 1.4)
+                .insert((Pickable::IGNORE, LetterSpacing::Px(0.0)));
+        });
     }
 
     /// The text size, with a key each way, and the theme switch, across `row`, apart. Each
@@ -759,21 +829,35 @@ impl Drawing<'_> {
     fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card) {
         let palette = self.palette;
         let edge = if card.you { palette.open } else { palette.line };
+        // An empty seat's card turns to a dashed outline in the seat's colour, with the
+        // mark of a vacant seat in place of its token.
+        let empty = card.away.is_some_and(Presence::missing);
+        let colour = named(palette, card.who);
+        let (fill, edge, width) = if empty {
+            (Color::NONE, Color::NONE, 0.0)
+        } else {
+            (palette.card, edge, if card.you { 1.5 } else { 1.0 })
+        };
         cards
             .spawn((
                 Node {
                     align_items: AlignItems::Center,
                     column_gap: self.px(8.0),
                     padding: UiRect::axes(self.px(10.0), self.px(5.0)),
-                    border: UiRect::all(px(if card.you { 1.5 } else { 1.0 })),
+                    border: UiRect::all(px(width)),
                     border_radius: BorderRadius::all(self.px(6.0)),
                     ..default()
                 },
-                BackgroundColor(palette.card),
+                BackgroundColor(fill),
                 BorderColor::all(edge),
             ))
             .with_children(|inside| {
-                self.image(inside, self.marks.token(card.who), 18.0);
+                if empty {
+                    self.dashed(inside, colour);
+                    self.tinted(inside, self.marks.vacant.clone(), 18.0, colour);
+                } else {
+                    self.image(inside, self.marks.token(card.who), 18.0);
+                }
                 inside
                     .spawn(Node {
                         flex_direction: FlexDirection::Column,
@@ -801,7 +885,13 @@ impl Drawing<'_> {
                                     }
                                     Mark::None => {}
                                 }
-                                let tone = if card.you { palette.open } else { palette.soft };
+                                let tone = if empty {
+                                    colour
+                                } else if card.you {
+                                    palette.open
+                                } else {
+                                    palette.soft
+                                };
                                 self.text(status, SMALL, tone, &card.status);
                             });
                     });

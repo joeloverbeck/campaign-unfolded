@@ -40,6 +40,8 @@
 #[path = "window.rs"]
 mod window;
 
+pub use window::{Presence, SeatPresence};
+
 use crate::admission::Client;
 use crate::beats::{
     Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Standing, Unanswered,
@@ -1322,6 +1324,12 @@ enum Request {
         identity: String,
         key: String,
     },
+    /// The owner, in a sitting's window, asks for the missing seat its view names `seat`
+    /// to be brought back. It is the owner's window's alone, as `EndScene` is.
+    BringBack {
+        identity: String,
+        seat: String,
+    },
 }
 
 impl Request {
@@ -1349,7 +1357,8 @@ impl Request {
             | Self::WithdrawAttempt { identity, .. }
             | Self::CallCheck { identity, .. }
             | Self::RollDice { identity, .. }
-            | Self::EndScene { identity, .. } => Some(identity),
+            | Self::EndScene { identity, .. }
+            | Self::BringBack { identity, .. } => Some(identity),
         }
     }
 
@@ -1358,7 +1367,10 @@ impl Request {
         Some(match self {
             // Only the owner's window follows and ends the scene, and the owner's
             // diagnostics are of the seats.
-            Self::Join { .. } | Self::Follow { .. } | Self::EndScene { .. } => return None,
+            Self::Join { .. }
+            | Self::Follow { .. }
+            | Self::EndScene { .. }
+            | Self::BringBack { .. } => return None,
             Self::Context { .. } => Op::Context,
             Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
@@ -2002,6 +2014,10 @@ impl Table {
             } => accepted(self.roll_dice(session(&identity), &key, beat)),
             Request::EndScene { identity, key } => match session(&identity) {
                 caller @ Caller::Window { .. } => accepted(self.stop(caller, &key)),
+                _ => refused(NOT_A_SEATS),
+            },
+            Request::BringBack { identity, seat } => match session(&identity) {
+                Caller::Window { .. } => accepted(self.bring_back(&seat)),
                 _ => refused(NOT_A_SEATS),
             },
         }

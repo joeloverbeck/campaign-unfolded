@@ -92,6 +92,11 @@ mod stand_in {
     //! the words Claude Code 2.1.349 holds for a folder with no conversation to continue
     //! (`table/src/clients.rs` says what is known of each client); started fresh, it plays.
     //! `ends` ends at once however it is started.
+    //!
+    //! Told `{"stop_waiting": true}`, it waits for the table and breaks the wait, as a client
+    //! the user interrupts does, then shows its prompt and takes the next line typed into
+    //! it. A session continued after an earlier one of its seat ended takes only the
+    //! directions the earlier ones did not, as a client's history holds what it did.
 
     use super::support::play::Agent;
     use serde_json::{Value, json};
@@ -257,7 +262,12 @@ mod stand_in {
         }
         let directions = root.join("directions").join(&me);
         let answers = root.join("answers").join(&me);
-        let mut done = 0;
+        // How many directions the seat's sessions have taken.
+        let taken = root.join("directions").join(format!("{me}.taken"));
+        let mut done: usize = std::fs::read_to_string(&taken)
+            .ok()
+            .and_then(|count| count.trim().parse().ok())
+            .unwrap_or(0);
         loop {
             let lines: Vec<String> = std::fs::read_to_string(&directions)
                 .unwrap_or_default()
@@ -266,10 +276,32 @@ mod stand_in {
                 .collect();
             for line in &lines[done.min(lines.len())..] {
                 done += 1;
+                std::fs::write(&taken, done.to_string()).unwrap();
                 let direction: Value = serde_json::from_str(line).unwrap();
                 if direction["drop"] == true {
                     note(&log, "dropped");
                     std::process::exit(0);
+                }
+                if direction["stop_waiting"] == true {
+                    agent.next += 1;
+                    let waiting = agent.next;
+                    agent.sends(
+                        json!({"jsonrpc": "2.0", "id": waiting, "method": "tools/call",
+                        "params": {"name": "wait_for_event", "arguments": {}}}),
+                    );
+                    // The table holds the wait before the client breaks it.
+                    std::thread::sleep(Duration::from_secs(1));
+                    agent.sends(
+                        json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                        "params": {"requestId": waiting, "reason": "Interrupted."}}),
+                    );
+                    note(&log, "stopped waiting");
+                    print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
+                    std::io::stdout().flush().unwrap();
+                    let mut typed = String::new();
+                    std::io::stdin().lock().read_line(&mut typed).unwrap();
+                    note(&log, &format!("typed {}", typed.trim_end()));
+                    continue;
                 }
                 let tool = direction["tool"].as_str().unwrap();
                 let (text, error) = agent.calls(tool, direction["arguments"].clone());
@@ -589,6 +621,17 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS
             .open(self.path(&format!("directions/{}", controlled(seat))))
             .unwrap();
         writeln!(file, "{}", json!({"drop": true})).unwrap();
+    }
+
+    /// Tell `seat`'s stand-in to wait for the table and break the wait, as a client the user
+    /// interrupts does, then to take a line typed into it.
+    fn stops_waiting(&self, seat: &str) {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path(&format!("directions/{}", controlled(seat))))
+            .unwrap();
+        writeln!(file, "{}", json!({"stop_waiting": true})).unwrap();
     }
 
     /// Tell `seat`'s stand-in to call `tool` with `arguments`.
@@ -1050,6 +1093,38 @@ impl Window {
         let revision = self.settled()["revision"].clone();
         self.ask(&json!({"op": "activate", "revision": revision, "choice": choice}))
     }
+}
+
+/// The words the sitting panel shows in a window's response.
+fn panel_texts(response: &Value) -> Vec<String> {
+    response["table"]["sitting"]["panel"]["texts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|text| text.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The rail's status of the seat `name` in a window's response.
+fn rail_status(response: &Value, name: &str) -> String {
+    response["observation"]["rail"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|card| card["name"] == name)
+        .and_then(|card| card["status"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The panel's act `choice` in a window's response, if it shows.
+fn act_of(response: &Value, choice: &str) -> Option<Value> {
+    response["table"]["sitting"]["acts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|act| act["choice"] == choice)
+        .cloned()
 }
 
 /// The names of the panel's acts in a window's response.
@@ -2341,4 +2416,273 @@ fn after_the_command_is_killed_the_next_start_ends_what_it_left_and_opens_each_s
     );
     assert!(machine.tmux(&another, &["has-session"]));
     assert!(machine.tmux("owner", &["has-session"]));
+}
+
+/// Whether the sitting panel of a window's response names any seat.
+fn names_a_seat(response: &Value) -> bool {
+    panel_texts(response)
+        .iter()
+        .any(|text| NAMES.iter().any(|name| text.contains(name)))
+}
+
+/// Pictures of the window as `response`'s moment stands, `name`, in both themes, at the
+/// size of the owner's display: the light theme's last.
+fn in_both_themes(machine: &Machine, window: &Window, name: &str) {
+    let pictures = pictures(machine);
+    for theme in ["dark", "light"] {
+        let pressed = window.presses(&format!("theme-{theme}"));
+        assert_eq!(pressed["status"], "activated", "{pressed:#}");
+        let path = pictures.join(format!("{name}-{theme}-3072x1728.png"));
+        let captured = window.ask(&json!({"op": "capture", "path": path}));
+        assert_eq!(captured["status"], "captured", "{captured:#}");
+    }
+}
+
+#[test]
+fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_waiting_comes_back_with_one_press_to_its_open_work()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::at("3072x1728");
+    // Every stand-in is held before it reaches its tool server: every seat is arriving.
+    machine.holds(true);
+    let mut sitting = machine.starts(&SET_UP);
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    let arriving = window.until("every seat arriving", |report| {
+        NAMES.iter().all(|name| {
+            report["rail"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|card| card["name"] == *name && card["status"] == "taking their seat")
+        })
+    });
+    for name in NAMES {
+        assert!(
+            panel_texts(&arriving).contains(&format!("{name} is taking their seat")),
+            "{:#}",
+            arriving["table"]["sitting"]
+        );
+    }
+    in_both_themes(&machine, &window, "a-seat-arriving");
+
+    // Each seat is named until its own first call.
+    machine.holds(false);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    for seat in ["gm", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    let two_seated = window.until("the GM and Maren at the table", |report| {
+        !report.to_string().contains("The GM is taking")
+            && !report.to_string().contains("Maren Esk is taking")
+    });
+    assert!(
+        panel_texts(&two_seated).contains(&"Garrow Teague is taking their seat".to_owned()),
+        "{:#}",
+        two_seated["table"]["sitting"]
+    );
+    machine.plays("garrow", "get_context", json!({}));
+    let everyone = window.until("a panel that names no seat", |_| {
+        !names_a_seat(&window.settled())
+    });
+    assert!(
+        !names_a_seat(&everyone),
+        "{:#}",
+        everyone["table"]["sitting"]
+    );
+    assert!(act_of(&everyone, "bring-back").is_none());
+
+    // The GM opens beat 1, and Garrow's client ends with his say owed: the owner alone is
+    // told, and his seat shows as empty.
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+    machine.drops("garrow");
+    sitting.sees("Only you see this: Garrow Teague's client has ended.");
+    let empty = window.until("Garrow's seat empty", |report| {
+        report.to_string().contains("seat is empty")
+    });
+    assert_eq!(rail_status(&empty, "Garrow Teague"), "seat is empty");
+    assert!(
+        panel_texts(&empty).contains(&"Garrow Teague\u{2019}s seat is empty".to_owned()),
+        "{:#}",
+        empty["table"]["sitting"]
+    );
+    assert_eq!(
+        act_of(&empty, "bring-back").map(|act| act["brings"].clone()),
+        Some(json!("Garrow Teague"))
+    );
+    in_both_themes(&machine, &window, "a-seat-missing");
+
+    // One press: he is on his way back, held before his tool server, and the control takes
+    // no second press.
+    machine.holds_seat("garrow", true);
+    let pressed = window.presses("bring-back");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    sitting.sees("Bringing Garrow Teague back: continuing its session.");
+    let on_its_way = window.until("Garrow on his way back", |report| {
+        report.to_string().contains("on their way back")
+    });
+    assert!(
+        panel_texts(&on_its_way).contains(&"Garrow Teague is on their way back".to_owned()),
+        "{:#}",
+        on_its_way["table"]["sitting"]
+    );
+    assert!(act_of(&on_its_way, "bring-back").is_none());
+    assert_ne!(window.presses("bring-back")["status"], "activated");
+    in_both_themes(&machine, &window, "a-seat-on-its-way-back");
+    machine.holds_seat("garrow", false);
+    let garrow = machine.plays("garrow", "get_context", json!({}));
+    sitting.sees("Garrow Teague is back at the table.");
+    let back = window.until("Garrow back at the table", |_| {
+        !names_a_seat(&window.settled())
+    });
+    assert_eq!(rail_status(&back, "Garrow Teague"), "say owed");
+
+    // Maren has had her say, and her session stops waiting: one press types the returning
+    // line into her client again.
+    machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
+    machine.stops_waiting("maren");
+    sitting.sees("Only you see this: Maren Esk's session stopped waiting.");
+    window.until("Maren's seat empty", |report| {
+        report.to_string().contains("seat is empty")
+    });
+    let pressed = window.presses("bring-back");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    sitting.sees("Bringing Maren Esk back: its client is still open");
+    let started = Instant::now();
+    while !machine.log("maren").contains("stopped waiting\ntyped ") {
+        assert!(started.elapsed() < PATIENCE, "{}", machine.log("maren"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let maren = machine.plays("maren", "get_context", json!({}));
+    sitting.sees("Maren Esk is back at the table.");
+    let back = window.until("Maren back at the table", |_| {
+        !names_a_seat(&window.settled())
+    });
+    let left = window.presses("leave-for-now");
+    assert_eq!(left["status"], "exited", "{left:#}");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+
+    // Garrow went on with his own session under the same controller and epoch, and his
+    // say is still owed; Maren's one session took the returning line twice.
+    let sessions = machine.sessions("garrow");
+    assert_eq!(sessions.len(), 2, "{sessions:#?}");
+    assert!(sessions[1].contains("--continue"), "{}", sessions[1]);
+    assert!(
+        sessions[1].contains("typed Return to the table: call get_context."),
+        "{}",
+        sessions[1]
+    );
+    assert!(
+        machine.log("garrow-2").is_empty(),
+        "No new controller epoch"
+    );
+    assert!(garrow.contains("Your say in beat 1"), "{garrow}");
+    let sessions = machine.sessions("maren");
+    assert_eq!(sessions.len(), 1, "{sessions:#?}");
+    assert_eq!(
+        sessions[0]
+            .matches("typed Return to the table: call get_context.")
+            .count(),
+        1,
+        "{}",
+        sessions[0]
+    );
+    assert!(maren.contains("Maren Esk"), "{maren}");
+    assert!(!names_a_seat(&back), "{:#}", back["table"]["sitting"]);
+    assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+#[test]
+fn a_seat_that_cannot_be_brought_back_says_so_and_nothing_more_is_started_and_folded_the_panels_button_is_marked_while_a_seat_is_missing()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::at("3072x1728");
+    let mut sitting = machine.starts(&SET_UP);
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    for seat in ["gm", "garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    window.until("everyone at the table", |_| {
+        !names_a_seat(&window.settled())
+    });
+
+    // At larger text the panels fold: the panel's button in the rail is not marked.
+    let mut folded = window.settled();
+    let mut larger = 0;
+    while folded["table"]["sitting"]["folded"] != true {
+        assert!(larger < 5, "The panels never folded: {:#}", folded["table"]);
+        assert_eq!(window.presses("text-larger")["status"], "activated");
+        larger += 1;
+        folded = window.settled();
+    }
+    if folded["table"]["sitting"]["open"] == true {
+        window.presses("sitting");
+        folded = window.settled();
+    }
+    assert_eq!(
+        act_of(&folded, "sitting").map(|act| act["marked"].clone()),
+        Some(json!(false)),
+        "{:#}",
+        folded["table"]["sitting"]
+    );
+
+    // Garrow's client ends, and every client started for him from now on ends at once.
+    machine.part("garrow", "ends");
+    machine.drops("garrow");
+    sitting.sees("Only you see this: Garrow Teague's client has ended.");
+    let marked = window.until("the panel's button marked", |_| {
+        act_of(&window.settled(), "sitting").is_some_and(|act| act["marked"] == true)
+    });
+    assert_eq!(rail_status(&marked, "Garrow Teague"), "seat is empty");
+
+    // Unfolded again, one press: the continued session ends before it calls, so does the
+    // one fresh session the rule gives it, and nothing more is started.
+    assert_eq!(window.presses("sitting")["status"], "activated");
+    for _ in 0..larger {
+        assert_eq!(window.presses("text-smaller")["status"], "activated");
+    }
+    assert_eq!(window.settled()["table"]["sitting"]["folded"], false);
+    let pressed = window.presses("bring-back");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    sitting.sees("Bringing Garrow Teague back: continuing its session.");
+    let said = sitting.sees("Garrow Teague could not be brought back: ");
+    let reason = sitting.sees("\n");
+    let failed = window.until("Garrow not brought back", |report| {
+        report.to_string().contains("seat is empty")
+            && !report.to_string().contains("on their way back")
+    });
+    assert!(
+        panel_texts(&failed).contains(&"Garrow Teague could not be brought back".to_owned()),
+        "{:#}",
+        failed["table"]["sitting"]
+    );
+    in_both_themes(&machine, &window, "a-seat-not-brought-back");
+    std::thread::sleep(Duration::from_secs(3));
+    let sessions = machine.sessions("garrow");
+    let left = window.presses("leave-for-now");
+    assert_eq!(left["status"], "exited", "{left:#}");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+
+    assert!(
+        reason.contains("--launch"),
+        "The terminal says how to see why: {said}{reason}"
+    );
+    assert_eq!(sessions.len(), 3, "{sessions:#?}");
+    assert!(sessions[1].contains("--continue") && sessions[1].contains("ended"));
+    assert!(!sessions[2].contains("--continue") && sessions[2].contains("ended"));
+    assert!(!machine.tmux_serves(), "The table's tmux server still runs");
 }
