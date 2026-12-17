@@ -499,28 +499,17 @@ impl Drawing<'_> {
             .as_ref()
             .filter(|(seat, _)| seat == name)
             .map(|(_, reason)| reason.as_str());
-        let (title, words) = match away {
-            Presence::Arriving => (
-                format!("{name} is taking their seat"),
-                "You can read and write meanwhile.".to_owned(),
-            ),
-            Presence::Returning => (
-                format!("{name} is on their way back"),
-                "Their client is starting again. Nothing is lost, and the table waits.".to_owned(),
-            ),
-            Presence::Missing => (
-                format!("{name}\u{2019}s seat is empty"),
-                refused
-                    .unwrap_or("Nothing is lost, and the table waits.")
-                    .to_owned(),
-            ),
-            Presence::NotBroughtBack => (
-                format!("{name} could not be brought back"),
-                refused
-                    .unwrap_or("The terminal says why. Nothing more was started; the table waits.")
-                    .to_owned(),
-            ),
-        };
+        let title = crate::shown::Away::of(away, name).title;
+        let words = match away {
+            Presence::Arriving => "You can read and write meanwhile.",
+            Presence::Returning => {
+                "Their client is starting again. Nothing is lost, and the table waits."
+            }
+            Presence::Missing => refused.unwrap_or("Nothing is lost, and the table waits."),
+            Presence::NotBroughtBack => refused
+                .unwrap_or("The terminal says why. Nothing more was started; the table waits."),
+        }
+        .to_owned();
         let empty = away.missing();
         let (fill, edge) = if empty {
             (Color::NONE, Color::NONE)

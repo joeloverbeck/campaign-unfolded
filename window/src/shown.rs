@@ -84,6 +84,31 @@ pub struct Card {
     pub away: Option<Presence>,
 }
 
+/// The words for where a seat stands while it is not at the table, the one source of the
+/// rail's status beside its name and the sitting panel's notice of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    /// The rail's status, beside the seat's name.
+    pub status: &'static str,
+    /// The title of the panel's notice of the seat.
+    pub title: String,
+}
+
+impl Away {
+    /// The words for the seat named `name`, which stands as `presence` says.
+    pub fn of(presence: Presence, name: &str) -> Self {
+        let (status, title) = match presence {
+            Presence::Arriving => ("taking their seat", format!("{name} is taking their seat")),
+            Presence::Returning => ("on their way back", format!("{name} is on their way back")),
+            Presence::Missing => ("seat is empty", format!("{name}\u{2019}s seat is empty")),
+            Presence::NotBroughtBack => {
+                ("seat is empty", format!("{name} could not be brought back"))
+            }
+        };
+        Self { status, title }
+    }
+}
+
 /// The mark beside a seat's status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -286,7 +311,7 @@ impl Shown {
     }
 
     /// Where the seat named `name` stands, while the sitting it plays in goes on and the
-    /// seat is not at the table.
+    /// seat is not at the table: [`Away::of`] says it in words.
     pub fn away(&self, name: &str) -> Option<Presence> {
         if self.state() != State::Playing {
             return None;
@@ -372,12 +397,11 @@ impl Shown {
                 continue;
             };
             card.away = Some(away);
-            (card.status, card.mark) = match away {
-                Presence::Arriving => ("taking their seat".to_owned(), Mark::Owed),
-                Presence::Returning => ("on their way back".to_owned(), Mark::Owed),
-                Presence::Missing | Presence::NotBroughtBack => {
-                    ("seat is empty".to_owned(), Mark::None)
-                }
+            card.status = Away::of(away, &card.name).status.to_owned();
+            card.mark = if away.missing() {
+                Mark::None
+            } else {
+                Mark::Owed
             };
         }
         cards
