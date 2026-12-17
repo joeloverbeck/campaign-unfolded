@@ -1481,9 +1481,10 @@ const SCENE_ENDED: &str = "The scene has ended.";
 /// What the scene records as the owner ends it.
 const STOPPED: &str = "The party stops here.";
 
-/// The processes of `seat`'s stand-in: its client and its tool server.
+/// The processes of `seat`'s stand-in: its client and its tool server. A stand-in that
+/// logged none never started, and nothing can be said of its processes.
 fn processes_of(machine: &Machine, seat: &str) -> Vec<u32> {
-    machine
+    let processes: Vec<u32> = machine
         .log(seat)
         .lines()
         .filter_map(|line| {
@@ -1491,7 +1492,13 @@ fn processes_of(machine: &Machine, seat: &str) -> Vec<u32> {
                 .or_else(|| line.strip_prefix("bridge "))
         })
         .map(|pid| pid.parse().unwrap())
-        .collect()
+        .collect();
+    assert!(
+        !processes.is_empty(),
+        "{seat}'s stand-in logged no process:\n{}",
+        machine.log(seat)
+    );
+    processes
 }
 
 /// Wait until every process of `seat`'s stand-in has ended.
@@ -1589,7 +1596,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     for seat in ["gm", "garrow", "maren"] {
         let processes = processes_of(&machine, seat);
         assert!(
-            !processes.is_empty() && processes.iter().all(|pid| !ended(*pid)),
+            processes.iter().all(|pid| !ended(*pid)),
             "{seat}'s client ended at the first press"
         );
     }
