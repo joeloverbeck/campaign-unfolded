@@ -101,7 +101,9 @@ mod stand_in {
         let (seat, _) = me.rsplit_once('-').unwrap();
         let log = root.join("logs").join(&me);
         let logged = log.clone();
-        std::panic::set_hook(Box::new(move |panic| note(&logged, &format!("panic {panic}"))));
+        std::panic::set_hook(Box::new(move |panic| {
+            note(&logged, &format!("panic {panic}"))
+        }));
         note(&log, &format!("pid {}", std::process::id()));
         note(&log, &format!("args {args}"));
         let part: Value = std::fs::read_to_string(root.join("parts").join(format!("{seat}.json")))
@@ -207,7 +209,14 @@ impl Machine {
         );
         let dir = support::Scratch::new();
         for folder in [
-            "bin", "home", "share", "tmux", "parts", "logs", "directions", "answers",
+            "bin",
+            "home",
+            "share",
+            "tmux",
+            "parts",
+            "logs",
+            "directions",
+            "answers",
         ] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
@@ -323,7 +332,13 @@ done
         let store = self.store();
         let args: Vec<&str> = args
             .iter()
-            .map(|arg| if arg.is_empty() { store.to_str().unwrap() } else { arg })
+            .map(|arg| {
+                if arg.is_empty() {
+                    store.to_str().unwrap()
+                } else {
+                    arg
+                }
+            })
             .collect();
         let mut child = Command::new(program)
             .args(&args)
@@ -486,7 +501,10 @@ done
     fn tmux_serves(&self) -> bool {
         let mut sockets = Vec::new();
         for folder in std::fs::read_dir(self.path("tmux")).unwrap() {
-            for socket in std::fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
+            for socket in std::fs::read_dir(folder.unwrap().path())
+                .into_iter()
+                .flatten()
+            {
                 sockets.push(socket.unwrap().path());
             }
         }
@@ -519,7 +537,10 @@ impl Drop for Machine {
                 .status();
         }
         for folder in std::fs::read_dir(self.path("tmux")).into_iter().flatten() {
-            for socket in std::fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
+            for socket in std::fs::read_dir(folder.unwrap().path())
+                .into_iter()
+                .flatten()
+            {
                 let _ = Command::new("tmux")
                     .arg("-S")
                     .arg(socket.unwrap().path())
@@ -624,7 +645,6 @@ impl Sitting {
             .unwrap();
         assert!(sent.success());
     }
-
 }
 
 impl Drop for Sitting {
@@ -639,10 +659,11 @@ impl Drop for Sitting {
 fn ended(pid: u32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Err(_) => true,
-        Ok(stat) => stat
-            .rsplit_once(')')
-            .and_then(|(_, after)| after.split_whitespace().next())
-            == Some("Z"),
+        Ok(stat) => {
+            stat.rsplit_once(')')
+                .and_then(|(_, after)| after.split_whitespace().next())
+                == Some("Z")
+        }
     }
 }
 
@@ -725,6 +746,12 @@ impl Window {
         self.settled()
     }
 
+    /// Press the control named `name`, as the journal's are: the seat's answer.
+    fn activates(&self, name: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
+    }
+
     /// Press the panel's or the rail's control `choice`: the seat's answer.
     fn presses(&self, choice: &str) -> Value {
         let revision = self.settled()["revision"].clone();
@@ -741,6 +768,9 @@ fn acts_of(response: &Value) -> Vec<String> {
         .filter_map(|act| act["choice"].as_str().map(str::to_owned))
         .collect()
 }
+
+/// A note the owner writes in the journal, which no client, log or terminal may show.
+const PLANTED: &str = "the miller hides the ledger under the third stair";
 
 /// The seats' names, as the terminal gives them.
 const NAMES: [&str; 3] = ["The GM", "Garrow Teague", "Maren Esk"];
@@ -838,7 +868,10 @@ impl MidBeat {
             .into_iter()
             .map(|pid| {
                 let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-                format!("{pid}: {}", String::from_utf8_lossy(&line).replace('\0', " "))
+                format!(
+                    "{pid}: {}",
+                    String::from_utf8_lossy(&line).replace('\0', " ")
+                )
             })
             .collect();
         assert!(
@@ -846,7 +879,10 @@ impl MidBeat {
             "A client or the window still runs: {still:?}\nThe terminal showed:\n{}",
             self.sitting.everything()
         );
-        assert!(!self.machine.tmux_serves(), "The table's tmux server still runs");
+        assert!(
+            !self.machine.tmux_serves(),
+            "The table's tmux server still runs"
+        );
         assert!(
             !self.machine.store().with_extension("sock").exists(),
             "The table's socket is still there"
@@ -884,8 +920,7 @@ impl MidBeat {
 }
 
 #[test]
-fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_middle_of_a_beat()
-{
+fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_middle_of_a_beat() {
     let _one = ONE_SITTING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -895,11 +930,15 @@ fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_mid
     for seat in ["gm", "garrow", "maren"] {
         let log = mid.machine.log(seat);
         assert!(log.contains(" --mcp-config mcp.json "), "{log}");
-        let typed: Vec<&str> = log.lines().filter(|line| line.starts_with("typed ")).collect();
+        let typed: Vec<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("typed "))
+            .collect();
         assert_eq!(typed, [format!("typed {OPENING}")], "{seat}: {log}");
     }
     assert!(
-        mid.arrived.contains("Starting Garrow Teague's Claude Code session."),
+        mid.arrived
+            .contains("Starting Garrow Teague's Claude Code session."),
         "{}",
         mid.arrived
     );
@@ -917,9 +956,13 @@ fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_mid
     // no credential, no client and nothing of the fiction: the store says who plays each
     // seat.
     let arrangement = mid.machine.data().join("tables.json");
-    let mode = std::fs::metadata(&arrangement).unwrap().permissions().mode();
+    let mode = std::fs::metadata(&arrangement)
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600, "Only the owner reads the arrangement");
-    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&arrangement).unwrap()).unwrap();
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(&arrangement).unwrap()).unwrap();
     assert_eq!(
         kept,
         json!({"last": "mill", "tables": {"mill": {
@@ -934,13 +977,19 @@ fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_mid
 }
 
 #[test]
-fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_whose_window_takes_a_draft_before_any_seat_has_called()
+fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_journal_kept_to_the_window_which_takes_a_draft_before_any_seat_has_called()
  {
     let _one = ONE_SITTING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut mid = MidBeat::new();
     let scene = mid.machine.scene();
+    // The owner writes a note of their own in the journal, which is the window's alone.
+    let pressed = mid.window.activates("journal:write");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    mid.window.settled();
+    let noted = mid.window.types("journal:note:0", PLANTED);
+    assert_eq!(noted["observation"]["journal"]["notes"][0]["text"], PLANTED);
     let closed = mid.window.ask(&json!({"op": "quit"}));
     assert_eq!(closed["status"], "bye", "{closed:#}");
     mid.left(&scene);
@@ -958,19 +1007,27 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_whose_window
         report["composer"]["words"] == mid.draft.as_str()
     });
     assert!(
-        reopened["observation"].to_string().contains("I watch the wheel."),
+        reopened["observation"]
+            .to_string()
+            .contains("I watch the wheel."),
         "The reopened table shows the same beat"
+    );
+    assert_eq!(
+        reopened["observation"]["journal"]["notes"][0]["text"], PLANTED,
+        "The journal is kept across leaving and coming back"
     );
     mid.draft.push_str(" and wait");
     let drafted = mid.window.types(WORDS, " and wait");
-    assert_eq!(drafted["observation"]["composer"]["words"], mid.draft.as_str());
+    assert_eq!(
+        drafted["observation"]["composer"]["words"],
+        mid.draft.as_str()
+    );
     for (seat, record) in ["gm", "garrow", "maren"].into_iter().zip(&records) {
         assert_eq!(&mid.machine.record(seat), record, "{seat} called the table");
     }
     mid.machine.holds(false);
-    mid.sitting.shows_all(
-        &NAMES.map(|name| format!("{name}'s inspection after its first call passed.")),
-    );
+    mid.sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
     for seat in ["gm", "garrow", "maren"] {
         mid.machine.plays(seat, "get_context", json!({}));
         mid.machine.directs(seat, "wait_for_event", json!({}));
@@ -979,6 +1036,51 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_whose_window
     mid.told = ["gm", "garrow", "maren"].map(|seat| mid.machine.record(seat).lines().count());
     mid.sitting.signals_group("-INT");
     mid.left(&scene);
+
+    // What the owner wrote in the journal reached no client, no log and not the terminal:
+    // the journal's own file alone holds it. The window here is an agent seat, whose
+    // launcher puts the seat's first report of the window, journal and all, in the window's
+    // log; that line stands for the owner's own sight of the window, which a window on a
+    // display does not write.
+    assert!(!mid.sitting.everything().contains(PLANTED));
+    let mut holding = Vec::new();
+    let mut folders = vec![mid.machine.path("")];
+    while let Some(folder) = folders.pop() {
+        for found in std::fs::read_dir(&folder).unwrap() {
+            let found = found.unwrap();
+            let kind = found.file_type().unwrap();
+            if kind.is_dir() {
+                folders.push(found.path());
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(found.path()).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let telling: Vec<String> = text
+                .lines()
+                .filter(|line| line.contains(PLANTED))
+                .filter(|line| {
+                    !line.starts_with("{\"adapter\"") || !line.contains("\"mode\":\"seat\"")
+                })
+                .map(|line| line.get(..200).unwrap_or(line).to_owned())
+                .collect();
+            if !telling.is_empty() {
+                holding.push((found.path(), telling));
+            }
+        }
+    }
+    let journal = mid.machine.store().with_extension("journal");
+    holding.retain(|(file, _)| *file != journal);
+    assert!(
+        holding.is_empty(),
+        "Only the journal holds the owner's note: {holding:#?}"
+    );
+    assert!(
+        std::fs::read_to_string(journal).unwrap().contains(PLANTED),
+        "The journal holds the note"
+    );
 }
 
 #[test]
