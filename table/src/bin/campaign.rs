@@ -34,6 +34,12 @@ PATH, by default $XDG_DATA_HOME/campaign-unfolded/NAME.sqlite; the tables you se
 remembered beside it, in tables.json, readable by you alone. Who plays each seat is kept in
 the table's store, which stays right when the two disagree.
 
+While the sitting runs, type here /hand-over SEAT=claude or =codex to hand a seat over to a
+client that is ready, which closes its old client and starts the new one; /take-back SEAT to
+take a seat back, which closes its client; /sit SEAT to play another of your seats at the
+window, which opens for that character as the one it replaces closes; and /stop to end the
+scene for everyone.
+
 To leave for now, press Leave for now in the window's panel, or close the window: the
 window and every client close, the table stops, and everything is kept as it stands.
 Ctrl-C here, or closing this terminal, does the same. The same command goes on from there."
@@ -360,6 +366,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
             return Err(why);
         }
     }
+    supervisor.changes_seats(&data, handing, windowing, character.id);
     signals.tell(running.wake());
     running.sit(
         &mut table,

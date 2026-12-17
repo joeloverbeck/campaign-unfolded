@@ -386,6 +386,14 @@ impl Drawing<'_> {
                 self.marks.leave.clone(),
                 "Everyone has been told that the scene is over. Your journal is kept.",
             ),
+            // In a sitting, closing the window leaves it.
+            State::NotYours(_) if sitting.leaves => self.act(
+                panel,
+                Act::Close,
+                self.marks.leave.clone(),
+                "Nothing more reaches this window. Closing it leaves the sitting, as Leave \
+                 for now does.",
+            ),
             State::NotYours(_) => self.act(
                 panel,
                 Act::Close,

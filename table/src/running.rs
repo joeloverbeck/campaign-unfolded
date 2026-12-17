@@ -182,7 +182,7 @@ impl Running {
         let mut closed = false;
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
-                Arrival::Typed(line) => say(sitting.typed(&line)),
+                Arrival::Typed(line) => say(sitting.typed(table, &line)),
                 Arrival::Ended => say(sitting.leave("The terminal's input ended")),
                 Arrival::Requests => {
                     self.serve(table);

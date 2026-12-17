@@ -248,18 +248,31 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_ARGS="$*" exec '{test}' --exact stan
 # for the window on a display, which runs until it closes: it lives as long as the seat,
 # whose process it keeps in window.pid, and a stop ends the seat with it. A seat runs its
 # frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
-# what the window keeps, it has kept as it changed.
+# what the window keeps, it has kept as it changed. A stop that comes before the seat is
+# ready ends the seat as soon as it is known.
+seat= stopping=
+stop() {{
+  stopping=1
+  [[ -n $seat ]] || return
+  kill -TERM "$seat" 2>/dev/null
+  (sleep 2; kill -KILL "$seat" 2>/dev/null) &
+}}
+trap stop TERM INT HUP
 '{window}' "$@" --agent-seat --seat-size 1280x720 --socket '{socket}' &
 launcher=$!
-seat=
 while kill -0 "$launcher" 2>/dev/null; do
   [[ -n $seat ]] || seat=$(cat /proc/"$launcher"/task/*/children 2>/dev/null | tr ' ' '\n' | grep -m 1 .)
   sleep 0.05
 done
-wait "$launcher" || exit $?
+wait "$launcher"
+status=$?
 [[ -n $seat ]] || exit 1
 echo "$seat" > '{pid}'
-trap 'kill -TERM "$seat" 2>/dev/null; (sleep 2; kill -KILL "$seat" 2>/dev/null) &' TERM INT HUP
+if [[ -n $stopping ]]; then
+  stop
+elif ((status != 0)); then
+  exit "$status"
+fi
 while kill -0 "$seat" 2>/dev/null; do
   sleep 0.1 &
   wait $!
@@ -423,17 +436,23 @@ done
 
     /// Tell `seat`'s stand-in of controller 1 to call `tool` with `arguments`.
     fn directs(&self, seat: &str, tool: &str, arguments: Value) {
+        self.directs_as(&format!("{seat}-1"), tool, arguments);
+    }
+
+    /// Tell the stand-in `who`, a seat and its controller epoch as `garrow-2`, to call
+    /// `tool` with `arguments`.
+    fn directs_as(&self, who: &str, tool: &str, arguments: Value) {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.path(&format!("directions/{seat}-1")))
+            .open(self.path(&format!("directions/{who}")))
             .unwrap();
         writeln!(file, "{}", json!({"tool": tool, "arguments": arguments})).unwrap();
     }
 
-    /// The answers `seat`'s stand-in of controller 1 has had.
-    fn answers(&self, seat: &str) -> Vec<Value> {
-        std::fs::read_to_string(self.path(&format!("answers/{seat}-1")))
+    /// The answers the stand-in `who` has had.
+    fn answers_of(&self, who: &str) -> Vec<Value> {
+        std::fs::read_to_string(self.path(&format!("answers/{who}")))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -443,18 +462,24 @@ done
     /// Tell `seat`'s stand-in to call `tool`, and wait for its answer, which must not be
     /// an error.
     fn plays(&self, seat: &str, tool: &str, arguments: Value) -> String {
-        let before = self.answers(seat).len();
-        self.directs(seat, tool, arguments);
+        self.plays_as(&format!("{seat}-1"), tool, arguments)
+    }
+
+    /// Tell the stand-in `who` to call `tool`, and wait for its answer, which must not be
+    /// an error.
+    fn plays_as(&self, who: &str, tool: &str, arguments: Value) -> String {
+        let before = self.answers_of(who).len();
+        self.directs_as(who, tool, arguments);
         let started = Instant::now();
         loop {
-            if let Some(answer) = self.answers(seat).get(before) {
-                assert_eq!(answer["error"], false, "{seat}'s {tool}: {answer}");
+            if let Some(answer) = self.answers_of(who).get(before) {
+                assert_eq!(answer["error"], false, "{who}'s {tool}: {answer}");
                 return answer["text"].as_str().unwrap().to_owned();
             }
             assert!(
                 started.elapsed() < PATIENCE,
-                "{seat}'s {tool} was never answered. It logged:\n{}\nThe terminal showed:\n{}",
-                self.log(seat),
+                "{who}'s {tool} was never answered. It logged:\n{}\nThe terminal showed:\n{}",
+                self.log_of(who),
                 self.terminal.lock().unwrap().lock().unwrap()
             );
             std::thread::sleep(Duration::from_millis(50));
@@ -463,7 +488,80 @@ done
 
     /// What `seat`'s stand-in of controller 1 logged.
     fn log(&self, seat: &str) -> String {
-        std::fs::read_to_string(self.path(&format!("logs/{seat}-1"))).unwrap_or_default()
+        self.log_of(&format!("{seat}-1"))
+    }
+
+    /// What the stand-in `who` logged.
+    fn log_of(&self, who: &str) -> String {
+        std::fs::read_to_string(self.path(&format!("logs/{who}"))).unwrap_or_default()
+    }
+
+    /// The processes the stand-in `who` logged: its client and its tool server.
+    fn processes_of(&self, who: &str) -> Vec<u32> {
+        self.log_of(who)
+            .lines()
+            .filter_map(|line| {
+                ["pid ", "bridge "]
+                    .iter()
+                    .find_map(|label| line.strip_prefix(label))
+            })
+            .map(|pid| pid.parse().unwrap())
+            .collect()
+    }
+
+    /// The stand-ins that have started, each as its seat and controller epoch.
+    fn stand_ins(&self) -> Vec<String> {
+        let mut who: Vec<String> = std::fs::read_dir(self.path("logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        who.sort();
+        who
+    }
+
+    /// Wait until every process the stand-in `who` logged has ended.
+    fn until_ended(&self, who: &str) {
+        let started = Instant::now();
+        let running = || -> Vec<u32> {
+            self.processes_of(who)
+                .into_iter()
+                .filter(|pid| !ended(*pid))
+                .collect()
+        };
+        while !running().is_empty() {
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{who}'s client still runs: {:?}\nThe terminal showed:\n{}",
+                running(),
+                self.terminal.lock().unwrap().lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// The tables the owner has set up, as `campaign` keeps them.
+    fn arrangement(&self) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(self.data().join("tables.json")).unwrap())
+            .unwrap()
+    }
+
+    /// Nothing of the sitting runs: no client, no window and no tmux server.
+    fn nothing_runs(&self) {
+        let started = Instant::now();
+        let running = || {
+            let mut running: Vec<u32> = self
+                .clients()
+                .into_iter()
+                .filter(|pid| !ended(*pid))
+                .collect();
+            running.extend(self.window().filter(|pid| !ended(*pid)));
+            running
+        };
+        while !running().is_empty() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(running(), Vec::<u32>::new(), "A client or the window runs");
+        assert!(!self.tmux_serves(), "The table's tmux server still runs");
     }
 
     /// The processes the stand-ins logged: each client and its tool server.
@@ -611,6 +709,13 @@ impl Sitting {
         }
     }
 
+    /// The owner types `line` at the command's terminal.
+    fn types(&mut self, line: &str) {
+        let typing = self.typing.as_mut().expect("The terminal takes input");
+        writeln!(typing, "{line}").unwrap();
+        typing.flush().unwrap();
+    }
+
     /// Everything the terminal showed.
     fn everything(&self) -> String {
         self.shown.lock().unwrap().clone()
@@ -675,11 +780,16 @@ struct Window {
 impl Window {
     /// The window the sitting opened, once its seat is ready.
     fn opened(machine: &Machine) -> Self {
+        Self::opened_as(machine, 1)
+    }
+
+    /// The `nth` window the sitting opened, once its seat is ready.
+    fn opened_as(machine: &Machine, nth: usize) -> Self {
         let log = machine.data().join("mill.window.log");
         let started = Instant::now();
         loop {
             let said = std::fs::read_to_string(&log).unwrap_or_default();
-            if said.contains("\"status\":\"ready\"") {
+            if said.matches("\"status\":\"ready\"").count() >= nth {
                 break;
             }
             assert!(
@@ -1157,4 +1267,248 @@ fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drop
     sitting.sees("Everything is saved and closed");
     sitting.ends();
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+/// The seats' first calls in a sitting of `SET_UP`: each seat's inspection passed, and each
+/// read its context.
+fn seated(machine: &Machine, sitting: &mut Sitting) {
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    for seat in ["gm", "garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+}
+
+#[test]
+fn handing_a_seat_over_in_a_sitting_closes_its_old_client_and_starts_the_new_one_and_taking_one_back_closes_its_client()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+
+    // Codex is not installed here, so it is not ready: the hand-over is refused, and
+    // Garrow's client plays on.
+    sitting.types("/hand-over garrow=codex");
+    let refused = sitting.sees("plays on.");
+    assert!(
+        refused.contains("Codex (not found): not ready"),
+        "{refused}"
+    );
+    machine.plays("garrow", "get_context", json!({}));
+    assert_eq!(machine.stand_ins(), ["garrow-1", "gm-1", "maren-1"]);
+
+    // Garrow's say is still owed when his seat is handed over to Claude Code.
+    sitting.types("/hand-over garrow=claude");
+    let handed = sitting.sees("Garrow Teague's client is up.");
+    assert!(
+        handed.contains("Garrow Teague's old client has closed.")
+            && handed.contains("Starting Garrow Teague's Claude Code session.")
+            && handed.contains("Garrow Teague's inspection after its first call passed."),
+        "{handed}"
+    );
+    // The old client ended, and the new one started without a second command, typed its
+    // opening once.
+    machine.until_ended("garrow-1");
+    let typed: Vec<String> = machine
+        .log_of("garrow-2")
+        .lines()
+        .filter(|line| line.starts_with("typed "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(typed, [format!("typed {OPENING}")]);
+    // The outgoing controller is refused: its credential, presented again by its own tool
+    // server, holds nothing.
+    let mut outgoing = support::play::Agent::admitted(&machine.data().join("mill.garrow.1.seat"));
+    let (said, refused) = outgoing.calls("get_context", json!({}));
+    assert!(
+        refused && said.contains("That credential holds no seat at this table."),
+        "The outgoing controller still plays: {said}"
+    );
+    drop(outgoing);
+    // The incoming controller's context states the seat's open work.
+    let context = machine.plays_as("garrow-2", "get_context", json!({}));
+    assert!(
+        context.contains("Needs your response: Your say in beat 1"),
+        "{context}"
+    );
+    // Only the owner is told, and not that a client ended.
+    assert!(
+        !sitting.everything().contains("Only you see this"),
+        "{}",
+        sitting.everything()
+    );
+
+    // Taking a seat back closes its client.
+    sitting.types("/take-back maren");
+    let taken = sitting.sees("Maren Esk's client has closed.");
+    assert!(taken.contains("Maren Esk's seat is yours again"), "{taken}");
+    machine.until_ended("maren-1");
+    assert_eq!(
+        machine.stand_ins(),
+        ["garrow-1", "garrow-2", "gm-1", "maren-1"]
+    );
+
+    let window = Window::opened(&machine);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+    machine.nothing_runs();
+}
+
+/// What the owner drafts and notes as Ilse, and as Maren.
+const ILSE_DRAFT: &str = "I keep my hood up";
+const ILSE_NOTE: &str = "Hobb owes someone";
+const MAREN_DRAFT: &str = "I count the sacks";
+
+#[test]
+fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_drafts_and_journal_and_the_next_start_opens_the_same()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+    let window = Window::opened(&machine);
+    window.until("the open beat", |report| {
+        report["composer"]["form"] == "say"
+    });
+    window.types(WORDS, ILSE_DRAFT);
+    assert_eq!(window.activates("journal:write")["status"], "activated");
+    window.settled();
+    let noted = window.types("journal:note:0", ILSE_NOTE);
+    assert_eq!(
+        noted["observation"]["journal"]["notes"][0]["text"],
+        ILSE_NOTE
+    );
+    let ilse = machine.window().expect("Ilse's window runs");
+
+    // Maren's seat is taken back, and the owner plays her at the window.
+    sitting.types("/take-back maren");
+    sitting.sees("Maren Esk's client has closed.");
+    sitting.types("/sit maren");
+    sitting.sees("The window opens for Maren Esk");
+    let window = Window::opened_as(&machine, 2);
+    let maren = window.until("Maren's window", |report| report["plays"] == "Maren Esk");
+    // The window it replaces has closed.
+    assert!(ended(ilse), "Ilse's window still runs");
+    assert_eq!(maren["observation"]["composer"]["words"], "");
+    assert_eq!(maren["observation"]["journal"]["notes"], json!([]));
+    window.types(WORDS, MAREN_DRAFT);
+    let maren = machine.window().expect("Maren's window runs");
+
+    // Back to Ilse, with her draft and her journal.
+    sitting.types("/sit ilse");
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened_as(&machine, 3);
+    let ilse = window.until("Ilse's window", |report| report["plays"] == "Ilse Varrow");
+    assert!(ended(maren), "Maren's window still runs");
+    assert_eq!(ilse["observation"]["composer"]["words"], ILSE_DRAFT);
+    assert_eq!(
+        ilse["observation"]["journal"]["notes"][0]["text"],
+        ILSE_NOTE
+    );
+
+    // And to Maren again, whose draft is hers.
+    sitting.types("/sit maren");
+    sitting.sees("The window opens for Maren Esk");
+    let window = Window::opened_as(&machine, 4);
+    let maren = window.until("Maren's window", |report| report["plays"] == "Maren Esk");
+    assert_eq!(maren["observation"]["composer"]["words"], MAREN_DRAFT);
+    assert_eq!(maren["observation"]["journal"]["notes"], json!([]));
+
+    // The sitting went on through every change: the command runs, and the seats play.
+    assert!(sitting.child.try_wait().unwrap().is_none());
+    assert!(
+        !sitting.everything().contains("leaving for now"),
+        "{}",
+        sitting.everything()
+    );
+    machine.plays("gm", "get_context", json!({}));
+    assert_eq!(machine.stand_ins(), ["garrow-1", "gm-1", "maren-1"]);
+    // Each character's reading position is kept apart, as their drafts are.
+    let reading = std::fs::read_to_string(machine.store().with_extension("reading")).unwrap();
+    assert!(
+        reading.contains("Ilse Varrow") && reading.contains("Maren Esk"),
+        "{reading}"
+    );
+
+    // Ilse's seat is handed over, and the arrangement names the character the owner plays.
+    sitting.types("/hand-over ilse=claude");
+    sitting.sees("Ilse Varrow's client is up.");
+    assert_eq!(
+        machine.arrangement()["tables"]["mill"]["character"],
+        "maren"
+    );
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    sitting.ends();
+    machine.nothing_runs();
+
+    // The next start opens the same character and clients.
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    let opened = sitting.sees("The window opens for Maren Esk");
+    assert!(!opened.contains("Ilse Varrow's"), "{opened}");
+    let started = sitting.shows_all(&[
+        "The GM's inspection after its first call passed.".to_owned(),
+        "Garrow Teague's inspection after its first call passed.".to_owned(),
+        "Ilse Varrow's inspection after its first call passed.".to_owned(),
+    ]);
+    assert!(!started.contains("Starting Maren Esk's"), "{started}");
+    let window = Window::opened(&machine);
+    let maren = window.until("Maren's window", |report| {
+        report["plays"] == "Maren Esk" && report["composer"]["words"] == MAREN_DRAFT
+    });
+    assert_eq!(maren["observation"]["state"], "playing");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.ends();
+    machine.nothing_runs();
+}
+
+#[test]
+fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_still_leaves_the_sitting()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    sitting.types("/hand-over ilse=claude");
+    sitting.sees("Ilse Varrow's client is up.");
+    let told = window.until("that it no longer plays Ilse", |report| {
+        report["state"] == "not yours"
+    });
+    assert_eq!(
+        told["observation"]["notice"]["title"],
+        "Ilse Varrow's seat was handed over: this window no longer plays it."
+    );
+    assert_eq!(acts_of(&told), ["close-window"]);
+    let texts = told["table"]["sitting"]["panel"]["texts"].to_string();
+    assert!(texts.contains("Closing it leaves the sitting"), "{texts}");
+    assert!(sitting.child.try_wait().unwrap().is_none());
+
+    assert_eq!(window.presses("close-window")["status"], "exited");
+    let left = sitting.sees("Everything is saved and closed");
+    assert!(
+        left.contains("The window closed: leaving for now"),
+        "{left}"
+    );
+    sitting.ends();
+    machine.nothing_runs();
 }

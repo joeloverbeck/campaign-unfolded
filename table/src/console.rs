@@ -85,6 +85,7 @@ pub struct Console {
 /// How the console opens a window for the seat the owner plays: the window program, with a
 /// launch file in the table's private data folder that says where the table listens and what
 /// the window joins with.
+#[derive(Clone)]
 pub struct Windowing {
     /// The window program.
     program: PathBuf,
