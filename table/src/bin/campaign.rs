@@ -11,7 +11,7 @@ use campaign_table::private::data_folder;
 use campaign_table::scene::{FREE_PLAY, GM, Pc, Scene};
 use campaign_table::signals::catch_signals;
 use campaign_table::supervisor::{Seat, Supervisor};
-use campaign_table::{Caller, Clock, Running, Table, Windowing, capitalized, rehearsal};
+use campaign_table::{Caller, Clock, Controls, Running, Table, Windowing, capitalized, rehearsal};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -196,7 +196,7 @@ fn playing(
     set_up: Option<&SetUp>,
 ) -> Result<Vec<(&'static str, Client)>, String> {
     let prior = table.handed_over().map_err(|refused| refused.0)?;
-    if prior.iter().any(|control| control.seat == character.id) {
+    if prior.of(character.id).is_some() {
         return Err(format!(
             "{} is handed over, so you cannot play it at the window.",
             capitalized(character.name)
@@ -211,12 +211,7 @@ fn playing(
                 .find(|(held, _)| held == seat.id)
                 .map(|(_, client)| *client)
         });
-        let stored = || {
-            prior
-                .iter()
-                .find(|control| control.seat == seat.id)
-                .and_then(|control| control.client)
-        };
+        let stored = || prior.of(seat.id).and_then(|control| control.client);
         let Some(client) = named.or_else(stored) else {
             return Err(format!(
                 "{} is not handed over to a client, so nothing would play it. Set the table up \
@@ -396,7 +391,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     if let Some(set_up) = &setting_up {
         let prior = table.handed_over().map_err(|refused| refused.0)?;
         for (seat, client) in &set_up.hand_over {
-            let current = prior.iter().find(|control| control.seat == seat);
+            let current = prior.of(seat);
             if current.is_none_or(|control| control.client != Some(*client)) {
                 table
                     .hand_over_to(seat, Some(*client))
@@ -428,7 +423,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         };
         seats.push(Seat {
             seat: control.seat.to_owned(),
-            name: capitalized(control.pc),
+            name: control.name(),
             client,
             file: handing.write_launch(control)?,
         });

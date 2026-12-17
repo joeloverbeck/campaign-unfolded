@@ -69,7 +69,7 @@ use crate::console::Windowing;
 use crate::handing::Handing;
 use crate::running::Wake;
 use crate::seat_windows::Captures;
-use crate::table::{Caller, Controller, Lapse, Presence, Table, capitalized};
+use crate::table::{Caller, Controller, Controls, Lapse, Presence, SeatControl, Table};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -552,11 +552,7 @@ impl Supervisor {
 
     /// The owner's name for `seat`, if the table has it: its PC's, or the GM.
     fn name_of(table: &Table, seat: &str) -> Option<String> {
-        table
-            .controls()
-            .into_iter()
-            .find(|control| control.seat == seat)
-            .map(|control| capitalized(control.pc))
+        table.controls().of(seat).map(SeatControl::name)
     }
 
     /// What the owner may do with `seat` now that nobody plays it: in words for them.
@@ -601,16 +597,11 @@ impl Supervisor {
         if let Err(refused) = table.hand_over_to(seat, Some(client)) {
             return format!("{}\n", refused.0);
         }
-        let control = table
-            .handed_over()
-            .ok()
-            .into_iter()
-            .flatten()
-            .find(|control| control.seat == seat);
-        let Some(control) = control else {
+        let handed = table.handed_over().unwrap_or_default();
+        let Some(control) = handed.of(seat) else {
             return "The table lost the seat it handed over.\n".to_owned();
         };
-        let file = match changing.handing.write_launch(&control) {
+        let file = match changing.handing.write_launch(control) {
             Ok(file) => file,
             Err(error) => return format!("{error}\n"),
         };
@@ -669,13 +660,8 @@ impl Supervisor {
             return format!("You play {name} at the window already.\n");
         }
         if let Err(refused) = table.view(Caller::Owner { seat }) {
-            let handed = table
-                .handed_over()
-                .ok()
-                .into_iter()
-                .flatten()
-                .any(|control| control.seat == seat);
-            let first = if handed {
+            let handed = table.handed_over().unwrap_or_default();
+            let first = if handed.of(seat).is_some() {
                 format!(" To play it at the window, take its seat back first: /take-back {seat}")
             } else {
                 String::new()
@@ -1074,9 +1060,8 @@ impl Supervisor {
         let mut out = String::new();
         for (seat, lapse) in lapses {
             let who = controls
-                .iter()
-                .find(|control| control.seat == seat)
-                .map_or_else(|| seat.to_owned(), |control| capitalized(control.pc));
+                .of(seat)
+                .map_or_else(|| seat.to_owned(), SeatControl::name);
             let started = self
                 .started
                 .iter()

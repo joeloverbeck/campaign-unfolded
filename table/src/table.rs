@@ -400,6 +400,45 @@ pub struct SeatControl {
     pub controller: Controller,
 }
 
+impl SeatControl {
+    /// The seat's name for the owner: its PC's, or the GM.
+    pub fn name(&self) -> String {
+        capitalized(self.pc)
+    }
+}
+
+impl HandedOver {
+    /// The seat's name for the owner: its PC's, or the GM.
+    pub fn name(&self) -> String {
+        capitalized(self.pc)
+    }
+}
+
+/// The owner's lists of the seats' controls, [`Table::controls`] and
+/// [`Table::handed_over`], each read by seat.
+pub trait Controls {
+    type Control;
+
+    /// The control of `seat`, if the list holds it.
+    fn of(&self, seat: &str) -> Option<&Self::Control>;
+}
+
+impl Controls for [SeatControl] {
+    type Control = SeatControl;
+
+    fn of(&self, seat: &str) -> Option<&SeatControl> {
+        self.iter().find(|control| control.seat == seat)
+    }
+}
+
+impl Controls for [HandedOver] {
+    type Control = HandedOver;
+
+    fn of(&self, seat: &str) -> Option<&HandedOver> {
+        self.iter().find(|control| control.seat == seat)
+    }
+}
+
 /// Who controls a seat: an owner's matter, never shown to a seat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Controller {
