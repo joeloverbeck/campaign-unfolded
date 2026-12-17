@@ -2037,13 +2037,12 @@ impl Machine {
                 {
                     continue;
                 }
-                listed => listed
-                    .unwrap_or_else(|error| panic!("Cannot list {}: {error}", folder.display())),
+                listed => read_at(&folder, listed),
             };
             for found in listed {
-                let found = found.unwrap();
+                let found = read_at(&folder, found);
                 let path = found.path();
-                let kind = found.file_type().unwrap();
+                let kind = read_at(&path, found.file_type());
                 if kind.is_dir() {
                     folders.push(path);
                 } else {
@@ -2261,31 +2260,34 @@ enum Held {
     Bytes(Vec<u8>),
     /// A symbolic link, by where it points.
     Link(PathBuf),
-    /// Any other kind of file, such as the table's socket, by its kind.
-    Kind(&'static str),
+    /// A socket, such as the table's.
+    Socket,
+    /// A named pipe.
+    Fifo,
+    /// A block or character device.
+    Device,
 }
 
 impl Held {
     fn of(path: &Path, kind: std::fs::FileType) -> Self {
         use std::os::unix::fs::FileTypeExt;
         if kind.is_file() {
-            Self::Bytes(
-                std::fs::read(path)
-                    .unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display())),
-            )
+            Self::Bytes(read_at(path, std::fs::read(path)))
         } else if kind.is_symlink() {
-            Self::Link(
-                std::fs::read_link(path)
-                    .unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display())),
-            )
+            Self::Link(read_at(path, std::fs::read_link(path)))
         } else if kind.is_socket() {
-            Self::Kind("socket")
+            Self::Socket
         } else if kind.is_fifo() {
-            Self::Kind("fifo")
+            Self::Fifo
         } else {
-            Self::Kind("device")
+            Self::Device
         }
     }
+}
+
+/// What `read` of `path` gave, or a failure that names `path`.
+fn read_at<T>(path: &Path, read: std::io::Result<T>) -> T {
+    read.unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display()))
 }
 
 /// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what
@@ -2317,18 +2319,21 @@ fn the_record_of_what_campaign_keeps_tells_the_tables_socket_from_an_empty_file_
     std::fs::create_dir_all(machine.data()).unwrap();
     let socket = machine.store().with_extension("sock");
     let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let with_socket = machine.kept();
-    assert!(
-        with_socket.iter().any(|(path, _)| *path == socket),
-        "The record leaves out the socket: {with_socket:?}"
-    );
+    let held_at_socket = || {
+        machine
+            .kept()
+            .into_iter()
+            .find(|(path, _)| *path == socket)
+            .map(|(_, held)| held)
+    };
+    let with_socket = held_at_socket();
     drop(running);
     std::fs::remove_file(&socket).unwrap();
     std::fs::write(&socket, b"").unwrap();
-    assert_ne!(
-        machine.kept(),
-        with_socket,
-        "An empty file in the socket's place reads as the socket"
+    assert_eq!(
+        (with_socket, held_at_socket()),
+        (Some(Held::Socket), Some(Held::Bytes(Vec::new()))),
+        "The record does not tell the socket from an empty file in its place"
     );
 }
 
@@ -2338,23 +2343,7 @@ fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_file_it_cannot_rea
     std::fs::create_dir_all(machine.data()).unwrap();
     let store = machine.store();
     std::fs::write(&store, "a store").unwrap();
-    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(
-        std::fs::read(&store).is_err(),
-        "This user can read a file with no permissions, so the test shows nothing"
-    );
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.kept()));
-    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let Err(failure) = failed else {
-        panic!("The record read a file it cannot read as {failed:?}");
-    };
-    let said = failure
-        .downcast_ref::<String>()
-        .expect("The record failed without saying why");
-    assert!(
-        said.contains(&store.display().to_string()),
-        "The failure does not name the file: {said:?}"
-    );
+    kept_fails_naming(&machine, &store, 0o600);
 }
 
 #[test]
@@ -2362,22 +2351,31 @@ fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_folder_it_cannot_l
     let machine = Machine::new();
     let clients = machine.data().join("clients");
     std::fs::create_dir_all(&clients).unwrap();
-    std::fs::set_permissions(&clients, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(
-        std::fs::read_dir(&clients).is_err(),
-        "This user can list a folder with no permissions, so the test shows nothing"
-    );
+    kept_fails_naming(&machine, &clients, 0o700);
+}
+
+/// With `path` closed to everyone, `machine.kept()` fails and names `path`. `path` gets
+/// `mode` back afterwards, so its scratch folder can be removed.
+fn kept_fails_naming(machine: &Machine, path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let opened = std::fs::File::open(path);
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.kept()));
-    std::fs::set_permissions(&clients, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    assert!(
+        opened.is_err(),
+        "This user can open {} with no permissions, so the test shows nothing",
+        path.display()
+    );
     let Err(failure) = failed else {
-        panic!("The record passed over a folder it cannot list as {failed:?}");
+        panic!("The record passed over {} as {failed:?}", path.display());
     };
     let said = failure
         .downcast_ref::<String>()
         .expect("The record failed without saying why");
     assert!(
-        said.contains(&clients.display().to_string()),
-        "The failure does not name the folder: {said:?}"
+        said.contains(&path.display().to_string()),
+        "The failure does not name {}: {said:?}",
+        path.display()
     );
 }
 
