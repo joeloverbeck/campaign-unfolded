@@ -12,6 +12,7 @@ mod clock;
 mod console;
 pub mod handing;
 mod key;
+pub mod opening;
 pub mod private;
 pub mod rehearsal;
 mod render;

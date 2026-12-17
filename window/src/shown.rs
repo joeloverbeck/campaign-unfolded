@@ -1,7 +1,8 @@
 //! What the window shows, from the last view the table sent its seat: the rail, the
 //! stream from top to bottom, the words for what the table waits for, and the notice of a
-//! scene that has ended or a seat the window no longer plays. It is the window's report to
-//! an agent seat as well as what it draws, so the two cannot differ.
+//! scene that has ended, a sitting that has stopped or a seat the window no longer plays.
+//! It is the window's report to an agent seat as well as what it draws, so the two cannot
+//! differ.
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
@@ -97,6 +98,8 @@ pub enum State {
     Ended,
     /// The window no longer plays its seat, in the table's words.
     NotYours(String),
+    /// The sitting stopped after a seat's inspection failed: the window reads on.
+    Stopped,
 }
 
 /// The notice that stands at the stream's end once the window has nothing more to show.
@@ -118,6 +121,8 @@ pub struct Notice {
 pub struct Shown {
     view: Option<View>,
     gone: Option<String>,
+    /// The sitting stopped after a seat's inspection failed.
+    stopped: bool,
     revision: u64,
     asks: Option<Asks>,
     /// How many times the table has told the window something.
@@ -138,6 +143,10 @@ impl Shown {
         match heard {
             Heard::Seat(view) => self.view = Some(*view),
             Heard::Gone(reason) => self.gone = Some(reason),
+            Heard::SittingStopped(reason) => {
+                self.gone = Some(reason);
+                self.stopped = true;
+            }
             // The table's answer to what the window sent is the composer's, the tray's or
             // the sitting panel's.
             Heard::Answered(_) | Heard::Chose(_) | Heard::Stopped(_) => return,
@@ -168,6 +177,7 @@ impl Shown {
 
     pub fn state(&self) -> State {
         match (&self.gone, &self.view) {
+            (Some(_), _) if self.stopped => State::Stopped,
             (Some(reason), _) => State::NotYours(reason.clone()),
             (None, Some(view)) if view.ended => State::Ended,
             (None, Some(_)) => State::Playing,
@@ -289,7 +299,9 @@ impl Shown {
                 name: pc.clone(),
                 who: Who::Pc(index),
                 you: index == 0 && !gone,
-                status: if gone {
+                status: if gone && self.stopped {
+                    "the sitting has stopped".to_owned()
+                } else if gone {
                     "no longer played here".to_owned()
                 } else if owed {
                     "say owed".to_owned()
@@ -552,6 +564,15 @@ impl Shown {
                 title: "The scene has ended".to_owned(),
                 body: "You can still read it, and keep notes from it.".to_owned(),
             }),
+            // It names no seat and nothing any seat was given: the report is the terminal's.
+            State::Stopped => Some(Notice {
+                ended: false,
+                title: "The sitting has stopped".to_owned(),
+                body: "A seat was given what it should not have, so every seat's client was \
+                       closed. The terminal holds the report. You can still read the scene, \
+                       and keep notes from it."
+                    .to_owned(),
+            }),
             State::Joining | State::Playing => None,
         }
     }
@@ -563,6 +584,7 @@ impl Shown {
             State::Playing => "playing",
             State::Ended => "ended",
             State::NotYours(_) => "not yours",
+            State::Stopped => "stopped",
         };
         let rail: Vec<Value> = self
             .rail()

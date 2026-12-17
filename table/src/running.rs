@@ -163,7 +163,9 @@ impl Running {
     /// while agent seats' requests are answered as they arrive, and the terminal shows
     /// `output` what the sitting says. Leaving, by any way the sitting takes, answers the
     /// held waits as when a table closes, then closes the window and the clients while the
-    /// seats' requests are still answered; then the socket closes.
+    /// seats' requests are still answered; then the socket closes. A failed inspection
+    /// stops the sitting first: every session ends as when the table closes, and the window
+    /// is told that the sitting has stopped, while the table runs on until it is left.
     pub fn sit(
         self,
         table: &mut Table,
@@ -180,6 +182,7 @@ impl Running {
             }
         };
         let mut closed = false;
+        let mut stopped = false;
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
                 Arrival::Typed(line) => say(sitting.typed(table, &line)),
@@ -197,6 +200,11 @@ impl Running {
             if sitting.is_leaving() && !closed {
                 table.close();
                 closed = true;
+            } else if sitting.is_halted() && !stopped {
+                // A failed inspection stopped the sitting: the sessions end at once, as
+                // the clients close, and the window reads on.
+                table.stop_sitting();
+                stopped = true;
             }
         }
         table.close();

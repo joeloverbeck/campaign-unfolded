@@ -13,6 +13,17 @@
 //! prompt: Claude Code starts idle and every resumed session does; a fresh Codex takes its
 //! opening at launch (`admission::started`).
 //!
+//! **Going on or starting afresh.** A seat whose launcher has started a session under its
+//! present controller, in the seat's folder of that controller's epoch, continues it
+//! ([`Start::of`]). Once a client is up, its holder may wait for its session's first call
+//! to the table ([`Terminals::first_call`]): a launcher that ends first refused to continue
+//! the session, or its client ended. Claude Code 2.1.349's program holds the words "No
+//! conversation found to continue", for `--continue` in a folder with none; Codex 0.177.4's
+//! source (`codex-rs/tui/src/lib.rs` at `rust-v0.177.4`) starts a fresh conversation for
+//! `resume --last` when the folder holds none, and ends only when it cannot look. Neither
+//! was run here; the first live run of a sitting shows what each does. A client still open
+//! and silent is left open.
+//!
 //! **Inspecting.** Once a seat's session has first called the table, its seat is inspected
 //! with `campaign-seat --inspect FILE`; the report, which may name the party's seats and
 //! passages, stays with that command, and the holder learns only whether it passed.
@@ -62,6 +73,17 @@ impl Start {
             Self::Resumed => "--resume",
         }
     }
+
+    /// How the client of the seat whose launch file is `file` starts: its earlier session
+    /// continued, where the launcher has started one in the seat's folder, which is its
+    /// present controller's, named for the epoch as the file is; a fresh one otherwise.
+    pub fn of(file: &Path) -> Self {
+        let started = crate::bridge::Launch::read(file)
+            .ok()
+            .and_then(|launch| launch.folder)
+            .is_some_and(|folder| crate::boundary::started_path(&folder).exists());
+        if started { Self::Resumed } else { Self::Fresh }
+    }
 }
 
 /// A seat's client whose window was opened, until it is up.
@@ -76,6 +98,10 @@ pub struct Arriving {
     record: PathBuf,
     /// How many `tools/list` requests the record held before the window opened.
     before: usize,
+    /// How many `tools/call` requests the record held before the window opened.
+    calls: usize,
+    /// When the window opened.
+    opened: Instant,
     /// The file that keeps the line the launcher showed.
     kept: PathBuf,
     /// Whether the launcher shows a line to type.
@@ -91,10 +117,16 @@ pub enum Heard {
     /// It is up: the line typed into its window, or none where it took its opening at
     /// launch.
     Up(Option<String>),
-    /// Its launcher ended before its session was ready.
-    EndedBeforeReady,
+    /// Its launcher ended before its session first called the table: it refused to
+    /// continue the session, or its client ended.
+    EndedBeforeCalling,
     /// It was not ready in time: what was missing. Its window stays open.
     NotReady(&'static str),
+    /// Once up, its session first called the table.
+    Called,
+    /// Once up, it is open but its session had not called the table in time, as a client
+    /// at a usage limit is. Its window stays open.
+    Silent,
 }
 
 impl Terminals {
@@ -218,8 +250,12 @@ impl Terminals {
             .as_str()
             .ok_or_else(|| format!("{} names no folder for the seat", file.display()))?;
         let record = crate::boundary::record_path(Path::new(folder));
-        let before = listed(&record);
+        let before = counted(&record, b"tools/list");
+        let calls = counted(&record, b"tools/call");
         let kept = captures.join(seat);
+        // A line an earlier start of the seat showed is not this one's.
+        let _ = std::fs::remove_file(&kept);
+        let opened = Instant::now();
         self.start_window(seat, launcher, start, file, &kept)?;
         Ok(Arriving {
             seat: seat.to_owned(),
@@ -227,6 +263,8 @@ impl Terminals {
             file: file.to_owned(),
             record,
             before,
+            calls,
+            opened,
             kept,
             typed: client == Client::ClaudeCode || start == Start::Resumed,
         })
@@ -318,7 +356,7 @@ impl Terminals {
             if stopped() {
                 return;
             }
-            if listed(&arriving.record) > arriving.before {
+            if counted(&arriving.record, b"tools/list") > arriving.before {
                 if !inspected {
                     inspected = true;
                     heard(Heard::Inspected(inspect(inspector, &arriving.file)));
@@ -331,11 +369,11 @@ impl Terminals {
                 return;
             }
             if !self.is_open(seat) {
-                heard(Heard::EndedBeforeReady);
+                heard(Heard::EndedBeforeCalling);
                 return;
             }
             if started.elapsed() >= patience {
-                let missing = if listed(&arriving.record) <= arriving.before {
+                let missing = if counted(&arriving.record, b"tools/list") <= arriving.before {
                     "its seat server listed no tools"
                 } else if std::fs::metadata(&arriving.kept).map_or(true, |meta| meta.len() == 0) {
                     "the launcher showed no line to type"
@@ -358,6 +396,37 @@ impl Terminals {
         let line = line.strip_suffix('\r').unwrap_or(line).to_owned();
         self.type_line(seat, &line);
         heard(Heard::Up(Some(line)));
+    }
+
+    /// Once `arriving`'s client is up, wait for its session's first call to the table, and
+    /// tell `heard` what came first: that call, its launcher's end, or `patience` passing
+    /// since its window opened, its window left open. Once `stopped` says so, it gives up
+    /// and tells nothing.
+    pub fn first_call(
+        &self,
+        arriving: &Arriving,
+        patience: Duration,
+        stopped: &dyn Fn() -> bool,
+        heard: &mut dyn FnMut(Heard),
+    ) {
+        loop {
+            if stopped() {
+                return;
+            }
+            if counted(&arriving.record, b"tools/call") > arriving.calls {
+                heard(Heard::Called);
+                return;
+            }
+            if !self.is_open(&arriving.seat) {
+                heard(Heard::EndedBeforeCalling);
+                return;
+            }
+            if arriving.opened.elapsed() >= patience {
+                heard(Heard::Silent);
+                return;
+            }
+            std::thread::sleep(LOOK);
+        }
     }
 
     /// Type `line` into `seat`'s window, then Enter.
@@ -429,13 +498,13 @@ pub fn epoch_of(file: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// How many lines of the seat server's record `record` hold a `tools/list` request: none
-/// when there is no record.
-fn listed(record: &Path) -> usize {
+/// How many lines of the seat server's record `record` hold a request of `method`, such as
+/// `tools/list`: none when there is no record.
+fn counted(record: &Path, method: &[u8]) -> usize {
     std::fs::read(record).map_or(0, |bytes| {
         bytes
             .split(|byte| *byte == b'\n')
-            .filter(|line| line.windows(10).any(|word| word == b"tools/list"))
+            .filter(|line| line.windows(method.len()).any(|word| word == method))
             .count()
     })
 }

@@ -3,8 +3,8 @@
 //! window's own settings. In a sitting `campaign` started, it holds "Leave for now", which
 //! closes the window as closing it does, and the sitting with it. It holds "End the scene", which asks once more in its place with
 //! "Go on playing" as the choice that stands out, and the text size and the theme, which
-//! left the rail. Once the scene has ended it offers "Close the window", and the window
-//! stays open to read. Only the owner's window may ask the table to end the scene.
+//! left the rail. Once the scene has ended, or a failed inspection has stopped the sitting,
+//! it offers "Close the window", and the window stays open to read. Only the owner's window may ask the table to end the scene.
 //!
 //! The panel folds when a side of the conversation is narrower than the panels need at the
 //! window's scale: the width a side has in the smallest window's study, where the column
@@ -399,6 +399,13 @@ impl Drawing<'_> {
                 Act::Close,
                 self.marks.leave.clone(),
                 "Nothing more reaches this window.",
+            ),
+            State::Stopped => self.act(
+                panel,
+                Act::Close,
+                self.marks.leave.clone(),
+                "The sitting has stopped, and the terminal holds the report. Your journal is \
+                 kept.",
             ),
             State::Joining => {}
         }

@@ -318,7 +318,7 @@ impl Table {
                 Heard::Up(None) => {
                     println!("seat-windows: {seat} is up; its client took its opening at launch.");
                 }
-                Heard::EndedBeforeReady => {
+                Heard::EndedBeforeCalling => {
                     well = false;
                     eprintln!(
                         "seat-windows: {seat}'s launcher ended before its session was ready. Run \
@@ -340,6 +340,8 @@ impl Table {
                         PATIENCE.as_secs()
                     );
                 }
+                // Told only by `Terminals::first_call`, which seat-windows does not wait for.
+                Heard::Called | Heard::Silent => {}
             },
         );
         well

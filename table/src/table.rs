@@ -74,6 +74,9 @@ const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
 pub(crate) const CLOSED: &str = "The table has closed.";
+/// What the owner's window alone is told when the sitting stops after a failed inspection.
+/// It names no seat and no passage: the report is the terminal's.
+const SITTING_STOPPED: &str = "The sitting has stopped.";
 /// What a session that sends a request of the owner's window alone is told. It says only
 /// that a seat does not make it, and names no one who does.
 const NOT_A_SEATS: &str = "The table takes that request from no seat.";
@@ -1772,12 +1775,28 @@ impl Table {
     /// The table closes: every session's held wait is answered so. The seats stay handed
     /// over, and their open work stays open.
     pub fn close(&mut self) {
+        self.end_sessions();
+        self.end_window(Some(json!({"status": "closed", "reason": CLOSED})));
+    }
+
+    /// The sitting stopped, as it does when a seat's inspection fails: every session ends
+    /// and its held wait is answered as when the table closes, so no seat learns why. The
+    /// owner's window alone is told that the sitting has stopped, and it reads on: nothing
+    /// more reaches it. The seats stay handed over, and their open work stays open.
+    pub fn stop_sitting(&mut self) {
+        self.end_sessions();
+        self.end_window(Some(
+            json!({"status": "stopped", "reason": SITTING_STOPPED}),
+        ));
+    }
+
+    /// End every session, answering its held wait as when the table closes.
+    fn end_sessions(&mut self) {
         for ended in self.seats.close(CLOSED) {
             if let Some(wait) = ended.wait {
                 wait.send(json!({"status": "closed", "reason": CLOSED}).to_string());
             }
         }
-        self.end_window(Some(json!({"status": "closed", "reason": CLOSED})));
     }
 
     /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
