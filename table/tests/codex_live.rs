@@ -1562,9 +1562,9 @@ fn check_resumed_env_and_runtime(
 /// request is answered, which a session closed soon after its turn may never do.
 ///
 /// A home with no `sessions/` holds no conversation yet. It fails naming the path of
-/// anything under `sessions/` it cannot list or read. The rollouts are read whole, which
-/// costs little: this check's conversations are a few turns long, and the largest request
-/// its `--resume` check kept on 2026-12-17 was 58,474 bytes.
+/// anything under `sessions/` it cannot list or read. The rollouts are read whole. Their
+/// size was not measured: a rollout records a conversation of a few turns, with its events,
+/// and the largest request the `--resume` check kept on 2026-12-17 was 58,474 bytes.
 fn session_ids(seat_home: &Path) -> Vec<String> {
     let sessions = seat_home.join("sessions");
     let found = if read_at(&sessions, sessions.try_exists()) {
@@ -1597,6 +1597,10 @@ fn session_ids(seat_home: &Path) -> Vec<String> {
 /// The seat's profile in the Codex seat home `home`: the `<profile>.config.toml` file
 /// beside its `config.toml`. Fails naming `home` when it holds none, and the path of
 /// anything under it that it cannot list or read.
+///
+/// The walk reads every file in the home, its rollouts, databases and logs too, to find one
+/// file at its top. The check calls this once, after closing every session of that home,
+/// so nothing there is still being written.
 fn seat_profile(home: &Path) -> PathBuf {
     walk(home)
         .into_iter()
@@ -3040,6 +3044,10 @@ fn verify_judges() {
 /// The reads of a Codex seat's home fail naming what they cannot list or read, where
 /// passing over it would read a conversation there as never started.
 fn verify_home_reads() {
+    eprintln!(
+        "codex_live: checking that the reads of a seat's home fail on what they cannot read; \
+         the three panics printed next are those failures, caught"
+    );
     let dir = tempfile::tempdir().expect("A scratch folder");
     let home = dir.path().join("seat");
     std::fs::create_dir_all(&home).unwrap();
