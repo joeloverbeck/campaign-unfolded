@@ -2026,16 +2026,27 @@ impl Machine {
     }
 
     /// Every file in the private data folder, with what it holds: what Campaign keeps here.
-    fn kept(&self) -> Vec<(PathBuf, Vec<u8>)> {
+    /// With no data folder, Campaign keeps nothing.
+    fn kept(&self) -> Vec<(PathBuf, Held)> {
         let mut kept = Vec::new();
         let mut folders = vec![self.data()];
         while let Some(folder) = folders.pop() {
-            for found in std::fs::read_dir(&folder).into_iter().flatten() {
-                let path = found.unwrap().path();
-                if path.is_dir() {
+            let listed = match std::fs::read_dir(&folder) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound && folder == self.data() =>
+                {
+                    continue;
+                }
+                listed => read_at(&folder, listed),
+            };
+            for found in listed {
+                let found = read_at(&folder, found);
+                let path = found.path();
+                let kind = read_at(&path, found.file_type());
+                if kind.is_dir() {
                     folders.push(path);
                 } else {
-                    let held = std::fs::read(&path).unwrap_or_default();
+                    let held = Held::of(&path, kind);
                     kept.push((path, held));
                 }
             }
@@ -2242,6 +2253,43 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
     machine.clients_ended(&|| sitting.everything());
 }
 
+/// What one file Campaign keeps holds, in `Machine::kept`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Held {
+    /// A regular file, by its bytes.
+    Bytes(Vec<u8>),
+    /// A symbolic link, by where it points.
+    Link(PathBuf),
+    /// A socket, such as the table's.
+    Socket,
+    /// A named pipe.
+    Fifo,
+    /// A block or character device.
+    Device,
+}
+
+impl Held {
+    fn of(path: &Path, kind: std::fs::FileType) -> Self {
+        use std::os::unix::fs::FileTypeExt;
+        if kind.is_file() {
+            Self::Bytes(read_at(path, std::fs::read(path)))
+        } else if kind.is_symlink() {
+            Self::Link(read_at(path, std::fs::read_link(path)))
+        } else if kind.is_socket() {
+            Self::Socket
+        } else if kind.is_fifo() {
+            Self::Fifo
+        } else {
+            Self::Device
+        }
+    }
+}
+
+/// What `read` of `path` gave, or a failure that names `path`.
+fn read_at<T>(path: &Path, read: std::io::Result<T>) -> T {
+    read.unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display()))
+}
+
 /// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what
 /// to `fix`, and starts nothing.
 fn refused(
@@ -2262,6 +2310,72 @@ fn refused(
         machine.kept(),
         before,
         "{fault}: the failed start left its private data changed:\n{shown}"
+    );
+}
+
+#[test]
+fn the_record_of_what_campaign_keeps_tells_the_tables_socket_from_an_empty_file_in_its_place() {
+    let machine = Machine::new();
+    std::fs::create_dir_all(machine.data()).unwrap();
+    let socket = machine.store().with_extension("sock");
+    let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let held_at_socket = || {
+        machine
+            .kept()
+            .into_iter()
+            .find(|(path, _)| *path == socket)
+            .map(|(_, held)| held)
+    };
+    let with_socket = held_at_socket();
+    drop(running);
+    std::fs::remove_file(&socket).unwrap();
+    std::fs::write(&socket, b"").unwrap();
+    assert_eq!(
+        (with_socket, held_at_socket()),
+        (Some(Held::Socket), Some(Held::Bytes(Vec::new()))),
+        "The record does not tell the socket from an empty file in its place"
+    );
+}
+
+#[test]
+fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_file_it_cannot_read() {
+    let machine = Machine::new();
+    std::fs::create_dir_all(machine.data()).unwrap();
+    let store = machine.store();
+    std::fs::write(&store, "a store").unwrap();
+    kept_fails_naming(&machine, &store, 0o600);
+}
+
+#[test]
+fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_folder_it_cannot_list() {
+    let machine = Machine::new();
+    let clients = machine.data().join("clients");
+    std::fs::create_dir_all(&clients).unwrap();
+    kept_fails_naming(&machine, &clients, 0o700);
+}
+
+/// With `path` closed to everyone, `machine.kept()` fails and names `path`. `path` gets
+/// `mode` back afterwards, so its scratch folder can be removed.
+fn kept_fails_naming(machine: &Machine, path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let opened = std::fs::File::open(path);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.kept()));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    assert!(
+        opened.is_err(),
+        "This user can open {} with no permissions, so the test shows nothing",
+        path.display()
+    );
+    let Err(failure) = failed else {
+        panic!("The record passed over {} as {failed:?}", path.display());
+    };
+    let said = failure
+        .downcast_ref::<String>()
+        .expect("The record failed without saying why");
+    assert!(
+        said.contains(&path.display().to_string()),
+        "The failure does not name {}: {said:?}",
+        path.display()
     );
 }
 
