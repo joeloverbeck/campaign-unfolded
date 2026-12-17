@@ -2254,7 +2254,7 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
 }
 
 /// What one file Campaign keeps holds, in `Machine::kept`.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Held {
     /// A regular file, by its bytes.
     Bytes(Vec<u8>),
@@ -2266,6 +2266,31 @@ enum Held {
     Fifo,
     /// A block or character device.
     Device,
+}
+
+/// A regular file shows its size, a hash of its bytes and the start of its text: a failed
+/// comparison of what Campaign keeps would otherwise print a whole store, byte by byte.
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::hash::{Hash, Hasher};
+        match self {
+            Self::Bytes(bytes) => {
+                let mut hash = std::hash::DefaultHasher::new();
+                bytes.hash(&mut hash);
+                let start = String::from_utf8_lossy(&bytes[..bytes.len().min(60)]);
+                write!(
+                    f,
+                    "Bytes({} bytes, hash {:016x}, starting {start:?})",
+                    bytes.len(),
+                    hash.finish()
+                )
+            }
+            Self::Link(target) => f.debug_tuple("Link").field(target).finish(),
+            Self::Socket => f.write_str("Socket"),
+            Self::Fifo => f.write_str("Fifo"),
+            Self::Device => f.write_str("Device"),
+        }
+    }
 }
 
 impl Held {
