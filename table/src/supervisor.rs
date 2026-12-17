@@ -30,13 +30,22 @@
 //! every session as it does when it closes, so no seat learns why. The window stays open
 //! with what it shows, told only that the sitting has stopped and that the terminal holds
 //! the report; the owner reads on, and closing it leaves as ever.
+//!
+//! **Ending the scene.** End the scene in the window's panel, or `/stop` typed in the
+//! terminal, records the end, and every seat waiting is told. Each seat's client is then
+//! closed once its session has read the ending, which is once the table has answered one of
+//! its waits with the end ([`Table::yet_to_read_the_end`]); at once for a seat that is not at
+//! the table, as one whose client ended, stopped waiting or never called; and after
+//! [`ENDING_LIMIT`] for one that never reads it. Nothing more is started. The window stays
+//! open to read and keep notes, and closing it leaves as ever. A table whose scene has
+//! ended opens for reading, and starts no client.
 
 use crate::admission::Client;
 use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals};
 use crate::console::Windowing;
 use crate::running::Wake;
 use crate::seat_windows::Captures;
-use crate::table::{Lapse, Table, capitalized};
+use crate::table::{Caller, Controller, Lapse, Table, capitalized};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,6 +67,28 @@ pub enum Told {
     /// Every seat's client is closed after the sitting stopped: what to tell the owner of
     /// it.
     ClientsClosed(String),
+    /// The time given the seats to read the end of the scene has passed.
+    EndingLimit,
+    /// Some seats' clients are closed after the scene ended: what to tell the owner of it.
+    ClosedAfterTheEnd(String),
+}
+
+/// How long a seat's session has, once the scene has ended, to read the ending before its
+/// client is closed.
+pub const ENDING_LIMIT: Duration = Duration::from_secs(60);
+
+/// The clients still to close once the scene has ended.
+struct Ending {
+    /// When every client still open is closed, read or not.
+    limit: Instant,
+    /// The seats whose clients are still open, waiting for their sessions to read the end.
+    open: Vec<String>,
+    /// The threads closing clients.
+    closing: Vec<JoinHandle<()>>,
+    /// How many of those threads have yet to tell that they are done.
+    unfinished: usize,
+    /// Set once every client is closed and their server ended.
+    done: bool,
 }
 
 /// What became of one seat's client as it started.
@@ -118,6 +149,10 @@ pub struct Supervisor {
     started: Vec<Started>,
     /// How long a seat's client has, from its start, to call the table.
     patience: Duration,
+    /// How long a seat's session has, once the scene has ended, to read the ending.
+    ending_limit: Duration,
+    /// Set once the scene has ended: the clients still to close.
+    ending: Option<Ending>,
 }
 
 impl Supervisor {
@@ -138,6 +173,8 @@ impl Supervisor {
             captures: Arc::new(Captures::new()),
             started: Vec::new(),
             patience: PATIENCE,
+            ending_limit: ENDING_LIMIT,
+            ending: None,
         }
     }
 
@@ -145,6 +182,13 @@ impl Supervisor {
     /// [`PATIENCE`].
     pub fn patience(mut self, patience: Duration) -> Self {
         self.patience = patience;
+        self
+    }
+
+    /// Give each seat's session `limit`, once the scene has ended, to read the ending, in
+    /// place of [`ENDING_LIMIT`].
+    pub fn ending_limit(mut self, limit: Duration) -> Self {
+        self.ending_limit = limit;
         self
     }
 
@@ -273,8 +317,8 @@ impl Supervisor {
         });
     }
 
-    /// What the owner typed at the sitting's terminal: what to tell them.
-    pub fn typed(&mut self, _line: &str) -> String {
+    /// What the owner typed at the sitting's terminal, at `table`: what to tell them.
+    pub fn typed(&mut self, table: &mut Table, line: &str) -> String {
         if self.leaving {
             return String::new();
         }
@@ -283,9 +327,36 @@ impl Supervisor {
                     same.\n"
                 .to_owned();
         }
+        if line.trim() == "/stop" {
+            return Self::stops(table);
+        }
+        if table.ended() {
+            return "The scene has ended. Close the window to finish; Ctrl-C here does the \
+                    same.\n"
+                .to_owned();
+        }
         "This sitting is played at the window. To leave for now, press Leave for now in its \
-         panel or close the window; Ctrl-C here does the same.\n"
+         panel or close the window; Ctrl-C here does the same. To end the scene, press End \
+         the scene there, or type /stop here.\n"
             .to_owned()
+    }
+
+    /// The owner ends the scene from the terminal, as End the scene in the window's panel
+    /// does, for the character the window plays: what to tell them.
+    fn stops(table: &mut Table) -> String {
+        let played = table
+            .controls()
+            .into_iter()
+            .find(|control| matches!(control.controller, Controller::Window | Controller::Console))
+            .map(|control| control.seat);
+        let Some(seat) = played else {
+            return "You play no character now, so the scene is ended from no seat of yours.\n"
+                .to_owned();
+        };
+        match table.stop(Caller::Owner { seat }, &crate::key::fresh(16)) {
+            Ok(text) => format!("{text}\n"),
+            Err(refused) => format!("{}\n", refused.0),
+        }
     }
 
     /// What the supervisor heard: what to tell the owner.
@@ -308,9 +379,18 @@ impl Supervisor {
                     String::new()
                 }
             }
-            Told::Seat(_) | Told::Closed(_) | Told::ClientsClosed(_) if self.leaving => {
+            Told::Seat(_)
+            | Told::Closed(_)
+            | Told::ClientsClosed(_)
+            | Told::EndingLimit
+            | Told::ClosedAfterTheEnd(_)
+                if self.leaving =>
+            {
                 String::new()
             }
+            // The running table looks again at who has read the ending.
+            Told::EndingLimit => String::new(),
+            Told::ClosedAfterTheEnd(words) => self.closed_after_the_end(words),
             Told::Seat(news) => {
                 let failed = news.heard == Heard::Inspected(false);
                 let mut said = self.seat_news(news);
@@ -341,6 +421,9 @@ impl Supervisor {
                 "{name}'s inspection after its first call failed. Its report, for your eyes \
                  only: {launcher} --inspect {file}\n"
             ),
+            // Once the scene has ended, each client is closed as its seat reads the ending,
+            // or at once where it is not at the table, and nothing more is started.
+            _ if self.ending.is_some() => String::new(),
             Heard::Up(_) => format!("{name}'s client is up.\n"),
             Heard::EndedBeforeCalling => match seat {
                 // A stopped sitting starts no client, and its own closing ended this one.
@@ -420,7 +503,8 @@ impl Supervisor {
     /// Bring the owner's notices up to date after the seats' requests: what to tell them.
     pub fn tended(&mut self, table: &mut Table) -> String {
         let lapses = table.lapses();
-        if self.leaving || self.halted {
+        // Once the scene has ended, the seats' clients end as they are meant to.
+        if self.leaving || self.halted || self.ending.is_some() {
             return String::new();
         }
         let controls = table.controls();
@@ -443,6 +527,121 @@ impl Supervisor {
             }
         }
         out
+    }
+
+    /// Once the scene at `table` has ended, close each seat's client after its session has
+    /// read the ending: at once for one that has read it, or is not at the table, and for
+    /// the others as they read it, or when the limit has passed, read or not. The window
+    /// stays open. What to tell the owner now.
+    pub fn ending(&mut self, table: &Table) -> String {
+        if self.leaving || self.halted || !table.ended() {
+            return String::new();
+        }
+        let mut said = String::new();
+        if self.ending.is_none() {
+            let open: Vec<String> = self
+                .started
+                .iter()
+                .map(|started| started.seat.seat.clone())
+                .collect();
+            if !open.is_empty() {
+                let wake = self.wake.clone();
+                let limit = self.ending_limit;
+                std::thread::spawn(move || {
+                    std::thread::sleep(limit);
+                    wake.tell(Told::EndingLimit);
+                });
+                said.push_str(&format!(
+                    "The scene has ended, and every seat waiting is told. Each seat's client is closed \
+                     once its session has read the ending, or after {} seconds. The window \
+                     stays open for you to read; close it to finish.\n",
+                    self.ending_limit.as_secs()
+                ));
+            }
+            self.ending = Some(Ending {
+                limit: Instant::now() + self.ending_limit,
+                open,
+                closing: Vec::new(),
+                unfinished: 0,
+                done: false,
+            });
+        }
+        let Some(ending) = self.ending.as_mut() else {
+            return said;
+        };
+        let unread = table.yet_to_read_the_end();
+        let due = Instant::now() >= ending.limit;
+        let (closing, open): (Vec<String>, Vec<String>) = std::mem::take(&mut ending.open)
+            .into_iter()
+            .partition(|seat| due || !unread.contains(&seat.as_str()));
+        ending.open = open;
+        let closing: Vec<String> = closing
+            .into_iter()
+            .filter(|seat| self.terminals.is_open(seat))
+            .collect();
+        for seat in &closing {
+            let name = self
+                .started
+                .iter()
+                .find(|started| started.seat.seat == *seat)
+                .map_or(seat.as_str(), |started| started.seat.name.as_str());
+            said.push_str(&if unread.contains(&seat.as_str()) {
+                format!(
+                    "{name}'s session has not read the ending in {} seconds: its client is \
+                     closed.\n",
+                    self.ending_limit.as_secs()
+                )
+            } else {
+                format!(
+                    "{name}'s client is closed: its session has read the ending, or is not at \
+                     the table.\n"
+                )
+            });
+        }
+        if !closing.is_empty() {
+            ending.unfinished += 1;
+            let terminals = self.terminals.clone();
+            let wake = self.wake.clone();
+            ending.closing.push(std::thread::spawn(move || {
+                let mut words = String::new();
+                for seat in terminals.close(&closing) {
+                    words.push_str(&format!(
+                        "{seat}'s client did not end at Ctrl-C; its terminal was ended.\n"
+                    ));
+                }
+                wake.tell(Told::ClosedAfterTheEnd(words));
+            }));
+        }
+        said.push_str(&self.all_closed());
+        said
+    }
+
+    /// Some seats' clients are closed after the scene ended, as `words` tell: what to tell
+    /// the owner.
+    fn closed_after_the_end(&mut self, words: String) -> String {
+        if let Some(ending) = self.ending.as_mut() {
+            ending.unfinished = ending.unfinished.saturating_sub(1);
+        }
+        format!("{words}{}", self.all_closed())
+    }
+
+    /// Once the scene has ended and every client the sitting started is closed, end their
+    /// server, once: what to tell the owner.
+    fn all_closed(&mut self) -> String {
+        let Some(ending) = self.ending.as_mut() else {
+            return String::new();
+        };
+        if ending.done || ending.unfinished > 0 || !ending.open.is_empty() {
+            return String::new();
+        }
+        ending.done = true;
+        self.terminals.end();
+        if self.started.is_empty() {
+            return String::new();
+        }
+        "Every seat's client is closed. The window stays open for you to read; close it to \
+         finish.\n"
+            .to_owned()
     }
 
     /// End the window at once, as a sitting that could not start does.
@@ -469,13 +668,24 @@ impl Supervisor {
         let window = self.window.take();
         let terminals = self.terminals.clone();
         let wake = self.wake.clone();
-        let closing = self.closing.take();
+        let closing: Vec<JoinHandle<()>> = self
+            .closing
+            .take()
+            .into_iter()
+            .chain(
+                self.ending
+                    .as_mut()
+                    .map(|ending| std::mem::take(&mut ending.closing))
+                    .unwrap_or_default(),
+            )
+            .collect();
         std::thread::spawn(move || {
             if let Some(window) = window {
                 end_window(&window.child);
             }
-            // Clients being closed since the sitting stopped are closed first.
-            if let Some(closing) = closing {
+            // Clients being closed since the sitting stopped, or the scene ended, are
+            // closed first.
+            for closing in closing {
                 let _ = closing.join();
             }
             wake.tell(Told::Closed(closed(&terminals)));
@@ -485,6 +695,14 @@ impl Supervisor {
 
     /// What the owner is told once the sitting is left and the table has stopped.
     pub fn farewell(&self, table: &Table) -> String {
+        if table.ended() {
+            return format!(
+                "Everything is closed, and the scene has ended: it is kept as it ended, with \
+                 your journal. No window, client or table of {name} runs.\nTo read it again: \
+                 campaign\n(or campaign {name} once you have opened another table)\n",
+                name = self.name
+            );
+        }
         let beat = table
             .held_beat()
             .map_or_else(String::new, |beat| format!(" {beat}"));
