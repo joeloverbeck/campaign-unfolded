@@ -62,8 +62,6 @@ agent_seat_windows() {
 }
 running_before=$(agent_seat_windows)
 
-# The searches of the tests' sources: a shared helper copied into a test file, and forms
-# that let a check pass unseen.
 scripts/check-tests
 
 # rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
