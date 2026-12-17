@@ -24,6 +24,7 @@ fn usage() -> String {
        campaign NAME
        campaign --set-up NAME (--free-play | --rehearsal SITUATION) --play SEAT
                 --hand-over SEAT=claude|codex... [--store PATH]
+       campaign [NAME] --take-back SEAT
 
 Starts a sitting at the window: the table, then your window, then each other seat's client,
 every one through the launcher with its checks, each in a terminal of the table's own tmux
@@ -42,6 +43,10 @@ client that is ready, which closes its old client and starts the new one; /take-
 take a seat back, which closes its client; /sit SEAT to play another of your seats at the
 window, which opens for that character as the one it replaces closes; and /stop to end the
 scene for everyone.
+
+--take-back takes a seat you handed over back while no sitting of the table runs, and starts
+nothing: the last table you opened, or the table NAME. The next start opens a character you
+hold at the window, so take one back when you handed every character over.
 
 To leave for now, press Leave for now in the window's panel, or close the window: the
 window and every client close, the table stops, and everything is kept as it stands.
@@ -88,6 +93,9 @@ enum Asked {
     Named(String),
     /// A table to set up and start.
     SetUp(SetUp),
+    /// A seat to take back, at the table of that name or else the one opened last, while
+    /// no sitting of it runs.
+    TakeBack { table: Option<String>, seat: String },
 }
 
 fn asked(args: Vec<String>) -> Result<Option<Asked>, String> {
@@ -101,9 +109,11 @@ fn asked(args: Vec<String>) -> Result<Option<Asked>, String> {
             return Ok(None);
         }
         "--set-up" => {}
+        "--take-back" => return taking_back(None, args),
         name if !name.starts_with('-') => {
-            return match args.next() {
+            return match args.next().as_deref() {
                 None => Ok(Some(Asked::Named(name.to_owned()))),
+                Some("--take-back") => taking_back(Some(name.to_owned()), args),
                 Some(_) => Err(usage()),
             };
         }
@@ -159,6 +169,101 @@ fn asked(args: Vec<String>) -> Result<Option<Asked>, String> {
     })))
 }
 
+/// The seat that `--take-back` names, at `table`, with nothing after it.
+fn taking_back(
+    table: Option<String>,
+    mut args: std::vec::IntoIter<String>,
+) -> Result<Option<Asked>, String> {
+    let seat = args.next().ok_or_else(usage)?;
+    if args.next().is_some() {
+        return Err(usage());
+    }
+    Ok(Some(Asked::TakeBack { table, seat }))
+}
+
+/// The table of that `name`, or else the one opened last, as the arrangement has it.
+fn arranged_table(
+    arrangement: &Arrangement,
+    name: Option<String>,
+) -> Result<(String, Arranged), String> {
+    let Some(name) = name else {
+        let name = arrangement.last.clone().ok_or_else(|| {
+            format!(
+                "No table is set up yet. Set one up and start it with:\n  {}",
+                usage().lines().nth(2).unwrap_or_default().trim_start()
+            )
+        })?;
+        let arranged =
+            arrangement.tables.get(&name).cloned().ok_or_else(|| {
+                format!("The table {name} you opened last is not set up any more.")
+            })?;
+        return Ok((name, arranged));
+    };
+    let arranged = arrangement.tables.get(&name).cloned().ok_or_else(|| {
+        let known: Vec<&str> = arrangement.tables.keys().map(String::as_str).collect();
+        if known.is_empty() {
+            format!("No table is called {name}: set it up first with --set-up {name}.")
+        } else {
+            format!(
+                "No table is called {name}. The tables set up are: {}. Set up another with \
+                 --set-up {name}.",
+                known.join(", ")
+            )
+        }
+    })?;
+    Ok((name, arranged))
+}
+
+/// The command that starts a table again as the owner named it: bare for the table opened
+/// last, or with the table's name, `named`.
+fn start_command(named: Option<&str>) -> String {
+    named.map_or_else(|| "campaign".to_owned(), |name| format!("campaign {name}"))
+}
+
+/// The owner takes `seat` back at the table `name`, which `again` starts, while no sitting
+/// of it runs: what to tell the owner. No client runs to close, and nothing starts.
+fn take_back(name: &str, arranged: &Arranged, seat: &str, again: &str) -> Result<String, String> {
+    let scene = scene_of(arranged)?;
+    let store = &arranged.store;
+    let socket = store.with_extension("sock");
+    opening::no_table_runs(name, &socket).map_err(|_| {
+        format!("The table {name} is open: take the seat back at its terminal, /take-back {seat}.")
+    })?;
+    // Claim the socket while the store changes, as a table does: a sitting of the table
+    // that starts meanwhile finds it open, and starts nothing.
+    let _claimed = Running::open(&socket)?;
+    if !store.exists() {
+        return Err(format!(
+            "The table's store, {}, is not there, so no seat of it can be taken back. Restore \
+             it from a copy, or set the table up again.",
+            store.display()
+        ));
+    }
+    let mut table = Table::open_scene(store, scene, Clock::system()).map_err(|error| {
+        format!(
+            "The table's store, {}, cannot be opened: {error}. It is left as it is.",
+            store.display()
+        )
+    })?;
+    table.take_back(seat).map_err(|refused| refused.0)?;
+    let taken = scene.seat(seat).map_or(seat, |taken| taken.name);
+    let mut out = format!("{}'s seat is yours again.\n", capitalized(taken));
+    let next = scene
+        .seat(&arranged.character)
+        .and_then(|arranged| at_the_window(&table, scene, arranged, Some(again)).ok());
+    match next {
+        Some(next) => out.push_str(&format!(
+            "The next start opens {} at the window. Start the table with: {again}\n",
+            capitalized(next.name)
+        )),
+        None => out.push_str(&format!(
+            "No character is yours to play at the window yet: take one back with {again} \
+             --take-back SEAT.\n"
+        )),
+    }
+    Ok(out)
+}
+
 /// The scene a table plays, as its store must hold it.
 fn scene_of(arranged: &Arranged) -> Result<&'static Scene, String> {
     let scene: &'static Scene = match &arranged.scene {
@@ -191,31 +296,33 @@ fn scene_of(arranged: &Arranged) -> Result<&'static Scene, String> {
 
 /// The character the owner plays at the window: the one the arrangement names, `arranged`,
 /// unless its seat has been handed over since, when it is the first in the party the owner
-/// still holds. A table being set up, `setting_up`, opens the character named or none.
+/// still holds. A table being set up, with no command that starts it `again`, opens the
+/// character named or none.
 fn at_the_window(
     table: &Table,
     scene: &'static Scene,
     arranged: &'static Pc,
-    setting_up: bool,
+    again: Option<&str>,
 ) -> Result<&'static Pc, String> {
     let owners = table.owners_pcs();
     if owners.contains(&arranged.id) {
         return Ok(arranged);
     }
     let named = capitalized(arranged.name);
-    if setting_up {
+    let Some(again) = again else {
         return Err(format!(
             "{named} is handed over, so you cannot play it at the window."
         ));
-    }
+    };
     owners
         .first()
         .and_then(|seat| scene.seat(seat))
         .ok_or_else(|| {
             format!(
                 "{named} is handed over, and no other character is yours to play at the window, \
-                 so nothing was started. Take a character's seat back at the table's console, \
-                 /take-back SEAT, and start again."
+                 so nothing was started. Take {named}'s seat back, or another character's, then \
+                 start again:\n  {again} --take-back {}\n  {again}",
+                arranged.id
             )
         })
 }
@@ -310,33 +417,24 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     let data = data_folder()?;
     campaign_table::private::make_folder(&data)?;
     let arrangement = Arrangement::read(&data)?;
-    let (name, arranged, setting_up) = match asked {
+    // The command that starts the table again, as the owner started it: none for a table
+    // being set up.
+    let (name, arranged, setting_up, again) = match asked {
         Asked::Last => {
-            let name = arrangement.last.clone().ok_or_else(|| {
-                format!(
-                    "No table is set up yet. Set one up and start it with:\n  {}",
-                    usage().lines().nth(2).unwrap_or_default().trim_start()
-                )
-            })?;
-            let arranged = arrangement.tables.get(&name).cloned().ok_or_else(|| {
-                format!("The table {name} you opened last is not set up any more.")
-            })?;
-            (name, arranged, None)
+            let (name, arranged) = arranged_table(&arrangement, None)?;
+            let again = start_command(None);
+            (name, arranged, None, Some(again))
         }
         Asked::Named(name) => {
-            let arranged = arrangement.tables.get(&name).cloned().ok_or_else(|| {
-                let known: Vec<&str> = arrangement.tables.keys().map(String::as_str).collect();
-                if known.is_empty() {
-                    format!("No table is called {name}: set it up first with --set-up {name}.")
-                } else {
-                    format!(
-                        "No table is called {name}. The tables set up are: {}. Set up \
-                         another with --set-up {name}.",
-                        known.join(", ")
-                    )
-                }
-            })?;
-            (name, arranged, None)
+            let again = start_command(Some(&name));
+            let (name, arranged) = arranged_table(&arrangement, Some(name))?;
+            (name, arranged, None, Some(again))
+        }
+        Asked::TakeBack { table, seat } => {
+            let again = start_command(table.as_deref());
+            let (name, arranged) = arranged_table(&arrangement, table)?;
+            print!("{}", take_back(&name, &arranged, &seat, &again)?);
+            return Ok(());
         }
         Asked::SetUp(set_up) => {
             let store = match &set_up.store {
@@ -349,7 +447,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
                 scene: set_up.played.clone(),
                 character: set_up.character.clone(),
             };
-            (set_up.name.clone(), arranged, Some(set_up))
+            (set_up.name.clone(), arranged, Some(set_up), None)
         }
     };
     let store = arranged.store.clone();
@@ -429,7 +527,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     let ended = table.ended();
     let checked = std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))
-        .and_then(|()| at_the_window(&table, scene, character, setting_up.is_some()))
+        .and_then(|()| at_the_window(&table, scene, character, again.as_deref()))
         .and_then(|character| {
             if !ended {
                 let playing = playing(&table, scene, character, setting_up.as_ref())?;
