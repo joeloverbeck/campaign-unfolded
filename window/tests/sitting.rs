@@ -2026,16 +2026,28 @@ impl Machine {
     }
 
     /// Every file in the private data folder, with what it holds: what Campaign keeps here.
-    fn kept(&self) -> Vec<(PathBuf, Vec<u8>)> {
+    /// With no data folder, Campaign keeps nothing.
+    fn kept(&self) -> Vec<(PathBuf, Held)> {
         let mut kept = Vec::new();
         let mut folders = vec![self.data()];
         while let Some(folder) = folders.pop() {
-            for found in std::fs::read_dir(&folder).into_iter().flatten() {
-                let path = found.unwrap().path();
-                if path.is_dir() {
+            let listed = match std::fs::read_dir(&folder) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound && folder == self.data() =>
+                {
+                    continue;
+                }
+                listed => listed
+                    .unwrap_or_else(|error| panic!("Cannot list {}: {error}", folder.display())),
+            };
+            for found in listed {
+                let found = found.unwrap();
+                let path = found.path();
+                let kind = found.file_type().unwrap();
+                if kind.is_dir() {
                     folders.push(path);
                 } else {
-                    let held = std::fs::read(&path).unwrap_or_default();
+                    let held = Held::of(&path, kind);
                     kept.push((path, held));
                 }
             }
@@ -2242,6 +2254,40 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
     machine.clients_ended(&|| sitting.everything());
 }
 
+/// What one file Campaign keeps holds, in `Machine::kept`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Held {
+    /// A regular file, by its bytes.
+    Bytes(Vec<u8>),
+    /// A symbolic link, by where it points.
+    Link(PathBuf),
+    /// Any other kind of file, such as the table's socket, by its kind.
+    Kind(&'static str),
+}
+
+impl Held {
+    fn of(path: &Path, kind: std::fs::FileType) -> Self {
+        use std::os::unix::fs::FileTypeExt;
+        if kind.is_file() {
+            Self::Bytes(
+                std::fs::read(path)
+                    .unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display())),
+            )
+        } else if kind.is_symlink() {
+            Self::Link(
+                std::fs::read_link(path)
+                    .unwrap_or_else(|error| panic!("Cannot read {}: {error}", path.display())),
+            )
+        } else if kind.is_socket() {
+            Self::Kind("socket")
+        } else if kind.is_fifo() {
+            Self::Kind("fifo")
+        } else {
+            Self::Kind("device")
+        }
+    }
+}
+
 /// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what
 /// to `fix`, and starts nothing.
 fn refused(
@@ -2262,6 +2308,76 @@ fn refused(
         machine.kept(),
         before,
         "{fault}: the failed start left its private data changed:\n{shown}"
+    );
+}
+
+#[test]
+fn the_record_of_what_campaign_keeps_tells_the_tables_socket_from_an_empty_file_in_its_place() {
+    let machine = Machine::new();
+    std::fs::create_dir_all(machine.data()).unwrap();
+    let socket = machine.store().with_extension("sock");
+    let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let with_socket = machine.kept();
+    assert!(
+        with_socket.iter().any(|(path, _)| *path == socket),
+        "The record leaves out the socket: {with_socket:?}"
+    );
+    drop(running);
+    std::fs::remove_file(&socket).unwrap();
+    std::fs::write(&socket, b"").unwrap();
+    assert_ne!(
+        machine.kept(),
+        with_socket,
+        "An empty file in the socket's place reads as the socket"
+    );
+}
+
+#[test]
+fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_file_it_cannot_read() {
+    let machine = Machine::new();
+    std::fs::create_dir_all(machine.data()).unwrap();
+    let store = machine.store();
+    std::fs::write(&store, "a store").unwrap();
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        std::fs::read(&store).is_err(),
+        "This user can read a file with no permissions, so the test shows nothing"
+    );
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.kept()));
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let Err(failure) = failed else {
+        panic!("The record read a file it cannot read as {failed:?}");
+    };
+    let said = failure
+        .downcast_ref::<String>()
+        .expect("The record failed without saying why");
+    assert!(
+        said.contains(&store.display().to_string()),
+        "The failure does not name the file: {said:?}"
+    );
+}
+
+#[test]
+fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_folder_it_cannot_list() {
+    let machine = Machine::new();
+    let clients = machine.data().join("clients");
+    std::fs::create_dir_all(&clients).unwrap();
+    std::fs::set_permissions(&clients, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        std::fs::read_dir(&clients).is_err(),
+        "This user can list a folder with no permissions, so the test shows nothing"
+    );
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.kept()));
+    std::fs::set_permissions(&clients, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let Err(failure) = failed else {
+        panic!("The record passed over a folder it cannot list as {failed:?}");
+    };
+    let said = failure
+        .downcast_ref::<String>()
+        .expect("The record failed without saying why");
+    assert!(
+        said.contains(&clients.display().to_string()),
+        "The failure does not name the folder: {said:?}"
     );
 }
 
