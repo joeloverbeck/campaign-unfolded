@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::files::{Held, read_at, walk};
+use support::files::{Held, fails_naming, read_at, walk};
 
 /// One sitting at a time: each window renders on the GPU.
 static ONE_SITTING: Mutex<()> = Mutex::new(());
@@ -2300,7 +2300,7 @@ fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_file_it_cannot_rea
     std::fs::create_dir_all(machine.data()).unwrap();
     let store = machine.store();
     std::fs::write(&store, "a store").unwrap();
-    kept_fails_naming(&machine, &store, 0o600);
+    fails_naming(&store, 0o600, || machine.kept());
 }
 
 #[test]
@@ -2308,32 +2308,7 @@ fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_folder_it_cannot_l
     let machine = Machine::new();
     let clients = machine.data().join("clients");
     std::fs::create_dir_all(&clients).unwrap();
-    kept_fails_naming(&machine, &clients, 0o700);
-}
-
-/// With `path` closed to everyone, `machine.kept()` fails and names `path`. `path` gets
-/// `mode` back afterwards, so its scratch folder can be removed.
-fn kept_fails_naming(machine: &Machine, path: &Path, mode: u32) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let opened = std::fs::File::open(path);
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.kept()));
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    assert!(
-        opened.is_err(),
-        "This user can open {} with no permissions, so the test shows nothing",
-        path.display()
-    );
-    let Err(failure) = failed else {
-        panic!("The record passed over {} as {failed:?}", path.display());
-    };
-    let said = failure
-        .downcast_ref::<String>()
-        .expect("The record failed without saying why");
-    assert!(
-        said.contains(&path.display().to_string()),
-        "The failure does not name {}: {said:?}",
-        path.display()
-    );
+    fails_naming(&clients, 0o700, || machine.kept());
 }
 
 #[test]

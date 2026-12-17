@@ -21,9 +21,12 @@ fi
 # A test's walk of folders that passes over a folder it cannot list passes on input it never
 # saw: the check that no key reached a seat's home read a missing home as one with no key
 # (#133). `support::files::walk` fails naming what it cannot read. A listing whose line just
-# above is a comment starting `// Best effort:` is a cleanup that must not fail. It finds
-# this one form only: a reader that skips in another, such as
-# `let Ok(..) = read_dir(..) else`, passes it.
+# above is a comment starting `// Best effort:` is a cleanup that must not fail. It finds a
+# `read_dir(..)` call, its parentheses matched so that the search ends with the call, that
+# is followed by `else` (`let Ok(..) = read_dir(..) else`), by `.ok()`, by
+# `.into_iter().flatten()`, or by `.flatten()` after `.unwrap()` or `.expect(..)` (#136).
+# A listing bound to a name before it is skipped, or skipped in an `if let` or a `match`,
+# passes it, as does a call whose arguments hold a parenthesis in a string.
 #
 # A wait on the window, `AgentSeat::until`, gives its closure the settled response it then
 # returns. A closure that ignores it and settles again judges a response the test never reads:
@@ -36,7 +39,7 @@ if ! find table/tests window/tests -name '*.rs' -exec perl -0777 -ne '
   sub line { 1 + (substr($_, 0, $_[0]) =~ tr/\n//) }
   sub above { (split /\n/, substr($_, 0, $_[0]), -1)[-2] // "" }
   sub found { print "$ARGV:", line($_[0]), ": $_[1]\n"; $found = 1 }
-  while (/read_dir\([^;{]*?\)\s*\.into_iter\(\)\s*\.flatten\(\)/g) {
+  while (/\bread_dir(?<call>\((?:[^()]++|(?&call))*\))\s*(?:else\b|\.ok\(\)|\.into_iter\(\)\s*\.flatten\(\)|\.(?:unwrap|expect)(?&call)\s*\.flatten\(\))/g) {
     my $at = $-[0];
     next if above($at) =~ m{^\s*// Best effort:};
     found($at, "a walk that skips what it cannot list: use support::files::walk, or mark a cleanup // Best effort:");

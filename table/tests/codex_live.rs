@@ -74,6 +74,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use support::Judged;
+use support::files::{fails_naming, failure_names, read_at, walk};
 use support::pause::{
     Guard, Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped,
     Terminal, Tls, assert_table_succeeds, now, pause, result_text, routes_in_env, strayed,
@@ -218,6 +219,7 @@ fn main() {
         return;
     }
     verify_judges();
+    verify_home_reads();
     let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
             "codex_live: skipped. Set CAMPAIGN_CODEX_LIVE=1 (or check,resume,pause), with Codex {} installed, to run it.",
@@ -1558,22 +1560,27 @@ fn check_resumed_env_and_runtime(
 /// `strace` this check keeps of each `--resume` session, on 2026-12-16 (#71).
 /// `session_index.jsonl` is no such record: it holds thread names, written after the title
 /// request is answered, which a session closed soon after its turn may never do.
+///
+/// A home with no `sessions/` holds no conversation yet. It fails naming the path of
+/// anything under `sessions/` it cannot list or read. The rollouts are read whole. Their
+/// size was not measured: a rollout records a conversation of a few turns, with its events,
+/// and the largest request the `--resume` check kept on 2026-12-17 was 58,474 bytes.
 fn session_ids(seat_home: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut folders = vec![seat_home.join("sessions")];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                names.push(entry.file_name().to_string_lossy().into_owned());
-            }
-        }
-    }
+    let sessions = seat_home.join("sessions");
+    let found = if read_at(&sessions, sessions.try_exists()) {
+        walk(&sessions)
+    } else {
+        Vec::new()
+    };
+    let mut names: Vec<String> = found
+        .iter()
+        .map(|(path, _)| {
+            path.file_name()
+                .expect("A walked file has a name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
     // The start time leads each name and a thread ID (UUIDv7) ends it, so names sort in
     // the order the conversations began.
     names.sort();
@@ -1585,6 +1592,23 @@ fn session_ids(seat_home: &Path) -> Vec<String> {
         }
     }
     ids
+}
+
+/// The seat's profile in the Codex seat home `home`: the `<profile>.config.toml` file
+/// beside its `config.toml`. Fails naming `home` when it holds none, and the path of
+/// anything under it that it cannot list or read.
+///
+/// The walk reads every file in the home, its rollouts, databases and logs too, to find one
+/// file at its top. The check calls this once, after closing every session of that home,
+/// so nothing there is still being written.
+fn seat_profile(home: &Path) -> PathBuf {
+    walk(home)
+        .into_iter()
+        .map(|(path, _)| path)
+        .find(|path| {
+            path.parent() == Some(home) && path.to_string_lossy().ends_with(".config.toml")
+        })
+        .unwrap_or_else(|| panic!("The Codex seat home {} holds no profile", home.display()))
 }
 
 /// The thread ID that ends a rollout file's name, `rollout-<started>-<thread id>.jsonl`
@@ -2175,12 +2199,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
     };
     std::fs::write(unhardened_home.join("config.toml"), stripped_config)
         .expect("Control config.toml");
-    let profile_file = std::fs::read_dir(&gm_home)
-        .expect("GM home readable")
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.to_string_lossy().ends_with(".config.toml"))
-        .expect("GM seat profile exists");
+    let profile_file = seat_profile(&gm_home);
     let profile_filename = profile_file
         .file_name()
         .expect("Profile filename")
@@ -3020,4 +3039,63 @@ fn verify_judges() {
     assert!(pair.check && !pair.resume && pair.pause && !pair.is_full());
     assert!(Selection::parse("").is_err());
     assert!(Selection::parse("bogus").is_err());
+}
+
+/// The reads of a Codex seat's home fail naming what they cannot list or read, where
+/// passing over it would read a conversation there as never started.
+fn verify_home_reads() {
+    eprintln!(
+        "codex_live: checking that the reads of a seat's home fail on what they cannot read; \
+         the three panics printed next are those failures, caught"
+    );
+    let dir = tempfile::tempdir().expect("A scratch folder");
+    let home = dir.path().join("seat");
+    std::fs::create_dir_all(&home).unwrap();
+    assert_eq!(
+        session_ids(&home),
+        Vec::<String>::new(),
+        "A home whose Codex has not yet written `sessions/` holds no conversation"
+    );
+    // Only a `sessions/` that is not there holds none: one that cannot be looked for fails.
+    fails_naming(&home, 0o700, || session_ids(&home));
+
+    let first = "019b2c3d-0000-7000-8000-000000000001";
+    let second = "019b2c3d-0000-7000-8000-000000000002";
+    let day = home.join("sessions/2026/12/16");
+    std::fs::create_dir_all(&day).unwrap();
+    for name in [
+        format!("rollout-2026-12-16T10-00-00-{second}.jsonl"),
+        format!("rollout-2026-12-16T09-00-00-{first}.jsonl"),
+        format!("rollout-2026-12-16T11-00-00-{first}.jsonl.zst"),
+        "stray".to_owned(),
+    ] {
+        std::fs::write(day.join(name), "{}\n").unwrap();
+    }
+    assert_eq!(
+        session_ids(&home),
+        vec![first.to_owned(), second.to_owned(), "stray".to_owned()],
+        "Each conversation counts once, oldest first, and a file of another name for itself"
+    );
+
+    let next_day = home.join("sessions/2026/12/17");
+    std::fs::create_dir_all(&next_day).unwrap();
+    std::fs::write(
+        next_day.join(format!("rollout-2026-12-17T09-00-00-{second}.jsonl")),
+        "{}\n",
+    )
+    .unwrap();
+    fails_naming(&next_day, 0o700, || session_ids(&home));
+
+    let profiles = dir.path().join("profiles");
+    std::fs::create_dir_all(profiles.join("sessions")).unwrap();
+    std::fs::write(profiles.join("config.toml"), "").unwrap();
+    std::fs::write(profiles.join("sessions/inner.config.toml"), "").unwrap();
+    let failed = std::panic::catch_unwind(|| seat_profile(&profiles));
+    failure_names(failed, &profiles);
+    std::fs::write(profiles.join("campaign-gm-1.config.toml"), "").unwrap();
+    assert_eq!(
+        seat_profile(&profiles),
+        profiles.join("campaign-gm-1.config.toml"),
+        "The seat's profile is the `.config.toml` file beside its home's `config.toml`"
+    );
 }
