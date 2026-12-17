@@ -92,9 +92,12 @@ fi
 # A wait on the window, `AgentSeat::until`, gives its closure the settled response it then
 # returns. A closure that ignores it and settles again judges a response the test never reads:
 # six sitting waits did, and one failed when the panel the test read still named a seat
-# (#137). rustfmt may break the call across lines, so the search spans them.
+# (#137). rustfmt may break the call across lines, so the search spans them. It finds a
+# closure written in the call whose parameter starts `_`, braced or not, other than `|_| true`,
+# a plain wait for the next settled response. A named function, or a description that is not
+# one string literal, passes it.
 if ! find table/tests window/tests -name '*.rs' -exec perl -0777 -ne '
-  while (/\.until\(\s*"[^"]*",\s*\|_\|\s*\{/g) {
+  while (/\.until\(\s*"[^"]*",\s*\|_\w*\|(?!\s*true\s*\))/g) {
     print "$ARGV:", 1 + (substr($_, 0, $-[0]) =~ tr/\n//), ": a wait that ignores its response\n";
     $ignores = 1;
   }

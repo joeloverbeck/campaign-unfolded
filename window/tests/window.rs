@@ -3136,7 +3136,7 @@ fn folds(width: f64, column: f64, step: f64) -> bool {
 /// shows one item for each, the rules where beats open included.
 const MOMENT: usize = 39;
 
-/// The window's report shows Garrow's say in beat 4, which arrives in two entries.
+/// A settled response shows Garrow's say in beat 4, which arrives in two entries.
 fn garrow_has_spoken(response: &Value) -> bool {
     entries(&response["observation"]).last().map(String::as_str)
         == Some("Garrow Teague (rounded square): pass")
