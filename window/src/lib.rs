@@ -19,6 +19,7 @@ pub mod kept;
 pub mod look;
 pub mod reading;
 pub mod seat;
+pub mod selection;
 pub mod shown;
 pub mod sitting;
 pub mod table;
@@ -244,6 +245,7 @@ fn shared(
     tray::Rolling::add(app);
     sitting::Sitting::add(app, launch.sitting);
     journal::Journal::add(app, journal::Book::at(&launch.journal));
+    selection::Selection::add(app);
     app.insert_resource(ClearColor(look.theme.palette().background))
         .insert_resource(look)
         .insert_resource(kept)

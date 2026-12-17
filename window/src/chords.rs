@@ -93,6 +93,9 @@ impl Chords<'_, '_> {
 /// key pressed after a chord in its frame waits: it types nothing in this frame, and is
 /// typed at the start of the next, into what has focus once the chord was acted on. A key
 /// after Ctrl+G is typed into the question it turned to.
+///
+/// For the same reason a field whose Ctrl+A, Ctrl+C, Ctrl+X or Ctrl+V came with Ctrl up again
+/// as the frame ends would not select all, copy, cut or paste: those are given to it here.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and types into.
 pub fn untyped(
     mut keys: MessageMutator<KeyboardInput>,
@@ -142,9 +145,17 @@ pub fn untyped(
         }
     }
     let mut chorded = false;
+    let quick = !buttons.pressed(Key::Control);
+    let mut edits = Vec::new();
     for key in keys.read() {
         if held.follow(key) {
             chorded = true;
+            if quick
+                && !key.repeat
+                && let Some(edit) = editing(key.key_code)
+            {
+                edits.push(edit);
+            }
             key.text = None;
             if key.logical_key == Key::Enter {
                 key.logical_key = Key::Unidentified(NativeKey::Unidentified);
@@ -162,6 +173,31 @@ pub fn untyped(
         {
             text.queue_edit(typed);
         }
+    }
+    let Some((mut text, mode, disabled)) =
+        focus.get().and_then(|entity| fields.get_mut(entity).ok())
+    else {
+        return;
+    };
+    for edit in edits {
+        // As the field takes them: what changes the text only where it can be written.
+        if !text.is_composing()
+            && (*mode == TextReadWriteMode::Editable || !edit.is_destructive())
+            && (!disabled || *mode == TextReadWriteMode::ReadOnly)
+        {
+            text.queue_edit(edit);
+        }
+    }
+}
+
+/// What a chord of Ctrl and `code` asks of a field: to select all of it, copy, cut or paste.
+fn editing(code: KeyCode) -> Option<TextEdit> {
+    match code {
+        KeyCode::KeyA => Some(TextEdit::SelectAll),
+        KeyCode::KeyC => Some(TextEdit::Copy),
+        KeyCode::KeyX => Some(TextEdit::Cut),
+        KeyCode::KeyV => Some(TextEdit::Paste),
+        _ => None,
     }
 }
 
@@ -427,5 +463,46 @@ mod tests {
             ],
         );
         assert_eq!(field_has, r#"[Insert("?")]"#, "Left to the field");
+    }
+
+    #[test]
+    fn a_quick_ctrl_a_c_x_or_v_selects_all_copies_cuts_or_pastes_in_the_field_though_ctrl_is_up_as_the_frame_ends()
+     {
+        use ButtonState::{Pressed, Released};
+        use KeyCode::{ControlLeft, KeyA, KeyC, KeyV, KeyX};
+        use bevy::input_focus::InputFocus;
+        use bevy::prelude::*;
+        use bevy::text::EditableText;
+        use bevy::ui_widgets::TextInput;
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin)
+            .init_resource::<InputFocus>()
+            .add_systems(PreUpdate, untyped.after(bevy::input::InputSystems));
+        let field = app.world_mut().spawn(TextInput).id();
+        app.world_mut()
+            .insert_resource(InputFocus::from_entity(field));
+        let character = |text: &str| Key::Character(text.into());
+        let chord = |code: KeyCode, text: &str| {
+            vec![
+                key(ControlLeft, Pressed),
+                typed(code, Pressed, text, character(text)),
+                typed(code, Released, "", character(text)),
+                key(ControlLeft, Released),
+            ]
+        };
+        let mut keys = chord(KeyA, "a");
+        keys.extend(chord(KeyC, "c"));
+        keys.extend(chord(KeyX, "x"));
+        keys.extend(chord(KeyV, "v"));
+        for key in keys {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+        let edits = &app
+            .world()
+            .get::<EditableText>(field)
+            .unwrap()
+            .pending_edits;
+        assert_eq!(format!("{edits:?}"), "[SelectAll, Copy, Cut, Paste]");
     }
 }

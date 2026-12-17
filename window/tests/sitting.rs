@@ -355,8 +355,9 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS=
 # for the window on a display, which runs until it closes: it lives as long as the seat,
 # whose process it keeps in window.pid, and a stop ends the seat with it. A seat runs its
 # frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
-# what the window keeps, it has kept as it changed.
-'{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
+# what the window keeps, it has kept as it changed. It is given no display: what it copies
+# stays out of the desktop's clipboard.
+env -u DISPLAY -u WAYLAND_DISPLAY '{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
 launcher=$!
 seat=
 while kill -0 "$launcher" 2>/dev/null; do
