@@ -1938,6 +1938,7 @@ dependencies = [
  "unfolded-seat-client",
  "unfolded-tabletop",
  "x11rb",
+ "zip",
 ]
 
 [[package]]

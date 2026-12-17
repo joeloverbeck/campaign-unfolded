@@ -3,17 +3,18 @@
 //! owner leaves. See `usage` for its uses; the README says how to set up a table, start it
 //! and leave it.
 
-use campaign_table::admission::Client;
+use campaign_table::admission::{self, Client, Host};
 use campaign_table::arrangement::{Arranged, Arrangement, Played, nameable};
 use campaign_table::clients::Start;
 use campaign_table::handing::Handing;
+use campaign_table::opening;
 use campaign_table::private::data_folder;
-use campaign_table::scene::{FREE_PLAY, GM, Scene};
+use campaign_table::scene::{FREE_PLAY, GM, Pc, Scene};
 use campaign_table::supervisor::{Seat, Supervisor, catch_signals};
 use campaign_table::{Caller, Clock, Running, Table, Windowing, capitalized, rehearsal};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> String {
@@ -173,6 +174,86 @@ fn scene_of(arranged: &Arranged) -> Result<&'static Scene, String> {
     Ok(scene)
 }
 
+/// The client that will play each seat but the owner's `character`, by the seat's name, once
+/// `set_up`, if any, is recorded: the client it names for the seat, or else the store's.
+fn playing(
+    table: &Table,
+    scene: &'static Scene,
+    character: &Pc,
+    set_up: Option<&SetUp>,
+) -> Result<Vec<(&'static str, Client)>, String> {
+    let prior = table.handed_over().map_err(|refused| refused.0)?;
+    if prior.iter().any(|control| control.seat == character.id) {
+        return Err(format!(
+            "{} is handed over, so you cannot play it at the window.",
+            capitalized(character.name)
+        ));
+    }
+    let mut playing = Vec::new();
+    for seat in scene.seats().filter(|seat| seat.id != character.id) {
+        let named = set_up.and_then(|set_up| {
+            set_up
+                .hand_over
+                .iter()
+                .find(|(held, _)| held == seat.id)
+                .map(|(_, client)| *client)
+        });
+        let stored = || {
+            prior
+                .iter()
+                .find(|control| control.seat == seat.id)
+                .and_then(|control| control.client)
+        };
+        let Some(client) = named.or_else(stored) else {
+            return Err(format!(
+                "{} is not handed over to a client, so nothing would play it. Set the table up \
+                 again with --hand-over {}=claude or =codex.",
+                capitalized(seat.name),
+                seat.id
+            ));
+        };
+        playing.push((seat.name, client));
+    }
+    Ok(playing)
+}
+
+/// Whether each client in `playing` is ready, by the readiness check the launcher makes
+/// again as it starts each seat, with the table's private data in `folder`.
+fn ready(playing: &[(&'static str, Client)], folder: &Path) -> Result<(), String> {
+    let host = Host::this(folder);
+    let mut checked = Vec::new();
+    for (_, client) in playing {
+        if checked.contains(client) {
+            continue;
+        }
+        checked.push(*client);
+        let readiness = admission::readiness(*client, &host);
+        if !readiness.ready {
+            let seats: Vec<&str> = playing
+                .iter()
+                .filter(|(_, plays)| plays == client)
+                .map(|(seat, _)| *seat)
+                .collect();
+            return Err(format!(
+                "{} is not ready to play {}, so nothing was started.\n{}",
+                client.title(),
+                listed(&seats),
+                readiness.report().trim_end()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `names` in words: `a`, `a and b`, `a, b and c`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn sit(args: Vec<String>) -> Result<(), String> {
     let Some(asked) = asked(args)? else {
         return Ok(());
@@ -264,16 +345,35 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         }
     }
 
-    // The signals that end a sitting are caught from the start, and kept until the
-    // sitting can hear them.
-    let signals = catch_signals()?;
-    // Claim the socket first: a table already running on this store keeps it.
+    // Every check is made before anything opens: the first that fails is told with what
+    // to do, and nothing has started.
     let socket = store.with_extension("sock");
-    let running = Running::open(&socket)?;
-    let mut table =
-        Table::open_scene(&store, scene, Clock::system()).map_err(|error| error.to_string())?;
+    opening::no_table_runs(&name, &socket)?;
+    let bridge = std::env::current_exe()
+        .map_err(|error| format!("cannot find campaign-seat: {error}"))?
+        .with_file_name("campaign-seat");
+    let window = std::env::var_os("CAMPAIGN_WINDOW_PROGRAM")
+        .filter(|program| !program.is_empty())
+        .map_or_else(|| bridge.with_file_name("campaign-window"), PathBuf::from);
+    opening::built(&bridge)?;
+    opening::built(&window)?;
+    opening::tmux()?;
+    opening::display(
+        std::env::var_os("DISPLAY").as_deref(),
+        Path::new("/tmp/.X11-unix"),
+    )?;
+    let mut table = Table::open_scene(&store, scene, Clock::system()).map_err(|error| {
+        format!(
+            "The table's store, {}, cannot be opened: {error}. It is left as it is: restore \
+             it from a copy, or set the table up again with another --store.",
+            store.display()
+        )
+    })?;
     std::fs::set_permissions(&store, Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
+    let playing = playing(&table, scene, character, setting_up.as_ref())?;
+    ready(&playing, &folder)?;
+
     table.record_waits(&store.with_extension("waits.jsonl"))?;
     if let Some(set_up) = &setting_up {
         let prior = table.handed_over().map_err(|refused| refused.0)?;
@@ -288,28 +388,6 @@ fn sit(args: Vec<String>) -> Result<(), String> {
     }
     // The store says who plays each seat.
     let handed = table.handed_over().map_err(|refused| refused.0)?;
-    if handed.iter().any(|control| control.seat == character.id) {
-        return Err(format!(
-            "{} is handed over, so you cannot play it at the window.",
-            capitalized(character.name)
-        ));
-    }
-    if let Some(unplayed) = scene
-        .seats()
-        .filter(|seat| seat.id != character.id)
-        .find(|seat| {
-            !handed
-                .iter()
-                .any(|control| control.seat == seat.id && control.client.is_some())
-        })
-    {
-        return Err(format!(
-            "{} is not handed over to a client, so nothing would play it. Set the table up \
-             again with --hand-over {}=claude or =codex.",
-            capitalized(unplayed.name),
-            unplayed.id
-        ));
-    }
     if let Err(refused) = table.view(Caller::Owner { seat: character.id }) {
         return Err(refused.0);
     }
@@ -319,9 +397,11 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         arrangement.last = Some(name.clone());
     })?;
 
-    let bridge = std::env::current_exe()
-        .map_err(|error| format!("cannot find campaign-seat: {error}"))?
-        .with_file_name("campaign-seat");
+    // The signals that end a sitting are caught from here, and kept until the sitting can
+    // hear them.
+    let signals = catch_signals()?;
+    // Claim the socket: a table that started at this store since the check keeps it.
+    let running = Running::open(&socket)?;
     let handing = Handing::new(&store, &socket, &bridge);
     let mut seats = Vec::new();
     for control in &handed {
@@ -336,9 +416,6 @@ fn sit(args: Vec<String>) -> Result<(), String> {
             start: Start::Fresh,
         });
     }
-    let window = std::env::var_os("CAMPAIGN_WINDOW_PROGRAM")
-        .filter(|program| !program.is_empty())
-        .map_or_else(|| bridge.with_file_name("campaign-window"), PathBuf::from);
     let windowing = Windowing::new(&store, &socket, &window).in_a_sitting();
     let credential = table
         .offer_window(character.id)
