@@ -20,6 +20,7 @@ mod running;
 pub mod runtime;
 pub mod scene;
 pub mod seat_windows;
+pub mod signals;
 pub mod sitting;
 mod store;
 pub mod supervisor;
