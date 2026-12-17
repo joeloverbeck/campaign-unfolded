@@ -3,7 +3,7 @@
 //! the window joins the table with that file's credential and plays the owner's seat, so
 //! the console does not, until the window closes. It opens full screen, or maximized as the
 //! owner left it, and shows the conversation, in the theme and at the text size the owner
-//! chooses from its rail and keyboard, at the approved studies' share of the window; it keeps the reader's
+//! chooses from its sitting panel and keyboard, at the approved studies' share of the window; it keeps the reader's
 //! place in it, which the wheel and the keyboard move; its composer has the seat's say. On
 //! a display it sleeps between frames, and its input and the table's answers wake it. With
 //! `--agent-seat` it sits an agent at the same window without a display, through the
@@ -19,6 +19,7 @@ pub mod look;
 pub mod reading;
 pub mod seat;
 pub mod shown;
+pub mod sitting;
 pub mod table;
 pub mod theme;
 pub mod tray;
@@ -240,6 +241,7 @@ fn shared(
     app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
     composer::Composer::add(app, drafts::Drafts::new(&launch.drafts, &launch.seat));
     tray::Rolling::add(app);
+    sitting::Sitting::add(app);
     app.insert_resource(ClearColor(look.theme.palette().background))
         .insert_resource(look)
         .insert_resource(kept)
@@ -262,11 +264,13 @@ fn shared(
                 tray::arrive,
                 reading::arrive,
                 look::keys,
+                sitting::keys,
                 look::fit,
                 reading::keys,
                 tray::progress,
                 draw::paint,
                 draw::draw,
+                sitting::panel,
                 tray::animate,
                 draw::edge,
                 reading::follow,

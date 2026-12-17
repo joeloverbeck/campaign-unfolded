@@ -74,6 +74,9 @@ const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
 pub(crate) const CLOSED: &str = "The table has closed.";
+/// What a session that sends a request of the owner's window alone is told. It says only
+/// that a seat does not make it, and names no one who does.
+const NOT_A_SEATS: &str = "The table takes that request from no seat.";
 /// The status of the table's answer to words a seat sent after it had had its say.
 pub(crate) const LATER: &str = "later";
 
@@ -1309,6 +1312,13 @@ enum Request {
         key: String,
         beat: u64,
     },
+    /// The owner, in the window, ends the scene for the party, as the console's `/stop`
+    /// does. It is the owner's window's alone: no seat's tools send it, and the table
+    /// refuses it from every session.
+    EndScene {
+        identity: String,
+        key: String,
+    },
 }
 
 impl Request {
@@ -1335,15 +1345,17 @@ impl Request {
             | Self::AnswerGm { identity, .. }
             | Self::WithdrawAttempt { identity, .. }
             | Self::CallCheck { identity, .. }
-            | Self::RollDice { identity, .. } => Some(identity),
+            | Self::RollDice { identity, .. }
+            | Self::EndScene { identity, .. } => Some(identity),
         }
     }
 
     /// The request, as the owner's diagnostics name it, once its session has joined.
     fn op(&self) -> Option<Op> {
         Some(match self {
-            // Only the owner's window follows, and the owner's diagnostics are of the seats.
-            Self::Join { .. } | Self::Follow { .. } => return None,
+            // Only the owner's window follows and ends the scene, and the owner's
+            // diagnostics are of the seats.
+            Self::Join { .. } | Self::Follow { .. } | Self::EndScene { .. } => return None,
             Self::Context { .. } => Op::Context,
             Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
@@ -1969,6 +1981,10 @@ impl Table {
                 key,
                 beat,
             } => accepted(self.roll_dice(session(&identity), &key, beat)),
+            Request::EndScene { identity, key } => match session(&identity) {
+                caller @ Caller::Window { .. } => accepted(self.stop(caller, &key)),
+                _ => refused(NOT_A_SEATS),
+            },
         }
     }
 

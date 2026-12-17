@@ -1,5 +1,5 @@
 //! How the window looks: its theme, its text size and whether it fills the display. The
-//! owner switches them from the rail and from the keyboard. The window keeps them in one
+//! owner switches them from the sitting panel and from the keyboard. The window keeps them in one
 //! file for every table, in Campaign's private data folder whatever folder a table's store
 //! is in, readable by the owner alone, so a reopened window has them. It starts dark, full
 //! screen, at the first step.
@@ -60,7 +60,7 @@ impl Default for Look {
 const STUDY: Vec2 = Vec2::new(3072.0, 1728.0);
 /// The width the conversation's column takes in the studies' window
 /// (`art/rounds/02-journal`).
-const STUDY_COLUMN: f32 = 1380.0;
+pub(crate) const STUDY_COLUMN: f32 = 1380.0;
 
 impl Look {
     /// The scale the whole window is drawn at, the rail, the stream, the composer and the
@@ -133,7 +133,7 @@ impl Look {
     }
 }
 
-/// The rail's controls of the look.
+/// The controls of the look, in the sitting panel.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Smaller,
@@ -167,7 +167,7 @@ impl Control {
     }
 }
 
-/// A click on one of the rail's controls of the look.
+/// A click on one of the controls of the look.
 pub fn press(event: On<PointerClick>, controls: Query<&Control>, mut look: ResMut<Look>) {
     if event.button != PointerButton::Primary {
         return;

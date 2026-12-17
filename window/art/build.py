@@ -15,6 +15,8 @@ draws them at. The rest are drawn here in each theme's colours, for what the stu
 draw: a fourth PC's token, the marks of a withdrawal and of an outcome, the marks of a scene
 that has ended and of a seat the window no longer plays, the mark of the entries that arrived
 below the reader, and the broken outline of words only some seats see, as a nine-slice image.
+The sitting panel's marks, ending the scene and leaving, are round 2's drawn elements
+(`art/rounds/02-journal/elements/`), F's, in each theme.
 """
 
 import math
@@ -24,6 +26,7 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 ELEMENTS = HERE.parent.parent / "art/rounds/01-conversation/elements"
+JOURNAL = HERE.parent.parent / "art/rounds/02-journal/elements"
 # Drawn here at this size, then reduced, as the studies' elements were exported at 480.
 BIG = 512
 # Each mark's size in pixels: twice the size the window draws it at, so it stays sharp at
@@ -65,6 +68,7 @@ DARK = dict(
         "question": "m-question-dark",
         "answer": "m-answer-dark",
     },
+    sitting={"end": "end-dark", "leave": "leave-dark"},
 )
 LIGHT = dict(
     folder=HERE / "light",
@@ -89,7 +93,15 @@ LIGHT = dict(
         "question": "m-question-paper",
         "answer": "m-answer-paper",
     },
+    sitting={"end": "end-paper", "leave": "leave-paper"},
 )
+
+
+def sitting(theme) -> None:
+    """The sitting panel's marks, ending the scene and leaving, from round 2's drawn elements
+    (`art/rounds/02-journal/elements/`), as direction F draws them."""
+    for name, element in theme["sitting"].items():
+        reduce_from(JOURNAL / f"{element}.png", theme["folder"] / f"{name}.png", NOTICE)
 
 
 def reduce(path: Path, element: str, size: int) -> None:
@@ -210,6 +222,7 @@ def main() -> None:
         drawn(folder / "not-yours.png", not_yours(theme), NOTICE)
         drawn(folder / "below.png", below(theme), MARK)
         broken_outline(theme)
+        sitting(theme)
     dice()
     for name in ("success", "failure"):
         reduce_from(ELEMENTS / "window-stamps" / f"stamp-{name}.png", HERE / f"stamp-{name}.png", STAMP)

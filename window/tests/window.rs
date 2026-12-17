@@ -222,6 +222,17 @@ impl Seat {
         settled
     }
 
+    /// Press the look's control named by `choice` in the sitting panel, opening the folded
+    /// panel first: the window's response once it has settled. The press keeps the panel
+    /// open.
+    fn looks(&self, choice: &str) -> Value {
+        let sitting = &self.settled()["table"]["sitting"];
+        if sitting["folded"] == true && sitting["open"] == false {
+            self.presses("sitting");
+        }
+        self.presses(choice)
+    }
+
     /// The window's picture, written to `path`.
     fn captures(&self, path: &Path) -> Vec<u8> {
         self.pictured(path).into_raw()
@@ -1004,8 +1015,7 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_shar
     let report = &ended["observation"];
     assert_eq!(
         report["notice"],
-        json!({"title": "The scene has ended.",
-               "body": "Nothing more is said here. Close the window when you have read it."})
+        json!({"title": "The scene has ended", "body": "You can still read it."})
     );
     assert_eq!(report["waiting"], json!([]), "Nothing is waited for");
     assert_ne!(
@@ -1015,13 +1025,293 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_shar
     moment
         .seat
         .captures(&moment.picture("the-scene-has-ended-1920x1080.png"));
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     assert_eq!(look_of(&light), ("light".to_owned(), 1.0));
     assert_eq!(light["observation"]["notice"], report["notice"]);
     moment
         .seat
         .captures(&moment.picture("the-scene-has-ended-light-1920x1080.png"));
     let _ = (&mut moment.gm, &mut moment.garrow, &mut moment.maren);
+}
+
+/// The choices of the sitting panel's acts, and of the rail's button that opens it, that a
+/// response lays out, in order.
+fn acts_of(response: &Value) -> Vec<String> {
+    response["table"]["sitting"]["acts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|act| act["choice"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The words the sitting panel shows in a response, in order: none while it does not show.
+fn panel_texts(response: &Value) -> Vec<String> {
+    response["table"]["sitting"]["panel"]["texts"]
+        .as_array()
+        .map(|texts| {
+            texts
+                .iter()
+                .map(|text| text.as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether `inner` stands inside `outer`, with half a pixel for rounding.
+fn inside(inner: [f64; 4], outer: [f64; 4]) -> bool {
+    inner[0] >= outer[0] - 0.5
+        && inner[1] >= outer[1] - 0.5
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
+/// Take the window's picture as `name` in the dark theme and in the light, and leave it
+/// dark: the light's response. Where the panel is folded and shut it is opened to change
+/// the theme, and shut again with Escape.
+fn in_both_themes(seat: &Seat, pictures: &Path, name: &str) -> Value {
+    std::fs::create_dir_all(pictures).unwrap();
+    let shut = |response: &Value| {
+        let sitting = &response["table"]["sitting"];
+        sitting["folded"] == true && sitting["open"] == false
+    };
+    let dark = seat.settled();
+    assert_eq!(look_of(&dark).0, "dark");
+    seat.captures(&pictures.join(format!("{name}-dark-3072x1728.png")));
+    let mut light = seat.looks("theme-light");
+    if shut(&dark) {
+        light = seat.keys("Escape");
+    }
+    assert_eq!(look_of(&light).0, "light");
+    seat.captures(&pictures.join(format!("{name}-light-3072x1728.png")));
+    seat.looks("theme-dark");
+    if shut(&dark) {
+        seat.keys("Escape");
+    }
+    light
+}
+
+/// `waits` has been answered, within the time the window's tests allow: what it answered.
+fn answered(waits: std::thread::JoinHandle<(Agent, String)>, seat: &str) -> String {
+    let started = Instant::now();
+    while !waits.is_finished() {
+        assert!(started.elapsed() < PATIENCE, "{seat}'s wait was never told");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    waits.join().unwrap().1
+}
+
+#[test]
+fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_the_window_stays_open_to_read()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        seat,
+        gm,
+        maren,
+        pictures,
+        garrow: _garrow,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    // The GM and Maren have nothing to do in beat 4 until Garrow and Ilse have had their
+    // say: they wait for the table.
+    let gm_waits = support::free::waits(gm);
+    let maren_waits = support::free::waits(maren);
+    support::free::until_sessions_wait(&mut owner, 2);
+    let open = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+
+    // At the studies' size and the first step the panel stands where the studies draw it:
+    // from 2290 of 3072, 718 wide, 136 from the top, beside a column 1380 wide from 846.
+    let sitting = &open["table"]["sitting"];
+    assert_eq!(sitting["folded"], false, "{sitting:#}");
+    let panel = rect(&sitting["panel"]["at"]);
+    for (what, found, study) in [("left", panel[0], 2290.0), ("top", panel[1], 136.0)] {
+        assert!((found - study).abs() < 2.0, "The panel's {what}: {panel:?}");
+    }
+    assert!(
+        (panel[2] / 3072.0 - 718.0 / 3072.0).abs() < 0.001,
+        "The panel's share of the window: {panel:?}"
+    );
+    let stream = &open["table"]["stream"];
+    assert!((stream["left"].as_f64().unwrap() - 846.0).abs() < 1.0);
+    assert!((stream["width"].as_f64().unwrap() / 3072.0 - 1380.0 / 3072.0).abs() < 0.001);
+    // The panel holds the text size and the theme, and the rail none of them: it holds the
+    // scene, the beat and the seats.
+    assert_eq!(acts_of(&open), ["end-scene"]);
+    let rail = rect(&open["table"]["rail"]);
+    for control in open["table"]["controls"].as_array().unwrap() {
+        let at = rect(&control["at"]);
+        assert!(inside(at, panel), "{control:#} stands in the panel");
+        assert!(!inside(at, rail), "{control:#} stands in the rail");
+    }
+    assert_eq!(
+        panel_texts(&open),
+        [
+            "This sitting",
+            "only you see this",
+            "End the scene",
+            "Ends it for the whole party. Nothing more can happen in this scene.",
+            "Text",
+            "A\u{2212}",
+            "A+",
+            "Light",
+            "Dark",
+        ]
+    );
+    assert_eq!(sitting["panel"]["whole"], true);
+    in_both_themes(&seat, &pictures, "the-sitting-panel");
+
+    // The first press ends nothing: the panel asks once more in its place, and "Go on
+    // playing" stands out.
+    let asked = seat.presses("end-scene");
+    assert_eq!(asked["observation"]["state"], "playing");
+    assert_eq!(asked["table"]["sitting"]["asked"], true);
+    assert_eq!(acts_of(&asked), ["go-on-playing", "end-it-for-everyone"]);
+    let texts = panel_texts(&asked);
+    assert!(
+        texts.starts_with(&[
+            "This sitting".to_owned(),
+            "only you see this".to_owned(),
+            "End the scene?".to_owned(),
+            "Nothing more can happen in this scene once it ends.".to_owned(),
+            "Go on playing".to_owned(),
+            "End it for everyone".to_owned(),
+        ]),
+        "{texts:?}"
+    );
+    in_both_themes(&seat, &pictures, "ending-asked-again");
+    let quiet = owner.seats();
+    assert!(!quiet.contains("The scene has ended."), "{quiet}");
+    assert!(
+        !gm_waits.is_finished() && !maren_waits.is_finished(),
+        "Nothing reached a waiting seat"
+    );
+    // "Go on playing" goes back, and so does Escape.
+    let back = seat.presses("go-on-playing");
+    assert_eq!(acts_of(&back), ["end-scene"]);
+    seat.presses("end-scene");
+    let escaped = seat.keys("Escape");
+    assert_eq!(acts_of(&escaped), ["end-scene"]);
+    assert_eq!(escaped["observation"]["state"], "playing");
+
+    // The second press ends the scene for the party: the table records the end, and every
+    // waiting seat is told, as with the console's stop.
+    let before = entries(&seat.settled()["observation"]);
+    seat.presses("end-scene");
+    seat.presses("end-it-for-everyone");
+    let ended = seat.until("the scene's end", |report| report["state"] == "ended");
+    for (who, waits) in [("The GM", gm_waits), ("Maren", maren_waits)] {
+        let told = answered(waits, who);
+        assert!(told.contains(support::free::ENDED), "{who}: {told}");
+    }
+    let recorded = owner.seats();
+    assert!(
+        recorded.contains("\n  The scene has ended.\n"),
+        "The table records the end:\n{recorded}"
+    );
+
+    // The window stays open: it says the scene has ended, the conversation stays as it was
+    // and can be read back, and the panel offers to close the window.
+    let report = &ended["observation"];
+    assert_eq!(
+        report["notice"],
+        json!({"title": "The scene has ended", "body": "You can still read it."})
+    );
+    assert!(
+        entries(report).starts_with(&before),
+        "{:#?}",
+        entries(report)
+    );
+    assert_eq!(acts_of(&ended), ["close-window"]);
+    assert!(
+        panel_texts(&ended).starts_with(&[
+            "This sitting".to_owned(),
+            "only you see this".to_owned(),
+            "Close the window".to_owned(),
+            "Everyone has been told that the scene is over.".to_owned(),
+        ]),
+        "{:?}",
+        panel_texts(&ended)
+    );
+    in_both_themes(&seat, &pictures, "the-scene-has-ended");
+    let read_back = seat.scrolls(12.0);
+    assert!(
+        place(&read_back).0 < place(&ended).0,
+        "The ended conversation scrolls back"
+    );
+
+    // Closed from the panel, the window ends well and gives the seat back to the console.
+    let revision = seat.settled()["revision"].clone();
+    let closed = seat.ask(&json!({"op": "activate", "revision": revision,
+                                  "choice": "close-window"}));
+    assert_eq!(closed["status"], "exited", "{closed:#}");
+    assert_eq!(closed["ok"], true, "{closed:#}");
+    owner.sees("The window no longer plays Ilse Varrow: you play Ilse Varrow here again.");
+    owner.leaves();
+}
+
+#[test]
+fn folded_the_sitting_panel_is_one_button_in_the_rail_and_opens_over_the_conversation_moving_nothing_until_escape()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::rebuilt("3072x1728");
+    let seat = &moment.seat;
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    seat.looks("text-larger");
+    let whole = seat.looks("text-larger");
+    assert_eq!(look_of(&whole).1, 1.25);
+    assert_eq!(whole["table"]["sitting"]["folded"], false);
+    // At 1.375 the panels fold. The press stood in the panel, which stays open over the
+    // conversation; Escape shuts it.
+    let pressed = seat.looks("text-larger");
+    assert_eq!(look_of(&pressed).1, 1.375);
+    assert_eq!(pressed["table"]["sitting"]["folded"], true);
+    assert_eq!(pressed["table"]["sitting"]["open"], true);
+    let shut = seat.keys("Escape");
+    let sitting = &shut["table"]["sitting"];
+    assert_eq!(sitting["open"], false);
+    assert_eq!(sitting["panel"], Value::Null, "{sitting:#}");
+    assert_eq!(shut["table"]["controls"], json!([]));
+    // Folded, the panel is one button in the rail.
+    assert_eq!(acts_of(&shut), ["sitting"]);
+    let button = &sitting["acts"][0];
+    assert_eq!(button["whole"], true);
+    assert!(inside(rect(&button["at"]), rect(&shut["table"]["rail"])));
+    in_both_themes(seat, &moment.pictures, "the-panels-folded");
+
+    // Opened, it stands over the conversation and moves nothing.
+    let opened = seat.presses("sitting");
+    let sitting = &opened["table"]["sitting"];
+    assert_eq!(sitting["open"], true);
+    let panel = rect(&sitting["panel"]["at"]);
+    let stream = &opened["table"]["stream"];
+    assert!(
+        panel[0] < stream["left"].as_f64().unwrap() + stream["width"].as_f64().unwrap(),
+        "The open panel stands over the conversation: {panel:?}, {stream:#}"
+    );
+    assert_eq!(sitting["panel"]["whole"], true);
+    assert_controls_whole(&opened);
+    assert_eq!(acts_of(&opened), ["sitting", "end-scene"]);
+    for what in ["stream", "view", "top", "in_view", "rail", "composer"] {
+        assert_eq!(
+            opened["table"][what], shut["table"][what],
+            "Opening the panel moved the {what}"
+        );
+    }
+    in_both_themes(seat, &moment.pictures, "the-panels-folded-open");
+    // Escape shuts it, and nothing moved.
+    let shut_again = seat.keys("Escape");
+    assert_eq!(shut_again["table"], shut["table"]);
 }
 
 #[test]
@@ -1083,7 +1373,7 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
     moment
         .seat
         .captures(&moment.picture("no-longer-yours-1280x720.png"));
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     assert_eq!(look_of(&light), ("light".to_owned(), 1.0));
     assert_eq!(light["observation"]["notice"], report["notice"]);
     moment
@@ -1340,7 +1630,7 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         rgb(Theme::Dark.palette().card),
         "The composer stands on the dark theme's card"
     );
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     unchanged(&light, "A switch of theme");
     let light_path = moment.picture("a-draft-light-1280x720.png");
     moment.seat.captures(&light_path);
@@ -1353,7 +1643,7 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         light["table"]["composer"], arrived["table"]["composer"],
         "Both themes have one layout"
     );
-    let switched = moment.seat.presses("text-larger");
+    let switched = moment.seat.looks("text-larger");
     assert_eq!(look_of(&switched), ("light".to_owned(), 1.125));
     unchanged(&switched, "A switch of text size");
     let height = |response: &Value| response["table"]["composer"]["height"].as_f64().unwrap();
@@ -1653,13 +1943,13 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     assert_eq!(entry["text"], told);
     let pictured = moment.picture("the-gm-answers-alone-1280x720.png");
     let picture = moment.seat.pictured(&pictured);
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     assert_eq!(light["observation"]["composer"]["form"], "question");
     let light_picture = moment
         .seat
         .pictured(&moment.picture("the-gm-answers-alone-light-1280x720.png"));
     assert!(picture != light_picture, "The light theme is drawn");
-    moment.seat.presses("theme-dark");
+    moment.seat.looks("theme-dark");
 
     // The say, sent from its form, as it was drafted.
     moment.seat.presses_in_composer(BACK);
@@ -1816,9 +2106,9 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     let typed = seat.types(ANSWER, answer);
     assert_eq!(typed["observation"]["composer"]["ready"], true);
     seat.captures(&moment.picture("the-gm-asks-you-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("the-gm-asks-you-light-1280x720.png"));
-    seat.presses("theme-dark");
+    seat.looks("theme-dark");
 
     // Answered from the window: the stream shows the answer, and everyone sees it.
     seat.activates(SEND);
@@ -1955,8 +2245,8 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         gm_file,
         _folder,
     } = Moment::rebuilt("1920x1080");
-    // In this window the rail's controls are whole at every step; in the smallest they are
-    // whole to the step 1.25 (see the test of the window's size).
+    // In this window the panel's controls are whole at every step, in their place or, from
+    // the step 1.375, in the folded panel opened over the conversation.
     let size = "1920x1080";
     // Each look's picture, named for its theme, its text size and the window's size.
     let picture = |response: &Value| {
@@ -1976,17 +2266,17 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     picture(&first);
 
     // The text size moves a step at a time, from the rail.
-    let dark_smallest = seat.presses("text-smaller");
+    let dark_smallest = seat.looks("text-smaller");
     assert_eq!(look_of(&dark_smallest), ("dark".to_owned(), 0.875));
     assert_eq!(
-        look_of(&seat.presses("text-smaller")),
+        look_of(&seat.looks("text-smaller")),
         ("dark".to_owned(), 0.875),
         "The smallest text size is the last"
     );
     let dark_smallest_pictured = picture(&dark_smallest);
 
     // The light theme has the same layout, in its own colours and marks.
-    let light_smallest = seat.presses("theme-light");
+    let light_smallest = seat.looks("theme-light");
     assert_eq!(look_of(&light_smallest), ("light".to_owned(), 0.875));
     assert_eq!(
         light_smallest["table"], dark_smallest["table"],
@@ -1997,13 +2287,13 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         "The themes differ in what is drawn"
     );
 
-    let light_first = seat.presses("text-larger");
+    let light_first = seat.looks("text-larger");
     assert_eq!(look_of(&light_first), ("light".to_owned(), 1.0));
     picture(&light_first);
     // Four presses reach the largest size, and a fifth goes no further.
-    let mut light_largest = seat.presses("text-larger");
+    let mut light_largest = seat.looks("text-larger");
     for _ in 1..5 {
-        light_largest = seat.presses("text-larger");
+        light_largest = seat.looks("text-larger");
     }
     assert_eq!(
         look_of(&light_largest),
@@ -2018,12 +2308,12 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     assert!(stream(&light_largest, "height") > stream(&light_first, "height"));
     assert!(stream(&light_first, "height") > stream(&light_smallest, "height"));
     picture(&light_largest);
-    let dark_largest = seat.presses("theme-dark");
+    let dark_largest = seat.looks("theme-dark");
     assert_eq!(dark_largest["table"], light_largest["table"]);
     picture(&dark_largest);
 
     // The look is kept in Campaign's private data folder, readable by the owner alone.
-    let light_kept = seat.presses("theme-light");
+    let light_kept = seat.looks("theme-light");
     let folder = data.join("campaign-unfolded");
     let kept = folder.join("window-look.json");
     let mode = |path: &Path| {
@@ -2045,6 +2335,9 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
+    // Folded at that size, the panel opens over the conversation as it was left.
+    assert_eq!(reopened["table"]["sitting"]["open"], false);
+    let reopened = seat.presses("sitting");
     assert_eq!(reopened["table"], light_kept["table"]);
     seat.closes(&mut owner);
 
@@ -2088,10 +2381,12 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
 }
 
 /// What a response lays out at one scale, each a length in logical pixels that the scale
-/// multiplies: the rail's height, how wide its controls stand from the first's left edge
-/// to the last's right, the stream's measure, the composer's height and the height of the
-/// tray's roll.
-fn scaled_lengths(response: &Value) -> [f64; 5] {
+/// multiplies: the rail's height, how wide the panel's keys of the text size stand from the
+/// first's left edge to the second's right, and its theme switch from its first option's
+/// left edge to its second's right, the stream's measure, the composer's height and the
+/// height of the tray's roll. The panel itself takes what its side leaves it, so the space
+/// between the keys and the switch does not grow by the scale.
+fn scaled_lengths(response: &Value) -> [f64; 6] {
     let table = &response["table"];
     let height = |at: &Value| rect(at)[3];
     let roll = table["tray"]
@@ -2100,13 +2395,17 @@ fn scaled_lengths(response: &Value) -> [f64; 5] {
         .iter()
         .find(|control| control["name"] == ROLL)
         .unwrap_or_else(|| panic!("The tray waits for the roll: {table:#}"));
-    let (first, last) = (
-        rect(&table["controls"][0]["at"]),
-        rect(&table["controls"][3]["at"]),
-    );
+    let span = |first: usize, last: usize| {
+        let (first, last) = (
+            rect(&table["controls"][first]["at"]),
+            rect(&table["controls"][last]["at"]),
+        );
+        last[0] + last[2] - first[0]
+    };
     [
         height(&table["rail"]),
-        last[0] + last[2] - first[0],
+        span(0, 1),
+        span(2, 3),
         table["stream"]["measure"].as_f64().unwrap(),
         table["composer"]["height"].as_f64().unwrap(),
         height(&roll["at"]),
@@ -2156,33 +2455,76 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
         // laid on whole pixels, so a length may stand two pixels, or 1.5% of a longer
         // one, from its exact share.
         let base = scaled_lengths(&first);
-        let mut response = seat.presses("text-smaller");
+        let width = rect(&first["table"]["rail"])[2];
+        let mut response = seat.looks("text-smaller");
+        let mut folded_at = Vec::new();
         for (at, step) in steps.iter().enumerate() {
             if at > 0 {
-                response = seat.presses("text-larger");
+                response = seat.looks("text-larger");
             }
             assert_eq!(look_of(&response).1, *step, "{size}");
-            // In the smallest window the rail holds the studies' four seats and its
-            // controls whole to the step 1.25. At 1.375 and 1.5 its theme switch passes the
-            // window's edge, until the text size and the theme move into the panel (#107).
-            if size == "1280x720" && *step > 1.25 {
-                assert_composer_and_tray_whole(&response);
-            } else {
-                assert_controls_whole(&response);
+            // The panels are whole or folded at the steps worked out from the studies, and
+            // every control is whole, the rail's, the panel's, opened over the conversation
+            // where it is folded, the composer's and the tray's.
+            let sitting = &response["table"]["sitting"];
+            assert_eq!(
+                sitting["folded"],
+                folds(width, column, *step),
+                "At {size} and step {step}: {sitting:#}"
+            );
+            if sitting["folded"] == true {
+                folded_at.push(*step);
+                assert_eq!(sitting["open"], true, "The press kept the panel open");
+            }
+            assert_controls_whole(&response);
+            for act in sitting["acts"].as_array().unwrap() {
+                assert_eq!(act["whole"], true, "At {size} and step {step}: {act:#}");
+            }
+            assert_eq!(sitting["panel"]["whole"], true, "{sitting:#}");
+            // The open tray is whole, and reaches past the column only into the gap before
+            // a panel that stands in its place.
+            let tray = &response["table"]["open_tray"];
+            assert_eq!(tray["whole"], true, "At {size} and step {step}: {tray:#}");
+            if sitting["folded"] == false {
+                let (tray, panel) = (rect(&tray["at"]), rect(&sitting["panel"]["at"]));
+                assert!(
+                    tray[0] + tray[2] <= panel[0],
+                    "At {size} and step {step} the tray {tray:?} reaches the panel {panel:?}"
+                );
             }
             let lengths = scaled_lengths(&response);
-            for (what, (length, first)) in ["rail", "controls", "measure", "composer", "roll"]
-                .iter()
-                .zip(lengths.iter().zip(base))
+            // The two keys' outlines are four hairlines, and the switch's two, which stay
+            // one pixel wide at every step: in the keys' short span they count.
+            let hairlines = [0.0, 4.0, 2.0, 0.0, 0.0, 0.0];
+            for ((what, hairlines), (length, first)) in
+                ["rail", "keys", "switch", "measure", "composer", "roll"]
+                    .iter()
+                    .zip(hairlines)
+                    .zip(lengths.iter().zip(base))
             {
                 assert!(
-                    (length - first * step).abs() <= (0.015 * first * step).max(2.0),
+                    (length - first * step).abs()
+                        <= (0.015 * first * step).max(2.0) + hairlines * (step - 1.0).abs(),
                     "At {size} and step {step} the {what} is {length}, not {first} × {step}"
                 );
             }
         }
         seat.captures(&moment.picture(&format!("the-check-at-step-1.5-{size}.png")));
+        // On the owner's display the panels stay to the step 1.25 and fold at 1.375 and
+        // 1.5, as the spec worked out.
+        if size == "3072x1728" {
+            assert_eq!(folded_at, [1.375, 1.5]);
+        }
     }
+}
+
+/// Whether the panels fold at `step` in a window `width` wide whose column is `column` at
+/// the first step. Worked out from the studies, not from the code: the panels need a side
+/// as wide as the smallest window's study gives them, (1280 − 720) / 2 = 280 of the
+/// measure's 720 units, at the window's scale.
+fn folds(width: f64, column: f64, step: f64) -> bool {
+    let side = (width - column * step) / 2.0;
+    side + 0.5 < 280.0 * column / 720.0 * step
 }
 
 /// How many entries the seat's history holds at the studies' moment: the window's report
@@ -2623,15 +2965,15 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         "The GM has called a check on your attempt: roll the dice or withdraw the attempt at the tray."
     );
     seat.captures(&moment.picture("the-tray-before-the-choice-dark-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("the-tray-before-the-choice-light-1280x720.png"));
-    seat.presses("theme-dark");
+    seat.looks("theme-dark");
 
     // At the largest text size in the smallest window, the tray's and the composer's
     // controls are whole too.
-    let mut largest = seat.presses("text-larger");
+    let mut largest = seat.looks("text-larger");
     for _ in 1..4 {
-        largest = seat.presses("text-larger");
+        largest = seat.looks("text-larger");
     }
     assert_eq!(look_of(&largest), ("dark".to_owned(), 1.5));
     let tray_controls: Vec<&str> = largest["table"]["tray"]
@@ -2648,7 +2990,7 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
     assert_composer_and_tray_whole(&largest);
     seat.captures(&moment.picture("the-tray-before-the-choice-dark-1.5x-1280x720.png"));
     for _ in 0..4 {
-        seat.presses("text-smaller");
+        seat.looks("text-smaller");
     }
 
     // Nothing rolls until the owner chooses, however long the window waits.
@@ -2725,9 +3067,9 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         "The window's record is the table's"
     );
     seat.captures(&moment.picture("the-tray-settled-dark-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("the-tray-settled-light-1280x720.png"));
-    seat.presses("theme-dark");
+    seat.looks("theme-dark");
 
     // In beat 2 the owner withdraws at the tray: the attempt is not made, and her words
     // stand.
@@ -2872,7 +3214,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
         assert!(maren[shown].is_null(), "{maren:#}");
     }
     seat.captures(&moment.picture("a-companion-s-check-dark-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("a-companion-s-check-light-1280x720.png"));
 
     // Maren rolls while the tray is in view: the motion plays, and Space shows the result
@@ -2912,7 +3254,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     assert_eq!(at_once["played"], true);
     assert_eq!(spaced["settled"], true, "{spaced:#}");
     seat.captures(&moment.picture("a-companion-s-roll-settled-light-1280x720.png"));
-    let dark = seat.presses("theme-dark");
+    let dark = seat.looks("theme-dark");
     assert_eq!(look_of(&dark), ("dark".to_owned(), 1.0));
     assert_eq!(tray(&dark["observation"], "Maren Esk"), at_once);
     seat.captures(&moment.picture("a-companion-s-roll-settled-dark-1280x720.png"));

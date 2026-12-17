@@ -138,8 +138,9 @@ impl Shown {
         match heard {
             Heard::Seat(view) => self.view = Some(*view),
             Heard::Gone(reason) => self.gone = Some(reason),
-            // The table's answer to what the window sent is the composer's or the tray's.
-            Heard::Answered(_) | Heard::Chose(_) => return,
+            // The table's answer to what the window sent is the composer's, the tray's or
+            // the sitting panel's.
+            Heard::Answered(_) | Heard::Chose(_) | Heard::Stopped(_) => return,
         }
         self.heard += 1;
         let asks = Asks {
@@ -548,9 +549,8 @@ impl Shown {
             }),
             State::Ended => Some(Notice {
                 ended: true,
-                title: "The scene has ended.".to_owned(),
-                body: "Nothing more is said here. Close the window when you have read it."
-                    .to_owned(),
+                title: "The scene has ended".to_owned(),
+                body: "You can still read it.".to_owned(),
             }),
             State::Joining | State::Playing => None,
         }

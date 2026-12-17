@@ -1,14 +1,17 @@
 //! The window at the shared agent seat (`unfolded_tabletop::seat`), without a display: an
 //! agent reads what the window shows, in the words it draws, lets it settle and captures
-//! its picture. It presses the rail's controls of the theme and the text size, and the
-//! count of the entries below at the rail's edge, by their choices; it turns the wheel over
+//! its picture. It presses the sitting panel's acts and its controls of the theme and the
+//! text size, the rail's button that opens the folded panel, and the count of the entries
+//! below at the rail's edge, by their choices, and Escape; it turns the wheel over
 //! the stream, the component `stream`, and presses Page Up and Page Down, and F11, which
 //! changes the window between full screen and maximized on a stand-in for the owner's
 //! desktop and so changes its size. It presses the
 //! composer's controls and fields by their names as components, and types into its fields
 //! with the shared seat's typed keys. The layout says where the stream's view stands, which
 //! entries it shows and the reader's place among them, where each control stands and
-//! whether it is whole, inside the window and unclipped, and where the composer stands.
+//! whether it is whole, inside the window and unclipped, where the composer and an open
+//! dice tray stand, and whether the sitting panel is folded, open over the conversation,
+//! and where it stands with its acts.
 
 use crate::composer::{Composer, Dock, Named};
 use crate::draw::{MEASURE, Rail, SMALLEST, Stream, Viewport};
@@ -16,6 +19,7 @@ use crate::faces::Faces;
 use crate::look::{Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::Shown;
+use crate::sitting::{Act, Panel, Sitting};
 use crate::table::Table;
 use crate::tray::{self, Rolling};
 use bevy::input::keyboard::Key;
@@ -58,6 +62,7 @@ static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
             named("PageUp", KeyCode::PageUp, Key::PageUp),
             named("PageDown", KeyCode::PageDown, Key::PageDown),
             named("F11", KeyCode::F11, Key::F11),
+            named("Escape", KeyCode::Escape, Key::Escape),
         ])
         .collect()
 });
@@ -156,6 +161,13 @@ impl Game for Seated {
                 if wanted == reading::CHOICE {
                     found.extend(world.query_filtered::<Entity, With<NewBelow>>().iter(world));
                 }
+                found.extend(
+                    world
+                        .query::<(Entity, &Act)>()
+                        .iter(world)
+                        .filter(|(_, act)| act.choice() == wanted)
+                        .map(|(entity, _)| entity),
+                );
                 found
             }
             Name::Component(stream) if stream == STREAM => {
@@ -196,6 +208,18 @@ impl Game for Seated {
                 return Hit {
                     name: Some(Name::Choice(control.choice().to_owned())),
                     description: json!({"control": control.label()}),
+                };
+            }
+            if let Some(act) = world.get::<Act>(at) {
+                return Hit {
+                    name: Some(Name::Choice(act.choice().to_owned())),
+                    description: json!({"control": act.label()}),
+                };
+            }
+            if world.get::<Panel>(at).is_some() {
+                return Hit {
+                    name: None,
+                    description: json!("the sitting panel"),
                 };
             }
             if world.get::<NewBelow>(at).is_some() {
@@ -240,6 +264,9 @@ impl Game for Seated {
             unsettled.push("The table told the window something it has not drawn yet.".to_owned());
         }
         if let Some(on_its_way) = world.resource::<Composer>().on_its_way() {
+            unsettled.push(on_its_way.to_owned());
+        }
+        if let Some(on_its_way) = world.resource::<Sitting>().on_its_way() {
             unsettled.push(on_its_way.to_owned());
         }
         let rolling = world.resource::<Rolling>();
@@ -300,9 +327,11 @@ fn choices() -> String {
         .iter()
         .map(|control| control.choice())
         .collect();
+    choices.extend(Act::ALL.iter().map(|act| act.choice()));
     choices.push(reading::CHOICE);
     format!(
-        "its controls are {}, the last while entries wait below",
+        "its controls are {}, the panel's while it shows them, the last while entries wait \
+         below",
         choices.join(", ")
     )
 }
@@ -501,8 +530,47 @@ fn layout(world: &mut World) -> Value {
         .next()
         .and_then(|entity| area(world, entity))
         .map(corners);
+    // The open dice tray, in the stream, as a whole.
+    let open_tray = world
+        .query_filtered::<Entity, With<tray::TrayOf>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            json!({"at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        });
+    // The sitting panel, when it shows, and its acts and the rail's button that opens it.
+    let mut acts: Vec<(Entity, Act)> = world
+        .query::<(Entity, &Act)>()
+        .iter(world)
+        .map(|(entity, act)| (entity, *act))
+        .collect();
+    acts.sort_by_key(|(_, act)| Act::ALL.iter().position(|each| each == act));
+    let acts: Vec<Value> = acts
+        .into_iter()
+        .map(|(entity, act)| {
+            json!({"choice": act.choice(), "label": act.label(),
+                   "at": area(world, entity).map(corners), "whole": whole(world, entity, bounds)})
+        })
+        .collect();
+    let panel = world
+        .query_filtered::<(Entity, &Node), With<Panel>>()
+        .iter(world)
+        .find(|(_, node)| node.display != Display::None)
+        .map(|(entity, _)| entity)
+        .and_then(|entity| Some((entity, area(world, entity)?)))
+        .map(|(entity, at)| {
+            let mut texts = Vec::new();
+            drawn_texts(world, entity, &mut texts);
+            json!({"at": corners(at), "whole": whole(world, entity, bounds), "texts": texts})
+        });
+    let sitting = world.resource::<Sitting>();
+    let width = viewport.map_or(0.0, |size| size.x);
+    let folded = crate::sitting::Sides::of(*world.resource::<Look>(), width).folded;
+    let sitting = json!({"folded": folded, "open": sitting.open(), "asked": sitting.asked(),
+                         "panel": panel, "acts": acts});
     json!({"viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
            "view": view.map(corners), "in_view": in_view, "top": top, "follows_newest": follows,
            "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
-           "tray": tray})
+           "tray": tray, "open_tray": open_tray, "sitting": sitting})
 }

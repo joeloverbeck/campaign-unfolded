@@ -57,6 +57,8 @@ pub enum Heard {
     Answered(Result<String, String>),
     /// The table's answer to the choice the window sent at a check, in the same form.
     Chose(Result<String, String>),
+    /// The table's answer to the owner's request to end the scene, in the same form.
+    Stopped(Result<String, String>),
 }
 
 /// The table, as the window reaches it.
@@ -107,6 +109,15 @@ impl Table {
     /// tray's.
     pub fn choose(&self, request: Value) {
         self.send_as(request, Heard::Chose);
+    }
+
+    /// Ask the table to end the scene for the party, as the owner's window alone may, as
+    /// `send` does: its answer is the sitting panel's.
+    pub fn end_scene(&self) {
+        self.send_as(
+            json!({"op": "end_scene", "key": "end_scene"}),
+            Heard::Stopped,
+        );
     }
 
     fn send_as(&self, mut request: Value, heard: fn(Result<String, String>) -> Heard) {
