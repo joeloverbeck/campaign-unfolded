@@ -66,20 +66,28 @@ fi
   grep -o -E 'tengu_[a-z0-9_]+' README.md
 } | sort -u > "$work/names"
 
-# How many lines of the program's strings hold the name: a count, not a meaning.
-count() { grep -c -F -- "$1" "$2" || true; }
+# How many lines of the program's strings hold the name, and how many times it occurs in
+# them: counts, not meanings. `strings` splits the program's text into lines wherever a
+# non-text byte falls, so a release can put a name on one line more or fewer and still hold
+# it as often; the number of times tells that apart from a place more or fewer.
+count_lines() { grep -c -F -- "$1" "$2" || true; }
+count_times() { { grep -o -F -- "$1" "$2" || true; } | wc -l; }
 gone=()
 changed=()
 total=0
 while read -r name; do
-  before=$(count "$name" "$work/strings-$old")
-  after=$(count "$name" "$work/strings-$new")
+  before=$(count_lines "$name" "$work/strings-$old")
+  after=$(count_lines "$name" "$work/strings-$new")
   [[ $before -eq 0 && $after -eq 0 ]] && continue
   total=$((total + 1))
   if [[ $after -eq 0 ]]; then
     gone+=("$name")
-  elif [[ $before -ne $after ]]; then
-    changed+=("$name $before -> $after")
+    continue
+  fi
+  times_before=$(count_times "$name" "$work/strings-$old")
+  times_after=$(count_times "$name" "$work/strings-$new")
+  if [[ $before -ne $after || $times_before -ne $times_after ]]; then
+    changed+=("$name $before $after $times_before $times_after")
   fi
 done < "$work/names"
 # The profile's own flags are in every release the table has pinned: none found means the
@@ -88,8 +96,15 @@ done < "$work/names"
 echo "$total names the table relies on are in these releases."
 echo "Gone from $new: ${gone[*]:-none}"
 if [[ ${#changed[@]} -gt 0 ]]; then
-  echo "Found a different number of times; usually only neighbouring text changed:"
-  printf '  %s\n' "${changed[@]}"
+  echo "On a different number of lines, or found a different number of times:"
+  for entry in "${changed[@]}"; do
+    read -r name before after times_before times_after <<< "$entry"
+    if [[ $times_before -eq $times_after ]]; then
+      echo "  $name: lines $before -> $after; $times_before times in both"
+    else
+      echo "  $name: lines $before -> $after; $times_before -> $times_after times"
+    fi
+  done
 fi
 
 # Print each place name $1 occurs in strings file $2, with up to 60 characters of its line
@@ -108,15 +123,21 @@ print_first_ten() {
   local more=$(($(wc -l < "$1") - 10))
   [[ $more -le 0 ]] || echo "    and $more more"
 }
+# Equal times can still hide a new message beside the name in place of an old one, so the
+# text around it is shown either way. The 2.1.349 move found one beside `--resume` on
+# 2026-12-16.
 for entry in "${changed[@]}"; do
-  name=${entry%% *}
+  read -r name _ _ times_before times_after <<< "$entry"
   print_surroundings "$name" "$work/strings-$old" > "$work/around-old"
   print_surroundings "$name" "$work/strings-$new" > "$work/around-new"
   comm -23 "$work/around-old" "$work/around-new" > "$work/around-old-only"
   comm -13 "$work/around-old" "$work/around-new" > "$work/around-new-only"
   if [[ ! -s $work/around-old-only && ! -s $work/around-new-only ]]; then
-    echo "$name: the same text around it in both, on a different number of lines."
+    echo "$name: the same text around it in both; only the counts above differ."
     continue
+  fi
+  if [[ $times_before -eq $times_after ]]; then
+    echo "$name occurs as often in both; the text beside it differs."
   fi
   echo "$name, in $old alone:"
   print_first_ten "$work/around-old-only"
@@ -206,12 +227,26 @@ if sha=$(gh api "repos/$changelog/commits/main" --jq .sha 2> /dev/null) \
     "repos/$changelog/contents/CHANGELOG.md?ref=$sha" > "$work/changelog" 2> /dev/null; then
   echo "Changelog: https://github.com/$changelog/blob/$sha/CHANGELOG.md"
   echo "  Its newest entry: $(grep -m 1 -E '^## ' "$work/changelog" | sed 's/^## //')"
-  entry=$(awk -v v="## $new" '$0 == v { p = 1; next } /^## / { if (p) exit } p && (NF || text) { text = 1; print }' "$work/changelog")
-  if [[ -n $entry ]]; then
-    echo "  Its entry for $new:"
-    awk '{ print "    " $0 }' <<< "$entry"
+  # Every entry for a release after the old one, up to the new one, by version number: a
+  # release between them that was never pinned changed the client too, and either end may
+  # have no entry of its own.
+  grep -q -x -F -- "## $new" "$work/changelog" || echo "  It has no entry for $new."
+  awk -v new="$new" -v old="$old" '
+    function cmp(a, b,   x, y, n, m, i) {
+      n = split(a, x, "."); m = split(b, y, ".")
+      for (i = 1; i <= (n > m ? n : m); i++) {
+        if (x[i] + 0 < y[i] + 0) return -1
+        if (x[i] + 0 > y[i] + 0) return 1
+      }
+      return 0
+    }
+    /^## [0-9]+(\.[0-9]+)*$/ { v = substr($0, 4); if (cmp(v, old) <= 0) exit; p = cmp(v, new) <= 0 }
+    p && NF { print "    " $0 }' "$work/changelog" > "$work/entries"
+  if [[ -s $work/entries ]]; then
+    echo "  Its entries after $old, up to $new:"
+    cat "$work/entries"
   else
-    echo "  It has no entry for $new."
+    echo "  It has no entry after $old, up to $new."
   fi
 else
   echo "Changelog: https://github.com/$changelog/blob/main/CHANGELOG.md could not be fetched with gh; read it by hand."

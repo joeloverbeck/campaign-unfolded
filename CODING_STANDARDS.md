@@ -12,6 +12,10 @@ Flag:
 - `unwrap_or_default()`, an empty capture, or a `for` loop over observed requests or logs that passes when the input is missing or empty;
 - docs or runbooks claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim.
 
+## A pin move's record is whole
+
+The record of a pin move, in the doc comment of `table/src/admission.rs`, holds each part that steps 1 and 3 of [Moving a pin](docs/agents/clients.md#moving-a-pin) list. Flag a move record that lacks one.
+
 ## A text search must stay quiet on near-misses
 
 A check that looks for leaked or quoted text (an inspection, a filter, a boundary guard) is tried against innocent text that resembles its target: short fragments and stock phrases, a match inside a longer word, and the table's own words such as headings, tool names and phase labels. A search that fires on these buries a real leak among false ones, as spec #11's first inspection did when it matched passages of any length.
