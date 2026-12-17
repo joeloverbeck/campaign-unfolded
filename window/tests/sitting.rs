@@ -2400,6 +2400,35 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     machine.clients_ended(&|| sitting.everything());
 }
 
+#[test]
+fn a_start_that_loses_the_tables_socket_to_one_already_running_changes_nothing_it_keeps() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    // Another start of the table holds its socket, as one that claimed it a moment before
+    // this start did.
+    std::fs::create_dir_all(machine.data()).unwrap();
+    let socket = machine.store().with_extension("sock");
+    let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let before = machine.kept();
+    let shown = machine.starts(&SET_UP).fails();
+    // What Campaign keeps is the running table's to change: this start makes no store,
+    // hands no seat over and names no table set up.
+    assert_eq!(
+        machine.kept(),
+        before,
+        "The start that lost the socket changed what Campaign keeps:\n{shown}"
+    );
+    assert!(
+        shown.contains("The table mill is already open") && shown.contains("leave it first"),
+        "{shown}"
+    );
+    drop(running);
+    std::fs::remove_file(&socket).unwrap();
+    machine.started_nothing(&shown);
+}
+
 /// The repository's public sample of a private rehearsal in free play's form, packed into
 /// `folder` outside the checkout as the owner keeps theirs: its situation, and its party
 /// archive beside it, where the situation names it.
