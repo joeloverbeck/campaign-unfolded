@@ -49,6 +49,8 @@ pub struct Palette {
     pub background: Color,
     pub rail: Color,
     pub card: Color,
+    /// A panel's page beside the conversation.
+    pub page: Color,
     /// An attempt's strip.
     pub strip: Color,
     /// A question's box.
@@ -77,11 +79,12 @@ pub struct Palette {
 
 impl Palette {
     /// Every ground the window writes on, by name.
-    pub fn grounds(&self) -> [(&'static str, Color); 6] {
+    pub fn grounds(&self) -> [(&'static str, Color); 7] {
         [
             ("background", self.background),
             ("rail", self.rail),
             ("card", self.card),
+            ("page", self.page),
             ("strip", self.strip),
             ("question_fill", self.question_fill),
             ("field", self.field),
@@ -114,6 +117,7 @@ pub const DARK: Palette = Palette {
     background: hex(0x17130F),
     rail: hex(0x1D1813),
     card: hex(0x231D17),
+    page: hex(0x1E1913),
     strip: hex(0x2D251D),
     question_fill: hex(0x192126),
     field: hex(0x1A1511),
@@ -138,6 +142,7 @@ pub const LIGHT: Palette = Palette {
     background: hex(0xF3EBDA),
     rail: hex(0xE9DEC6),
     card: hex(0xFBF6EA),
+    page: hex(0xFBF6EA),
     strip: hex(0xF8EED9),
     question_fill: hex(0xE8EDEA),
     field: hex(0xFFFDF7),
@@ -250,7 +255,7 @@ mod tests {
         pair("tray", "felt", tray::DEEP, "the roll's button", tray::INK);
         assert_eq!(
             pairs,
-            2 * (6 * 10 + 1) + 2 * 8 + 3,
+            2 * (7 * 10 + 1) + 2 * 8 + 3,
             "Every pair is computed"
         );
         assert!(short.is_empty(), "{short:#?}");

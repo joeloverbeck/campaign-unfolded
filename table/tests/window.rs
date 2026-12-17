@@ -576,6 +576,125 @@ fn only_the_window_follows_every_entry_and_the_window_does_not_wait_as_an_agent_
     );
 }
 
+/// The words a session may not be told: who or what controls a seat.
+const CONTROL_WORDS: [&str; 10] = [
+    "owner",
+    "window",
+    "human",
+    "console",
+    "person",
+    "claude",
+    "codex",
+    "agent",
+    "session",
+    "controller",
+];
+
+/// A session's request to end the scene was refused in words that name no controller.
+fn refused_in_seat_terms(refused: &Value) {
+    assert_eq!(refused["status"], "refused", "{refused}");
+    let reason = refused["reason"].as_str().unwrap();
+    assert_eq!(reason, "The table takes that request from no seat.");
+    for word in CONTROL_WORDS {
+        assert!(!holds(reason, word), "{word:?} in {reason:?}");
+    }
+}
+
+#[test]
+fn the_window_alone_ends_the_scene_and_every_waiting_seat_is_told_as_with_the_console_s_stop() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = window::launch(data.path(), SEATED);
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    owner.sees("Nothing needs your response now.");
+    // Garrow's session joins the table's socket itself, as any session can, and sends the
+    // window's request to end the scene, before the window opens and after.
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(&garrow).unwrap()).unwrap();
+    let socket = std::path::PathBuf::from(launch["socket"].as_str().unwrap());
+    let never = AtomicBool::new(false);
+    let joined = window::ask(
+        &socket,
+        &json!({"op": "join", "credential": launch["credential"], "session": null}),
+        &never,
+    )
+    .unwrap();
+    let session = joined["identity"].as_str().unwrap().to_owned();
+    let as_a_session = |request: Value| {
+        let mut request = request;
+        request["identity"] = json!(session);
+        window::ask(&socket, &request, &never).unwrap()
+    };
+    let refused_before = as_a_session(json!({"op": "end_scene", "key": "end"}));
+    refused_in_seat_terms(&refused_before);
+    let (mut gm, mut maren) = (Agent::launch(&gm), Agent::launch(&maren));
+    support::free::opens(&mut gm, 1, support::free::MILL);
+    owner.sees("Needs your response: Your say in beat 1");
+    let garrow_read = as_a_session(json!({"op": "context"}));
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    // The GM and Maren wait for the table, with nothing of their own to do.
+    let gm_waits = support::free::waits(gm);
+    let maren_waits = support::free::waits(maren);
+    until_sessions_wait(&mut owner, 2);
+    let quiet = owner.seats();
+
+    let file = window::opens(&mut owner, data.path());
+    let window = Window::joins(&file);
+    owner.sees("You play Ilse Varrow in the window now.");
+    let ended = window.asks(json!({"op": "end_scene", "key": "end"}));
+    assert_eq!(ended["status"], "accepted", "{ended}");
+    let again = window.asks(json!({"op": "end_scene", "key": "end"}));
+    let later = window.asks(json!({"op": "end_scene", "key": "later"}));
+    let started = std::time::Instant::now();
+    while !(gm_waits.is_finished() && maren_waits.is_finished()) {
+        assert!(
+            started.elapsed() < support::play::PATIENCE,
+            "The waiting seats were never told: {ended}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (_gm, gm_told) = gm_waits.join().unwrap();
+    let (_maren, maren_told) = maren_waits.join().unwrap();
+    let refused_after = as_a_session(json!({"op": "end_scene", "key": "after"}));
+    let recorded = owner.seats();
+    owner.leaves();
+
+    refused_in_seat_terms(&refused_after);
+    assert_eq!(
+        garrow_read["view"]["ended"], false,
+        "A session's request ended nothing: {garrow_read}"
+    );
+    assert!(
+        !quiet.contains("The scene has ended."),
+        "The scene was open before the window ended it:\n{quiet}"
+    );
+    assert_eq!(
+        again, ended,
+        "The same request is answered once, the same way"
+    );
+    assert_eq!(later["status"], "refused", "{later}");
+    assert_eq!(
+        later["reason"],
+        "The scene has ended. There is nothing more to wait for."
+    );
+    for (seat, told) in [("The GM", &gm_told), ("Maren", &maren_told)] {
+        assert!(
+            told.contains(support::free::ENDED),
+            "{seat}'s wait was told the scene has ended: {told}"
+        );
+    }
+    assert!(
+        recorded.contains("\n  The scene has ended.\n"),
+        "The table records the end:\n{recorded}"
+    );
+    // The table opened again holds the party's stop, as the console's `/stop` records it.
+    let report = support::free::reports(data.path(), "--beats");
+    assert!(
+        report.contains("    Maren Esk passes.\n    The party stops here.\n"),
+        "{report}"
+    );
+}
+
 #[test]
 fn a_window_that_goes_without_leaving_while_it_follows_has_closed_and_the_console_plays_again() {
     let data = tempfile::tempdir().unwrap();

@@ -10,17 +10,19 @@
 //! mark where the unread entries begin, are the reader's (`reading`); the count of the
 //! entries below stands at the rail's edge.
 //!
-//! The rail ends with the text size and the theme switch. Both themes have one layout:
-//! only colours and drawn marks change between them. The rail and the stream are drawn at
-//! the look's one scale, the stream's measure with it, so a line holds as many words at
-//! every size. Hairlines stay one pixel wide. In the smallest window the rail holds the
-//! studies' four seats and its controls whole to the step 1.25.
+//! The rail holds the scene, its beat and the seats; the text size and the theme switch are
+//! in the sitting panel at the upper right (`sitting`), and while the panels are folded the
+//! rail ends with the one button that opens it. Both themes have one layout: only colours
+//! and drawn marks change between them. The rail, the stream and the panel are drawn at the
+//! look's one scale, the stream's measure with it, so a line holds as many words at every
+//! size. Hairlines stay one pixel wide.
 
 use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
+use crate::sitting::{Act, Panel, Sides, Sitting};
 use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
 use crate::tray::Rolling;
@@ -65,6 +67,9 @@ pub struct Drawn {
     not_yours: Handle<Image>,
     broken: Handle<Image>,
     below: Handle<Image>,
+    /// The sitting panel's marks: ending the scene, and leaving.
+    pub(crate) end: Handle<Image>,
+    pub(crate) leave: Handle<Image>,
 }
 
 macro_rules! art {
@@ -102,6 +107,8 @@ macro_rules! drawn {
             not_yours: art!($images, $folder, "not-yours"),
             broken: art!($images, $folder, "broken-outline"),
             below: art!($images, $folder, "below"),
+            end: art!($images, $folder, "end"),
+            leave: art!($images, $folder, "leave"),
         }
     };
 }
@@ -232,6 +239,14 @@ pub fn frame(mut commands: Commands) {
             // Over the stream, hanging from the rail's lower edge, in the middle; only the
             // count in it takes the pointer.
             frame.spawn((Edge, edge_node(1.0), Pickable::IGNORE));
+            // The sitting panel, at the upper right, over everything else.
+            frame.spawn((
+                Panel,
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+            ));
         });
 }
 
@@ -311,11 +326,13 @@ pub fn hear(
     mut shown: ResMut<Shown>,
     mut composer: ResMut<Composer>,
     mut rolling: ResMut<Rolling>,
+    mut sitting: ResMut<Sitting>,
 ) {
     for heard in table.take() {
         match heard {
             Heard::Answered(answer) => composer.answered(answer),
             Heard::Chose(answer) => rolling.answered(answer),
+            Heard::Stopped(answer) => sitting.answered(answer),
             heard => shown.hear(heard),
         }
     }
@@ -353,14 +370,7 @@ pub fn draw(
     let shown = &*shown;
     let look = *look;
     // The rail and the stream are drawn at one scale.
-    let draw = Drawing {
-        faces: &faces,
-        marks: marks.of(look.theme),
-        dice: &marks,
-        palette: look.theme.palette(),
-        look,
-        scale: look.scale(),
-    };
+    let draw = Drawing::new(&faces, &marks, look);
     if !shown.plays().is_empty() {
         for mut window in &mut windows {
             let title = format!("{} \u{2014} {}", shown.plays(), shown.scene());
@@ -370,14 +380,16 @@ pub fn draw(
         }
     }
     // How far the open tray reaches past the stream's measure on each side: as far as the
-    // studies' tray does, unless the window has no room for it.
+    // studies' tray does, but only into the gap before a panel.
     let column = MEASURE * draw.scale;
-    let room = width.map_or(0.0, |width| (width - column) / 2.0 - 16.0);
+    let sides = width.map(|width| Sides::of(look, width));
+    let room = sides.map_or(0.0, Sides::room);
     let reach = (crate::tray::REACH * column).min(room).max(0.0);
+    let folded = sides.is_some_and(|sides| sides.folded);
     commands.entity(*rail).despawn_related::<Children>();
     commands
         .entity(*rail)
-        .with_children(|rail| draw.rail(rail, shown));
+        .with_children(|rail| draw.rail(rail, shown, folded));
     commands.entity(*stream).despawn_related::<Children>();
     commands.entity(*stream).with_children(|stream| {
         draw.stream(stream, shown, reading.mark(), &rolling, reach);
@@ -403,14 +415,7 @@ pub fn edge(
     if below == 0 {
         return;
     }
-    let draw = Drawing {
-        faces: &faces,
-        marks: marks.of(look.theme),
-        dice: &marks,
-        palette: look.theme.palette(),
-        look: *look,
-        scale: look.scale(),
-    };
+    let draw = Drawing::new(&faces, &marks, *look);
     commands
         .entity(*edge)
         .with_children(|edge| draw.new_below(edge, below));
@@ -432,20 +437,34 @@ pub(crate) struct Drawing<'a> {
 /// The faces' sizes and weights, at the selected direction's text size.
 const TITLE: Set = Set::new(NAMES, 17.0, 600);
 const CARD_NAME: Set = Set::new(NAMES, 13.5, 600);
-const NAME: Set = Set::new(NAMES, 14.5, 600);
-const SMALL: Set = Set::new(TABLE, 11.0, 400);
+pub(crate) const NAME: Set = Set::new(NAMES, 14.5, 600);
+pub(crate) const SMALL: Set = Set::new(TABLE, 11.0, 400);
 const CAPS: Set = Set::new(TABLE, 10.0, 700);
 const SAID: Set = Set::new(SPOKEN, 17.5, 400);
 /// The height of a line of what is said, at the selected direction's text size.
 pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
-const NOTICE: Set = Set::new(NAMES, 16.0, 600);
+pub(crate) const NOTICE: Set = Set::new(NAMES, 16.0, 600);
 /// The rail's controls of the look.
-const KEY: Set = Set::new(TABLE, 11.0, 700);
+pub(crate) const KEY: Set = Set::new(TABLE, 11.0, 700);
 
 /// Each option of the theme switch has one width, so the switch stands still whichever is
 /// chosen and both themes have one layout.
 const OPTION: f32 = 46.0;
+
+impl<'a> Drawing<'a> {
+    /// Drawing in `look`, with the window's faces and the marks of its theme.
+    pub(crate) fn new(faces: &'a Faces, marks: &'a Marks, look: Look) -> Self {
+        Self {
+            faces,
+            marks: marks.of(look.theme),
+            dice: marks,
+            palette: look.theme.palette(),
+            look,
+            scale: look.scale(),
+        }
+    }
+}
 
 impl Drawing<'_> {
     /// `size` logical pixels at the text size.
@@ -521,20 +540,33 @@ impl Drawing<'_> {
             });
     }
 
-    fn rail(&self, rail: &mut ChildSpawnerCommands, shown: &Shown) {
+    fn rail(&self, rail: &mut ChildSpawnerCommands, shown: &Shown, folded: bool) {
         let palette = self.palette;
-        // The scene and its beat, at the left; the seats in the middle; the look's controls
-        // at the right, which balances the left so the seats stand in the middle.
+        // The scene and its beat, at the left; the seats in the middle; at the right, which
+        // balances the left so the seats stand in the middle, the button that opens the
+        // sitting panel while it is folded.
         rail.spawn(Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_width: px(0),
             align_items: AlignItems::Center,
             column_gap: self.px(10.0),
             overflow: Overflow::clip(),
             ..default()
         })
         .with_children(|left| {
-            self.text(left, TITLE, palette.ink, shown.scene());
+            // The scene's name stays on one line: where the seats leave it too little room,
+            // as in the smallest window at the largest steps, its end is cut, and the beat
+            // stays whole.
+            left.spawn(Node {
+                min_width: px(0),
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|name| {
+                self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.4)
+                    .insert(TextLayout::new(Justify::Left, LineBreak::NoWrap));
+            });
             if let Some(beat) = shown.beat() {
                 left.spawn((
                     Node {
@@ -567,88 +599,119 @@ impl Drawing<'_> {
             column_gap: self.px(14.0),
             ..default()
         })
-        .with_children(|right| self.look(right));
+        .with_children(|right| {
+            if folded {
+                self.key(right, Act::Open, palette.ink);
+            }
+        });
     }
 
-    /// The text size, with a key each way, and the theme switch.
-    fn look(&self, right: &mut ChildSpawnerCommands) {
-        let palette = self.palette;
-        right
-            .spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: self.px(5.0),
-                flex_shrink: 0.0,
-                ..default()
-            })
-            .with_children(|size| {
-                self.text(size, SMALL, palette.soft, "Text size");
-                for (control, at_its_end) in [
-                    (Control::Smaller, self.look.smallest()),
-                    (Control::Larger, self.look.largest()),
-                ] {
-                    // A key that can go no further is written soft.
-                    let ink = if at_its_end {
-                        palette.soft
-                    } else {
-                        palette.ink
-                    };
-                    size.spawn((
-                        control,
-                        Node {
-                            padding: UiRect::axes(self.px(7.0), self.px(2.0)),
-                            border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(self.px(5.0)),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        BorderColor::all(palette.line),
-                    ))
-                    .observe(look::press)
-                    .with_children(|key| self.control_label(key, KEY, ink, control));
-                }
-            });
-        right
+    /// A key of the window's own: its words in a hairline outline, which the pointer
+    /// presses.
+    pub(crate) fn key(&self, parent: &mut ChildSpawnerCommands, act: Act, ink: Color) {
+        parent
             .spawn((
+                act,
                 Node {
-                    padding: UiRect::all(self.px(2.0)),
-                    column_gap: self.px(1.0),
+                    padding: UiRect::axes(self.px(10.0), self.px(3.0)),
                     border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(self.px(7.0)),
+                    border_radius: BorderRadius::all(self.px(5.0)),
                     flex_shrink: 0.0,
                     ..default()
                 },
-                BackgroundColor(palette.field),
-                BorderColor::all(palette.line),
+                BackgroundColor(self.palette.card),
+                BorderColor::all(self.palette.line),
             ))
-            .with_children(|switch| {
-                for (control, theme) in
-                    [(Control::Light, Theme::Light), (Control::Dark, Theme::Dark)]
-                {
-                    let chosen = self.look.theme == theme;
-                    let (fill, ink, weight) = if chosen {
-                        (palette.accent, palette.on_accent, 700)
-                    } else {
-                        (Color::NONE, palette.soft, 400)
-                    };
-                    switch
-                        .spawn((
-                            control,
-                            Node {
-                                width: self.px(OPTION),
-                                padding: UiRect::vertical(self.px(3.0)),
-                                border_radius: BorderRadius::all(self.px(5.0)),
-                                justify_content: JustifyContent::Center,
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(fill),
-                        ))
-                        .observe(look::press)
-                        .with_children(|option| {
-                            self.control_label(option, KEY.weighing(weight), ink, control);
-                        });
-                }
+            .observe(crate::sitting::press)
+            .with_children(|key| {
+                // Words, not capitals: set without the capitals' spacing.
+                self.text_with(key, KEY, ink, act.label(), Justify::Center, 1.4)
+                    .insert((Pickable::IGNORE, LetterSpacing::Px(0.0)));
             });
+    }
+
+    /// The text size, with a key each way, and the theme switch, across `row`, apart. Each
+    /// of them also keeps the folded panel they stand in open.
+    pub(crate) fn look(&self, row: &mut ChildSpawnerCommands) {
+        let palette = self.palette;
+        row.spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: self.px(5.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|size| {
+            self.text(size, SMALL, palette.soft, "Text");
+            for (control, at_its_end) in [
+                (Control::Smaller, self.look.smallest()),
+                (Control::Larger, self.look.largest()),
+            ] {
+                // A key that can go no further is written soft.
+                let ink = if at_its_end {
+                    palette.soft
+                } else {
+                    palette.ink
+                };
+                size.spawn((
+                    control,
+                    Node {
+                        padding: UiRect::axes(self.px(7.0), self.px(2.0)),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(self.px(5.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BorderColor::all(palette.line),
+                ))
+                .observe(look::press)
+                .observe(crate::sitting::kept_open)
+                .with_children(|key| self.control_label(key, KEY, ink, control));
+            }
+        });
+        row.spawn(Node {
+            flex_grow: 1.0,
+            ..default()
+        });
+        row.spawn((
+            Node {
+                padding: UiRect::all(self.px(2.0)),
+                column_gap: self.px(1.0),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(self.px(7.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(palette.field),
+            BorderColor::all(palette.line),
+        ))
+        .with_children(|switch| {
+            for (control, theme) in [(Control::Light, Theme::Light), (Control::Dark, Theme::Dark)] {
+                let chosen = self.look.theme == theme;
+                let (fill, ink, weight) = if chosen {
+                    (palette.accent, palette.on_accent, 700)
+                } else {
+                    (Color::NONE, palette.soft, 400)
+                };
+                switch
+                    .spawn((
+                        control,
+                        Node {
+                            width: self.px(OPTION),
+                            padding: UiRect::vertical(self.px(3.0)),
+                            border_radius: BorderRadius::all(self.px(5.0)),
+                            justify_content: JustifyContent::Center,
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(fill),
+                    ))
+                    .observe(look::press)
+                    .observe(crate::sitting::kept_open)
+                    .with_children(|option| {
+                        self.control_label(option, KEY.weighing(weight), ink, control);
+                    });
+            }
+        });
     }
 
     /// A control's words, which the pointer passes through to the control.
