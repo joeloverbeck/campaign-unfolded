@@ -282,10 +282,12 @@ impl Table {
                 .iter()
                 .map(|arriving| scope.spawn(move || self.arrive(arriving)))
                 .collect();
-            waiting
+            // Every seat is waited for, whichever went wrong first.
+            let well: Vec<bool> = waiting
                 .into_iter()
                 .map(|waiting| waiting.join().unwrap_or(false))
-                .fold(true, |all, each| all && each)
+                .collect();
+            well.into_iter().all(|each| each)
         })
     }
 
