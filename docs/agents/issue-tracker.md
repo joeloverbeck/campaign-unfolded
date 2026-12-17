@@ -24,7 +24,7 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 Check what the body says about the code against today's code: grep where each named function or helper is used, and see that each rule the issue sets for the work can be followed at every site it covers. #90 called a helper single-use when a second file used it, and told a helper to stay a free function where it read a private field.
 
-When the issue fixes a pattern `CODING_STANDARDS.md` flags, grep for the pattern's other instances and name each one as in scope or left out. #130 named one `unwrap_or_default` read in `kept()`, while the same function passed over folders it could not list, and four other test helpers skipped folders they could not list (#133).
+When the issue fixes a pattern `CODING_STANDARDS.md` flags, grep for the pattern's other instances and name each one as in scope or left out. #130 named one `unwrap_or_default` read in `kept()`, while the same function passed over folders it could not list, and four other test helpers skipped folders they could not list (#133). Search each spelling of the pattern: #133 searched for `read_dir(…).into_iter().flatten()` only, and its review found three readers that skip with `let Ok(..) = read_dir(..) else`, `.ok()` or `.expect(..).flatten()` (#136).
 
 Name a test seam by its test file. A seam's number belongs to its spec: link the spec when you use it. #127 said "a seam-1 test", and only closed spec #105 numbers the seams.
 
