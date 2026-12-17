@@ -1161,15 +1161,34 @@ const PLANTED: &str = "the miller hides the ledger under the third stair";
 /// The seats' names, as the terminal gives them.
 const NAMES: [&str; 3] = ["The GM", "Garrow Teague", "Maren Esk"];
 
-/// A sitting of the public scene in the middle of its first beat: the GM opened it and
-/// waits, Garrow has had his say and waits, Maren has had hers and waits, and the owner, at
-/// the window as Ilse, has drafted theirs. What the terminal showed as the seats arrived.
+/// Where in its first beat a sitting of the public scene is left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// The GM opened the beat and waits, and Garrow and Maren have had their says and wait.
+    EverySayHad,
+    /// The GM owes the beat's opening, and Garrow and Maren wait for it.
+    BeforeTheBeat,
+    /// The GM opened the beat and waits, Garrow has had his say and waits, and Maren's say
+    /// is owed.
+    SayOwed,
+    /// The GM opened the beat, Garrow asked it a question and waits for the answer, which
+    /// the GM, woken with the question, owes; Maren has had her say and waits.
+    AnswerOwed,
+}
+
+/// A sitting of the public scene in the middle of its first beat, at `stage`, with the
+/// owner at the window as Ilse, who has drafted her say once the beat is open. What the
+/// terminal showed as the seats arrived.
 struct MidBeat {
     machine: Machine,
     sitting: Sitting,
     window: Window,
-    draft: String,
+    draft: Option<String>,
     arrived: String,
+    /// The seats whose waits the table holds.
+    waiting: Vec<&'static str>,
+    /// The seat whose request is in flight as the sitting is left, which may be answered.
+    in_flight: Option<&'static str>,
     /// How many lines each seat's record held, in the order of `NAMES`, before the
     /// sitting was left.
     told: [usize; 3],
@@ -1177,6 +1196,10 @@ struct MidBeat {
 
 impl MidBeat {
     fn new() -> Self {
+        Self::at(Stage::EverySayHad)
+    }
+
+    fn at(stage: Stage) -> Self {
         let machine = Machine::new();
         let mut sitting = machine.starts(&SET_UP);
         sitting.sees("The window opens for Ilse Varrow");
@@ -1187,30 +1210,56 @@ impl MidBeat {
         for seat in ["gm", "garrow", "maren"] {
             machine.plays(seat, "get_context", json!({}));
         }
-        machine.plays(
-            "gm",
-            "open_beat",
-            json!({"beat": 1, "parts": [{"words": MILL}]}),
-        );
-        machine.plays(
-            "garrow",
-            "say",
-            json!({"beat": 1, "words": "I take the yard.", "pass": true}),
-        );
-        machine.plays(
-            "maren",
-            "say",
-            json!({"beat": 1, "words": "I watch the wheel.", "pass": true}),
-        );
-        for seat in ["gm", "garrow", "maren"] {
+        if stage != Stage::BeforeTheBeat {
+            machine.plays(
+                "gm",
+                "open_beat",
+                json!({"beat": 1, "parts": [{"words": MILL}]}),
+            );
+        }
+        if matches!(stage, Stage::EverySayHad | Stage::SayOwed) {
+            machine.plays(
+                "garrow",
+                "say",
+                json!({"beat": 1, "words": "I take the yard.", "pass": true}),
+            );
+        }
+        if stage == Stage::AnswerOwed {
+            machine.plays(
+                "garrow",
+                "ask_gm",
+                json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true}),
+            );
+            let woken = machine.plays("gm", "wait_for_event", json!({}));
+            assert!(woken.contains("Answer question"), "{woken}");
+        }
+        if matches!(stage, Stage::EverySayHad | Stage::AnswerOwed) {
+            machine.plays(
+                "maren",
+                "say",
+                json!({"beat": 1, "words": "I watch the wheel.", "pass": true}),
+            );
+        }
+        let waiting = match stage {
+            Stage::EverySayHad => vec!["gm", "garrow", "maren"],
+            Stage::BeforeTheBeat | Stage::AnswerOwed => vec!["garrow", "maren"],
+            Stage::SayOwed => vec!["gm", "garrow"],
+        };
+        for seat in &waiting {
             machine.directs(seat, "wait_for_event", json!({}));
         }
-        window.until("Maren's say", |report| {
-            report.to_string().contains("I watch the wheel.")
+        let shown = match stage {
+            Stage::BeforeTheBeat => None,
+            Stage::SayOwed => Some("I take the yard."),
+            Stage::EverySayHad | Stage::AnswerOwed => Some("I watch the wheel."),
+        };
+        let draft = shown.map(|shown| {
+            window.until("the last say", |report| report.to_string().contains(shown));
+            let draft = "I keep my hood up".to_owned();
+            let drafted = window.types(WORDS, &draft);
+            assert_eq!(drafted["observation"]["composer"]["words"], draft.as_str());
+            draft
         });
-        let draft = "I keep my hood up".to_owned();
-        let drafted = window.types(WORDS, &draft);
-        assert_eq!(drafted["observation"]["composer"]["words"], draft.as_str());
         // Each wait reaches the table and is held.
         std::thread::sleep(Duration::from_secs(1));
         let told = ["gm", "garrow", "maren"].map(|seat| machine.record(seat).lines().count());
@@ -1221,11 +1270,14 @@ impl MidBeat {
             window,
             draft,
             arrived,
+            waiting,
+            in_flight: None,
         }
     }
 
     /// The sitting was left: nothing of it runs, and what it kept is as it was left.
-    /// `scene` is the scene as the store held it before.
+    /// `scene` is the scene as the store held it before, which a request in flight may
+    /// have added to, whole.
     fn left(&mut self, scene: &str) {
         let shown = self.sitting.ends();
         assert!(
@@ -1249,12 +1301,16 @@ impl MidBeat {
             !self.machine.store().with_extension("sock").exists(),
             "The table's socket is still there"
         );
-        assert_eq!(self.machine.scene(), scene, "The store holds another scene");
-        let drafts: Value = serde_json::from_str(
-            &std::fs::read_to_string(self.machine.store().with_extension("drafts")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(drafts["Ilse Varrow"]["say"]["words"], self.draft.as_str());
+        if self.in_flight.is_none() {
+            assert_eq!(self.machine.scene(), scene, "The store holds another scene");
+        }
+        if let Some(draft) = &self.draft {
+            let drafts: Value = serde_json::from_str(
+                &std::fs::read_to_string(self.machine.store().with_extension("drafts")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(drafts["Ilse Varrow"]["say"]["words"], draft.as_str());
+        }
         let reading: Value = serde_json::from_str(
             &std::fs::read_to_string(self.machine.store().with_extension("reading")).unwrap(),
         )
@@ -1265,18 +1321,29 @@ impl MidBeat {
         );
         // No seat was told that the owner left: since the sitting was left, a seat was told
         // nothing but what any table tells a wait it holds as it closes, and each seat's
-        // held wait was answered so.
+        // held wait was answered so. A seat that held no wait was told nothing, but the
+        // answer to a request it had in flight.
         for (seat, before) in ["gm", "garrow", "maren"].into_iter().zip(&self.told) {
+            if self.in_flight == Some(seat) {
+                continue;
+            }
             let record = self.machine.record(seat);
             let told: Vec<&str> = record
                 .lines()
                 .skip(*before)
                 .filter(|line| line.starts_with("{\"sent\""))
                 .collect();
-            assert!(
-                told.iter().all(|line| line.contains(CLOSED)) && !told.is_empty(),
-                "{seat} was told, after the sitting was left: {told:#?}"
-            );
+            if self.waiting.contains(&seat) {
+                assert!(
+                    told.iter().all(|line| line.contains(CLOSED)) && !told.is_empty(),
+                    "{seat} was told, after the sitting was left: {told:#?}"
+                );
+            } else {
+                assert!(
+                    told.is_empty(),
+                    "{seat}, holding no wait, was told: {told:#?}"
+                );
+            }
         }
     }
 }
@@ -1365,8 +1432,9 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.sitting.sees("The table mill is open");
     mid.sitting.sees("The window opens for Ilse Varrow");
     mid.window = Window::opened(&mid.machine);
+    let kept = mid.draft.clone().expect("The owner drafted");
     let reopened = mid.window.until("the kept draft", |report| {
-        report["composer"]["words"] == mid.draft.as_str()
+        report["composer"]["words"] == kept.as_str()
     });
     assert!(
         reopened["observation"]
@@ -1378,12 +1446,10 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         reopened["observation"]["journal"]["notes"][0]["text"], PLANTED,
         "The journal is kept across leaving and coming back"
     );
-    mid.draft.push_str(" and wait");
+    let kept = format!("{kept} and wait");
+    mid.draft = Some(kept.clone());
     let drafted = mid.window.types(WORDS, " and wait");
-    assert_eq!(
-        drafted["observation"]["composer"]["words"],
-        mid.draft.as_str()
-    );
+    assert_eq!(drafted["observation"]["composer"]["words"], kept.as_str());
     for (seat, record) in ["gm", "garrow", "maren"].into_iter().zip(&records) {
         assert_eq!(&mid.machine.record(seat), record, "{seat} called the table");
     }
@@ -1573,7 +1639,10 @@ fn a_request_in_flight_as_a_failing_window_leaves_is_recorded_whole_or_not_at_al
         );
     } else {
         assert_eq!(after, scene, "The store holds part of Maren's say");
-        assert!(!accepted, "Maren was told her say was accepted: {answered:?}");
+        assert!(
+            !accepted,
+            "Maren was told her say was accepted: {answered:?}"
+        );
     }
 }
 
@@ -1855,11 +1924,11 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut mid = MidBeat::new();
     for seat in ["gm", "garrow", "maren"] {
-        assert!(!read_the_ending(&mid.machine, seat));
+        assert!(!told_the_ending(&mid.machine, seat));
     }
     writeln!(mid.sitting.typing.as_mut().unwrap(), "/stop").unwrap();
-    // Every seat waits, so each reads the ending at once, and its client is closed then,
-    // long before the limit.
+    // Every seat waits, so each is told the ending at once, and its client is closed once
+    // it has read it and is back at its prompt, long before the limit.
     mid.sitting.sees("Every seat's client is closed.");
     for seat in ["gm", "garrow", "maren"] {
         until_closed(&mid.machine, &mid.sitting, seat);
