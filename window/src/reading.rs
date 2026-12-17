@@ -191,6 +191,13 @@ impl Reading {
 
     /// The reader moved `view` to `to`, in logical pixels: at its end, the reader is at the
     /// newest entry, which the stream then follows.
+    /// The reader moved the view by `by` logical pixels, down when it is more than nothing,
+    /// as far as the stream lets it.
+    pub fn moved(&mut self, by: f32, node: &ComputedNode, position: &mut ScrollPosition) {
+        let view = View::of(node);
+        self.scrolled((view.scroll + by).clamp(0.0, view.end), view, position);
+    }
+
     fn scrolled(&mut self, to: f32, view: View, position: &mut ScrollPosition) {
         self.follows = view.at_end(to);
         self.place = None;

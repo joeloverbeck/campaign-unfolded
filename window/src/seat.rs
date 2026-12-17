@@ -19,6 +19,7 @@ use crate::faces::Faces;
 use crate::journal::{self, Journal, KeepControl, NotesList, Page, Ribbon};
 use crate::look::{Control, Look};
 use crate::reading::{self, Entry, NewBelow, Reading, Unread};
+use crate::selection::{self, Said, Selection};
 use crate::shown::Shown;
 use crate::sitting::{Act, Panel, Sitting};
 use crate::table::Table;
@@ -127,6 +128,9 @@ impl Game for Seated {
         report["scale"] = json!(look.scale());
         tray::report(world, &mut report);
         report["journal"] = world.resource::<Journal>().report();
+        report["selection"] = world
+            .resource::<Selection>()
+            .report(world.resource::<Shown>());
         // The mark where the unread entries begin stands in the stream, before the first of
         // them; the count of the entries below stands at the rail's edge.
         let reading = world.resource::<Reading>();
@@ -187,6 +191,13 @@ impl Game for Seated {
                     }
                     _ => Err("The stream is not in view.".to_owned()),
                 };
+            }
+            Name::Component(wanted) if wanted.starts_with("word:") => {
+                return selection::word_place(world, wanted).unwrap_or_else(|| {
+                    Err(format!(
+                        "{wanted:?} names no word: it is word:<entry>:<word>."
+                    ))
+                });
             }
             Name::Component(wanted) if wanted.starts_with("entry:") => world
                 .query::<(Entity, &Entry)>()
@@ -261,6 +272,16 @@ impl Game for Seated {
                     description: json!("the journal"),
                 };
             }
+            // An entry's words answer to the word under the pointer, so a drag can begin on
+            // one; the entry answers anywhere else on it.
+            if world.get::<Said>(at).is_some()
+                && let Some(word) = selection::word_under(world, at)
+            {
+                return Hit {
+                    name: Some(Name::Component(word.clone())),
+                    description: json!({"word": word}),
+                };
+            }
             if let Some(entry) = world.get::<Entry>(at) {
                 return Hit {
                     name: Some(Name::Component(journal::entry(entry.0))),
@@ -310,6 +331,9 @@ impl Game for Seated {
         }
         if world.resource::<Journal>().fitting() {
             unsettled.push(FITTING.to_owned());
+        }
+        if world.resource::<Selection>().placing() {
+            unsettled.push("The choices over the selection are not placed yet.".to_owned());
         }
         let rolling = world.resource::<Rolling>();
         if rolling.moving() {
@@ -643,7 +667,9 @@ fn layout(world: &mut World) -> Value {
     let sitting = json!({"folded": folded, "open": sitting.open(), "asked": sitting.asked(),
                          "panel": panel, "acts": acts});
     let journal = journal_layout(world, folded, bounds);
-    json!({"viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
+    let selection = selection::layout(world, view, |world, entity| whole(world, entity, bounds));
+    json!({"selection": selection,
+           "viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
            "view": view.map(corners), "in_view": in_view, "top": top, "follows_newest": follows,
            "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
            "tray": tray, "open_tray": open_tray, "sitting": sitting, "journal": journal})

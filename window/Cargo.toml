@@ -16,11 +16,15 @@ unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-table
 # The agent seat that drives the window without a display, and its windowless capture.
 unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab", features = ["seat"] }
 # The Bevy that unfolded-tabletop requires at this revision: every game is on the newest, at
-# one version (its ADR 0001).
+# one version (its ADR 0001). Its system clipboard is the desktop's own, which copying from the
+# conversation and the composer's and notes' copy, cut and paste use.
 bevy = { version = "=0.20.1", default-features = false, features = [
   "std", "bevy_asset", "bevy_log", "3d_bevy_render", "ui_bevy_render", "bevy_ui_widgets",
-  "bevy_picking", "ui_picking", "bevy_winit", "x11", "png",
+  "bevy_picking", "ui_picking", "bevy_winit", "x11", "png", "system_clipboard",
 ] }
+# The layout Bevy's text is laid out with, at Bevy's version: the window finds the place in
+# an entry's words under the pointer, and the rectangles a selection covers, from it.
+parley = { version = "=0.11.1", default-features = false, features = ["std"] }
 # Which characters the shipped faces hold, so one they lack shows as a replacement. The
 # version Bevy's text layout reads the faces with.
 skrifa = "=0.44.0"

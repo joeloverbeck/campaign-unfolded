@@ -660,12 +660,12 @@ impl Moment {
         let socket = data.join("window.sock");
         let program = data.join("window-program");
         // The program the console starts: the window, sitting an agent seat in place of
-        // a display.
+        // a display. It is given none: what it copies stays out of the desktop's clipboard.
         support::install_script(
             &program,
             &format!(
-                "#!/usr/bin/env bash\nexec '{}' \"$@\" --agent-seat --seat-size {size} \
-                 --socket '{}'\n",
+                "#!/usr/bin/env bash\nexec env -u DISPLAY -u WAYLAND_DISPLAY '{}' \"$@\" \
+                 --agent-seat --seat-size {size} --socket '{}'\n",
                 env!("CARGO_BIN_EXE_campaign-window"),
                 socket.display()
             ),
@@ -3947,4 +3947,287 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     assert!(later["motion"].is_null(), "Nothing moves later either");
     assert_eq!(later["played"], false, "{later:#}");
     let _ = &mut moment.owner;
+}
+
+/// The selection, as a response's report gives it.
+fn selection(response: &Value) -> &Value {
+    &response["observation"]["selection"]
+}
+
+/// Where the selection's choices, the marked entry and the words of the entries in view stand,
+/// as a response's layout gives them.
+fn selection_layout(response: &Value) -> &Value {
+    &response["table"]["selection"]
+}
+
+/// The words of `text`, each as the places of its first character and of the one after its
+/// last: the window counts characters, not bytes.
+fn word_places(text: &str) -> Vec<(usize, usize)> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (place, character) in text.chars().chain([' ']).enumerate() {
+        match (character.is_whitespace(), start) {
+            (false, None) => start = Some(place),
+            (true, Some(begun)) => {
+                words.push((begun, place));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// The characters of `text` from `start` to before `end`.
+fn characters(text: &str, start: usize, end: usize) -> String {
+    text.chars().skip(start).take(end - start).collect()
+}
+
+/// Where the words of the entry at `index` stand, as a response's layout gives them: one
+/// rectangle a word, on its first line.
+fn words_at(response: &Value, index: usize) -> Vec<[f64; 4]> {
+    selection_layout(response)["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|shown| shown["entry"] == index)
+        .unwrap_or_else(|| {
+            panic!(
+                "The entry {index} shows its words: {:#}",
+                selection_layout(response)
+            )
+        })["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(rect)
+        .collect()
+}
+
+impl Seat {
+    /// Press on the `word`th word of the entry at `index` and drag the pointer to `to`, in
+    /// logical pixels, before letting go: the window's response once it has settled.
+    fn drags(&self, index: usize, word: usize, to: (f64, f64)) -> Value {
+        let settled = self.settled();
+        let from = words_at(&settled, index)[word];
+        let (x, y) = (from[0] + 1.0, from[1] + from[3] / 2.0);
+        let response = self.ask(&json!({"op": "drag", "revision": settled["revision"],
+                                         "component": format!("word:{index}:{word}"),
+                                         "button": "left", "x": to.0 - x, "y": to.1 - y}));
+        assert_eq!(response["status"], "dragged", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+}
+
+#[test]
+fn words_dragged_in_one_entry_are_kept_or_copied_as_they_were_said_and_the_selection_outlasts_arrivals_and_a_change_of_look()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        owner: _owner,
+        gm: _gm,
+        mut garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    let drafted = seat.types(WORDS, "Who keeps the wheel");
+
+    // An entry in view whose words take more than one line on screen.
+    let first = seat.settled();
+    let stream = by_entry(&first["observation"]);
+    let (top, bottom) = in_view(&first);
+    let (index, rects) = (top as usize..=bottom as usize)
+        .filter(|index| stream[*index]["kind"] != "attempt" && stream[*index]["text"].is_string())
+        .filter_map(|index| {
+            let shown = selection_layout(&first)["words"].as_array().unwrap();
+            shown.iter().find(|each| each["entry"] == index)?;
+            let rects = words_at(&first, index);
+            let lines = rects.iter().filter(|at| at[1] > rects[0][1] + 1.0).count();
+            (lines >= 2 && rects.len() >= 6).then_some((index, rects))
+        })
+        .next()
+        .unwrap_or_else(|| {
+            panic!(
+                "An entry in view on two lines or more: {:#}",
+                selection_layout(&first)
+            )
+        });
+    let text = stream[index]["text"].as_str().unwrap().to_owned();
+    let places = word_places(&text);
+    assert_eq!(places.len(), rects.len(), "{text:?}");
+    // From the second word of its first line to the second of its next: across the line
+    // break the screen puts there, which is a space where the words were said.
+    let next_line = rects
+        .iter()
+        .position(|at| at[1] > rects[0][1] + 1.0)
+        .unwrap();
+    let last = next_line + 1;
+    let end = rects[last];
+    let dragged = seat.drags(index, 1, (end[0] + end[2] - 1.0, end[1] + end[3] / 2.0));
+    let expected = characters(&text, places[1].0, places[last].1);
+    assert_eq!(
+        selection(&dragged)["entry"],
+        index,
+        "{:#}",
+        selection(&dragged)
+    );
+    assert_eq!(selection(&dragged)["words"], expected.as_str());
+    assert!(
+        !expected.contains('\n'),
+        "The screen's line break is not in the words: {expected:?}"
+    );
+
+    // Three choices stand above the words, whole.
+    let bar = &selection_layout(&dragged)["choices"];
+    assert_eq!(bar["whole"], true, "{bar:#}");
+    let names: Vec<&str> = bar["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["selection:keep", "selection:all", "selection:copy"]);
+    let at = rect(&bar["at"]);
+    assert!(
+        at[1] + at[3] <= rects[1][1],
+        "The choices stand above the selection's first line: {at:?} over {:?}",
+        rects[1]
+    );
+
+    // The selection outlasts a change of theme, an arriving entry and a change of size.
+    in_both_themes(&seat, &pictures, "selection");
+    let speaking = std::thread::spawn(move || {
+        says(
+            &mut garrow,
+            4,
+            json!({"words": "Then I take the yard, and the stair with it.", "pass": true}),
+        );
+        garrow
+    });
+    let _garrow = speaking.join().unwrap();
+    let arrived = seat.until("Garrow's pass", garrow_has_spoken);
+    assert_eq!(
+        selection(&arrived)["words"],
+        expected.as_str(),
+        "after an arrival"
+    );
+    assert!(
+        arrived["observation"]["composer"]["focus"].is_null(),
+        "The selection holds the keyboard though the composer was drawn again: {:#}",
+        arrived["observation"]["composer"]
+    );
+    seat.looks("text-larger");
+    let larger = seat.settled();
+    assert_eq!(
+        selection(&larger)["words"],
+        expected.as_str(),
+        "at a larger text size"
+    );
+    assert_eq!(selection_layout(&larger)["choices"]["whole"], true);
+    seat.looks("text-smaller");
+
+    // Copy takes the words as they were said, and the selection stays.
+    let copied = seat.presses_in_composer("selection:copy");
+    assert_eq!(selection(&copied)["copied"]["words"], expected.as_str());
+    assert_eq!(selection(&copied)["words"], expected.as_str());
+
+    // Keeping the words moves nothing: the draft, the focus and the stream's place stay,
+    // and the journal has them at its end, labelled as the entry they were said in.
+    let before = seat.settled();
+    let count = notes(&before).len();
+    let pressed = seat.activates("selection:keep");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    let flying = seat.observed();
+    let flights = selection_layout(&flying)["flights"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        flights.len(),
+        1,
+        "The words cross to the journal: {flights:#?}"
+    );
+    assert_eq!(flights[0]["words"], expected.as_str());
+    let kept = seat.settled();
+    assert_eq!(
+        kept["settled"], true,
+        "Nothing waits for the motion: {kept:#}"
+    );
+    assert_eq!(notes(&kept).len(), count + 1);
+    let note = notes(&kept).last().unwrap().clone();
+    assert_eq!(note["text"], expected.as_str(), "{note:#}");
+    assert_eq!(note["kept"]["entry"], index, "{note:#}");
+    assert_eq!(
+        kept["observation"]["composer"], drafted["observation"]["composer"],
+        "Keeping leaves the draft and the focus as they were"
+    );
+    for what in ["stream", "view", "top", "in_view", "composer"] {
+        assert_eq!(
+            kept["table"][what], before["table"][what],
+            "Keeping moved the {what}"
+        );
+    }
+    assert!(
+        selection(&kept)["entry"].is_null(),
+        "Keeping ends the selection"
+    );
+    let landed = seat.advances(45);
+    assert_eq!(
+        selection_layout(&landed)["flights"],
+        json!([]),
+        "In about half a second the words have landed"
+    );
+
+    // Keep it all keeps the whole entry the words were selected in: here an attempt, which
+    // is an entry of its own beside its say.
+    let shown = by_entry(&kept["observation"]);
+    let attempt = shown
+        .iter()
+        .rposition(|item| item["kind"] == "attempt")
+        .expect("Maren's attempt");
+    let attempt_text = shown[attempt]["text"].as_str().unwrap().to_owned();
+    let second = words_at(&kept, attempt)[1];
+    seat.drags(
+        attempt,
+        0,
+        (second[0] + second[2] - 1.0, second[1] + second[3] / 2.0),
+    );
+    let all = seat.presses_in_composer("selection:all");
+    let note = notes(&all).last().unwrap().clone();
+    assert_eq!(note["text"], attempt_text.as_str(), "{note:#}");
+    assert_eq!(note["kept"]["entry"], attempt);
+    assert_eq!(note["kept"]["kind"], "attempt");
+
+    // A drag that runs on into the next entry selects only in the one it began in; Escape
+    // ends it and gives the focus back.
+    let below = words_at(&all, index + 1);
+    let into = seat.drags(
+        index,
+        0,
+        (below[2][0] + 2.0, below[2][1] + below[2][3] / 2.0),
+    );
+    assert_eq!(selection(&into)["entry"], index, "{:#}", selection(&into));
+    let within = selection(&into)["words"].as_str().unwrap().to_owned();
+    assert!(
+        text.starts_with(&within) && !within.is_empty(),
+        "{within:?} of {text:?}"
+    );
+    let ended = seat.keys("Escape");
+    assert!(
+        selection(&ended)["entry"].is_null(),
+        "{:#}",
+        selection(&ended)
+    );
+    assert_eq!(ended["observation"]["composer"]["focus"], WORDS);
+    assert!(selection_layout(&ended)["choices"].is_null());
 }

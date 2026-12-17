@@ -279,6 +279,16 @@ impl Journal {
     /// Keep the entry at `index` of the seat's history whole, as `shown` shows it, at the
     /// journal's end. Unless the owner is `writing` in the journal, it shows its new end.
     pub fn keep_entry(&mut self, index: usize, shown: &Shown, writing: bool) -> bool {
+        self.keep(index, shown, writing, None)
+    }
+
+    /// Keep `words` of the entry at `index`, as they were said, at the journal's end, labelled
+    /// as the whole entry would be.
+    pub fn keep_words(&mut self, index: usize, shown: &Shown, writing: bool, words: &str) -> bool {
+        self.keep(index, shown, writing, Some(words))
+    }
+
+    fn keep(&mut self, index: usize, shown: &Shown, writing: bool, words: Option<&str>) -> bool {
         if self.whose.is_none() {
             return false;
         }
@@ -290,7 +300,9 @@ impl Journal {
             .and_then(|view| view.history.get(index))
             .and_then(|entry| entry.beat);
         // A pass or an outcome says nothing of its own: its label says what it is.
-        let text = if line.text.is_empty() {
+        let text = if let Some(words) = words {
+            words.to_owned()
+        } else if line.text.is_empty() {
             line.label.clone().unwrap_or_default()
         } else {
             line.text.clone()
@@ -503,6 +515,7 @@ fn keep_pressed(
     fields: Query<(), With<NoteField>>,
     mut journal: ResMut<Journal>,
     mut redraw: MessageWriter<RequestRedraw>,
+    mut kept: MessageWriter<crate::selection::Kept>,
 ) {
     if event.button != PointerButton::Primary {
         return;
@@ -512,6 +525,10 @@ fn keep_pressed(
     };
     let writing = focus.get().is_some_and(|entity| fields.contains(entity));
     if journal.keep_entry(control.0, &shown, writing) {
+        kept.write(crate::selection::Kept {
+            entry: control.0,
+            span: None,
+        });
         redraw.write(RequestRedraw);
     }
 }
