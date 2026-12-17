@@ -41,18 +41,20 @@ impl AgentSeat {
         self.ask(&json!({"op": "settle"}))
     }
 
-    /// Settle until the window's report shows what `done` looks for: that response.
+    /// Settle until a settled response holds what `done` looks for in it: that response.
+    /// `done` is given the whole response, its `observation` and its `table` layout, so it
+    /// judges the response the test then reads. A closure that settled again and judged that
+    /// one let the test read a response nothing checked (#137).
     pub fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
         let started = Instant::now();
         loop {
             let response = self.settled();
-            if response["settled"] == true && done(&response["observation"]) {
+            if response["settled"] == true && done(&response) {
                 return response;
             }
             assert!(
                 started.elapsed() < PATIENCE,
-                "The window never showed {what}: {:#}",
-                response["observation"]
+                "The window never showed {what}: {response:#}"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -124,14 +126,21 @@ pub fn acts_of(response: &Value) -> Vec<String> {
 }
 
 /// The words the sitting panel shows in a response, in order: none while it does not show.
+/// A response that lays out no table fails, as an observation alone would: a reading of no
+/// words from it would pass a check that the panel names no seat (#137).
 pub fn panel_texts(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["panel"]["texts"]
+    let sitting = &response["table"]["sitting"];
+    assert!(
+        sitting.is_object(),
+        "The response lays out no table: {response:#}"
+    );
+    if sitting["panel"].is_null() {
+        return Vec::new();
+    }
+    sitting["panel"]["texts"]
         .as_array()
-        .map(|texts| {
-            texts
-                .iter()
-                .map(|text| text.as_str().unwrap().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+        .unwrap_or_else(|| panic!("The panel lays out no texts: {response:#}"))
+        .iter()
+        .map(|text| text.as_str().unwrap().to_owned())
+        .collect()
 }

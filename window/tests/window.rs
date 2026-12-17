@@ -307,8 +307,9 @@ fn well_up_the_conversation_the_reader_keeps_their_place_as_f11_changes_the_wind
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // The owner's desktop, at the size the window is drawn at the studies' share.
     let moment = Moment::rebuilt("3072x1728");
-    let newest = moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let newest = moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(newest["table"]["viewport"], json!([3072.0, 1728.0]));
 
@@ -709,8 +710,9 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1280x720");
-    let response = moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let response = moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let report = &response["observation"];
     assert_eq!(report["state"], "playing");
@@ -808,16 +810,18 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
         "ask_gm",
         json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
     );
-    moment.seat.until("Maren's question", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): question")
+    moment.seat.until("Maren's question", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): question")
     });
     acts(
         &mut moment.gm,
         "answer_question",
         json!({"question": 2, "kind": "can_tell", "words": "There is a hoist door on the yard side, shut."}),
     );
-    let answered = moment.seat.until("the GM's answer to Maren", |report| {
-        entries(report).last().map(String::as_str) == Some("The GM (hexagon): answer")
+    let answered = moment.seat.until("the GM's answer to Maren", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("The GM (hexagon): answer")
     });
     assert_eq!(answered["table"]["follows_newest"], true);
     let _ = &mut moment.garrow;
@@ -829,8 +833,9 @@ fn another_characters_question_for_the_gm_alone_is_in_neither_the_report_nor_the
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1440x1600");
-    let before = moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let before = moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let pictured = moment
         .seat
@@ -904,8 +909,9 @@ fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_t
         _folder,
     } = Moment::rebuilt("1280x720");
     let picture = |name: &str| pictures.join(name);
-    let held = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let held = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let waiting = json!(["Waiting for the say of Ilse Varrow and Garrow Teague."]);
     assert_eq!(held["observation"]["waiting"], waiting);
@@ -929,14 +935,16 @@ fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_t
     // Ilse's say at the console and opens the window again, and the GM is awaited.
     let mut garrow = Agent::launch(&garrow_file);
     says(&mut garrow, 4, json!({"pass": true}));
-    seat.until("Garrow's pass", |report| {
-        report["waiting"] == json!(["Waiting for the say of Ilse Varrow."])
+    seat.until("Garrow's pass", |response| {
+        response["observation"]["waiting"] == json!(["Waiting for the say of Ilse Varrow."])
     });
     seat.closes(&mut owner);
     owner_says(&mut owner, 4, "/pass");
     let seat = Seat::opened(&mut owner, &data, &socket);
     let gm_waited = json!(["Waiting for the GM to resolve Maren Esk\u{2019}s attempt."]);
-    let gm_held = seat.until("the GM awaited", |report| report["waiting"] == gm_waited);
+    let gm_held = seat.until("the GM awaited", |response| {
+        response["observation"]["waiting"] == gm_waited
+    });
     let pictured = seat.captures(&picture("the-gm-held-by-a-session.png"));
     support::free::ends(gm);
     owner.until_seats("no session holds it yet");
@@ -954,8 +962,9 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_shar
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1920x1080");
-    let open = moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let open = moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     // A larger window gives the stream the studies' share of its width, 1920 × 1380/3072,
     // in the middle, laid on whole pixels.
@@ -975,9 +984,9 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_shar
 
     moment.owner.types("/stop");
     moment.owner.sees("The party stops here.");
-    let ended = moment
-        .seat
-        .until("the scene's end", |report| report["state"] == "ended");
+    let ended = moment.seat.until("the scene's end", |response| {
+        response["observation"]["state"] == "ended"
+    });
     let report = &ended["observation"];
     assert_eq!(
         report["notice"],
@@ -1064,8 +1073,9 @@ fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_t
     let gm_waits = support::free::waits(gm);
     let maren_waits = support::free::waits(maren);
     support::free::until_sessions_wait(&mut owner, 2);
-    let open = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let open = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
 
     // At the studies' size and the first step the panel stands where the studies draw it:
@@ -1147,7 +1157,9 @@ fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_t
     let before = entries(&seat.settled()["observation"]);
     seat.presses("end-scene");
     seat.presses("end-it-for-everyone");
-    let ended = seat.until("the scene's end", |report| report["state"] == "ended");
+    let ended = seat.until("the scene's end", |response| {
+        response["observation"]["state"] == "ended"
+    });
     for (who, waits) in [("The GM", gm_waits), ("Maren", maren_waits)] {
         let told = answered(waits, who);
         assert!(told.contains(support::free::ENDED), "{who}: {told}");
@@ -1206,8 +1218,9 @@ fn folded_the_sitting_panel_is_one_button_in_the_rail_and_opens_over_the_convers
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let moment = Moment::rebuilt("3072x1728");
     let seat = &moment.seat;
-    seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     seat.looks("text-larger");
     let whole = seat.looks("text-larger");
@@ -1262,8 +1275,9 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1280x720");
-    let open = moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let open = moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let revision = open["revision"].clone();
 
@@ -1273,8 +1287,9 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
         "ask_gm",
         json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
     );
-    let asked = moment.seat.until("Maren's question", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): question")
+    let asked = moment.seat.until("Maren's question", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): question")
     });
     assert_eq!(
         asked["revision"], revision,
@@ -1285,8 +1300,8 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
     moment.owner.sees("Ilse Varrow");
     let gone = moment
         .seat
-        .until("that the seat is no longer its", |report| {
-            report["state"] == "not yours"
+        .until("that the seat is no longer its", |response| {
+            response["observation"]["state"] == "not yours"
         });
     let report = &gone["observation"];
     assert_eq!(
@@ -1366,8 +1381,8 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::opening("1280x720");
     let seat = &moment.seat;
-    seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     let composer = seat.composer();
     assert_eq!(composer["title"], "Your say");
@@ -1446,7 +1461,9 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
 
     // Sent with the send control, the table takes it as typed.
     seat.activates(SEND);
-    let had = seat.until("the say had", |report| report["composer"]["form"] == "had");
+    let had = seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     let composer = &had["observation"]["composer"];
     assert_eq!(composer["title"], "You have had your say");
     assert_eq!(
@@ -1498,8 +1515,9 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1280x720");
-    moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let draft = "Who else hears the wheel at night";
     moment.seat.types(WORDS, draft);
@@ -1546,8 +1564,9 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         4,
         json!({"words": "Then I take the yard.", "pass": true}),
     );
-    let arrived = moment.seat.until("Garrow's pass", |report| {
-        entries(report).last().map(String::as_str) == Some("Garrow Teague (rounded square): pass")
+    let arrived = moment.seat.until("Garrow's pass", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Garrow Teague (rounded square): pass")
     });
     assert_eq!(
         arrived["observation"]["composer"], composer,
@@ -1613,8 +1632,8 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
     } = moment;
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let reopened = seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    let reopened = seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     let mut restored = reopened["observation"]["composer"].clone();
     assert_eq!(
@@ -1631,7 +1650,9 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
     // The control: sent, the words reach the GM's view and the window's stream, where the
     // same search finds them.
     seat.activates(SEND);
-    let had = seat.until("the say had", |report| report["composer"]["form"] == "had");
+    let had = seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     assert!(
         holds(&context(&mut gm), draft),
         "Sent, the GM hears the draft"
@@ -1661,8 +1682,8 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
         _folder,
         ..
     } = Moment::opening("1280x720");
-    seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     let draft = "Hold the lamp higher";
     seat.types(WORDS, draft);
@@ -1672,8 +1693,8 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     // The owner hands the seat over: the window says so, and its say is not sent.
     owner.types("/hand-over ilse");
     owner.sees("Ilse Varrow's seat is handed over");
-    let gone = seat.until("that the seat is no longer its", |report| {
-        report["state"] == "not yours"
+    let gone = seat.until("that the seat is no longer its", |response| {
+        response["observation"]["state"] == "not yours"
     });
     assert_eq!(
         gone["observation"]["notice"]["title"],
@@ -1695,8 +1716,8 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     owner.types("/take-back ilse");
     owner.sees("You now play Ilse Varrow at this console.");
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let reopened = seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    let reopened = seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     assert_eq!(reopened["observation"]["composer"]["words"], draft);
     assert_eq!(reopened["observation"]["composer"]["choice"], "pass");
@@ -1706,8 +1727,8 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     owner.until_seats("no session holds it yet");
     owner.types("/take-back garrow");
     owner.sees("You now play Garrow Teague at this console.");
-    let sat = seat.until("that the seat is no longer its", |report| {
-        report["state"] == "not yours"
+    let sat = seat.until("that the seat is no longer its", |response| {
+        response["observation"]["state"] == "not yours"
     });
     assert_eq!(
         sat["observation"]["notice"]["title"],
@@ -1718,8 +1739,8 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
 
     // A window for Garrow offers no draft of Ilse's.
     let seat = Seat::opened_as(&mut owner, &data, &socket, "Garrow Teague");
-    let garrows = seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    let garrows = seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     let composer = &garrows["observation"]["composer"];
     assert_eq!(composer["plays"], "Garrow Teague");
@@ -1735,8 +1756,8 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     owner.types("/sit ilse");
     owner.sees("You now play Ilse Varrow at this console.");
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let ilses = seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    let ilses = seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     assert_eq!(ilses["observation"]["composer"]["words"], draft);
     assert_eq!(ilses["observation"]["composer"]["plays"], "Ilse Varrow");
@@ -1815,8 +1836,9 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
         _folder,
         ..
     } = Moment::rebuilt("1280x3400");
-    let first = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let first = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(
         notes(&first),
@@ -1932,8 +1954,8 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
     // Closed and opened again, the window shows the same notes.
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let reopened = seat.until("the journal", |report| {
-        report["journal"]["count"] == kept.len()
+    let reopened = seat.until("the journal", |response| {
+        response["observation"]["journal"]["count"] == kept.len()
     });
     assert_eq!(notes(&reopened), kept, "The notes are unchanged");
     assert_eq!(journal(&reopened)["notice"], Value::Null);
@@ -1944,8 +1966,8 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
     let unreadable = b"{\"Ilse Varrow\": {\"The Night\": [ this is not a journal".to_vec();
     std::fs::write(&file, &unreadable).unwrap();
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let troubled = seat.until("the journal's notice", |report| {
-        !report["journal"]["notice"].is_null()
+    let troubled = seat.until("the journal's notice", |response| {
+        !response["observation"]["journal"]["notice"].is_null()
     });
     assert_eq!(
         journal(&troubled)["notice"],
@@ -1989,8 +2011,9 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
         _folder,
         ..
     } = Moment::rebuilt("3072x1728");
-    seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     in_both_themes(&seat, &pictures, "journal-empty");
 
@@ -2229,8 +2252,9 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         _folder,
         ..
     } = Moment::rebuilt("1280x720");
-    let first = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let first = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     // A phrase planted in a note of the owner's own, beside an entry kept from Maren.
     let planted = "the lantern under the quern is the signal for the barge";
@@ -2307,13 +2331,13 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
     owner.until_seats("no session holds it yet");
     owner.types("/take-back garrow");
     owner.sees("You now play Garrow Teague at this console.");
-    seat.until("that the seat is no longer its", |report| {
-        report["state"] == "not yours"
+    seat.until("that the seat is no longer its", |response| {
+        response["observation"]["state"] == "not yours"
     });
     seat.quits();
     let seat = Seat::opened_as(&mut owner, &data, &socket, "Garrow Teague");
-    let his = seat.until("Garrow's journal", |report| {
-        report["journal"]["plays"] == "Garrow Teague"
+    let his = seat.until("Garrow's journal", |response| {
+        response["observation"]["journal"]["plays"] == "Garrow Teague"
     });
     assert_eq!(
         notes(&his),
@@ -2330,8 +2354,8 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
     owner.types("/sit ilse");
     owner.sees("You now play Ilse Varrow at this console.");
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let hers = seat.until("Ilse's journal", |report| {
-        report["journal"]["count"] == count + 2
+    let hers = seat.until("Ilse's journal", |response| {
+        response["observation"]["journal"]["count"] == count + 2
     });
     let texts: Vec<Value> = notes(&hers)
         .iter()
@@ -2367,8 +2391,9 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1280x720");
-    moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     // The say's draft: words and a pass.
     let words = "Then I keep watch on the stair";
@@ -2438,8 +2463,8 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     moment.seat.activates(SEND);
     let asked = moment
         .seat
-        .until("the question for the GM alone", |report| {
-            entries(report).last().map(String::as_str)
+        .until("the question for the GM alone", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
                 == Some("Ilse Varrow (circle): question, private")
         });
     let entry = last_entry(&asked["observation"]);
@@ -2478,8 +2503,9 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
         "answer_question",
         json!({"question": 2, "kind": "can_tell", "words": told}),
     );
-    let answered = moment.seat.until("the GM's answer", |report| {
-        entries(report).last().map(String::as_str) == Some("The GM (hexagon): answer, private")
+    let answered = moment.seat.until("the GM's answer", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("The GM (hexagon): answer, private")
     });
     let entry = last_entry(&answered["observation"]);
     assert_eq!(entry["label"], "What Ilse Varrow can tell");
@@ -2498,9 +2524,9 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     // The say, sent from its form, as it was drafted.
     moment.seat.presses_in_composer(BACK);
     moment.seat.activates(SEND);
-    let had = moment
-        .seat
-        .until("the say had", |report| report["composer"]["form"] == "had");
+    let had = moment.seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     let composer = &had["observation"]["composer"];
     assert_eq!(
         composer["ask"], "Ask the GM a question",
@@ -2538,8 +2564,9 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     ] {
         moment.seat.types(QUESTION, question);
         moment.seat.activates(SEND);
-        moment.seat.until("the question for everyone", |report| {
-            entries(report).last().map(String::as_str) == Some("Ilse Varrow (circle): question")
+        moment.seat.until("the question for everyone", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
+                == Some("Ilse Varrow (circle): question")
         });
         assert!(
             holds(&context(&mut moment.garrow), question),
@@ -2550,8 +2577,9 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
             "answer_question",
             json!({"question": number, "kind": kind, "words": told}),
         );
-        let answered = moment.seat.until("the GM's answer", |report| {
-            entries(report).last().map(String::as_str) == Some("The GM (hexagon): answer")
+        let answered = moment.seat.until("the GM's answer", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
+                == Some("The GM (hexagon): answer")
         });
         assert_eq!(last_entry(&answered["observation"])["label"], label);
     }
@@ -2561,8 +2589,8 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     let fourth = "Is the hatch to the loft barred";
     moment.seat.types(QUESTION, fourth);
     moment.seat.activates(SEND);
-    let refused = moment.seat.until("the table's refusal", |report| {
-        !report["composer"]["refusal"].is_null()
+    let refused = moment.seat.until("the table's refusal", |response| {
+        !response["observation"]["composer"]["refusal"].is_null()
     });
     let composer = &refused["observation"]["composer"];
     let words = "You have asked the GM 3 questions in beat 4, as many as a PC may ask in a beat. \
@@ -2588,14 +2616,16 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::opening("1280x720");
     let seat = &moment.seat;
-    seat.until("the say's form", |report| {
-        report["composer"]["form"] == "say"
+    seat.until("the say's form", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     let attempt = "Climbs to the loft";
     seat.presses_in_composer(ATTEMPT);
     seat.types(ATTEMPT_WORDS, attempt);
     seat.activates(SEND);
-    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     says(&mut moment.garrow, 1, json!({"pass": true}));
     says(&mut moment.maren, 1, json!({"pass": true}));
 
@@ -2607,8 +2637,8 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
         "ask_about_attempt",
         json!({"beat": 1, "pc": "Ilse Varrow", "words": asks}),
     );
-    let asked = seat.until("the GM's clarification", |report| {
-        report["composer"]["form"] == "clarification"
+    let asked = seat.until("the GM's clarification", |response| {
+        response["observation"]["composer"]["form"] == "clarification"
     });
     let composer = &asked["observation"]["composer"];
     assert_eq!(composer["title"], "The GM asks about your attempt");
@@ -2656,8 +2686,9 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
 
     // Answered from the window: the stream shows the answer, and everyone sees it.
     seat.activates(SEND);
-    let clarified = seat.until("the answer in the stream", |report| {
-        entries(report).last().map(String::as_str) == Some("Ilse Varrow (circle): clarified")
+    let clarified = seat.until("the answer in the stream", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): clarified")
     });
     assert_eq!(clarified["observation"]["composer"]["form"], "had");
     assert!(holds(
@@ -2685,15 +2716,18 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     );
     opens(&mut moment.gm, 2, "Below, the wheel slows, and stops.");
     let seat = &moment.seat;
-    seat.until("the say's form in beat 2", |report| {
-        report["composer"]["form"] == "say" && report["composer"]["beat"] == 2
+    seat.until("the say's form in beat 2", |response| {
+        response["observation"]["composer"]["form"] == "say"
+            && response["observation"]["composer"]["beat"] == 2
     });
     let spoken = "Someone has shut the sluice";
     seat.types(WORDS, spoken);
     seat.presses_in_composer(ATTEMPT);
     seat.types(ATTEMPT_WORDS, "Goes down to the sluice gate");
     seat.activates(SEND);
-    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     says(&mut moment.garrow, 2, json!({"pass": true}));
     says(&mut moment.maren, 2, json!({"pass": true}));
     acts(
@@ -2701,13 +2735,15 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
         "ask_about_attempt",
         json!({"beat": 2, "pc": "Ilse Varrow", "words": "Alone, in the dark?"}),
     );
-    seat.until("the GM's clarification", |report| {
-        report["composer"]["form"] == "clarification" && report["composer"]["beat"] == 2
+    seat.until("the GM's clarification", |response| {
+        response["observation"]["composer"]["form"] == "clarification"
+            && response["observation"]["composer"]["beat"] == 2
     });
     let pressed = seat.activates(WITHDRAW);
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
-    let withdrawn = seat.until("the withdrawal in the stream", |report| {
-        entries(report).last().map(String::as_str) == Some("Ilse Varrow (circle): withdrawal")
+    let withdrawn = seat.until("the withdrawal in the stream", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): withdrawal")
     });
     assert_ne!(
         withdrawn["observation"]["composer"]["form"],
@@ -2799,8 +2835,9 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         std::fs::create_dir_all(&pictures).unwrap();
         seat.captures(&pictures.join(format!("{theme}-text-{text}x-{size}.png")))
     };
-    let first = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let first = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(
         look_of(&first),
@@ -2875,8 +2912,9 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     // Closed and opened again, the window has the look it was left in.
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let reopened = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let reopened = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
     // Folded at that size, the panel opens over the conversation as it was left.
@@ -2974,8 +3012,8 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
     ] {
         let moment = Moment::at_her_check(size);
         let seat = &moment.seat;
-        let first = seat.until("the tray waiting for Ilse", |report| {
-            tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+        let first = seat.until("the tray waiting for Ilse", |response| {
+            tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
         });
         assert_eq!(look_of(&first), ("dark".to_owned(), 1.0), "{size}");
         // The layout lays each length on whole pixels, so it stands less than a pixel from
@@ -3098,9 +3136,10 @@ fn folds(width: f64, column: f64, step: f64) -> bool {
 /// shows one item for each, the rules where beats open included.
 const MOMENT: usize = 39;
 
-/// The window's report shows Garrow's say in beat 4, which arrives in two entries.
-fn garrow_has_spoken(report: &Value) -> bool {
-    entries(report).last().map(String::as_str) == Some("Garrow Teague (rounded square): pass")
+/// A settled response shows Garrow's say in beat 4, which arrives in two entries.
+fn garrow_has_spoken(response: &Value) -> bool {
+    entries(&response["observation"]).last().map(String::as_str)
+        == Some("Garrow Teague (rounded square): pass")
 }
 
 #[test]
@@ -3110,8 +3149,9 @@ fn scrolled_back_the_stream_stays_in_place_as_entries_arrive_and_the_rail_s_edge
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut moment = Moment::rebuilt("1280x720");
-    let newest = moment.seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let newest = moment.seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(newest["table"]["follows_newest"], true);
     assert_eq!(
@@ -3252,8 +3292,8 @@ fn scrolled_back_the_stream_stays_in_place_as_entries_arrive_and_the_rail_s_edge
             json!({"beat": 4, "words": words}),
         );
         // Garrow's two entries, the mark and Maren's questions.
-        let followed = moment.seat.until("Maren's question", |report| {
-            report["stream"].as_array().unwrap().len() == MOMENT + 3 + asked
+        let followed = moment.seat.until("Maren's question", |response| {
+            response["observation"]["stream"].as_array().unwrap().len() == MOMENT + 3 + asked
         });
         assert_eq!(followed["table"]["follows_newest"], true);
         assert_eq!(in_view(&followed).1, (MOMENT + 1 + asked) as u64);
@@ -3288,8 +3328,9 @@ fn the_reader_scrolls_from_the_keyboard_and_a_window_closed_and_reopened_marks_w
         std::fs::create_dir_all(&pictures).unwrap();
         pictures.join(name)
     };
-    let newest = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let newest = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let at_newest = seat.pictured(&picture("keys-at-the-newest-entry-1280x720.png"));
 
@@ -3502,8 +3543,8 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
 
     // The tray waits under the last say, with who rolls, how hard it is, the number needed
     // and what is at risk, and the owner's two choices. No die shows a result.
-    let waiting = seat.until("the tray waiting for Ilse", |report| {
-        tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+    let waiting = seat.until("the tray waiting for Ilse", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
     });
     let report = &waiting["observation"];
     let before = tray(report, "Ilse Varrow");
@@ -3650,23 +3691,26 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
     says(&mut moment.garrow, 2, json!({"pass": true}));
     says(&mut moment.maren, 2, json!({"pass": true}));
     let seat = &moment.seat;
-    seat.until("the say's form in beat 2", |report| {
-        report["composer"]["form"] == "say" && report["composer"]["beat"] == 2
+    seat.until("the say's form in beat 2", |response| {
+        response["observation"]["composer"]["form"] == "say"
+            && response["observation"]["composer"]["beat"] == 2
     });
     seat.types(WORDS, "I will see that wheel.");
     seat.presses_in_composer(ATTEMPT);
     seat.types(ATTEMPT_WORDS, "Follows Odile to the wheel.");
     seat.activates(SEND);
-    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     acts(
         &mut moment.gm,
         "call_check",
         json!({"beat": 2, "pc": "Ilse Varrow", "difficulty": "unlikely",
                "risk": "Odile bars the door behind you."}),
     );
-    let called = seat.until("the second check", |report| {
-        tray(report, "Ilse Varrow")["needs"] == 10
-            && tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+    let called = seat.until("the second check", |response| {
+        tray(&response["observation"], "Ilse Varrow")["needs"] == 10
+            && tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
     });
     assert_eq!(
         tray(&called["observation"], "Ilse Varrow")["controls"],
@@ -3675,8 +3719,8 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
     // The tray's withdrawal, not the composer's beside the GM's clarification.
     let pressed = seat.activates(campaign_window::tray::WITHDRAW);
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
-    let withdrawn = seat.until("the attempt withdrawn", |report| {
-        tray_state(report, "Ilse Varrow").as_deref() == Some("withdrawn")
+    let withdrawn = seat.until("the attempt withdrawn", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("withdrawn")
     });
     let after = tray(&withdrawn["observation"], "Ilse Varrow");
     assert_eq!(after["controls"], json!([]));
@@ -3741,8 +3785,8 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
         );
     });
     let seat = &moment.seat;
-    let opened = seat.until("Garrow's roll", |report| {
-        tray_state(report, "Garrow Teague").as_deref() == Some("rolled")
+    let opened = seat.until("Garrow's roll", |response| {
+        tray_state(&response["observation"], "Garrow Teague").as_deref() == Some("rolled")
     });
     let (dice, total, success) = recorded(&mut moment.gm, "Garrow Teague").unwrap();
     let garrow = tray(&opened["observation"], "Garrow Teague");
@@ -3765,8 +3809,8 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
         json!({"beat": 1, "pc": "Maren Esk", "difficulty": "unlikely",
                "risk": "The rung gives under her and the yard hears it."}),
     );
-    let called = seat.until("the tray waiting for Maren", |report| {
-        tray_state(report, "Maren Esk").as_deref() == Some("waiting")
+    let called = seat.until("the tray waiting for Maren", |response| {
+        tray_state(&response["observation"], "Maren Esk").as_deref() == Some("waiting")
     });
     let maren = tray(&called["observation"], "Maren Esk");
     assert_eq!(maren["yours"], false);
@@ -3845,21 +3889,24 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     );
     says(&mut moment.maren, 2, json!({"pass": true}));
     let seat = &moment.seat;
-    seat.until("the say's form in beat 2", |report| {
-        report["composer"]["form"] == "say" && report["composer"]["beat"] == 2
+    seat.until("the say's form in beat 2", |response| {
+        response["observation"]["composer"]["form"] == "say"
+            && response["observation"]["composer"]["beat"] == 2
     });
     seat.presses_in_composer(PASS);
     seat.activates(SEND);
-    seat.until("the say had", |report| report["composer"]["form"] == "had");
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     acts(
         &mut moment.gm,
         "call_check",
         json!({"beat": 2, "pc": "Garrow Teague", "difficulty": "uncertain",
                "risk": "The lamp turns toward him."}),
     );
-    seat.until("the tray waiting for Garrow", |report| {
-        tray(report, "Garrow Teague")["needs"] == 8
-            && tray_state(report, "Garrow Teague").as_deref() == Some("waiting")
+    seat.until("the tray waiting for Garrow", |response| {
+        tray(&response["observation"], "Garrow Teague")["needs"] == 8
+            && tray_state(&response["observation"], "Garrow Teague").as_deref() == Some("waiting")
     });
     let away = seat.scrolls(12.0);
     assert_eq!(
@@ -3988,8 +4035,9 @@ fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_
         _folder,
         ..
     } = Moment::rebuilt("3072x1728");
-    seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
 
     // An entry from the conversation's start is kept, and a note of the owner's own is
@@ -4088,8 +4136,9 @@ fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_
         "ask_gm",
         json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
     );
-    let up = seat.until("Maren's question", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): question")
+    let up = seat.until("Maren's question", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): question")
     });
     assert_eq!(up["observation"]["below"]["count"], 1);
     let mark = mark_of(&up["observation"]);
@@ -4126,7 +4175,9 @@ fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_
     // entry.
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
-    seat.until("the journal", |report| report["journal"]["count"] == 2);
+    seat.until("the journal", |response| {
+        response["observation"]["journal"]["count"] == 2
+    });
     says(
         &mut garrow,
         4,
@@ -4160,8 +4211,9 @@ fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_
         _folder,
         ..
     } = Moment::rebuilt("3072x1728");
-    let first = seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    let first = seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let stream = by_entry(&first["observation"]);
     let (top, bottom) = in_view(&first);
@@ -4187,7 +4239,9 @@ fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_
     // The order is kept when the window closes and opens again.
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let reopened = seat.until("the journal", |report| report["journal"]["count"] == 3);
+    let reopened = seat.until("the journal", |response| {
+        response["observation"]["journal"]["count"] == 3
+    });
     assert_eq!(note_texts(&reopened), [b, c, a]);
 
     // A deleted note leaves a line in its place, with "Undo", and is not kept.
@@ -4240,7 +4294,9 @@ fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_
     seat.presses_on_note(1, "delete");
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let reopened = seat.until("the journal", |report| report["journal"]["count"] == 1);
+    let reopened = seat.until("the journal", |response| {
+        response["observation"]["journal"]["count"] == 1
+    });
     assert_eq!(note_texts(&reopened), [c]);
     assert_eq!(journal(&reopened)["deleted"], Value::Null);
     assert_eq!(journal_layout(&reopened)["deleted"], Value::Null);
@@ -4334,8 +4390,9 @@ fn words_dragged_in_one_entry_are_kept_or_copied_as_they_were_said_and_the_selec
         _folder,
         ..
     } = Moment::rebuilt("3072x1728");
-    seat.until("Maren's say in beat 4", |report| {
-        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
     });
     let drafted = seat.types(WORDS, "Who keeps the wheel");
 
