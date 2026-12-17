@@ -208,7 +208,11 @@ impl Supervisor {
     /// What the supervisor heard: what to tell the owner.
     pub fn told(&mut self, told: Told) -> String {
         match told {
-            Told::Signal(_) => self.leave(),
+            Told::Signal(signal) => self.leave(match signal {
+                libc::SIGINT => "Interrupted",
+                libc::SIGHUP => "The terminal closed",
+                _ => "Stopped",
+            }),
             Told::WindowEnded(number) => {
                 if self
                     .window
@@ -216,7 +220,7 @@ impl Supervisor {
                     .is_some_and(|window| window.number == number)
                 {
                     self.window = None;
-                    self.leave()
+                    self.leave("The window closed")
                 } else {
                     String::new()
                 }
@@ -288,9 +292,10 @@ impl Supervisor {
         }
     }
 
-    /// Leave the sitting: close the window and every client while the table answers the
-    /// seats' requests, then tell the running table so. What to tell the owner now.
-    pub fn leave(&mut self) -> String {
+    /// Leave the sitting, for `cause`: close the window and every client while the table
+    /// answers the seats' requests, then tell the running table so. What to tell the owner
+    /// now.
+    pub fn leave(&mut self, cause: &str) -> String {
         if self.leaving {
             return String::new();
         }
@@ -313,7 +318,7 @@ impl Supervisor {
             terminals.end();
             wake.tell(Told::Closed(said));
         });
-        "Leaving for now: closing the window and every seat's client.\n".to_owned()
+        format!("{cause}: leaving for now, and closing the window and every seat's client.\n")
     }
 
     /// What the owner is told once the sitting is left and the table has stopped.
