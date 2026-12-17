@@ -1257,7 +1257,9 @@ impl MidBeat {
             Stage::EverySayHad | Stage::AnswerOwed => Some("I watch the wheel."),
         };
         let draft = shown.map(|shown| {
-            window.until("the last say", |report| report.to_string().contains(shown));
+            window.until("the last say", |response| {
+                response["observation"].to_string().contains(shown)
+            });
             let draft = "I keep my hood up".to_owned();
             let drafted = window.types(WORDS, &draft);
             assert_eq!(drafted["observation"]["composer"]["words"], draft.as_str());
@@ -1436,8 +1438,8 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.sitting.sees("The window opens for Ilse Varrow");
     mid.window = Window::opened(&mid.machine);
     let kept = mid.draft.clone().expect("The owner drafted");
-    let reopened = mid.window.until("the kept draft", |report| {
-        report["composer"]["words"] == kept.as_str()
+    let reopened = mid.window.until("the kept draft", |response| {
+        response["observation"]["composer"]["words"] == kept.as_str()
     });
     assert!(
         reopened["observation"]
@@ -1771,8 +1773,10 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
         json!({"beat": 1, "words": "I take the yard.", "pass": true}),
     );
     machine.directs("garrow", "wait_for_event", json!({}));
-    window.until("Garrow's say", |report| {
-        report.to_string().contains("I take the yard.")
+    window.until("Garrow's say", |response| {
+        response["observation"]
+            .to_string()
+            .contains("I take the yard.")
     });
     std::thread::sleep(Duration::from_secs(1));
 
@@ -1888,8 +1892,8 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     sitting.sees("The window opens for Ilse Varrow");
     sitting.sees("The scene has ended: the window opens for you to read it");
     let window = Window::opened(&machine);
-    let reopened = window.until("the whole scene", |report| {
-        let shown = report.to_string();
+    let reopened = window.until("the whole scene", |response| {
+        let shown = response["observation"].to_string();
         shown.contains(MILL) && shown.contains("I take the yard.")
     });
     assert_eq!(
@@ -1947,8 +1951,8 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
         mid.machine.scene()
     );
     assert!(!mid.machine.tmux_serves());
-    let ended_window = mid.window.until("the end", |report| {
-        report["notice"]["title"] == "The scene has ended"
+    let ended_window = mid.window.until("the end", |response| {
+        response["observation"]["notice"]["title"] == "The scene has ended"
     });
     assert_eq!(acts_of(&ended_window), ["close-window"]);
     assert_eq!(mid.window.presses("close-window")["status"], "exited");
@@ -2087,8 +2091,10 @@ fn told_at_its_first_call(machine: &Machine, sitting: &mut Sitting) -> (Window, 
     for seat in ["gm", "maren"] {
         machine.directs(seat, "wait_for_event", json!({}));
     }
-    window.until("Maren's say", |report| {
-        report.to_string().contains("I watch the wheel.")
+    window.until("Maren's say", |response| {
+        response["observation"]
+            .to_string()
+            .contains("I watch the wheel.")
     });
     // Each wait reaches the table and is held.
     std::thread::sleep(Duration::from_secs(1));
@@ -2139,7 +2145,9 @@ fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none
 
     // The window says that the sitting has stopped and that the terminal holds the report,
     // and names nothing of the passage. The owner can still read the scene.
-    let shown = window.until("the sitting stopped", |report| report["state"] == "stopped");
+    let shown = window.until("the sitting stopped", |response| {
+        response["observation"]["state"] == "stopped"
+    });
     let report = &shown["observation"];
     let notice = &report["notice"];
     assert_eq!(notice["title"], "The sitting has stopped", "{notice:#}");
@@ -2222,8 +2230,10 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
         "say",
         json!({"beat": 1, "words": "I take the yard.", "pass": true}),
     );
-    let shown = window.until("Garrow's say", |report| {
-        report.to_string().contains("I take the yard.")
+    let shown = window.until("Garrow's say", |response| {
+        response["observation"]
+            .to_string()
+            .contains("I take the yard.")
     });
     assert_eq!(shown["observation"]["state"], "playing");
     assert_eq!(acts_of(&shown), ["leave-for-now", "end-scene"]);
@@ -2603,8 +2613,8 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
         "open_beat",
         json!({"beat": 1, "parts": [{"words": "The lock-keeper's lamp is out."}]}),
     );
-    let shown = window.until("the GM's narration", |report| {
-        report
+    let shown = window.until("the GM's narration", |response| {
+        response["observation"]
             .to_string()
             .contains("The lock-keeper's lamp is out.")
     });
@@ -2744,7 +2754,9 @@ fn each_seat_goes_on_with_its_own_session_and_one_its_launcher_refuses_starts_af
         let owed = machine.plays(seat, "get_context", json!({}));
         assert!(owed.contains(SAY_OWED), "{seat}: {owed}");
     }
-    window.until("the open beat", |report| report.to_string().contains(MILL));
+    window.until("the open beat", |response| {
+        response["observation"].to_string().contains(MILL)
+    });
     // Nothing retries by itself.
     std::thread::sleep(Duration::from_secs(2));
 
@@ -3055,9 +3067,9 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     let mut sitting = machine.starts(&SET_UP);
     sitting.sees("The window opens for Ilse Varrow");
     let window = Window::opened(&machine);
-    let arriving = window.until("every seat arriving", |report| {
+    let arriving = window.until("every seat arriving", |response| {
         NAMES.iter().all(|name| {
-            report["rail"]
+            response["observation"]["rail"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -3080,9 +3092,14 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     for seat in ["gm", "maren"] {
         machine.plays(seat, "get_context", json!({}));
     }
-    let two_seated = window.until("the GM and Maren at the table", |report| {
-        !report.to_string().contains("The GM is taking")
-            && !report.to_string().contains("Maren Esk is taking")
+    // The panel still names Garrow, so it shows: one that names neither the GM nor Maren
+    // was drawn after both had called.
+    let two_seated = window.until("the GM and Maren at the table", |response| {
+        let texts = panel_texts(response);
+        texts.contains(&"Garrow Teague is taking their seat".to_owned())
+            && !texts
+                .iter()
+                .any(|text| text.starts_with("The GM ") || text.starts_with("Maren Esk "))
     });
     assert!(
         panel_texts(&two_seated).contains(&"Garrow Teague is taking their seat".to_owned()),
@@ -3090,8 +3107,8 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
         two_seated["table"]["sitting"]
     );
     machine.plays("garrow", "get_context", json!({}));
-    let everyone = window.until("a panel that names no seat", |_| {
-        !names_a_seat(&window.settled())
+    let everyone = window.until("a panel that names no seat", |response| {
+        !names_a_seat(response)
     });
     assert!(
         !names_a_seat(&everyone),
@@ -3109,8 +3126,10 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     );
     machine.drops("garrow");
     sitting.sees("Only you see this: Garrow Teague's client has ended.");
-    let empty = window.until("Garrow's seat empty", |report| {
-        report.to_string().contains("seat is empty")
+    let empty = window.until("Garrow's seat empty", |response| {
+        response["observation"]
+            .to_string()
+            .contains("seat is empty")
     });
     assert_eq!(rail_status(&empty, "Garrow Teague"), "seat is empty");
     assert!(
@@ -3130,8 +3149,10 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     let pressed = window.presses("bring-back");
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
     sitting.sees("Bringing Garrow Teague back: continuing its session.");
-    let on_its_way = window.until("Garrow on his way back", |report| {
-        report.to_string().contains("on their way back")
+    let on_its_way = window.until("Garrow on his way back", |response| {
+        response["observation"]
+            .to_string()
+            .contains("on their way back")
     });
     assert!(
         panel_texts(&on_its_way).contains(&"Garrow Teague is on their way back".to_owned()),
@@ -3144,8 +3165,8 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     machine.holds_seat("garrow", false);
     let garrow = machine.plays("garrow", "get_context", json!({}));
     sitting.sees("Garrow Teague is back at the table.");
-    let back = window.until("Garrow back at the table", |_| {
-        !names_a_seat(&window.settled())
+    let back = window.until("Garrow back at the table", |response| {
+        !names_a_seat(response)
     });
     assert_eq!(rail_status(&back, "Garrow Teague"), "say owed");
 
@@ -3154,8 +3175,10 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
     machine.stops_waiting("maren");
     sitting.sees("Only you see this: Maren Esk's session stopped waiting.");
-    window.until("Maren's seat empty", |report| {
-        report.to_string().contains("seat is empty")
+    window.until("Maren's seat empty", |response| {
+        response["observation"]
+            .to_string()
+            .contains("seat is empty")
     });
     let pressed = window.presses("bring-back");
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
@@ -3167,8 +3190,8 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     }
     let maren = machine.plays("maren", "get_context", json!({}));
     sitting.sees("Maren Esk is back at the table.");
-    let back = window.until("Maren back at the table", |_| {
-        !names_a_seat(&window.settled())
+    let back = window.until("Maren back at the table", |response| {
+        !names_a_seat(response)
     });
     let left = window.presses("leave-for-now");
     assert_eq!(left["status"], "exited", "{left:#}");
@@ -3220,9 +3243,7 @@ fn a_seat_that_cannot_be_brought_back_says_so_and_nothing_more_is_started_and_fo
     for seat in ["gm", "garrow", "maren"] {
         machine.plays(seat, "get_context", json!({}));
     }
-    window.until("everyone at the table", |_| {
-        !names_a_seat(&window.settled())
-    });
+    window.until("everyone at the table", |response| !names_a_seat(response));
 
     // At larger text the panels fold: the panel's button in the rail is not marked.
     let mut folded = window.settled();
@@ -3248,8 +3269,8 @@ fn a_seat_that_cannot_be_brought_back_says_so_and_nothing_more_is_started_and_fo
     machine.part("garrow", "ends");
     machine.drops("garrow");
     sitting.sees("Only you see this: Garrow Teague's client has ended.");
-    let marked = window.until("the panel's button marked", |_| {
-        act_of(&window.settled(), "sitting").is_some_and(|act| act["marked"] == true)
+    let marked = window.until("the panel's button marked", |response| {
+        act_of(response, "sitting").is_some_and(|act| act["marked"] == true)
     });
     assert_eq!(rail_status(&marked, "Garrow Teague"), "seat is empty");
 
@@ -3265,9 +3286,13 @@ fn a_seat_that_cannot_be_brought_back_says_so_and_nothing_more_is_started_and_fo
     sitting.sees("Bringing Garrow Teague back: continuing its session.");
     let said = sitting.sees("Garrow Teague could not be brought back: ");
     let reason = sitting.sees("\n");
-    let failed = window.until("Garrow not brought back", |report| {
-        report.to_string().contains("seat is empty")
-            && !report.to_string().contains("on their way back")
+    let failed = window.until("Garrow not brought back", |response| {
+        response["observation"]
+            .to_string()
+            .contains("seat is empty")
+            && !response["observation"]
+                .to_string()
+                .contains("on their way back")
     });
     assert!(
         panel_texts(&failed).contains(&"Garrow Teague could not be brought back".to_owned()),
@@ -3431,14 +3456,16 @@ fn handing_a_seat_over_in_a_sitting_closes_its_old_client_and_starts_the_new_one
     let window = Window::opened(&machine);
     machine.drops("garrow-2");
     sitting.sees("Only you see this: Garrow Teague's client has ended.");
-    let empty = window.until("Garrow's seat empty", |report| {
-        report.to_string().contains("seat is empty")
+    let empty = window.until("Garrow's seat empty", |response| {
+        response["observation"]
+            .to_string()
+            .contains("seat is empty")
     });
     assert_eq!(rail_status(&empty, "Garrow Teague"), "seat is empty");
     sitting.types("/take-back garrow");
     sitting.sees("Garrow Teague's seat is yours again");
-    let taken = window.until("a panel that names no seat", |_| {
-        !names_a_seat(&window.settled())
+    let taken = window.until("a panel that names no seat", |response| {
+        !names_a_seat(response)
     });
     assert!(act_of(&taken, "bring-back").is_none(), "{taken:#}");
 
@@ -3467,8 +3494,8 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
         json!({"beat": 1, "parts": [{"words": MILL}]}),
     );
     let window = Window::opened(&machine);
-    window.until("the open beat", |report| {
-        report["composer"]["form"] == "say"
+    window.until("the open beat", |response| {
+        response["observation"]["composer"]["form"] == "say"
     });
     window.types(WORDS, ILSE_DRAFT);
     assert_eq!(window.activates("journal:write")["status"], "activated");
@@ -3486,7 +3513,9 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
     sitting.types("/sit maren");
     sitting.sees("The window opens for Maren Esk");
     let window = Window::opened_as(&machine, "mill", 2);
-    let maren = window.until("Maren's window", |report| report["plays"] == "Maren Esk");
+    let maren = window.until("Maren's window", |response| {
+        response["observation"]["plays"] == "Maren Esk"
+    });
     // The window it replaces has closed.
     assert!(ended(ilse), "Ilse's window still runs");
     assert_eq!(maren["observation"]["composer"]["words"], "");
@@ -3498,7 +3527,9 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
     sitting.types("/sit ilse");
     sitting.sees("The window opens for Ilse Varrow");
     let window = Window::opened_as(&machine, "mill", 3);
-    let ilse = window.until("Ilse's window", |report| report["plays"] == "Ilse Varrow");
+    let ilse = window.until("Ilse's window", |response| {
+        response["observation"]["plays"] == "Ilse Varrow"
+    });
     assert!(ended(maren), "Maren's window still runs");
     assert_eq!(ilse["observation"]["composer"]["words"], ILSE_DRAFT);
     assert_eq!(
@@ -3510,7 +3541,9 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
     sitting.types("/sit maren");
     sitting.sees("The window opens for Maren Esk");
     let window = Window::opened_as(&machine, "mill", 4);
-    let maren = window.until("Maren's window", |report| report["plays"] == "Maren Esk");
+    let maren = window.until("Maren's window", |response| {
+        response["observation"]["plays"] == "Maren Esk"
+    });
     assert_eq!(maren["observation"]["composer"]["words"], MAREN_DRAFT);
     assert_eq!(maren["observation"]["journal"]["notes"], json!([]));
 
@@ -3556,8 +3589,9 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
         "{started}"
     );
     let window = Window::opened(&machine);
-    let maren = window.until("Maren's window", |report| {
-        report["plays"] == "Maren Esk" && report["composer"]["words"] == MAREN_DRAFT
+    let maren = window.until("Maren's window", |response| {
+        response["observation"]["plays"] == "Maren Esk"
+            && response["observation"]["composer"]["words"] == MAREN_DRAFT
     });
     assert_eq!(maren["observation"]["state"], "playing");
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
@@ -3591,8 +3625,8 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
         handed.contains("The next start opens Garrow Teague at the window."),
         "{handed}"
     );
-    let told = window.until("that it no longer plays Ilse", |report| {
-        report["state"] == "not yours"
+    let told = window.until("that it no longer plays Ilse", |response| {
+        response["observation"]["state"] == "not yours"
     });
     assert_eq!(
         told["observation"]["notice"]["title"],
@@ -3633,8 +3667,8 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
         "{started}"
     );
     let window = Window::opened(&machine);
-    let garrow = window.until("Garrow's window", |report| {
-        report["plays"] == "Garrow Teague"
+    let garrow = window.until("Garrow's window", |response| {
+        response["observation"]["plays"] == "Garrow Teague"
     });
     assert_eq!(garrow["observation"]["state"], "playing");
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
@@ -3691,8 +3725,8 @@ fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_c
     sitting.types("/hand-over ilse=codex");
     let handed = sitting.sees("Ilse Varrow's client is up.");
     assert!(!handed.contains("The next start opens"), "{handed}");
-    window.until("that it no longer plays Ilse", |report| {
-        report["state"] == "not yours"
+    window.until("that it no longer plays Ilse", |response| {
+        response["observation"]["state"] == "not yours"
     });
     assert_eq!(window.presses("close-window")["status"], "exited");
     sitting.sees("Everything is saved and closed");
@@ -3732,7 +3766,9 @@ fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_c
     ]);
     assert!(!started.contains("Ilse Varrow's client"), "{started}");
     let window = Window::opened(&machine);
-    let ilse = window.until("Ilse's window", |report| report["plays"] == "Ilse Varrow");
+    let ilse = window.until("Ilse's window", |response| {
+        response["observation"]["plays"] == "Ilse Varrow"
+    });
     assert_eq!(ilse["observation"]["state"], "playing");
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
     all_closed(&machine, &mut sitting);
