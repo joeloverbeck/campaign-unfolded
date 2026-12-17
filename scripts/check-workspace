@@ -62,6 +62,8 @@ agent_seat_windows() {
 }
 running_before=$(agent_seat_windows)
 
+# The searches of the tests' sources: walks that skip what they cannot list, waits that
+# ignore their response.
 scripts/check-tests
 
 # rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
