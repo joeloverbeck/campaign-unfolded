@@ -28,6 +28,8 @@ When the issue fixes a pattern `CODING_STANDARDS.md` flags, grep for the pattern
 
 Name a test seam by its test file. A seam's number belongs to its spec: link the spec when you use it. #127 said "a seam-1 test", and only closed spec #105 numbers the seams.
 
+When the body reasons from what an earlier check saw, confirm that check could have failed. #137 said a wait had seen a seat taken, and that wait passed on every response.
+
 When the body says what counts as a case, such as an empty, absent or not-yet-run store, name the code that already decides it and check that the issue's rule agrees with it. #100 said that only a missing store holds no scene, while `Store::open` starts an empty one afresh.
 
 Run each check an issue's done-when names against today's code while writing the issue:

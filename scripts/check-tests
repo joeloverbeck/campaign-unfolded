@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Search the tests' sources for forms that once let a check pass unseen or spread one helper
+# into copies. `scripts/check-workspace` runs it first. Alone it takes a second, so a probe
+# of one search is `scripts/mutate FILE 'LINE' 'MUTANT' -- scripts/check-tests`.
+# Each finding names its file, its line and what to do instead.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+failed=false
+
+# The table's tests reach the owner through the one shared `support::play::Owner`. Four
+# test files once carried their own copies, so a change to how the owner leaves needed an
+# edit in each (#84, #90).
+if grep -n '^struct Owner' table/tests/*.rs; then
+  echo "error: a test file defines its own Owner: use support::play::Owner" >&2
+  failed=true
+fi
+
+# rustfmt splits a chain or a call across lines, so each search below spans them.
+#
+# A test's walk of folders that passes over a folder it cannot list passes on input it never
+# saw: the check that no key reached a seat's home read a missing home as one with no key
+# (#133). `support::files::walk` fails naming what it cannot read. A listing whose line just
+# above is a comment starting `// Best effort:` is a cleanup that must not fail. It finds
+# this one form only: a reader that skips in another, such as
+# `let Ok(..) = read_dir(..) else`, passes it.
+#
+# A wait on the window, `AgentSeat::until`, gives its closure the settled response it then
+# returns. A closure that ignores it and settles again judges a response the test never reads:
+# six sitting waits did, and one failed when the panel the test read still named a seat
+# (#137). It finds a closure written in the call whose parameter starts `_`, braced or not,
+# other than `|_| true`, a plain wait for the next settled response. A named function, or a
+# description that is not one string literal, passes it.
+if ! find table/tests window/tests -name '*.rs' -exec perl -0777 -ne '
+  # The line a match starting at byte `at` begins on, and the line just above it.
+  sub line { 1 + (substr($_, 0, $_[0]) =~ tr/\n//) }
+  sub above { (split /\n/, substr($_, 0, $_[0]), -1)[-2] // "" }
+  sub found { print "$ARGV:", line($_[0]), ": $_[1]\n"; $found = 1 }
+  while (/read_dir\([^;{]*?\)\s*\.into_iter\(\)\s*\.flatten\(\)/g) {
+    my $at = $-[0];
+    next if above($at) =~ m{^\s*// Best effort:};
+    found($at, "a walk that skips what it cannot list: use support::files::walk, or mark a cleanup // Best effort:");
+  }
+  while (/\.until\(\s*"[^"]*",\s*\|_\w*\|(?!\s*true\s*\))/g) {
+    found($-[0], "a wait that ignores its response: judge the response until gives the closure");
+  }
+  END { exit($found ? 1 : 0) }
+' {} +; then
+  echo "error: the tests' sources hold the forms above" >&2
+  failed=true
+fi
+
+if $failed; then
+  exit 1
+fi
+echo "check-tests: passed"
