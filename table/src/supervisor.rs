@@ -20,6 +20,20 @@
 //! same gets nothing more. A client still open that has not called the table in time is
 //! left open: the owner is told how to look at it. Nothing retries by itself.
 //!
+//! **Where each seat stands.** The supervisor keeps, for the owner's window alone, whether
+//! each seat whose client it started is arriving, at the table or missing
+//! ([`Presence`]), and tells the table, which tells the window and no seat. A seat is
+//! arriving from the moment its client is started until its session first calls the table.
+//! It is missing when its client ended, its session stopped waiting, or it did not arrive.
+//! Nothing of this is stored: it starts again with each sitting.
+//!
+//! **Bringing a seat back.** The owner asks from the window's panel, and one press does the
+//! least that can work. A client whose terminal is still open, as one whose session stopped
+//! waiting is, gets the returning line typed again. One that ended is continued, or started
+//! afresh, by the rule above. Its controller and epoch stay the same, so its open work waits
+//! for it. Until its session calls the table, the seat is on its way back; a return that
+//! fails says so, and the terminal says why, and nothing more is started for it.
+//!
 //! **Coming back after a sitting that was killed.** The window ends with the command,
 //! however it ends ([`Windowing::in_a_sitting`]); the clients do not. The next start of
 //! the table ends what its own `tmux` server still runs before its clients start
@@ -55,7 +69,7 @@ use crate::console::Windowing;
 use crate::handing::Handing;
 use crate::running::Wake;
 use crate::seat_windows::Captures;
-use crate::table::{Caller, Controller, Lapse, Table, capitalized};
+use crate::table::{Caller, Controller, Lapse, Presence, Table, capitalized};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -126,10 +140,13 @@ pub struct Seat {
     pub file: PathBuf,
 }
 
-/// A seat whose client the sitting started, and how its latest session started.
+/// A seat whose client the sitting started, how its latest session started, and where it
+/// stands.
 struct Started {
     seat: Seat,
     start: Start,
+    /// Where it stands, while it is not at the table.
+    standing: Option<Presence>,
 }
 
 /// The owner's window, while the sitting holds it.
@@ -235,6 +252,8 @@ pub struct Supervisor {
     changing: Arc<Mutex<()>>,
     /// What changes who plays each seat, once the sitting has begun.
     seats: Option<Changing>,
+    /// Whether where the seats stand changed since the table was last told.
+    moved: bool,
     /// How long a seat's session has, once the scene has ended, to read the ending.
     ending_limit: Duration,
     /// Set once the scene has ended: the clients still to close.
@@ -262,6 +281,7 @@ impl Supervisor {
             replaced: HashMap::new(),
             changing: Arc::new(Mutex::new(())),
             seats: None,
+            moved: true,
             ending_limit: ENDING_LIMIT,
             ending: None,
         }
@@ -382,6 +402,7 @@ impl Supervisor {
             self.started.push(Started {
                 seat: seat.clone(),
                 start,
+                standing: Some(Presence::Arriving),
             });
         }
         if !arriving.is_empty() {
@@ -424,7 +445,9 @@ impl Supervisor {
         if let Some(earlier) = self.replaced.insert(seat.to_owned(), next.clone()) {
             earlier.store(true, Ordering::SeqCst);
         }
+        // No client of the seat stands anywhere now: a new one arrives, or none plays it.
         self.started.retain(|started| started.seat.seat != seat);
+        self.moved = true;
         next
     }
 
@@ -438,6 +461,7 @@ impl Supervisor {
             self.started.push(Started {
                 seat: incoming.clone(),
                 start: Start::Fresh,
+                standing: Some(Presence::Arriving),
             });
         }
         let hearing = self.hearing();
@@ -786,6 +810,16 @@ impl Supervisor {
             .started
             .iter()
             .position(|started| started.seat.file == file);
+        // A seat on its way back that does not arrive could not be brought back.
+        let returning =
+            seat.is_some_and(|seat| self.started[seat].standing == Some(Presence::Returning));
+        let not_back = |words: String| {
+            if returning {
+                format!("{name} could not be brought back: {words}")
+            } else {
+                words
+            }
+        };
         let file = crate::admission::shell_word(file.display());
         let launcher = crate::admission::shell_word(self.launcher.display());
         match heard {
@@ -803,9 +837,9 @@ impl Supervisor {
             Heard::EndedBeforeCalling => match seat {
                 // A stopped sitting starts no client, and its own closing ended this one.
                 _ if self.halted => String::new(),
-                Some(seat) if self.started[seat].start == Start::Resumed => {
-                    self.started[seat].start = Start::Fresh;
-                    let seat = self.started[seat].seat.clone();
+                Some(at) if self.started[at].start == Start::Resumed => {
+                    self.started[at].start = Start::Fresh;
+                    let seat = self.started[at].seat.clone();
                     match self.terminals.open(
                         &seat.seat,
                         &self.launcher,
@@ -821,32 +855,182 @@ impl Supervisor {
                                  it, which the table brings up to date.\n"
                             )
                         }
-                        Err(why) => format!(
-                            "{name}'s session could not be continued, and no fresh one could \
-                             be started: {why}\n"
-                        ),
+                        Err(why) => {
+                            self.lose(Some(at));
+                            not_back(format!(
+                                "{name}'s session could not be continued, and no fresh one \
+                                 could be started: {why}\n"
+                            ))
+                        }
                     }
                 }
-                _ => format!(
-                    "{name}'s client ended before it called the table, and nothing more is \
-                     started for it. To see why, run it by hand: {launcher} --launch {file}\n"
-                ),
+                _ => {
+                    self.lose(seat);
+                    not_back(format!(
+                        "{name}'s client ended before it called the table, and nothing more \
+                         is started for it. To see why, run it by hand: {launcher} --launch \
+                         {file}\n"
+                    ))
+                }
             },
-            Heard::NotReady(missing) => format!(
-                "{name} was not ready after {} seconds: {missing}. Its client stays open.\n{}\n",
-                self.patience.as_secs(),
-                self.terminals.watching()
-            ),
-            Heard::Called => String::new(),
-            Heard::Silent => format!(
-                "{name}'s client is open but has not called the table in {} seconds, as when \
+            Heard::NotReady(missing) => {
+                self.lose(seat);
+                not_back(format!(
+                    "{name} was not ready after {} seconds: {missing}. Its client stays \
+                     open.\n{}\n",
+                    self.patience.as_secs(),
+                    self.terminals.watching()
+                ))
+            }
+            Heard::Called => {
+                let Some(seat) = seat else {
+                    return String::new();
+                };
+                let started = &mut self.started[seat];
+                match started.standing {
+                    Some(Presence::Arriving) => {
+                        started.standing = None;
+                        self.moved = true;
+                        String::new()
+                    }
+                    Some(Presence::Returning) => {
+                        started.standing = None;
+                        self.moved = true;
+                        format!("{name} is back at the table.\n")
+                    }
+                    _ => String::new(),
+                }
+            }
+            Heard::Silent => {
+                self.lose(seat);
+                not_back(format!(
+                    "{name}'s client is open but has not called the table in {} seconds, as when \
                  it is at a usage limit. Nothing replaces it, and its session stays open: look \
                  at it in its window, {}.\n{}\n",
-                self.patience.as_secs(),
-                seat.map_or("", |seat| self.started[seat].seat.seat.as_str()),
-                self.terminals.watching()
-            ),
+                    self.patience.as_secs(),
+                    seat.map_or("", |seat| self.started[seat].seat.seat.as_str()),
+                    self.terminals.watching()
+                ))
+            }
         }
+    }
+
+    /// The seat at `seat` of those started went missing: on its way back, it could not be
+    /// brought back.
+    fn lose(&mut self, seat: Option<usize>) {
+        let Some(started) = seat.map(|seat| &mut self.started[seat]) else {
+            return;
+        };
+        started.standing = Some(match started.standing {
+            Some(Presence::Returning) => Presence::NotBroughtBack,
+            _ => Presence::Missing,
+        });
+        self.moved = true;
+    }
+
+    /// Tell `table` where the seats stand, if that changed since it was last told: the
+    /// owner's window alone learns it.
+    pub fn stand(&mut self, table: &mut Table) {
+        if !self.moved || self.leaving || self.halted {
+            return;
+        }
+        self.moved = false;
+        let standing: Vec<(&str, Presence)> = self
+            .started
+            .iter()
+            .filter_map(|started| Some((started.seat.seat.as_str(), started.standing?)))
+            .collect();
+        table.seats_stand(&standing);
+    }
+
+    /// Bring back the seat `seat`, which the owner asked for from the window, if it is
+    /// missing: its client's terminal still open gets the returning line typed again, and
+    /// one that ended is continued, or started afresh, by the rule every start follows.
+    /// What to tell the owner.
+    fn bring_back(&mut self, seat: &str) -> String {
+        let Some(at) = self
+            .started
+            .iter()
+            .position(|started| started.seat.seat == seat)
+        else {
+            return String::new();
+        };
+        let missing = self.started[at].standing.is_some_and(Presence::missing);
+        self.moved = true;
+        if !missing {
+            return String::new();
+        }
+        self.started[at].standing = Some(Presence::Returning);
+        let started = &self.started[at];
+        let name = started.seat.name.clone();
+        let file = started.seat.file.clone();
+        let open = self.terminals.is_open(seat)
+            && self.terminals.epoch(seat) == Some(crate::clients::epoch_of(&file));
+        if open {
+            let arriving = match self.terminals.returning(seat, &file) {
+                Ok(arriving) => arriving,
+                Err(why) => {
+                    self.lose(Some(at));
+                    return format!("{name} could not be brought back: {why}\n");
+                }
+            };
+            // No launcher started this session again: if it ends before it calls, it is
+            // not continued or replaced, and nothing more is started for it.
+            self.started[at].start = Start::Fresh;
+            self.hear_return(name.clone(), arriving);
+            return format!(
+                "Bringing {name} back: its client is still open, so the returning line is \
+                 typed into it again.\n"
+            );
+        }
+        let start = Start::of(&file);
+        self.started[at].start = start;
+        match self
+            .terminals
+            .open(seat, &self.launcher, start, &file, &self.captures.0)
+        {
+            Ok(arriving) => {
+                self.arrive(name.clone(), arriving);
+                format!(
+                    "Bringing {name} back: {} its session.\n",
+                    match start {
+                        Start::Fresh => "starting",
+                        Start::Resumed => "continuing",
+                    }
+                )
+            }
+            Err(why) => {
+                self.lose(Some(at));
+                format!("{name} could not be brought back: {why}\n")
+            }
+        }
+    }
+
+    /// Type the returning line into `arriving`'s client, open in its terminal, and hear, on
+    /// a thread of its own, whether its session calls the table again.
+    fn hear_return(&mut self, name: String, arriving: Arriving) {
+        let terminals = self.terminals.clone();
+        let stopped = self.stopped.clone();
+        let wake = self.wake.clone();
+        let patience = self.patience;
+        let replaced = self
+            .replaced
+            .entry(arriving.seat.clone())
+            .or_default()
+            .clone();
+        std::thread::spawn(move || {
+            terminals.type_line(&arriving.seat, crate::admission::RESUMING);
+            let file = arriving.file.clone();
+            // A client replaced or closed meanwhile is heard no more.
+            let stopped = || stopped.load(Ordering::SeqCst) || replaced.load(Ordering::SeqCst);
+            terminals.first_call(&arriving, patience, &stopped, &mut |heard| {
+                wake.tell(Told::Seat(SeatNews {
+                    name: name.clone(),
+                    file: file.clone(),
+                    heard,
+                }));
+            });
+        });
     }
 
     /// A seat's inspection failed: stop the sitting, closing every seat's client at once,
@@ -881,6 +1065,7 @@ impl Supervisor {
     /// Bring the owner's notices up to date after the seats' requests: what to tell them.
     pub fn tended(&mut self, table: &mut Table) -> String {
         let lapses = table.lapses();
+        let brought_back = table.brought_back();
         // Once the scene has ended, the seats' clients end as they are meant to.
         if self.leaving || self.halted || self.ending.is_some() {
             return String::new();
@@ -892,19 +1077,47 @@ impl Supervisor {
                 .iter()
                 .find(|control| control.seat == seat)
                 .map_or_else(|| seat.to_owned(), |control| capitalized(control.pc));
+            let started = self
+                .started
+                .iter()
+                .position(|started| started.seat.seat == seat);
             match lapse {
                 Lapse::StoppedWaiting => {
                     out.push_str(&format!(
-                        "Only you see this: {who}'s session stopped waiting.\n"
+                        "Only you see this: {who}'s session stopped waiting. Bring it back \
+                         from the window's panel.\n"
                     ));
+                    self.lapsed(started);
                 }
-                Lapse::Ended | Lapse::EndedAfterTheScene => {
+                Lapse::Ended => {
+                    out.push_str(&format!(
+                        "Only you see this: {who}'s client has ended. Bring it back from the \
+                         window's panel.\n"
+                    ));
+                    self.lapsed(started);
+                }
+                Lapse::EndedAfterTheScene => {
                     out.push_str(&format!("Only you see this: {who}'s client has ended.\n"));
                 }
                 Lapse::WaitedOwing { .. } => {}
             }
         }
+        for seat in brought_back {
+            out.push_str(&self.bring_back(seat));
+        }
         out
+    }
+
+    /// The session of the seat at `seat` of those started stopped listening: it is
+    /// missing, unless it is on its way back, which hears for itself whether it arrives.
+    fn lapsed(&mut self, seat: Option<usize>) {
+        let Some(started) = seat.map(|seat| &mut self.started[seat]) else {
+            return;
+        };
+        if started.standing != Some(Presence::Returning) {
+            started.standing = Some(Presence::Missing);
+            self.moved = true;
+        }
     }
 
     /// Once the scene at `table` has ended, close each seat's client after its session has

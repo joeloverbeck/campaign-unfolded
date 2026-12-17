@@ -9,7 +9,7 @@
 //! as the window leaving: the console plays the seat again.
 
 use bevy::prelude::*;
-use campaign_table::View;
+use campaign_table::{SeatPresence, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
@@ -69,6 +69,12 @@ pub enum Heard {
     Chose(Result<String, String>),
     /// The table's answer to the owner's request to end the scene, in the same form.
     Stopped(Result<String, String>),
+    /// In a sitting, each seat that is not at the table, and where it stands: the owner's
+    /// window alone is told.
+    Seats(Vec<SeatPresence>),
+    /// The table's answer to the owner's request to bring a missing seat back, in the same
+    /// form as `Answered`.
+    BroughtBack(Result<String, String>),
 }
 
 /// The table, as the window reaches it.
@@ -127,6 +133,15 @@ impl Table {
         self.send_as(
             json!({"op": "end_scene", "key": "end_scene"}),
             Heard::Stopped,
+        );
+    }
+
+    /// Ask the table to bring back the missing seat the window shows as `name`, as the
+    /// owner's window alone may, as `send` does: its answer is the sitting panel's.
+    pub fn bring_back(&self, name: &str) {
+        self.send_as(
+            json!({"op": "bring_back", "seat": name}),
+            Heard::BroughtBack,
         );
     }
 
@@ -209,6 +224,10 @@ fn follow(launch: &Launch, identity: &OnceLock<String>, posting: &Posting) {
                             "The window could not read its seat: {error}"
                         )));
                     }
+                }
+                // Where the seats stand comes with each follow in a sitting.
+                if let Ok(seats) = serde_json::from_value(answer["seats"].clone()) {
+                    posting.post(Heard::Seats(seats));
                 }
             }
             Some("replaced") => {}

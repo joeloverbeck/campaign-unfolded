@@ -784,3 +784,150 @@ fn a_table_program_without_cargo_s_dep_info_is_refused() {
     std::fs::write(&program, "").unwrap();
     support::built_before(&program);
 }
+
+/// What the GM and Garrow observe of one beat while Maren's session comes and goes, or not
+/// at all: each context they read, each answer to their waits and their requests, and each
+/// refusal, in order. The window plays Ilse. The GM waits after opening the beat, Garrow
+/// waits while his own question waits and again after his say, and Maren waits before her
+/// say. With `comes_and_goes`, Maren's session first arrives only after Garrow has asked,
+/// then ends, the window asks to bring her back, and a new session returns to her seat,
+/// all while the GM's and Garrow's waits are held: whether any of that woke them.
+fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = window::launch(data.path(), SEATED);
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren_file = owner.seat_file("Maren Esk");
+    owner.sees("Nothing needs your response now.");
+    let file = window::opens(&mut owner, data.path());
+    let window = Window::joins(&file);
+    owner.sees("You play Ilse Varrow in the window now.");
+    let mut seen = Vec::new();
+    let mut gm = Agent::launch(&gm);
+    let mut garrow = Agent::launch(&garrow);
+    let mut maren = (!comes_and_goes).then(|| Agent::launch(&maren_file));
+    if let Some(maren) = &mut maren {
+        acts(maren, "get_context", json!({}));
+    }
+    support::free::opens(&mut gm, 1, support::free::MILL);
+    seen.push(acts(&mut gm, "get_context", json!({})));
+    let gm_waits = support::free::waits(gm);
+    until_sessions_wait(&mut owner, 1);
+    seen.push(acts(&mut garrow, "get_context", json!({})));
+    let question = json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true});
+    seen.push(acts(&mut garrow, "ask_gm", question));
+    let (mut gm, woke) = gm_waits.join().unwrap();
+    seen.push(woke.clone());
+    let asked = number_in(after(&woke, "Answer question "));
+    let garrow_waits = support::free::waits(garrow);
+    let asking = "Garrow Teague: handed over, held by a session: waiting for the answer to its \
+                  question";
+    owner.until_seats(asking);
+    // Maren arrives, and waits before her say: she is answered at once with it.
+    let mut maren = maren.unwrap_or_else(|| Agent::launch(&maren_file));
+    acts(&mut maren, "get_context", json!({}));
+    acts(&mut maren, "wait_for_event", json!({}));
+    owner.until_seats(asking);
+    let mut woken = false;
+    if comes_and_goes {
+        // Maren's session ends, the window asks for her to be brought back, and a new
+        // session returns to her seat.
+        support::free::ends(maren);
+        owner.sees("Only you see this: Maren Esk's session has ended.");
+        window.asks(json!({"op": "bring_back", "seat": "Maren Esk"}));
+        maren = Agent::launch(&maren_file);
+        acts(&mut maren, "get_context", json!({}));
+        std::thread::sleep(Duration::from_millis(500));
+        woken = garrow_waits.is_finished();
+        if woken {
+            owner.leaves();
+            return (seen, woken);
+        }
+        owner.until_seats(asking);
+    }
+    let answer =
+        json!({"question": asked, "kind": "can_tell", "words": "Nothing more than you see."});
+    seen.push(acts(&mut gm, "answer_question", answer));
+    let (mut garrow, woke) = garrow_waits.join().unwrap();
+    seen.push(woke);
+    let say = json!({"beat": 1, "attempt": "Try the barred door again."});
+    seen.push(acts(&mut garrow, "say", say));
+    let garrow_waits = support::free::waits(garrow);
+    until_sessions_wait(&mut owner, 1);
+    acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
+    let said = window.asks(json!({"op": "say", "key": "ilse-1", "beat": 1, "pass": true}));
+    assert_eq!(said["status"], "accepted", "{said}");
+    seen.push(acts(&mut gm, "get_context", json!({})));
+    let parts = json!([{"words": "Garrow's attempt goes as hoped."}]);
+    let resolved = json!({"beat": 1, "pc": "Garrow Teague", "parts": parts});
+    seen.push(acts(&mut gm, "narrate_outcome", resolved));
+    seen.push(support::free::opens(&mut gm, 2, "The rain eases."));
+    let (mut garrow, woke) = garrow_waits.join().unwrap();
+    seen.push(woke);
+    let late = json!({"beat": 1, "attempt": "Climb the wheel."});
+    seen.push(support::free::refused(&mut garrow, "say", late));
+    seen.push(acts(&mut garrow, "get_context", json!({})));
+    seen.push(acts(&mut gm, "get_context", json!({})));
+    owner.leaves();
+    (seen, woken)
+}
+
+#[test]
+fn every_other_seat_observes_the_same_with_and_without_a_seat_arriving_dropping_and_returning_and_none_of_it_wakes_a_seat()
+ {
+    let (without, _) = observed(false);
+    let (with, woken) = observed(true);
+
+    assert!(!woken, "Maren's coming and going woke Garrow's held wait");
+    assert_eq!(without.len(), 14, "{without:#?}");
+    assert_eq!(
+        with, without,
+        "The GM's and Garrow's contexts, wait answers, answers and refusals, compared whole"
+    );
+}
+
+#[test]
+fn a_session_that_asks_to_bring_a_seat_back_or_to_learn_where_seats_stand_is_refused_in_words_that_name_no_controller()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = window::launch(data.path(), SEATED);
+    let garrow = owner.seat_file("Garrow Teague");
+    owner.sees("Nothing needs your response now.");
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(&garrow).unwrap()).unwrap();
+    let socket = std::path::PathBuf::from(launch["socket"].as_str().unwrap());
+    let never = AtomicBool::new(false);
+    let joined = window::ask(
+        &socket,
+        &json!({"op": "join", "credential": launch["credential"], "session": null}),
+        &never,
+    )
+    .unwrap();
+    let session = joined["identity"].as_str().unwrap().to_owned();
+    let as_a_session = |request: Value| {
+        let mut request = request;
+        request["identity"] = json!(session);
+        window::ask(&socket, &request, &never).unwrap()
+    };
+    let brought = as_a_session(json!({"op": "bring_back", "seat": "Maren Esk"}));
+    let followed = as_a_session(json!({"op": "follow"}));
+    let read = as_a_session(json!({"op": "context"}));
+    // The window may ask; at a table with no sitting, no seat is missing.
+    let file = window::opens(&mut owner, data.path());
+    let window = Window::joins(&file);
+    owner.sees("You play Ilse Varrow in the window now.");
+    let asked = window.asks(json!({"op": "bring_back", "seat": "Maren Esk"}));
+    owner.leaves();
+
+    refused_in_seat_terms(&brought);
+    assert_eq!(followed["status"], "refused", "{followed}");
+    let reason = followed["reason"].as_str().unwrap();
+    for word in CONTROL_WORDS {
+        assert!(!holds(reason, word), "{word:?} in {reason:?}");
+    }
+    assert!(
+        read.get("seats").is_none(),
+        "A seat's read holds no seats: {read}"
+    );
+    assert_eq!(asked["status"], "refused", "{asked}");
+    assert_eq!(asked["reason"], "Maren Esk is not missing.");
+}
