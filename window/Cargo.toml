@@ -36,3 +36,6 @@ unfolded-seat-client = { git = "https://github.com/joeloverbeck/unfolded-tableto
 # window reader, over the X11 connection it takes.
 unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8d470d27906b4ff5ec2986fda3fe673b450331ab" }
 x11rb = "0.13.2"
+# A sitting's tests pack the public sample of a private rehearsal into its party archive,
+# as the table's own tests do.
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -12,6 +12,12 @@
 //! waits are answered as when any table closes, so no seat is told that the owner left,
 //! and the table stops. What the window keeps, the drafts and how far the conversation was
 //! read, it saves as the owner goes, so a window that fails loses none of it.
+//!
+//! **A failed inspection stops the sitting.** Once a seat's inspection after its first call
+//! fails, every seat's client is closed at once, as leaving closes them, and the table ends
+//! every session as it does when it closes, so no seat learns why. The window stays open
+//! with what it shows, told only that the sitting has stopped and that the terminal holds
+//! the report; the owner reads on, and closing it leaves as ever.
 
 use crate::admission::Client;
 use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals};
@@ -23,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// What the supervisor hears on its threads, which wakes the running table.
@@ -36,6 +43,9 @@ pub enum Told {
     Seat(SeatNews),
     /// Everything the sitting held is closed: what to tell the owner of it.
     Closed(String),
+    /// Every seat's client is closed after the sitting stopped: what to tell the owner of
+    /// it.
+    ClientsClosed(String),
 }
 
 /// What became of one seat's client as it started.
@@ -81,6 +91,10 @@ pub struct Supervisor {
     /// Set once the sitting is left: the threads that wait for the clients stop.
     stopped: Arc<AtomicBool>,
     leaving: bool,
+    /// Set once a seat's inspection has failed: the sitting has stopped.
+    halted: bool,
+    /// The thread that closes every seat's client after the sitting stopped.
+    closing: Option<JoinHandle<()>>,
     /// Where the launchers' lines to type are kept while the clients start.
     captures: Arc<Captures>,
 }
@@ -98,6 +112,8 @@ impl Supervisor {
             windows: 0,
             stopped: Arc::new(AtomicBool::new(false)),
             leaving: false,
+            halted: false,
+            closing: None,
             captures: Arc::new(Captures::new()),
         }
     }
@@ -200,6 +216,11 @@ impl Supervisor {
         if self.leaving {
             return String::new();
         }
+        if self.halted {
+            return "The sitting has stopped. Close the window to leave; Ctrl-C here does the \
+                    same.\n"
+                .to_owned();
+        }
         "This sitting is played at the window. To leave for now, press Leave for now in its \
          panel or close the window; Ctrl-C here does the same.\n"
             .to_owned()
@@ -225,9 +246,19 @@ impl Supervisor {
                     String::new()
                 }
             }
-            Told::Seat(_) | Told::Closed(_) if self.leaving => String::new(),
-            Told::Seat(news) => self.seat_news(news),
+            Told::Seat(_) | Told::Closed(_) | Told::ClientsClosed(_) if self.leaving => {
+                String::new()
+            }
+            Told::Seat(news) => {
+                let failed = news.heard == Heard::Inspected(false);
+                let mut said = self.seat_news(news);
+                if failed {
+                    said.push_str(&self.halt());
+                }
+                said
+            }
             Told::Closed(words) => words,
+            Told::ClientsClosed(words) => format!("{words}Every seat's client is closed.\n"),
         }
     }
 
@@ -257,10 +288,36 @@ impl Supervisor {
         }
     }
 
+    /// A seat's inspection failed: stop the sitting, closing every seat's client at once,
+    /// while the window stays open to read. What to tell the owner now.
+    fn halt(&mut self) -> String {
+        if self.halted {
+            return String::new();
+        }
+        self.halted = true;
+        // The clients still starting are given up on.
+        self.stopped.store(true, Ordering::SeqCst);
+        let terminals = self.terminals.clone();
+        let wake = self.wake.clone();
+        self.closing = Some(std::thread::spawn(move || {
+            let said = closed(&terminals);
+            wake.tell(Told::ClientsClosed(said));
+        }));
+        "The sitting has stopped: a seat was given what it should not have, so every \
+         seat's client is being closed, and no seat is told why. Read the report before you \
+         start this table again. The window stays open for you to read; close it to leave.\n"
+            .to_owned()
+    }
+
+    /// Whether the sitting has stopped after a failed inspection.
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
     /// Bring the owner's notices up to date after the seats' requests: what to tell them.
     pub fn tended(&mut self, table: &mut Table) -> String {
         let lapses = table.lapses();
-        if self.leaving {
+        if self.leaving || self.halted {
             return String::new();
         }
         let controls = table.controls();
@@ -309,19 +366,16 @@ impl Supervisor {
         let window = self.window.take();
         let terminals = self.terminals.clone();
         let wake = self.wake.clone();
+        let closing = self.closing.take();
         std::thread::spawn(move || {
             if let Some(window) = window {
                 end_window(&window.child);
             }
-            let open = terminals.windows();
-            let mut said = String::new();
-            for seat in terminals.close(&open) {
-                said.push_str(&format!(
-                    "{seat}'s client did not end at Ctrl-C; its terminal was ended.\n"
-                ));
+            // Clients being closed since the sitting stopped are closed first.
+            if let Some(closing) = closing {
+                let _ = closing.join();
             }
-            terminals.end();
-            wake.tell(Told::Closed(said));
+            wake.tell(Told::Closed(closed(&terminals)));
         });
         format!("{cause}: leaving for now, and closing the window and every seat's client.\n")
     }
@@ -338,6 +392,19 @@ impl Supervisor {
             name = self.name
         )
     }
+}
+
+/// Close every seat's client and end their server: what to tell the owner of it.
+fn closed(terminals: &Terminals) -> String {
+    let open = terminals.windows();
+    let mut said = String::new();
+    for seat in terminals.close(&open) {
+        said.push_str(&format!(
+            "{seat}'s client did not end at Ctrl-C; its terminal was ended.\n"
+        ));
+    }
+    terminals.end();
+    said
 }
 
 /// End the window: ask it to stop, and stop it after five seconds.

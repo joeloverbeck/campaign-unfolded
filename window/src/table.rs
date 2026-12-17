@@ -59,6 +59,9 @@ pub enum Heard {
     Seat(Box<View>),
     /// The window no longer plays its seat, or cannot reach the table: the table's words.
     Gone(String),
+    /// The sitting stopped after a seat's inspection failed: nothing more reaches the
+    /// window, which reads on. The table's words.
+    SittingStopped(String),
     /// The table's answer to what the window sent: its words when it did what the window
     /// asked, or why it did not.
     Answered(Result<String, String>),
@@ -209,6 +212,7 @@ fn follow(launch: &Launch, identity: &OnceLock<String>, posting: &Posting) {
                 }
             }
             Some("replaced") => {}
+            Some("stopped") => return posting.post(Heard::SittingStopped(reason(&answer))),
             _ => return posting.post(Heard::Gone(reason(&answer))),
         }
         request = json!({"op": "follow", "identity": joined});
