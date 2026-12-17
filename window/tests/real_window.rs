@@ -5,7 +5,9 @@
 //! entry, which shows that nothing else draws the sleeping window. The window's pixels are
 //! read through the shared window reader. And real keyboard typing, which xdotool sends
 //! through the X server as a keyboard does, reaches the composer, and its chords turn the
-//! composer to a question and switch the theme.
+//! composer to a question and switch the theme. Words dragged over with the pointer, and
+//! words selected with Shift and the arrows, are kept exactly, and what Ctrl+C copies is read
+//! from the display's clipboard by another program.
 //!
 //! Opt-in and outside CI: `scripts/real-window` runs it on an isolated display that Xvfb
 //! serves. It needs `DISPLAY` to name an X11 display, and says so in plain words when none
@@ -29,7 +31,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux, ConnectionExt,
-    EventMask, MapState, PropMode, Window,
+    CreateWindowAux, EventMask, MapState, PropMode, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -145,6 +147,60 @@ impl Display {
             .clear_area(true, window, 0, 0, 0, 0)
             .unwrap();
         self.connection.flush().unwrap();
+    }
+
+    /// What the display's clipboard holds as text, read as another program reads it: asked
+    /// of whoever holds the clipboard, through the X server. None when nobody holds it.
+    fn clipboard(&self) -> Option<String> {
+        let connection = &self.connection;
+        let root = connection.setup().roots[0].root;
+        let reader = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                reader,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        let (clipboard, text, into) = (
+            self.atom("CLIPBOARD"),
+            self.atom("UTF8_STRING"),
+            self.atom("CAMPAIGN_WINDOW_READ"),
+        );
+        connection
+            .convert_selection(reader, clipboard, text, into, x11rb::CURRENT_TIME)
+            .unwrap();
+        connection.flush().unwrap();
+        let started = Instant::now();
+        let given = loop {
+            match connection.poll_for_event().unwrap() {
+                Some(Event::SelectionNotify(notice)) if notice.requestor == reader => {
+                    break notice.property != x11rb::NONE;
+                }
+                Some(_) => {}
+                None if started.elapsed() > Duration::from_secs(5) => break false,
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        let read = given.then(|| {
+            let property = connection
+                .get_property(true, reader, into, AtomEnum::ANY, 0, u32::MAX / 4)
+                .unwrap()
+                .reply()
+                .unwrap();
+            String::from_utf8(property.value).expect("The clipboard's text is UTF-8")
+        });
+        connection.destroy_window(reader).unwrap();
+        connection.flush().unwrap();
+        read
     }
 
     /// Ask the window to close, as its close button does.
@@ -395,6 +451,63 @@ impl<'a> Run<'a> {
         for step in steps {
             xdotool(step);
         }
+    }
+
+    /// Move the pointer to `from` in the window, in its pixels, press its left button, drag
+    /// it to `to` and let go, as a hand does, through the X server.
+    fn drags(&self, from: (u32, u32), to: (u32, u32)) {
+        let window = self.window.to_string();
+        let at = |(x, y): (u32, u32)| {
+            xdotool(&[
+                "mousemove",
+                "--window",
+                &window,
+                &x.to_string(),
+                &y.to_string(),
+            ]);
+            std::thread::sleep(Duration::from_millis(60));
+        };
+        at(from);
+        xdotool(&["mousedown", "1"]);
+        std::thread::sleep(Duration::from_millis(60));
+        let steps = 8;
+        for step in 1..=steps {
+            let along = |start: u32, end: u32| {
+                (f64::from(start)
+                    + (f64::from(end) - f64::from(start)) * f64::from(step) / f64::from(steps))
+                .round() as u32
+            };
+            at((along(from.0, to.0), along(from.1, to.1)));
+        }
+        xdotool(&["mouseup", "1"]);
+    }
+
+    /// The texts of the notes the window keeps for Ilse Varrow, as the journal on disk has
+    /// them.
+    fn notes(&self) -> Vec<String> {
+        let file = self
+            ._folder
+            .path()
+            .join("campaign-unfolded/free-play.journal");
+        let Ok(kept) = std::fs::read_to_string(file) else {
+            return Vec::new();
+        };
+        let kept: serde_json::Value = serde_json::from_str(&kept).expect("The journal is JSON");
+        kept["Ilse Varrow"]
+            .as_object()
+            .into_iter()
+            .flat_map(|scenes| scenes.values())
+            .flat_map(|notes| notes.as_array().cloned().unwrap_or_default())
+            .filter_map(|note| note["text"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The frame once it differs from `before` and has stayed the same: what `doing` shows.
+    fn after(&self, before: &RgbImage, since: Instant, doing: &str) -> RgbImage {
+        let (changed, _) = self
+            .changed(before, since)
+            .unwrap_or_else(|_| panic!("The window did not show {doing}"));
+        self.still(changed)
     }
 
     /// What Garrow's seat is told of the scene.
@@ -721,5 +834,179 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     run.closes();
     println!(
         "Real keys typed two lines into the composer; Enter sent nothing, and Ctrl+Enter sent the say as typed. Ctrl+G turned the composer to a question, asked as typed with Ctrl+Enter at once after its last key; a question's draft came back from the say as typed; and Ctrl+T switched the theme."
+    );
+}
+
+/// The words of the GM's opening, the first line of words in the window's ink below the
+/// rail: each as its left and right edge, and the line's middle, in the window's pixels. The
+/// opening is the line's last stretch of drawn columns, after the GM's name and mark; within
+/// it the `count - 1` widest gaps are the spaces between its `count` words.
+fn opening_words(frame: &RgbImage, count: usize) -> (Vec<(u32, u32)>, u32) {
+    let (width, height) = frame.dimensions();
+    let columns = width / 4..width * 3 / 4;
+    // Ink, not the softer colours of labels and the composer's amber.
+    let ink = |x: u32, y: u32| frame.get_pixel(x, y).0.iter().all(|channel| *channel > 180);
+    let drawn = |x: u32, y: u32| frame.get_pixel(x, y).0.iter().any(|channel| *channel > 90);
+    let inked = |y: u32| columns.clone().any(|x| ink(x, y));
+    let top = (height / 10..height / 2)
+        .find(|y| inked(*y))
+        .expect("A line of words below the rail");
+    let bottom = (top..height / 2).find(|y| !inked(*y)).unwrap();
+    // Runs of drawn columns, split by any column with nothing drawn.
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for x in columns {
+        if !(top..bottom).any(|y| drawn(x, y)) {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if x == run.1 + 1 => run.1 = x,
+            _ => runs.push((x, x)),
+        }
+    }
+    // The opening begins after the last gap wider than a space: the one after the GM's mark.
+    let begins = runs
+        .windows(2)
+        .rposition(|pair| pair[1].0 - pair[0].1 > 12)
+        .map_or(0, |at| at + 1);
+    let runs = &runs[begins..];
+    let mut gaps: Vec<(u32, usize)> = runs
+        .windows(2)
+        .enumerate()
+        .map(|(at, pair)| (pair[1].0 - pair[0].1, at))
+        .collect();
+    assert!(
+        gaps.len() + 1 >= count,
+        "The opening shows {} runs: {runs:?}",
+        runs.len()
+    );
+    gaps.sort_by(|one, other| other.cmp(one));
+    let mut spaces: Vec<usize> = gaps[..count - 1].iter().map(|(_, at)| *at).collect();
+    spaces.sort_unstable();
+    let mut words = Vec::new();
+    let mut first = 0;
+    for space in spaces.into_iter().chain([runs.len() - 1]) {
+        words.push((runs[first].0, runs[space].1));
+        first = space + 1;
+    }
+    (words, (top + bottom) / 2)
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn words_dragged_with_the_pointer_or_selected_with_shift_and_the_arrows_are_kept_and_copied_to_the_display_s_clipboard()
+ {
+    let display = Display::connect();
+    let mut run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    let idle = run.drawn();
+    // The say is made ready with a pass, and the words have focus again, two steps back.
+    run.keyboard(&[&["key", "--delay", "200", "Tab", "Tab", "space"]]);
+    let chosen = run.after(&idle, Instant::now(), "the pass chosen");
+    run.keyboard(&[&["key", "--delay", "200", "shift+Tab", "shift+Tab"]]);
+    let ready = run.still(run.frame());
+
+    // The pointer drags from "drums" to "yard" in the opening: the choices show above the
+    // words, in both themes, and Ctrl+J keeps exactly the words dragged.
+    let opening = "Rain drums on the yard of Sallow Mill.";
+    let (words, middle) = opening_words(&chosen, opening.split(' ').count());
+    let dragged = Instant::now();
+    run.drags((words[1].0 + 1, middle), (words[4].1 - 1, middle));
+    let selected = run.after(&ready, dragged, "the words dragged over");
+    keep(&selected, "selection-dark.png");
+    let switched = Instant::now();
+    run.keyboard(&[&["key", "ctrl+t"]]);
+    let light = run.after(&selected, switched, "the light theme");
+    keep(&light, "selection-light.png");
+    let switched = Instant::now();
+    run.keyboard(&[&["key", "ctrl+t"]]);
+    run.after(&light, switched, "the dark theme again");
+    run.keyboard(&[&["key", "ctrl+j"]]);
+    let kept = until("the dragged words in the journal", || {
+        let notes = run.notes();
+        (!notes.is_empty()).then_some(notes)
+    });
+    assert_eq!(
+        kept,
+        ["drums on the yard"],
+        "The words dragged, as they were said"
+    );
+
+    // Alt+Up marks the opening, the last entry in view, in both themes. Ctrl with Shift and
+    // the right arrow selects a word at a time from its start, Shift and the arrow a
+    // character, and Ctrl+J keeps exactly them.
+    let shown = run.still(run.frame());
+    let marking = Instant::now();
+    run.keyboard(&[&["key", "alt+Up"]]);
+    let marked = run.after(&shown, marking, "the entry marked");
+    keep(&marked, "marked-dark.png");
+    let switched = Instant::now();
+    run.keyboard(&[&["key", "ctrl+t"]]);
+    let light = run.after(&marked, switched, "the light theme");
+    keep(&light, "marked-light.png");
+    let switched = Instant::now();
+    run.keyboard(&[&["key", "ctrl+t"]]);
+    run.after(&light, switched, "the dark theme again");
+    run.keyboard(&[&[
+        "key",
+        "--delay",
+        "120",
+        "ctrl+shift+Right",
+        "ctrl+shift+Right",
+        "shift+Right",
+        "shift+Right",
+        "ctrl+j",
+    ]]);
+    let kept = until("the selected words in the journal", || {
+        let notes = run.notes();
+        (notes.len() == 2).then_some(notes)
+    });
+    assert_eq!(
+        kept[1], "Rain drums o",
+        "The words selected, as they were said"
+    );
+
+    // Ctrl+C copies the words selected to the display's clipboard, where another program
+    // reads them. Escape gives the composer's words their focus back, and Ctrl+V pastes them
+    // there; Ctrl+A and Ctrl+X cut what the field holds to the same clipboard, and Ctrl+V
+    // pastes it back. Ctrl+Enter sends it as it was pasted.
+    run.keyboard(&[&[
+        "key",
+        "--delay",
+        "120",
+        "alt+Up",
+        "ctrl+shift+Right",
+        "ctrl+shift+Right",
+        "ctrl+shift+Right",
+        "ctrl+c",
+    ]]);
+    let copied = until("the words on the clipboard", || {
+        display.clipboard().filter(|text| text == "Rain drums on")
+    });
+    assert_eq!(copied, "Rain drums on");
+    run.keyboard(&[
+        &["key", "--delay", "120", "Escape", "ctrl+v"],
+        &["type", "--delay", "30", " the"],
+        &["key", "--delay", "120", "ctrl+a", "ctrl+x"],
+    ]);
+    let cut = until("the cut words on the clipboard", || {
+        display
+            .clipboard()
+            .filter(|text| text == "Rain drums on the")
+    });
+    assert_eq!(cut, "Rain drums on the");
+    run.keyboard(&[&["key", "--delay", "120", "ctrl+v", "ctrl+Return"]]);
+    let said = until("Garrow hearing Ilse's say", || {
+        let heard = run.garrow_hears();
+        heard.contains("Ilse Varrow passes.").then_some(heard)
+    });
+    assert!(
+        said.contains("Ilse Varrow: \"Rain drums on the\""),
+        "The say reached the table as it was pasted:\n{said}"
+    );
+    assert_eq!(run.notes().len(), 2, "Copying kept nothing");
+    keep(&run.still(run.frame()), "selection-pasted.png");
+    run.closes();
+    println!(
+        "The pointer dragged over four words and Ctrl+J kept exactly them; Alt+Up marked the opening, Shift and Ctrl with the arrows selected within it, and Ctrl+J kept exactly what they selected; Ctrl+C copied words that another program read from the display's clipboard, Ctrl+V pasted them into the composer, Ctrl+A and Ctrl+X cut the field to the same clipboard, and the say was sent as pasted."
     );
 }

@@ -165,7 +165,9 @@ impl Running {
     /// held waits as when a table closes, then closes the window and the clients while the
     /// seats' requests are still answered; then the socket closes. A failed inspection
     /// stops the sitting first: every session ends as when the table closes, and the window
-    /// is told that the sitting has stopped, while the table runs on until it is left.
+    /// is told that the sitting has stopped, while the table runs on until it is left. Once
+    /// the scene has ended, each seat's client is closed after its session has read the
+    /// ending, while the table runs on until it is left.
     pub fn sit(
         self,
         table: &mut Table,
@@ -205,6 +207,10 @@ impl Running {
                 // the clients close, and the window reads on.
                 table.stop_sitting();
                 stopped = true;
+            } else {
+                // Once the scene has ended, each seat's client closes as its session reads
+                // the ending, or at the limit, while the window reads on.
+                say(sitting.ending(table));
             }
         }
         table.close();
