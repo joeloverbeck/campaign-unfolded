@@ -222,7 +222,7 @@ impl Prepared {
 
 /// Whether a record of a preparation lies beside the store at `store`, whether or not it
 /// can be read.
-pub(crate) fn prepared(store: &Path) -> bool {
+pub fn prepared(store: &Path) -> bool {
     Prepared::path(store).exists()
 }
 

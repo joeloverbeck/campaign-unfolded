@@ -11,6 +11,9 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
+mod agent_seat;
+
+use agent_seat::{AgentSeat, acts_of, panel_texts};
 use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{
     ALONE, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, EVERYONE, PASS, PRIVATELY, QUESTION, SEND,
@@ -37,7 +40,15 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 /// The window's report and layout as an agent seat reads them.
 struct Seat {
-    socket: PathBuf,
+    seat: AgentSeat,
+}
+
+impl std::ops::Deref for Seat {
+    type Target = AgentSeat;
+
+    fn deref(&self) -> &AgentSeat {
+        &self.seat
+    }
 }
 
 impl Seat {
@@ -50,12 +61,23 @@ impl Seat {
     /// The same, for the window of the PC `pc`, whom the console plays.
     fn opened_as(owner: &mut Owner, data: &Path, socket: &Path, pc: &str) -> Self {
         let log = data.join("campaign-unfolded/free-play.window.log");
-        let earlier = std::fs::read_to_string(&log).unwrap_or_default().len();
+        Self::opened_logging(owner, &log, socket, pc)
+    }
+
+    /// The same, for a table whose window writes `log`.
+    fn opened_logging(owner: &mut Owner, log: &Path, socket: &Path, pc: &str) -> Self {
+        let earlier = std::fs::read_to_string(log).unwrap_or_default().len();
+        // Held before the window starts, so that a window that never gets ready ends too.
+        let seat = Self {
+            seat: AgentSeat {
+                socket: socket.to_owned(),
+            },
+        };
         owner.types("/window");
         owner.sees(&format!("Opening a window for {pc}."));
         let started = Instant::now();
         loop {
-            let said = std::fs::read_to_string(&log).unwrap_or_default();
+            let said = std::fs::read_to_string(log).unwrap_or_default();
             let said = said.get(earlier..).unwrap_or_default();
             if said.contains("\"status\":\"ready\"") {
                 break;
@@ -66,47 +88,7 @@ impl Seat {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-        Self {
-            socket: socket.to_owned(),
-        }
-    }
-
-    fn ask(&self, request: &Value) -> Value {
-        let started = Instant::now();
-        let line = Connection::open(&self.socket)
-            .expect("The window's seat listens")
-            .ask(&request.to_string(), || {
-                if started.elapsed() < PATIENCE {
-                    Ok(())
-                } else {
-                    Err("The window's seat did not answer")
-                }
-            })
-            .expect("The window's seat answers")
-            .expect("The window's seat answers with a line");
-        serde_json::from_slice(&line).expect("The window's seat answers in JSON")
-    }
-
-    /// Let the window draw what the table told it: its seat's response.
-    fn settled(&self) -> Value {
-        self.ask(&json!({"op": "settle"}))
-    }
-
-    /// Settle until the window's report shows what `done` looks for: that response.
-    fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
-        let started = Instant::now();
-        loop {
-            let response = self.settled();
-            if response["settled"] == true && done(&response["observation"]) {
-                return response;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The window never showed {what}: {:#}",
-                response["observation"]
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        seat
     }
 
     /// The window closes, and the console plays Ilse again.
@@ -136,20 +118,6 @@ impl Seat {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-    }
-
-    /// The window's revision, which a request names to act.
-    fn revision(&self) -> Value {
-        let observed = self.ask(&json!({"op": "observe"}));
-        assert_eq!(observed["status"], "observed", "{observed:#}");
-        observed["revision"].clone()
-    }
-
-    /// Press the control or field the composer names `name`, as the pointer does: the
-    /// seat's response.
-    fn activates(&self, name: &str) -> Value {
-        let revision = self.revision();
-        self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
     }
 
     /// Press the composer's control `name`, which must be pressed, and let the window
@@ -215,6 +183,17 @@ impl Seat {
         let settled = self.settled();
         assert_eq!(settled["settled"], true, "{settled:#}");
         settled
+    }
+
+    /// Press the look's control named by `choice` in the sitting panel, opening the folded
+    /// panel first: the window's response once it has settled. The press keeps the panel
+    /// open.
+    fn looks(&self, choice: &str) -> Value {
+        let sitting = &self.settled()["table"]["sitting"];
+        if sitting["folded"] == true && sitting["open"] == false {
+            self.presses("sitting");
+        }
+        self.presses(choice)
     }
 
     /// The window's picture, written to `path`.
@@ -310,6 +289,82 @@ fn stream_region(picture: &image::RgbImage, response: &Value) -> image::RgbImage
 }
 
 /// The first and the last entry of the seat's history that the stream's view shows.
+/// The reader's place in a report: the first entry that shows in the view, and how far
+/// into it, as a share of its height, the view's top is.
+fn place(response: &Value) -> (u64, f64) {
+    let top = &response["table"]["top"];
+    (
+        top["entry"].as_u64().unwrap_or_else(|| panic!("{top}")),
+        top["into"].as_f64().unwrap_or_else(|| panic!("{top}")),
+    )
+}
+
+#[test]
+fn well_up_the_conversation_the_reader_keeps_their_place_as_f11_changes_the_window_between_full_screen_and_maximized()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The owner's desktop, at the size the window is drawn at the studies' share.
+    let moment = Moment::rebuilt("3072x1728");
+    let newest = moment.seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(newest["table"]["viewport"], json!([3072.0, 1728.0]));
+
+    // The reader goes well up the conversation, to a place inside an entry.
+    let mut back = moment.seat.scrolls(2.0);
+    for _ in 0..200 {
+        let (entry, into) = place(&back);
+        if entry <= 12 && (0.1..0.9).contains(&into) {
+            break;
+        }
+        back = moment.seat.scrolls(2.0);
+    }
+    println!("Well up the conversation: {:?}", place(&back));
+    assert_eq!(back["table"]["follows_newest"], false);
+    let (entry, into) = place(&back);
+    assert!(entry > 0, "The view is not at the conversation's start");
+    moment
+        .seat
+        .captures(&moment.picture("reading-well-up-3072x1728.png"));
+
+    // F11 makes the window maximized: smaller by the desktop's bars, which the seat's
+    // desktop leaves clear as the owner's does, and drawn at a smaller scale. The reader's
+    // place stays where it was; and F11 again brings back the full screen, with the place.
+    // The shared seat has no request that resizes its window, so this change of mode is
+    // also the route's change of size.
+    for (way, viewport) in [
+        ("maximized", [3005.0, 1696.0]),
+        ("full screen", [3072.0, 1728.0]),
+    ] {
+        let changed = moment.seat.keys("F11");
+        assert_eq!(changed["table"]["viewport"], json!(viewport), "{way}");
+        assert!(
+            (changed["observation"]["scale"].as_f64().unwrap()
+                - back["observation"]["scale"].as_f64().unwrap())
+            .abs()
+                > 0.01
+                || way == "full screen",
+            "{way}: the scale changes with the window"
+        );
+        let (kept, kept_into) = place(&changed);
+        assert_eq!(
+            kept, entry,
+            "{way}: the same entry stands at the top of the view"
+        );
+        assert!(
+            (kept_into - into).abs() < 0.02,
+            "{way}: the view's top stands as far into it: {kept_into} for {into}"
+        );
+        assert_eq!(changed["table"]["follows_newest"], false, "{way}");
+        moment.seat.captures(&moment.picture(&format!(
+            "reading-well-up-{}-3072x1728.png",
+            way.replace(' ', "-")
+        )));
+    }
+}
+
 fn in_view(response: &Value) -> (u64, u64) {
     let in_view = &response["table"]["in_view"];
     (
@@ -328,12 +383,19 @@ fn mark_of(report: &Value) -> Option<usize> {
 }
 
 impl Drop for Seat {
+    /// The window ends with its test, whether the test passed or failed, and whether its
+    /// seat can still be asked to quit or its folder has gone first.
     fn drop(&mut self) {
         if let Ok(connection) = Connection::open(&self.socket) {
             let _ = connection.ask(r#"{"op":"quit"}"#, || Ok::<(), ()>(()));
         }
+        agent_seat::end_windows_at(&self.socket);
     }
 }
+
+/// Ilse's attempt at her check, and what is at risk in it.
+const HER_ATTEMPT: &str = "Watches her face while she answers, looking for the lie.";
+const HER_RISK: &str = "Odile sees you weighing her, and shuts the door.";
 
 /// The scene at the moment the studies drew, rebuilt from the public scene by scripted
 /// seats, with the owner's window open on it.
@@ -520,6 +582,31 @@ impl Moment {
         Self::played(size, Self::studies_moment)
     }
 
+    /// In beat 1 the GM has called a check on Ilse's attempt, which waits at the tray for
+    /// the owner to roll or withdraw.
+    fn at_her_check(size: &str) -> Self {
+        Self::played(size, |owner, gm, garrow, maren| {
+            opens(gm, 1, MILL);
+            says(garrow, 1, json!({"pass": true}));
+            says(
+                maren,
+                1,
+                json!({"words": "Someone is up in the mill.", "pass": true}),
+            );
+            owner_says(
+                owner,
+                1,
+                &format!("Mistress Fenn, who else is awake? /attempt {HER_ATTEMPT}"),
+            );
+            acts(
+                gm,
+                "call_check",
+                json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+            );
+            owner.sees("Needs your response: Roll the dice for your attempt in beat 1");
+        })
+    }
+
     /// Beat 1 has just opened: nothing has been said, and every PC owes their say.
     fn opening(size: &str) -> Self {
         Self::played(size, |owner, gm, _, _| {
@@ -539,12 +626,12 @@ impl Moment {
         let socket = data.join("window.sock");
         let program = data.join("window-program");
         // The program the console starts: the window, sitting an agent seat in place of
-        // a display.
+        // a display. It is given none: what it copies stays out of the desktop's clipboard.
         support::install_script(
             &program,
             &format!(
-                "#!/usr/bin/env bash\nexec '{}' \"$@\" --agent-seat --seat-size {size} \
-                 --socket '{}'\n",
+                "#!/usr/bin/env bash\nexec env -u DISPLAY -u WAYLAND_DISPLAY '{}' \"$@\" \
+                 --agent-seat --seat-size {size} --socket '{}'\n",
                 env!("CARGO_BIN_EXE_campaign-window"),
                 socket.display()
             ),
@@ -861,7 +948,7 @@ fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_t
 }
 
 #[test]
-fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_measure_in_a_larger_window()
+fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_share_in_a_larger_window()
  {
     let _one = ONE_WINDOW
         .lock()
@@ -870,14 +957,16 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_meas
     let open = moment.seat.until("Maren's say in beat 4", |report| {
         entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
     });
-    // A larger window gives the stream no more width: its sides grow.
+    // A larger window gives the stream the studies' share of its width, 1920 × 1380/3072,
+    // in the middle, laid on whole pixels.
     let layout = &open["table"];
     assert_eq!(layout["viewport"], json!([1920.0, 1080.0]));
-    assert_eq!(layout["stream"]["width"], layout["stream"]["measure"]);
+    assert_eq!(layout["stream"]["measure"], 862.5);
     let width = layout["stream"]["width"].as_f64().unwrap();
-    assert_eq!(
-        layout["stream"]["left"].as_f64().unwrap(),
-        (1920.0 - width) / 2.0
+    assert!((width - 862.5).abs() < 1.0, "{layout:#}");
+    assert!(
+        (layout["stream"]["left"].as_f64().unwrap() - (1920.0 - width) / 2.0).abs() < 1.0,
+        "{layout:#}"
     );
     let revision = open["revision"].clone();
     moment
@@ -892,8 +981,7 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_meas
     let report = &ended["observation"];
     assert_eq!(
         report["notice"],
-        json!({"title": "The scene has ended.",
-               "body": "Nothing more is said here. Close the window when you have read it."})
+        json!({"title": "The scene has ended", "body": "You can still read it, and keep notes from it."})
     );
     assert_eq!(report["waiting"], json!([]), "Nothing is waited for");
     assert_ne!(
@@ -903,13 +991,269 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_meas
     moment
         .seat
         .captures(&moment.picture("the-scene-has-ended-1920x1080.png"));
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     assert_eq!(look_of(&light), ("light".to_owned(), 1.0));
     assert_eq!(light["observation"]["notice"], report["notice"]);
     moment
         .seat
         .captures(&moment.picture("the-scene-has-ended-light-1920x1080.png"));
     let _ = (&mut moment.gm, &mut moment.garrow, &mut moment.maren);
+}
+
+/// Whether `inner` stands inside `outer`, with half a pixel for rounding.
+fn inside(inner: [f64; 4], outer: [f64; 4]) -> bool {
+    inner[0] >= outer[0] - 0.5
+        && inner[1] >= outer[1] - 0.5
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
+/// Take the window's picture as `name` in the dark theme and in the light, and leave it
+/// dark: the light's response. Where the panel is folded and shut it is opened to change
+/// the theme, and shut again with Escape.
+fn in_both_themes(seat: &Seat, pictures: &Path, name: &str) -> Value {
+    std::fs::create_dir_all(pictures).unwrap();
+    let shut = |response: &Value| {
+        let sitting = &response["table"]["sitting"];
+        sitting["folded"] == true && sitting["open"] == false
+    };
+    let dark = seat.settled();
+    assert_eq!(look_of(&dark).0, "dark");
+    seat.captures(&pictures.join(format!("{name}-dark-3072x1728.png")));
+    let mut light = seat.looks("theme-light");
+    if shut(&dark) {
+        light = seat.keys("Escape");
+    }
+    assert_eq!(look_of(&light).0, "light");
+    seat.captures(&pictures.join(format!("{name}-light-3072x1728.png")));
+    seat.looks("theme-dark");
+    if shut(&dark) {
+        seat.keys("Escape");
+    }
+    light
+}
+
+/// `waits` has been answered, within the time the window's tests allow: what it answered.
+fn answered(waits: std::thread::JoinHandle<(Agent, String)>, seat: &str) -> String {
+    let started = Instant::now();
+    while !waits.is_finished() {
+        assert!(started.elapsed() < PATIENCE, "{seat}'s wait was never told");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    waits.join().unwrap().1
+}
+
+#[test]
+fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_the_window_stays_open_to_read()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        seat,
+        gm,
+        maren,
+        pictures,
+        garrow: _garrow,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    // The GM and Maren have nothing to do in beat 4 until Garrow and Ilse have had their
+    // say: they wait for the table.
+    let gm_waits = support::free::waits(gm);
+    let maren_waits = support::free::waits(maren);
+    support::free::until_sessions_wait(&mut owner, 2);
+    let open = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+
+    // At the studies' size and the first step the panel stands where the studies draw it:
+    // from 2290 of 3072, 718 wide, 136 from the top, beside a column 1380 wide from 846.
+    let sitting = &open["table"]["sitting"];
+    assert_eq!(sitting["folded"], false, "{sitting:#}");
+    let panel = rect(&sitting["panel"]["at"]);
+    for (what, found, study) in [("left", panel[0], 2290.0), ("top", panel[1], 136.0)] {
+        assert!((found - study).abs() < 2.0, "The panel's {what}: {panel:?}");
+    }
+    assert!(
+        (panel[2] / 3072.0 - 718.0 / 3072.0).abs() < 0.001,
+        "The panel's share of the window: {panel:?}"
+    );
+    let stream = &open["table"]["stream"];
+    assert!((stream["left"].as_f64().unwrap() - 846.0).abs() < 1.0);
+    assert!((stream["width"].as_f64().unwrap() / 3072.0 - 1380.0 / 3072.0).abs() < 0.001);
+    // The panel holds the text size and the theme, and the rail none of them: it holds the
+    // scene, the beat and the seats.
+    assert_eq!(acts_of(&open), ["end-scene"]);
+    let rail = rect(&open["table"]["rail"]);
+    for control in open["table"]["controls"].as_array().unwrap() {
+        let at = rect(&control["at"]);
+        assert!(inside(at, panel), "{control:#} stands in the panel");
+        assert!(!inside(at, rail), "{control:#} stands in the rail");
+    }
+    assert_eq!(
+        panel_texts(&open),
+        [
+            "This sitting",
+            "only you see this",
+            "End the scene",
+            "Ends it for the whole party. Nothing more can happen in this scene.",
+            "Text",
+            "A\u{2212}",
+            "A+",
+            "Light",
+            "Dark",
+        ]
+    );
+    assert_eq!(sitting["panel"]["whole"], true);
+    in_both_themes(&seat, &pictures, "the-sitting-panel");
+
+    // The first press ends nothing: the panel asks once more in its place, and "Go on
+    // playing" stands out.
+    let asked = seat.presses("end-scene");
+    assert_eq!(asked["observation"]["state"], "playing");
+    assert_eq!(asked["table"]["sitting"]["asked"], true);
+    assert_eq!(acts_of(&asked), ["go-on-playing", "end-it-for-everyone"]);
+    let texts = panel_texts(&asked);
+    assert!(
+        texts.starts_with(&[
+            "This sitting".to_owned(),
+            "only you see this".to_owned(),
+            "End the scene?".to_owned(),
+            "Nothing more can happen in this scene once it ends. Your journal stays.".to_owned(),
+            "Go on playing".to_owned(),
+            "End it for everyone".to_owned(),
+        ]),
+        "{texts:?}"
+    );
+    in_both_themes(&seat, &pictures, "ending-asked-again");
+    let quiet = owner.seats();
+    assert!(!quiet.contains("The scene has ended."), "{quiet}");
+    assert!(
+        !gm_waits.is_finished() && !maren_waits.is_finished(),
+        "Nothing reached a waiting seat"
+    );
+    // "Go on playing" goes back, and so does Escape.
+    let back = seat.presses("go-on-playing");
+    assert_eq!(acts_of(&back), ["end-scene"]);
+    seat.presses("end-scene");
+    let escaped = seat.keys("Escape");
+    assert_eq!(acts_of(&escaped), ["end-scene"]);
+    assert_eq!(escaped["observation"]["state"], "playing");
+
+    // The second press ends the scene for the party: the table records the end, and every
+    // waiting seat is told, as with the console's stop.
+    let before = entries(&seat.settled()["observation"]);
+    seat.presses("end-scene");
+    seat.presses("end-it-for-everyone");
+    let ended = seat.until("the scene's end", |report| report["state"] == "ended");
+    for (who, waits) in [("The GM", gm_waits), ("Maren", maren_waits)] {
+        let told = answered(waits, who);
+        assert!(told.contains(support::free::ENDED), "{who}: {told}");
+    }
+    let recorded = owner.seats();
+    assert!(
+        recorded.contains("\n  The scene has ended.\n"),
+        "The table records the end:\n{recorded}"
+    );
+
+    // The window stays open: it says the scene has ended, the conversation stays as it was
+    // and can be read back, and the panel offers to close the window.
+    let report = &ended["observation"];
+    assert_eq!(
+        report["notice"],
+        json!({"title": "The scene has ended", "body": "You can still read it, and keep notes from it."})
+    );
+    assert!(
+        entries(report).starts_with(&before),
+        "{:#?}",
+        entries(report)
+    );
+    assert_eq!(acts_of(&ended), ["close-window"]);
+    assert!(
+        panel_texts(&ended).starts_with(&[
+            "This sitting".to_owned(),
+            "only you see this".to_owned(),
+            "Close the window".to_owned(),
+            "Everyone has been told that the scene is over. Your journal is kept.".to_owned(),
+        ]),
+        "{:?}",
+        panel_texts(&ended)
+    );
+    in_both_themes(&seat, &pictures, "the-scene-has-ended");
+    let read_back = seat.scrolls(12.0);
+    assert!(
+        place(&read_back).0 < place(&ended).0,
+        "The ended conversation scrolls back"
+    );
+
+    // Closed from the panel, the window ends well and gives the seat back to the console.
+    let revision = seat.settled()["revision"].clone();
+    let closed = seat.ask(&json!({"op": "activate", "revision": revision,
+                                  "choice": "close-window"}));
+    assert_eq!(closed["status"], "exited", "{closed:#}");
+    assert_eq!(closed["ok"], true, "{closed:#}");
+    owner.sees("The window no longer plays Ilse Varrow: you play Ilse Varrow here again.");
+    owner.leaves();
+}
+
+#[test]
+fn folded_the_sitting_panel_is_one_button_in_the_rail_and_opens_over_the_conversation_moving_nothing_until_escape()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::rebuilt("3072x1728");
+    let seat = &moment.seat;
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    seat.looks("text-larger");
+    let whole = seat.looks("text-larger");
+    assert_eq!(look_of(&whole).1, 1.25);
+    assert_eq!(whole["table"]["sitting"]["folded"], false);
+    // At 1.375 the panels fold. The press stood in the panel, which stays open over the
+    // conversation; Escape shuts it.
+    let pressed = seat.looks("text-larger");
+    assert_eq!(look_of(&pressed).1, 1.375);
+    assert_eq!(pressed["table"]["sitting"]["folded"], true);
+    assert_eq!(pressed["table"]["sitting"]["open"], true);
+    let shut = seat.keys("Escape");
+    let sitting = &shut["table"]["sitting"];
+    assert_eq!(sitting["open"], false);
+    assert_eq!(sitting["panel"], Value::Null, "{sitting:#}");
+    assert_eq!(shut["table"]["controls"], json!([]));
+    // Folded, the panel is one button in the rail.
+    assert_eq!(acts_of(&shut), ["sitting"]);
+    let button = &sitting["acts"][0];
+    assert_eq!(button["whole"], true);
+    assert!(inside(rect(&button["at"]), rect(&shut["table"]["rail"])));
+    in_both_themes(seat, &moment.pictures, "the-panels-folded");
+
+    // Opened, it stands over the conversation and moves nothing.
+    let opened = seat.presses("sitting");
+    let sitting = &opened["table"]["sitting"];
+    assert_eq!(sitting["open"], true);
+    let panel = rect(&sitting["panel"]["at"]);
+    let stream = &opened["table"]["stream"];
+    assert!(
+        panel[0] < stream["left"].as_f64().unwrap() + stream["width"].as_f64().unwrap(),
+        "The open panel stands over the conversation: {panel:?}, {stream:#}"
+    );
+    assert_eq!(sitting["panel"]["whole"], true);
+    assert_controls_whole(&opened);
+    assert_eq!(acts_of(&opened), ["sitting", "end-scene"]);
+    for what in ["stream", "view", "top", "in_view", "rail", "composer"] {
+        assert_eq!(
+            opened["table"][what], shut["table"][what],
+            "Opening the panel moved the {what}"
+        );
+    }
+    in_both_themes(seat, &moment.pictures, "the-panels-folded-open");
+    // Escape shuts it, and nothing moved.
+    let shut_again = seat.keys("Escape");
+    assert_eq!(shut_again["table"], shut["table"]);
 }
 
 #[test]
@@ -971,7 +1315,7 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
     moment
         .seat
         .captures(&moment.picture("no-longer-yours-1280x720.png"));
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     assert_eq!(look_of(&light), ("light".to_owned(), 1.0));
     assert_eq!(light["observation"]["notice"], report["notice"]);
     moment
@@ -1228,7 +1572,7 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         rgb(Theme::Dark.palette().card),
         "The composer stands on the dark theme's card"
     );
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     unchanged(&light, "A switch of theme");
     let light_path = moment.picture("a-draft-light-1280x720.png");
     moment.seat.captures(&light_path);
@@ -1241,7 +1585,7 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         light["table"]["composer"], arrived["table"]["composer"],
         "Both themes have one layout"
     );
-    let switched = moment.seat.presses("text-larger");
+    let switched = moment.seat.looks("text-larger");
     assert_eq!(look_of(&switched), ("light".to_owned(), 1.125));
     unchanged(&switched, "A switch of text size");
     let height = |response: &Value| response["table"]["composer"]["height"].as_f64().unwrap();
@@ -1398,6 +1742,608 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     assert_eq!(ilses["observation"]["composer"]["plays"], "Ilse Varrow");
 }
 
+/// The journal, as a response's report gives it.
+fn journal(response: &Value) -> &Value {
+    &response["observation"]["journal"]
+}
+
+/// Where the journal stands, as a response's layout gives it.
+fn journal_layout(response: &Value) -> &Value {
+    &response["table"]["journal"]
+}
+
+/// The notes of the journal, as a response's report gives them.
+fn notes(response: &Value) -> Vec<Value> {
+    journal(response)["notes"].as_array().unwrap().clone()
+}
+
+/// Where the window keeps the journal: beside the table's store.
+fn journal_file(data: &Path) -> PathBuf {
+    data.join("campaign-unfolded/free-play.journal")
+}
+
+/// The entries of a report's stream by their place in the seat's history, the rules where
+/// beats open included and the mark before the unread left out.
+fn by_entry(report: &Value) -> Vec<Value> {
+    report["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["mark"].is_null())
+        .cloned()
+        .collect()
+}
+
+impl Seat {
+    /// Rest the pointer on the entry at `index` of the seat's history, and press the
+    /// control that shows on it to keep it: the window's response once it has settled.
+    fn keeps(&self, index: usize) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let pointed = self.ask(&json!({"op": "point", "revision": revision,
+                                        "component": format!("entry:{index}")}));
+        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
+        let keep = &pointed["table"]["journal"]["keep"];
+        assert_eq!(
+            keep["entry"], index,
+            "The keep control shows on the entry: {keep:#}"
+        );
+        assert_eq!(keep["whole"], true, "{keep:#}");
+        let pressed = self.activates(&format!("journal:keep:{index}"));
+        assert_eq!(pressed["status"], "activated", "{pressed:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+}
+
+#[test]
+fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_owner_alone_and_a_journal_the_window_cannot_read_is_left_as_it_was()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A window tall enough to show every entry of the studies' moment at once.
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        gm: _gm,
+        garrow: _garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("1280x3400");
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(
+        notes(&first),
+        Vec::<Value>::new(),
+        "The journal starts empty"
+    );
+    assert_eq!(journal(&first)["plays"], "Ilse Varrow");
+    assert_eq!(journal_layout(&first)["folded"], false);
+    assert_eq!(journal_layout(&first)["page"]["whole"], true);
+
+    // The first entry of every kind, kept in turn. Each arrives at the journal's end, as it
+    // was said, under who said it, the beat it was said in and whom it was private with,
+    // and the journal shows it.
+    let stream = by_entry(&first["observation"]);
+    let mut beat = None;
+    let mut kinds: Vec<String> = Vec::new();
+    for (index, item) in stream.iter().enumerate() {
+        if let Some(rule) = item["rule"].as_str() {
+            beat = rule.strip_prefix("Beat ").map(str::to_owned);
+            continue;
+        }
+        let kind = item["kind"].as_str().unwrap().to_owned();
+        if kinds.contains(&kind) {
+            continue;
+        }
+        let kept = seat.keeps(index);
+        kinds.push(kind.clone());
+        let notes = notes(&kept);
+        assert_eq!(
+            notes.len(),
+            kinds.len(),
+            "One note for each press: {notes:#?}"
+        );
+        let note = notes.last().unwrap();
+        let said = item["text"].as_str().filter(|text| !text.is_empty());
+        let said = said.or(item["label"].as_str()).unwrap();
+        assert_eq!(note["text"], said, "The {kind} is kept as it was said");
+        let speaker = item["speaker"].as_str().unwrap();
+        let label = match &beat {
+            Some(beat) => format!("{speaker} \u{b7} beat {beat}"),
+            None => speaker.to_owned(),
+        };
+        assert_eq!(note["label"], label, "{note:#}");
+        assert_eq!(
+            note["kept"]["entry"], index,
+            "The note names its entry: {note:#}"
+        );
+        assert_eq!(note["kept"]["kind"], kind.as_str());
+        assert_eq!(
+            note["privately"].is_null(),
+            item["sees"].is_null(),
+            "Whom the {kind} was private with: {note:#} {item:#}"
+        );
+        assert_eq!(
+            journal_layout(&kept)["end_shows"],
+            true,
+            "The journal shows its new end"
+        );
+    }
+    for kind in [
+        "narration",
+        "speech",
+        "words",
+        "attempt",
+        "pass",
+        "outcome",
+        "question",
+        "answer",
+        "clarification",
+        "clarified",
+        "withdrawal",
+        "check",
+        "roll",
+    ] {
+        assert!(
+            kinds.iter().any(|kept| kept == kind),
+            "No {kind} was kept: {kinds:?}"
+        );
+    }
+    // Words said privately say to whom.
+    let privately = |speaker: &str, kind: &str| {
+        let response = seat.settled();
+        let index = by_entry(&response["observation"])
+            .iter()
+            .position(|item| {
+                item["speaker"] == speaker && item["kind"] == kind && !item["sees"].is_null()
+            })
+            .unwrap_or_else(|| panic!("{speaker} said no {kind} privately"));
+        let kept = seat.keeps(index);
+        notes(&kept).last().unwrap()["privately"].clone()
+    };
+    assert_eq!(privately("Garrow Teague", "words"), "privately to you");
+    let kept = notes(&seat.settled());
+    seat.captures(&pictures.join("every-kind-kept-1280x3400.png"));
+
+    // The journal is kept beside the store, and only the owner can read it.
+    let file = journal_file(&data);
+    let mode = std::fs::metadata(&file)
+        .expect("The journal is kept")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "Only the owner reads the journal");
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let scenes = on_disk["Ilse Varrow"].as_object().unwrap();
+    assert_eq!(scenes.len(), 1, "{on_disk:#}");
+    let in_file = scenes.values().next().unwrap().as_array().unwrap();
+    assert_eq!(in_file.len(), kept.len());
+    for (note, in_file) in kept.iter().zip(in_file) {
+        assert_eq!(note["text"], in_file["text"]);
+        assert_eq!(note["kept"], in_file["kept"]);
+    }
+
+    // Closed and opened again, the window shows the same notes.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("the journal", |report| {
+        report["journal"]["count"] == kept.len()
+    });
+    assert_eq!(notes(&reopened), kept, "The notes are unchanged");
+    assert_eq!(journal(&reopened)["notice"], Value::Null);
+
+    // A journal the window cannot read is left byte for byte as it was, and the journal
+    // says so. What is kept while the window is open is not written over it.
+    seat.closes(&mut owner);
+    let unreadable = b"{\"Ilse Varrow\": {\"The Night\": [ this is not a journal".to_vec();
+    std::fs::write(&file, &unreadable).unwrap();
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let troubled = seat.until("the journal's notice", |report| {
+        !report["journal"]["notice"].is_null()
+    });
+    assert_eq!(
+        journal(&troubled)["notice"],
+        "Your journal could not be read, so it is left as it was. Nothing written here is kept."
+    );
+    assert_eq!(notes(&troubled), Vec::<Value>::new());
+    let texts = journal_layout(&troubled)["page"]["texts"].clone();
+    assert!(
+        texts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|text| *text == journal(&troubled)["notice"]),
+        "The page shows the notice: {texts:#}"
+    );
+    seat.keeps(1);
+    std::thread::sleep(Duration::from_millis(300));
+    seat.settled();
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        unreadable,
+        "The journal the window could not read is left byte for byte"
+    );
+    seat.captures(&pictures.join("journal-unreadable-1280x3400.png"));
+}
+
+#[test]
+fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_opens_over_the_conversation()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        owner: _owner,
+        data,
+        gm: _gm,
+        mut garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    in_both_themes(&seat, &pictures, "journal-empty");
+
+    // Kept entries fill the journal past its height; it shows its end after each.
+    let first = seat.settled();
+    let stream = by_entry(&first["observation"]);
+    let (top, bottom) = in_view(&first);
+    let long: Vec<usize> = (top as usize + 1..bottom as usize)
+        .filter(|index| {
+            stream[*index]["text"]
+                .as_str()
+                .is_some_and(|text| text.len() > 40)
+        })
+        .collect();
+    assert!(long.len() >= 4, "{long:?}");
+    for index in long.iter().cycle().take(12) {
+        let kept = seat.keeps(*index);
+        assert_eq!(
+            journal_layout(&kept)["end_shows"],
+            true,
+            "{:#}",
+            journal_layout(&kept)
+        );
+    }
+    let full = seat.settled();
+    assert!(
+        notes(&full).len() >= 10,
+        "Enough notes to fill the journal: {}",
+        notes(&full).len()
+    );
+
+    // The reader scrolls back and starts a draft. Keeping an entry leaves the draft, the
+    // focus and the stream's place as they were, and the journal shows its new end.
+    seat.scrolls(6.0);
+    let drafted = seat.types(WORDS, "Who keeps the wheel");
+    let before = seat.settled();
+    let (top, bottom) = in_view(&before);
+    let shown = by_entry(&before["observation"]);
+    let index = (top + 1..bottom)
+        .map(|index| index as usize)
+        .find(|index| shown[*index]["rule"].is_null() && !long.contains(index))
+        .expect("An entry in view");
+    let kept = seat.keeps(index);
+    assert_eq!(
+        kept["observation"]["composer"], drafted["observation"]["composer"],
+        "Keeping leaves the draft and the focus as they were"
+    );
+    assert_eq!(kept["observation"]["composer"]["focus"], WORDS);
+    for what in ["stream", "view", "top", "in_view", "composer"] {
+        assert_eq!(
+            kept["table"][what], before["table"][what],
+            "Keeping moved the {what}"
+        );
+    }
+    assert_eq!(journal_layout(&kept)["end_shows"], true);
+    assert_eq!(notes(&kept).last().unwrap()["kept"]["entry"], index);
+    in_both_themes(&seat, &pictures, "journal-open");
+
+    // The line at the journal's foot starts a note of the owner's own, labelled with the
+    // beat it was begun in, and gives it focus.
+    let count = notes(&kept).len();
+    let written = seat.presses_in_composer("journal:write");
+    let note = format!("journal:note:{count}");
+    assert_eq!(written["observation"]["composer"]["focus"], note.as_str());
+    assert_eq!(notes(&written).len(), count + 1);
+    assert_eq!(notes(&written)[count]["label"], "Your note \u{b7} beat 4");
+    assert_eq!(notes(&written)[count]["own"], true);
+
+    // Typing in it while entries arrive loses no key.
+    let words = "she lied about the wheel and her brother is not asleep at all";
+    let speaking = std::thread::spawn(move || {
+        says(
+            &mut garrow,
+            4,
+            json!({"words": "Then I take the yard, and the stair with it.", "pass": true}),
+        );
+        garrow
+    });
+    seat.types(&note, words);
+    let _garrow = speaking.join().unwrap();
+    let arrived = seat.until("Garrow's pass", garrow_has_spoken);
+    assert_eq!(notes(&arrived)[count]["text"], words, "No key was lost");
+    assert_eq!(arrived["observation"]["composer"]["focus"], note.as_str());
+    // It is saved as it is written.
+    let on_disk = std::fs::read_to_string(journal_file(&data)).unwrap();
+    assert!(
+        on_disk.contains(words),
+        "The note is saved as it is written"
+    );
+
+    // Kept while the owner writes, an entry arrives at the end, but the journal does not
+    // move from the note being written.
+    let writing = seat.settled();
+    let at = |response: &Value| {
+        journal_layout(response)["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|drawn| drawn["name"] == note.as_str())
+            .map(|drawn| drawn["at"].clone())
+    };
+    let shown = by_entry(&writing["observation"]);
+    let (top, bottom) = in_view(&writing);
+    let another = (top + 1..bottom)
+        .rev()
+        .map(|index| index as usize)
+        .find(|index| shown[*index]["rule"].is_null())
+        .expect("An entry in view");
+    let kept = seat.keeps(another);
+    assert_eq!(notes(&kept).len(), count + 2);
+    assert_eq!(
+        kept["observation"]["composer"]["focus"],
+        note.as_str(),
+        "The note keeps focus"
+    );
+    assert_eq!(
+        at(&kept),
+        at(&writing),
+        "The journal does not move from the note being written"
+    );
+    assert_eq!(journal_layout(&kept)["end_shows"], false);
+
+    // A note of the owner's own left blank is not kept: it goes once focus leaves it.
+    let blank = seat.presses_in_composer("journal:write");
+    assert_eq!(notes(&blank).len(), count + 3);
+    let left = seat.presses_in_composer(WORDS);
+    assert_eq!(notes(&left).len(), count + 2, "The blank note is gone");
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(journal_file(&data)).unwrap()).unwrap();
+    let in_file = on_disk["Ilse Varrow"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(
+        in_file.as_array().unwrap().len(),
+        count + 2,
+        "and is not kept"
+    );
+
+    // At the step 1.375 the journal folds with the sitting panel, to a ribbon at the left
+    // edge that shows the count of notes.
+    seat.looks("text-larger");
+    seat.looks("text-larger");
+    let folded = seat.looks("text-larger");
+    assert_eq!(look_of(&folded).1, 1.375);
+    let shut = seat.keys("Escape");
+    let layout = journal_layout(&shut);
+    assert_eq!(layout["folded"], true);
+    assert_eq!(layout["open"], false);
+    assert_eq!(layout["page"], Value::Null, "{layout:#}");
+    assert_eq!(layout["ribbon"]["whole"], true, "{layout:#}");
+    let count = notes(&shut).len();
+    assert_eq!(layout["ribbon"]["texts"], json!([count.to_string()]));
+    let stream = &shut["table"]["stream"];
+    assert!(
+        rect(&layout["ribbon"]["at"])[0] + rect(&layout["ribbon"]["at"])[2]
+            <= stream["left"].as_f64().unwrap(),
+        "The ribbon stands at the left edge, beside the conversation"
+    );
+    in_both_themes(&seat, &pictures, "journal-folded");
+
+    // An entry is kept while it is folded, and the ribbon counts it.
+    let shown = by_entry(&shut["observation"]);
+    let (top, bottom) = in_view(&shut);
+    let index = (top + 1..bottom)
+        .rev()
+        .map(|index| index as usize)
+        .find(|index| shown[*index]["rule"].is_null())
+        .unwrap();
+    let kept = seat.keeps(index);
+    assert_eq!(notes(&kept).len(), count + 1);
+    assert_eq!(
+        journal_layout(&kept)["ribbon"]["texts"],
+        json!([(count + 1).to_string()])
+    );
+
+    // The ribbon opens it over the conversation, where it moves nothing; Escape closes it.
+    let closed = seat.settled();
+    let opened = seat.presses_in_composer("journal:ribbon");
+    let layout = journal_layout(&opened);
+    assert_eq!(layout["open"], true);
+    assert_eq!(layout["page"]["whole"], true, "{layout:#}");
+    assert_eq!(layout["end_shows"], true);
+    let page = rect(&layout["page"]["at"]);
+    let stream = &opened["table"]["stream"];
+    assert!(
+        page[0] + page[2] > stream["left"].as_f64().unwrap(),
+        "The open journal stands over the conversation: {page:?}, {stream:#}"
+    );
+    for what in ["stream", "view", "top", "in_view", "rail", "composer"] {
+        assert_eq!(
+            opened["table"][what], closed["table"][what],
+            "Opening the journal moved the {what}"
+        );
+    }
+    journal_open_in_both_themes(&seat, &pictures, "journal-folded-open");
+    let shut_again = seat.keys("Escape");
+    assert_eq!(journal_layout(&shut_again)["open"], false);
+    assert_eq!(journal_layout(&shut_again)["page"], Value::Null);
+}
+
+/// Take the window's picture as `name` with the folded journal open over the conversation,
+/// in the dark theme and in the light, and leave it dark and open. Escape shuts the panel
+/// that changes the theme, and the journal with it, so the ribbon opens it again.
+fn journal_open_in_both_themes(seat: &Seat, pictures: &Path, name: &str) {
+    std::fs::create_dir_all(pictures).unwrap();
+    let reopen = || {
+        seat.keys("Escape");
+        let opened = seat.presses_in_composer("journal:ribbon");
+        assert_eq!(journal_layout(&opened)["open"], true);
+    };
+    seat.captures(&pictures.join(format!("{name}-dark-3072x1728.png")));
+    seat.looks("theme-light");
+    reopen();
+    seat.captures(&pictures.join(format!("{name}-light-3072x1728.png")));
+    seat.looks("theme-dark");
+    reopen();
+}
+
+#[test]
+fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        mut gm,
+        garrow,
+        mut maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("1280x720");
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    // A phrase planted in a note of the owner's own, beside an entry kept from Maren.
+    let planted = "the lantern under the quern is the signal for the barge";
+    let count = notes(&first).len();
+    seat.presses_in_composer("journal:write");
+    let note = format!("journal:note:{count}");
+    let written = seat.types(&note, planted);
+    assert_eq!(notes(&written)[count]["text"], planted);
+    let marens = by_entry(&written["observation"])
+        .iter()
+        .rposition(|item| item["speaker"] == "Maren Esk" && item["kind"] == "words")
+        .unwrap();
+    seat.keeps(marens);
+    // Words a seat said, which the store holds: the search that finds nothing of the
+    // planted phrase finds these.
+    let said = "Then we sleep in the barn, and no one crosses that yard tonight.";
+    std::thread::sleep(Duration::from_millis(500));
+    let settled = seat.settled();
+
+    // No seat's view holds it, nor the window's stream, nor any file the table or the
+    // window keeps but the journal: the store, the table's record and logs, the window's
+    // log, the drafts and the reading place.
+    for (who, context) in [
+        ("The GM", context(&mut gm)),
+        ("Maren", context(&mut maren)),
+        ("The window's stream", stream_text(&settled["observation"])),
+    ] {
+        assert!(
+            !holds(&context, planted),
+            "{who} holds the note:\n{context}"
+        );
+    }
+    let journal_path = journal_file(&data);
+    let mut searched = Vec::new();
+    let mut found_said = false;
+    let mut folders = vec![data.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if !path.is_file()
+                || path == journal_path
+                || path.extension().is_some_and(|e| e == "png")
+            {
+                continue;
+            }
+            let bytes = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            assert!(!holds(&bytes, planted), "{} holds the note", path.display());
+            found_said |= holds(&bytes, said);
+            searched.push(path);
+        }
+    }
+    assert!(
+        searched
+            .iter()
+            .any(|path| path.ends_with("campaign-unfolded/free-play.window.log")),
+        "The window's log was searched: {searched:#?}"
+    );
+    assert!(
+        found_said,
+        "The same search finds the seats' own words: {searched:#?}"
+    );
+    let kept = String::from_utf8_lossy(&std::fs::read(&journal_path).unwrap()).into_owned();
+    assert!(
+        holds(&kept, planted),
+        "The same search finds it in the journal"
+    );
+
+    // Garrow's window, once the owner sits in his seat, shows none of Ilse's notes.
+    support::free::ends(garrow);
+    owner.until_seats("no session holds it yet");
+    owner.types("/take-back garrow");
+    owner.sees("You now play Garrow Teague at this console.");
+    seat.until("that the seat is no longer its", |report| {
+        report["state"] == "not yours"
+    });
+    seat.quits();
+    let seat = Seat::opened_as(&mut owner, &data, &socket, "Garrow Teague");
+    let his = seat.until("Garrow's journal", |report| {
+        report["journal"]["plays"] == "Garrow Teague"
+    });
+    assert_eq!(
+        notes(&his),
+        Vec::<Value>::new(),
+        "Ilse's notes are not shown as Garrow's"
+    );
+    seat.captures(&pictures.join("garrows-journal-1280x720.png"));
+    let his_own = "the miller owes me a debt";
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:0", his_own);
+    seat.closes_as(&mut owner, "Garrow Teague");
+
+    // Back to Ilse, whose notes are hers alone.
+    owner.types("/sit ilse");
+    owner.sees("You now play Ilse Varrow at this console.");
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let hers = seat.until("Ilse's journal", |report| {
+        report["journal"]["count"] == count + 2
+    });
+    let texts: Vec<Value> = notes(&hers)
+        .iter()
+        .map(|note| note["text"].clone())
+        .collect();
+    assert!(texts.contains(&json!(planted)), "{texts:#?}");
+    assert!(
+        !texts.contains(&json!(his_own)),
+        "Garrow's note is not shown as Ilse's"
+    );
+}
+
 /// The last item of a report's stream.
 fn last_entry(report: &Value) -> Value {
     report["stream"]
@@ -1541,13 +2487,13 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     assert_eq!(entry["text"], told);
     let pictured = moment.picture("the-gm-answers-alone-1280x720.png");
     let picture = moment.seat.pictured(&pictured);
-    let light = moment.seat.presses("theme-light");
+    let light = moment.seat.looks("theme-light");
     assert_eq!(light["observation"]["composer"]["form"], "question");
     let light_picture = moment
         .seat
         .pictured(&moment.picture("the-gm-answers-alone-light-1280x720.png"));
     assert!(picture != light_picture, "The light theme is drawn");
-    moment.seat.presses("theme-dark");
+    moment.seat.looks("theme-dark");
 
     // The say, sent from its form, as it was drafted.
     moment.seat.presses_in_composer(BACK);
@@ -1704,9 +2650,9 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     let typed = seat.types(ANSWER, answer);
     assert_eq!(typed["observation"]["composer"]["ready"], true);
     seat.captures(&moment.picture("the-gm-asks-you-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("the-gm-asks-you-light-1280x720.png"));
-    seat.presses("theme-dark");
+    seat.looks("theme-dark");
 
     // Answered from the window: the stream shows the answer, and everyone sees it.
     seat.activates(SEND);
@@ -1793,17 +2739,7 @@ fn look_of(response: &Value) -> (String, f64) {
 /// They are the rail's, the composer's, which shows, and those of a tray that waits for the
 /// owner's choice.
 fn assert_controls_whole(response: &Value) {
-    let composer = &response["table"]["composer"];
-    assert_eq!(
-        composer["whole"], true,
-        "No composer control is clipped: {composer:#}"
-    );
-    for control in response["table"]["tray"].as_array().unwrap() {
-        assert_eq!(
-            control["whole"], true,
-            "No tray control is clipped: {control:#}"
-        );
-    }
+    assert_composer_and_tray_whole(response);
     let controls = response["table"]["controls"].as_array().unwrap();
     let choices: Vec<&str> = controls
         .iter()
@@ -1816,6 +2752,22 @@ fn assert_controls_whole(response: &Value) {
     );
     for control in controls {
         assert_eq!(control["whole"], true, "No control is clipped: {control:#}");
+    }
+}
+
+/// The composer's controls, when it shows, and those of a tray that waits for the owner's
+/// choice, which are all whole.
+fn assert_composer_and_tray_whole(response: &Value) {
+    let composer = &response["table"]["composer"];
+    assert_eq!(
+        composer["whole"], true,
+        "No composer control is clipped: {composer:#}"
+    );
+    for control in response["table"]["tray"].as_array().unwrap() {
+        assert_eq!(
+            control["whole"], true,
+            "No tray control is clipped: {control:#}"
+        );
     }
 }
 
@@ -1836,8 +2788,10 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         garrow_file,
         gm_file,
         _folder,
-    } = Moment::rebuilt("1280x720");
-    let size = "1280x720";
+    } = Moment::rebuilt("1920x1080");
+    // In this window the panel's controls are whole at every step, in their place or, from
+    // the step 1.375, in the folded panel opened over the conversation.
+    let size = "1920x1080";
     // Each look's picture, named for its theme, its text size and the window's size.
     let picture = |response: &Value| {
         let (theme, text) = look_of(response);
@@ -1856,17 +2810,17 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     picture(&first);
 
     // The text size moves a step at a time, from the rail.
-    let dark_smallest = seat.presses("text-smaller");
+    let dark_smallest = seat.looks("text-smaller");
     assert_eq!(look_of(&dark_smallest), ("dark".to_owned(), 0.875));
     assert_eq!(
-        look_of(&seat.presses("text-smaller")),
+        look_of(&seat.looks("text-smaller")),
         ("dark".to_owned(), 0.875),
         "The smallest text size is the last"
     );
     let dark_smallest_pictured = picture(&dark_smallest);
 
     // The light theme has the same layout, in its own colours and marks.
-    let light_smallest = seat.presses("theme-light");
+    let light_smallest = seat.looks("theme-light");
     assert_eq!(look_of(&light_smallest), ("light".to_owned(), 0.875));
     assert_eq!(
         light_smallest["table"], dark_smallest["table"],
@@ -1877,13 +2831,13 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         "The themes differ in what is drawn"
     );
 
-    let light_first = seat.presses("text-larger");
+    let light_first = seat.looks("text-larger");
     assert_eq!(look_of(&light_first), ("light".to_owned(), 1.0));
     picture(&light_first);
     // Four presses reach the largest size, and a fifth goes no further.
-    let mut light_largest = seat.presses("text-larger");
+    let mut light_largest = seat.looks("text-larger");
     for _ in 1..5 {
-        light_largest = seat.presses("text-larger");
+        light_largest = seat.looks("text-larger");
     }
     assert_eq!(
         look_of(&light_largest),
@@ -1892,17 +2846,18 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     );
     // A larger text size makes the stream's measure grow with it, and what it holds taller.
     let stream = |response: &Value, what: &str| response["table"]["stream"][what].as_f64().unwrap();
-    assert_eq!(stream(&light_largest, "measure"), 1080.0);
-    assert_eq!(stream(&light_largest, "width"), 1080.0);
+    // At 1920×1080 the first step's measure is the studies' share, 1920 × 1380/3072.
+    assert_eq!(stream(&light_largest, "measure"), 1.5 * 862.5);
+    assert!((stream(&light_largest, "width") - 1.5 * 862.5).abs() < 1.0);
     assert!(stream(&light_largest, "height") > stream(&light_first, "height"));
     assert!(stream(&light_first, "height") > stream(&light_smallest, "height"));
     picture(&light_largest);
-    let dark_largest = seat.presses("theme-dark");
+    let dark_largest = seat.looks("theme-dark");
     assert_eq!(dark_largest["table"], light_largest["table"]);
     picture(&dark_largest);
 
-    // The look is kept in the table's private data folder, readable by the owner alone.
-    let light_kept = seat.presses("theme-light");
+    // The look is kept in Campaign's private data folder, readable by the owner alone.
+    let light_kept = seat.looks("theme-light");
     let folder = data.join("campaign-unfolded");
     let kept = folder.join("window-look.json");
     let mode = |path: &Path| {
@@ -1912,7 +2867,10 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
     assert_eq!(mode(&folder), 0o700);
     assert_eq!(mode(&kept), 0o600);
     let held: Value = serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
-    assert_eq!(held, json!({"theme": "light", "text_size": 1.5}));
+    assert_eq!(
+        held,
+        json!({"theme": "light", "step": 1.5, "full_screen": true})
+    );
 
     // Closed and opened again, the window has the look it was left in.
     seat.closes(&mut owner);
@@ -1921,8 +2879,219 @@ fn the_owner_switches_the_theme_and_the_text_size_from_the_rail_and_a_reopened_w
         entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
     });
     assert_eq!(look_of(&reopened), ("light".to_owned(), 1.5));
+    // Folded at that size, the panel opens over the conversation as it was left.
+    assert_eq!(reopened["table"]["sitting"]["open"], false);
+    let reopened = seat.presses("sitting");
     assert_eq!(reopened["table"], light_kept["table"]);
+    seat.closes(&mut owner);
+
+    // A second table, whose store is in another folder, opens with the same look: one
+    // look is kept for every table, and none beside the second store.
+    let elsewhere = data.join("elsewhere");
+    let line = format!(
+        "{SEATED} --store {}",
+        elsewhere.join("second.sqlite").display()
+    );
+    let mut second = Owner::launch_with(
+        &data,
+        &args(&line),
+        [(
+            "CAMPAIGN_WINDOW_PROGRAM",
+            data.join("window-program").as_os_str(),
+        )],
+    );
+    for name in ["Garrow Teague", "The GM", "Maren Esk"] {
+        second.seat_file(name);
+    }
+    second.sees("Nothing needs your response now.");
+    let log = elsewhere.join("second.window.log");
+    let seat = Seat::opened_logging(&mut second, &log, &socket, "Ilse Varrow");
+    assert_eq!(look_of(&seat.settled()), ("light".to_owned(), 1.5));
+    assert!(
+        !elsewhere.join("window-look.json").exists(),
+        "No look is kept beside the second store"
+    );
+    seat.closes(&mut second);
+
+    // A look kept before the window grew with its display gives its theme and not its
+    // size: that size made up for a smaller window.
+    std::fs::write(&kept, "{\"theme\":\"light\",\"text_size\":1.5}\n").unwrap();
+    let seat = Seat::opened_logging(&mut second, &log, &socket, "Ilse Varrow");
+    let before = seat.settled();
+    assert_eq!(look_of(&before), ("light".to_owned(), 1.0));
+    assert_eq!(before["table"]["stream"]["measure"], 862.5);
+    seat.closes(&mut second);
     let _ = (gm, garrow, maren, garrow_file, gm_file);
+}
+
+/// What a response lays out at one scale, each a length in logical pixels that the scale
+/// multiplies: the rail's height, how wide the panel's keys of the text size stand from the
+/// first's left edge to the second's right, and its theme switch from its first option's
+/// left edge to its second's right, the stream's measure, the composer's height and the
+/// height of the tray's roll. The panel itself takes what its side leaves it, so the space
+/// between the keys and the switch does not grow by the scale.
+fn scaled_lengths(response: &Value) -> [f64; 6] {
+    let table = &response["table"];
+    let height = |at: &Value| rect(at)[3];
+    let roll = table["tray"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|control| control["name"] == ROLL)
+        .unwrap_or_else(|| panic!("The tray waits for the roll: {table:#}"));
+    let span = |first: usize, last: usize| {
+        let (first, last) = (
+            rect(&table["controls"][first]["at"]),
+            rect(&table["controls"][last]["at"]),
+        );
+        last[0] + last[2] - first[0]
+    };
+    [
+        height(&table["rail"]),
+        span(0, 1),
+        span(2, 3),
+        table["stream"]["measure"].as_f64().unwrap(),
+        table["composer"]["height"].as_f64().unwrap(),
+        height(&roll["at"]),
+    ]
+}
+
+#[test]
+fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_by_one_factor_at_every_step()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Worked out from the studies, not from the code: the studies are 3072×1728 and give the
+    // conversation's column 1380 of the width. A window of their shape gives the column the
+    // same share, 1920 × 1380/3072 = 862.5, but never less than the design's measure, 720,
+    // which a 1280×720 window would cut to 575.
+    let steps = [0.875, 1.0, 1.125, 1.25, 1.375, 1.5];
+    for (size, column) in [
+        ("3072x1728", 1380.0),
+        ("1920x1080", 862.5),
+        ("1280x720", 720.0),
+    ] {
+        let moment = Moment::at_her_check(size);
+        let seat = &moment.seat;
+        let first = seat.until("the tray waiting for Ilse", |report| {
+            tray_state(report, "Ilse Varrow").as_deref() == Some("waiting")
+        });
+        assert_eq!(look_of(&first), ("dark".to_owned(), 1.0), "{size}");
+        // The layout lays each length on whole pixels, so it stands less than a pixel from
+        // its exact share.
+        let stream = &first["table"]["stream"];
+        assert!(
+            (stream["width"].as_f64().unwrap() - column).abs() < 1.0,
+            "At {size} the column is {column} wide: {stream:#}"
+        );
+        // The rail grows with the column: its height is the design's 60 at the column's
+        // scale.
+        let rail = rect(&first["table"]["rail"])[3];
+        assert!(
+            (rail - 60.0 * column / 720.0).abs() < 1.0,
+            "At {size} the rail is {rail} tall"
+        );
+        seat.captures(&moment.picture(&format!("the-check-at-step-1-{size}.png")));
+
+        // Each step multiplies every length by the same factor, from the smallest to the
+        // largest. Hairlines stay one pixel wide at every scale, and each line of text is
+        // laid on whole pixels, so a length may stand two pixels, or 1.5% of a longer
+        // one, from its exact share.
+        let base = scaled_lengths(&first);
+        let width = rect(&first["table"]["rail"])[2];
+        let mut response = seat.looks("text-smaller");
+        let mut folded_at = Vec::new();
+        for (at, step) in steps.iter().enumerate() {
+            if at > 0 {
+                response = seat.looks("text-larger");
+            }
+            assert_eq!(look_of(&response).1, *step, "{size}");
+            // The panels are whole or folded at the steps worked out from the studies, and
+            // every control is whole, the rail's, the panel's, opened over the conversation
+            // where it is folded, the composer's and the tray's.
+            let sitting = &response["table"]["sitting"];
+            assert_eq!(
+                sitting["folded"],
+                folds(width, column, *step),
+                "At {size} and step {step}: {sitting:#}"
+            );
+            if sitting["folded"] == true {
+                folded_at.push(*step);
+                assert_eq!(sitting["open"], true, "The press kept the panel open");
+            }
+            assert_controls_whole(&response);
+            for act in sitting["acts"].as_array().unwrap() {
+                assert_eq!(act["whole"], true, "At {size} and step {step}: {act:#}");
+            }
+            assert_eq!(sitting["panel"]["whole"], true, "{sitting:#}");
+            // The open tray is whole, and reaches past the column only into the gap before
+            // a panel that stands in its place.
+            let tray = &response["table"]["open_tray"];
+            assert_eq!(tray["whole"], true, "At {size} and step {step}: {tray:#}");
+            if sitting["folded"] == false {
+                let (tray, panel) = (rect(&tray["at"]), rect(&sitting["panel"]["at"]));
+                assert!(
+                    tray[0] + tray[2] <= panel[0],
+                    "At {size} and step {step} the tray {tray:?} reaches the panel {panel:?}"
+                );
+            }
+            // The journal folds with the panel, to its ribbon, and is whole; the open tray
+            // reaches neither the journal nor its ribbon.
+            let journal = &response["table"]["journal"];
+            assert_eq!(
+                journal["folded"], sitting["folded"],
+                "At {size} and step {step}: {journal:#}"
+            );
+            let left = if sitting["folded"] == true {
+                assert_eq!(journal["page"], Value::Null, "{journal:#}");
+                &journal["ribbon"]
+            } else {
+                assert_eq!(journal["ribbon"], Value::Null, "{journal:#}");
+                &journal["page"]
+            };
+            assert_eq!(
+                left["whole"], true,
+                "At {size} and step {step}: {journal:#}"
+            );
+            let (tray, left) = (rect(&tray["at"]), rect(&left["at"]));
+            assert!(
+                left[0] + left[2] <= tray[0],
+                "At {size} and step {step} the tray {tray:?} reaches the journal {left:?}"
+            );
+            let lengths = scaled_lengths(&response);
+            // The two keys' outlines are four hairlines, and the switch's two, which stay
+            // one pixel wide at every step: in the keys' short span they count.
+            let hairlines = [0.0, 4.0, 2.0, 0.0, 0.0, 0.0];
+            for ((what, hairlines), (length, first)) in
+                ["rail", "keys", "switch", "measure", "composer", "roll"]
+                    .iter()
+                    .zip(hairlines)
+                    .zip(lengths.iter().zip(base))
+            {
+                assert!(
+                    (length - first * step).abs()
+                        <= (0.015 * first * step).max(2.0) + hairlines * (step - 1.0).abs(),
+                    "At {size} and step {step} the {what} is {length}, not {first} × {step}"
+                );
+            }
+        }
+        seat.captures(&moment.picture(&format!("the-check-at-step-1.5-{size}.png")));
+        // On the owner's display the panels stay to the step 1.25 and fold at 1.375 and
+        // 1.5, as the spec worked out.
+        if size == "3072x1728" {
+            assert_eq!(folded_at, [1.375, 1.5]);
+        }
+    }
+}
+
+/// Whether the panels fold at `step` in a window `width` wide whose column is `column` at
+/// the first step. Worked out from the studies, not from the code: the panels need a side
+/// as wide as the smallest window's study gives them, (1280 − 720) / 2 = 280 of the
+/// measure's 720 units, at the window's scale.
+fn folds(width: f64, column: f64, step: f64) -> bool {
+    let side = (width - column * step) / 2.0;
+    side + 0.5 < 280.0 * column / 720.0 * step
 }
 
 /// How many entries the seat's history holds at the studies' moment: the window's report
@@ -2327,28 +3496,8 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
     let _one = ONE_WINDOW
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let risk = "Odile sees you weighing her, and shuts the door.";
-    let attempt = "Watches her face while she answers, looking for the lie.";
-    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
-        opens(gm, 1, MILL);
-        says(garrow, 1, json!({"pass": true}));
-        says(
-            maren,
-            1,
-            json!({"words": "Someone is up in the mill.", "pass": true}),
-        );
-        owner_says(
-            owner,
-            1,
-            &format!("Mistress Fenn, who else is awake? /attempt {attempt}"),
-        );
-        acts(
-            gm,
-            "call_check",
-            json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": risk}),
-        );
-        owner.sees("Needs your response: Roll the dice for your attempt in beat 1");
-    });
+    let mut moment = Moment::at_her_check("1280x720");
+    let (risk, attempt) = (HER_RISK, HER_ATTEMPT);
     let seat = &moment.seat;
 
     // The tray waits under the last say, with who rolls, how hard it is, the number needed
@@ -2383,15 +3532,15 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         "The GM has called a check on your attempt: roll the dice or withdraw the attempt at the tray."
     );
     seat.captures(&moment.picture("the-tray-before-the-choice-dark-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("the-tray-before-the-choice-light-1280x720.png"));
-    seat.presses("theme-dark");
+    seat.looks("theme-dark");
 
     // At the largest text size in the smallest window, the tray's and the composer's
     // controls are whole too.
-    let mut largest = seat.presses("text-larger");
+    let mut largest = seat.looks("text-larger");
     for _ in 1..4 {
-        largest = seat.presses("text-larger");
+        largest = seat.looks("text-larger");
     }
     assert_eq!(look_of(&largest), ("dark".to_owned(), 1.5));
     let tray_controls: Vec<&str> = largest["table"]["tray"]
@@ -2405,10 +3554,10 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         [ROLL, campaign_window::tray::WITHDRAW],
         "{largest:#}"
     );
-    assert_controls_whole(&largest);
+    assert_composer_and_tray_whole(&largest);
     seat.captures(&moment.picture("the-tray-before-the-choice-dark-1.5x-1280x720.png"));
     for _ in 0..4 {
-        seat.presses("text-smaller");
+        seat.looks("text-smaller");
     }
 
     // Nothing rolls until the owner chooses, however long the window waits.
@@ -2485,9 +3634,9 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         "The window's record is the table's"
     );
     seat.captures(&moment.picture("the-tray-settled-dark-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("the-tray-settled-light-1280x720.png"));
-    seat.presses("theme-dark");
+    seat.looks("theme-dark");
 
     // In beat 2 the owner withdraws at the tray: the attempt is not made, and her words
     // stand.
@@ -2632,7 +3781,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
         assert!(maren[shown].is_null(), "{maren:#}");
     }
     seat.captures(&moment.picture("a-companion-s-check-dark-1280x720.png"));
-    seat.presses("theme-light");
+    seat.looks("theme-light");
     seat.captures(&moment.picture("a-companion-s-check-light-1280x720.png"));
 
     // Maren rolls while the tray is in view: the motion plays, and Space shows the result
@@ -2672,7 +3821,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     assert_eq!(at_once["played"], true);
     assert_eq!(spaced["settled"], true, "{spaced:#}");
     seat.captures(&moment.picture("a-companion-s-roll-settled-light-1280x720.png"));
-    let dark = seat.presses("theme-dark");
+    let dark = seat.looks("theme-dark");
     assert_eq!(look_of(&dark), ("dark".to_owned(), 1.0));
     assert_eq!(tray(&dark["observation"], "Maren Esk"), at_once);
     seat.captures(&moment.picture("a-companion-s-roll-settled-dark-1280x720.png"));
@@ -2740,4 +3889,642 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     assert!(later["motion"].is_null(), "Nothing moves later either");
     assert_eq!(later["played"], false, "{later:#}");
     let _ = &mut moment.owner;
+}
+
+impl Seat {
+    /// Rest the pointer on the component `name`: the window's response once it has settled.
+    fn points(&self, name: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let pointed = self.ask(&json!({"op": "point", "revision": revision, "component": name}));
+        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
+        self.settled()
+    }
+
+    /// Rest the pointer on the note at `place`, and press its control `does` that shows
+    /// there: the window's response once it has settled.
+    fn presses_on_note(&self, place: usize, does: &str) -> Value {
+        self.points(&format!("journal:note:{place}"));
+        self.presses_in_composer(&format!("journal:{does}:{place}"))
+    }
+}
+
+/// The names of the note controls that show, as a response's layout gives them.
+fn note_controls(response: &Value) -> Vec<String> {
+    journal_layout(response)["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|control| control["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The texts of the journal's notes, in order, as a response's report gives them.
+fn note_texts(response: &Value) -> Vec<String> {
+    notes(response)
+        .iter()
+        .map(|note| note["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The texts of the notes kept in the journal's file, in order.
+fn kept_texts(data: &Path) -> Vec<String> {
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(journal_file(data)).unwrap()).unwrap();
+    on_disk["Ilse Varrow"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .map_or_else(Vec::new, |notes| {
+            notes
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|note| note["text"].as_str().unwrap().to_owned())
+                .collect()
+        })
+}
+
+/// The window is at the moment of the entry at `index`: the entry shows in the view and is
+/// marked, and the way back stands whole at the rail's edge.
+fn at_the_moment(response: &Value, index: usize) {
+    let report = &response["observation"];
+    assert_eq!(
+        report["visiting"]["entry"], index,
+        "{:#}",
+        report["visiting"]
+    );
+    assert_eq!(report["visiting"]["back"], "Back to where you were");
+    assert_eq!(report["marked"], index, "The entry is marked");
+    let (first, last) = in_view(response);
+    assert!(
+        first as usize <= index && index <= last as usize,
+        "The entry {index} is in view: {:?}",
+        (first, last)
+    );
+    assert_eq!(
+        response["table"]["back"]["whole"], true,
+        "{:#}",
+        response["table"]["back"]
+    );
+    assert_eq!(response["table"]["follows_newest"], false);
+}
+
+#[test]
+fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_returns_the_reader_with_nothing_read()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        gm: _gm,
+        mut garrow,
+        mut maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+
+    // An entry from the conversation's start is kept, and a note of the owner's own is
+    // written. The reader returns to the newest entry, where the kept one is out of view.
+    let mut start = seat.scrolls(32.0);
+    for _ in 0..20 {
+        if start["table"]["top"]["entry"] == 0 && start["table"]["top"]["into"] == 0.0 {
+            break;
+        }
+        start = seat.scrolls(32.0);
+    }
+    let stream = by_entry(&start["observation"]);
+    let (first, last) = in_view(&start);
+    let early = (first as usize..=last as usize)
+        .find(|index| {
+            stream[*index]["rule"].is_null()
+                && stream[*index]["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+        })
+        .expect("An entry at the start");
+    seat.keeps(early);
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:1", "Who keeps the wheel");
+    seat.presses_in_composer(WORDS);
+    let mut newest = seat.scrolls(-32.0);
+    for _ in 0..20 {
+        if newest["table"]["follows_newest"] == true {
+            break;
+        }
+        newest = seat.scrolls(-32.0);
+    }
+    assert_eq!(newest["table"]["follows_newest"], true);
+    assert!(
+        (in_view(&newest).0 as usize) > early,
+        "The kept entry is out of view"
+    );
+    assert_eq!(newest["observation"]["below"], Value::Null);
+
+    // A note of the owner's own has no arrow to a moment; a kept note has.
+    let own = seat.points("journal:note:1");
+    assert_eq!(
+        note_controls(&own),
+        ["journal:delete:1", "journal:down:1", "journal:up:1"]
+    );
+    let kept = seat.points("journal:note:0");
+    assert_eq!(
+        note_controls(&kept),
+        [
+            "journal:delete:0",
+            "journal:down:0",
+            "journal:go:0",
+            "journal:up:0"
+        ]
+    );
+    seat.captures(&pictures.join("note-in-hand-dark-3072x1728.png"));
+
+    // At the newest entry, the arrow brings the kept entry into view and marks it. Nothing
+    // is read and nothing is marked unread.
+    let reading_file = data.join("campaign-unfolded/free-play.reading");
+    let read = std::fs::read(&reading_file).unwrap();
+    let went = seat.presses_on_note(0, "go");
+    at_the_moment(&went, early);
+    assert_eq!(went["observation"]["below"], Value::Null);
+    assert_eq!(mark_of(&went["observation"]), None);
+    std::fs::create_dir_all(&pictures).unwrap();
+    seat.captures(&pictures.join("moment-marked-dark-3072x1728.png"));
+    seat.looks("theme-light");
+    let again = seat.presses_on_note(0, "go");
+    at_the_moment(&again, early);
+    seat.captures(&pictures.join("moment-marked-light-3072x1728.png"));
+    // The mark is for a moment: it is gone two seconds later, and the reader is still there.
+    let later = seat.advances(150);
+    assert_eq!(later["observation"]["marked"], Value::Null);
+    assert_eq!(later["observation"]["visiting"]["entry"], early);
+    seat.looks("theme-dark");
+    // One press returns the reader to the newest entry.
+    let back = seat.presses("back");
+    assert_eq!(back["table"]["follows_newest"], true);
+    assert_eq!(
+        in_view(&back),
+        in_view(&newest),
+        "The reader is where they were"
+    );
+    assert_eq!(back["observation"]["visiting"], Value::Null);
+    assert_eq!(back["table"]["back"], Value::Null, "The way back is gone");
+    assert_eq!(back["observation"]["below"], Value::Null);
+    assert_eq!(std::fs::read(&reading_file).unwrap(), read);
+
+    // Up the conversation, with an entry unread below the mark, the note's label goes to the
+    // moment too. The reader reads around it, and nothing is read or marked; one press
+    // returns them to their place.
+    seat.scrolls(6.0);
+    acts(
+        &mut maren,
+        "ask_gm",
+        json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
+    );
+    let up = seat.until("Maren's question", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): question")
+    });
+    assert_eq!(up["observation"]["below"]["count"], 1);
+    let mark = mark_of(&up["observation"]);
+    assert!(mark.is_some(), "The arrival is marked");
+    let read = std::fs::read(&reading_file).unwrap();
+    let went = seat.presses_in_composer("journal:label:0");
+    at_the_moment(&went, early);
+    let around = seat.scrolls(-2.0);
+    assert_eq!(around["observation"]["visiting"]["entry"], early);
+    for response in [&went, &around] {
+        assert_eq!(response["observation"]["below"], up["observation"]["below"]);
+        assert_eq!(mark_of(&response["observation"]), mark, "The mark stays");
+    }
+    assert_eq!(
+        std::fs::read(&reading_file).unwrap(),
+        read,
+        "Nothing at the moment is read"
+    );
+    let back = seat.presses("back");
+    assert_eq!(back["table"]["top"]["entry"], up["table"]["top"]["entry"]);
+    let into = |response: &Value| response["table"]["top"]["into"].as_f64().unwrap();
+    assert!(
+        (into(&back) - into(&up)).abs() < 0.02,
+        "The reader is where they were: {} {}",
+        back["table"]["top"],
+        up["table"]["top"]
+    );
+    assert_eq!(in_view(&back), in_view(&up));
+    assert_eq!(back["table"]["follows_newest"], false);
+    assert_eq!(back["observation"]["below"], up["observation"]["below"]);
+    assert_eq!(mark_of(&back["observation"]), mark);
+
+    // After the window closes and opens again, and new entries arrive, the note finds its
+    // entry.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    seat.until("the journal", |report| report["journal"]["count"] == 2);
+    says(
+        &mut garrow,
+        4,
+        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
+    );
+    seat.until("Garrow's say", garrow_has_spoken);
+    let went = seat.presses_on_note(0, "go");
+    at_the_moment(&went, early);
+    assert_eq!(
+        by_entry(&went["observation"])[early]["text"],
+        notes(&went)[0]["text"],
+        "It is the entry the note was kept from"
+    );
+}
+
+#[test]
+fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_when_the_window_opens_again()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        gm: _gm,
+        garrow: _garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    let stream = by_entry(&first["observation"]);
+    let (top, bottom) = in_view(&first);
+    let chosen: Vec<usize> = (top as usize + 1..bottom as usize)
+        .filter(|index| stream[*index]["rule"].is_null())
+        .take(3)
+        .collect();
+    assert_eq!(chosen.len(), 3);
+    for index in &chosen {
+        seat.keeps(*index);
+    }
+    let start = seat.settled();
+    let [a, b, c] = <[String; 3]>::try_from(note_texts(&start)).unwrap();
+    let (a, b, c) = (a.as_str(), b.as_str(), c.as_str());
+
+    // Each moves one place, down or up.
+    let moved = seat.presses_on_note(0, "down");
+    assert_eq!(note_texts(&moved), [b, a, c]);
+    let moved = seat.presses_on_note(2, "up");
+    assert_eq!(note_texts(&moved), [b, c, a]);
+    assert_eq!(kept_texts(&data), [b, c, a]);
+
+    // The order is kept when the window closes and opens again.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("the journal", |report| report["journal"]["count"] == 3);
+    assert_eq!(note_texts(&reopened), [b, c, a]);
+
+    // A deleted note leaves a line in its place, with "Undo", and is not kept.
+    let deleted = seat.presses_on_note(1, "delete");
+    assert_eq!(note_texts(&deleted), [b, a]);
+    assert_eq!(journal(&deleted)["deleted"]["place"], 1);
+    let line = &journal_layout(&deleted)["deleted"];
+    assert_eq!(line["texts"], json!(["Note deleted", "Undo"]), "{line:#}");
+    let fields = journal_layout(&deleted)["notes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let y = |at: &Value| rect(at)[1];
+    assert!(
+        y(&fields[0]["at"]) < y(&line["at"]) && y(&line["at"]) < y(&fields[1]["at"]),
+        "The line stands in the note's place: {line:#} {fields:#?}"
+    );
+    assert_eq!(kept_texts(&data), [b, a]);
+    in_both_themes(&seat, &pictures, "note-deleted");
+
+    // Undo puts back its text, its label and its place.
+    let undone = seat.presses_in_composer("journal:undo");
+    assert_eq!(notes(&undone), notes(&reopened), "As it was");
+    assert_eq!(journal(&undone)["deleted"], Value::Null);
+    assert_eq!(journal_layout(&undone)["deleted"], Value::Null);
+    assert_eq!(kept_texts(&data), [b, c, a]);
+
+    // Another deletion takes the place of the line: the note deleted first is gone.
+    seat.presses_on_note(0, "delete");
+    let twice = seat.presses_on_note(0, "delete");
+    assert_eq!(note_texts(&twice), [a]);
+    assert_eq!(journal(&twice)["deleted"]["place"], 0);
+    let undone = seat.presses_in_composer("journal:undo");
+    assert_eq!(note_texts(&undone), [c, a]);
+
+    // Deleting the note being written gives its line's "Undo" the focus, and Enter undoes.
+    seat.presses_in_composer("journal:note:0");
+    let deleted = seat.presses_on_note(0, "delete");
+    assert_eq!(note_texts(&deleted), [a]);
+    assert_eq!(deleted["observation"]["composer"]["focus"], "journal:undo");
+    let undone = seat.keys("Enter");
+    assert_eq!(note_texts(&undone), [c, a]);
+    assert_eq!(
+        undone["observation"]["composer"]["focus"], "journal:note:0",
+        "The note has the focus again"
+    );
+
+    // A note deleted when the window closes stays deleted, and its line is gone.
+    seat.presses_in_composer(WORDS);
+    seat.presses_on_note(1, "delete");
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("the journal", |report| report["journal"]["count"] == 1);
+    assert_eq!(note_texts(&reopened), [c]);
+    assert_eq!(journal(&reopened)["deleted"], Value::Null);
+    assert_eq!(journal_layout(&reopened)["deleted"], Value::Null);
+}
+
+/// The selection, as a response's report gives it.
+fn selection(response: &Value) -> &Value {
+    &response["observation"]["selection"]
+}
+
+/// Where the selection's choices, the marked entry and the words of the entries in view stand,
+/// as a response's layout gives them.
+fn selection_layout(response: &Value) -> &Value {
+    &response["table"]["selection"]
+}
+
+/// The words of `text`, each as the places of its first character and of the one after its
+/// last: the window counts characters, not bytes.
+fn word_places(text: &str) -> Vec<(usize, usize)> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (place, character) in text.chars().chain([' ']).enumerate() {
+        match (character.is_whitespace(), start) {
+            (false, None) => start = Some(place),
+            (true, Some(begun)) => {
+                words.push((begun, place));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// The characters of `text` from `start` to before `end`.
+fn characters(text: &str, start: usize, end: usize) -> String {
+    text.chars().skip(start).take(end - start).collect()
+}
+
+/// Where the words of the entry at `index` stand, as a response's layout gives them: one
+/// rectangle a word, on its first line.
+fn words_at(response: &Value, index: usize) -> Vec<[f64; 4]> {
+    selection_layout(response)["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|shown| shown["entry"] == index)
+        .unwrap_or_else(|| {
+            panic!(
+                "The entry {index} shows its words: {:#}",
+                selection_layout(response)
+            )
+        })["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(rect)
+        .collect()
+}
+
+impl Seat {
+    /// Press on the `word`th word of the entry at `index` and drag the pointer to `to`, in
+    /// logical pixels, before letting go: the window's response once it has settled.
+    fn drags(&self, index: usize, word: usize, to: (f64, f64)) -> Value {
+        let settled = self.settled();
+        let from = words_at(&settled, index)[word];
+        let (x, y) = (from[0] + 1.0, from[1] + from[3] / 2.0);
+        let response = self.ask(&json!({"op": "drag", "revision": settled["revision"],
+                                         "component": format!("word:{index}:{word}"),
+                                         "button": "left", "x": to.0 - x, "y": to.1 - y}));
+        assert_eq!(response["status"], "dragged", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+}
+
+#[test]
+fn words_dragged_in_one_entry_are_kept_or_copied_as_they_were_said_and_the_selection_outlasts_arrivals_and_a_change_of_look()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        owner: _owner,
+        gm: _gm,
+        mut garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    let drafted = seat.types(WORDS, "Who keeps the wheel");
+
+    // An entry in view whose words take more than one line on screen.
+    let first = seat.settled();
+    let stream = by_entry(&first["observation"]);
+    let (top, bottom) = in_view(&first);
+    let (index, rects) = (top as usize..=bottom as usize)
+        .filter(|index| stream[*index]["kind"] != "attempt" && stream[*index]["text"].is_string())
+        .filter_map(|index| {
+            let shown = selection_layout(&first)["words"].as_array().unwrap();
+            shown.iter().find(|each| each["entry"] == index)?;
+            let rects = words_at(&first, index);
+            let lines = rects.iter().filter(|at| at[1] > rects[0][1] + 1.0).count();
+            (lines >= 2 && rects.len() >= 6).then_some((index, rects))
+        })
+        .next()
+        .unwrap_or_else(|| {
+            panic!(
+                "An entry in view on two lines or more: {:#}",
+                selection_layout(&first)
+            )
+        });
+    let text = stream[index]["text"].as_str().unwrap().to_owned();
+    let places = word_places(&text);
+    assert_eq!(places.len(), rects.len(), "{text:?}");
+    // From the second word of its first line to the second of its next: across the line
+    // break the screen puts there, which is a space where the words were said.
+    let next_line = rects
+        .iter()
+        .position(|at| at[1] > rects[0][1] + 1.0)
+        .unwrap();
+    let last = next_line + 1;
+    let end = rects[last];
+    let dragged = seat.drags(index, 1, (end[0] + end[2] - 1.0, end[1] + end[3] / 2.0));
+    let expected = characters(&text, places[1].0, places[last].1);
+    assert_eq!(
+        selection(&dragged)["entry"],
+        index,
+        "{:#}",
+        selection(&dragged)
+    );
+    assert_eq!(selection(&dragged)["words"], expected.as_str());
+    assert!(
+        !expected.contains('\n'),
+        "The screen's line break is not in the words: {expected:?}"
+    );
+
+    // Three choices stand above the words, whole.
+    let bar = &selection_layout(&dragged)["choices"];
+    assert_eq!(bar["whole"], true, "{bar:#}");
+    let names: Vec<&str> = bar["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["selection:keep", "selection:all", "selection:copy"]);
+    let at = rect(&bar["at"]);
+    assert!(
+        at[1] + at[3] <= rects[1][1],
+        "The choices stand above the selection's first line: {at:?} over {:?}",
+        rects[1]
+    );
+
+    // The selection outlasts a change of theme, an arriving entry and a change of size.
+    in_both_themes(&seat, &pictures, "selection");
+    let speaking = std::thread::spawn(move || {
+        says(
+            &mut garrow,
+            4,
+            json!({"words": "Then I take the yard, and the stair with it.", "pass": true}),
+        );
+        garrow
+    });
+    let _garrow = speaking.join().unwrap();
+    let arrived = seat.until("Garrow's pass", garrow_has_spoken);
+    assert_eq!(
+        selection(&arrived)["words"],
+        expected.as_str(),
+        "after an arrival"
+    );
+    assert!(
+        arrived["observation"]["composer"]["focus"].is_null(),
+        "The selection holds the keyboard though the composer was drawn again: {:#}",
+        arrived["observation"]["composer"]
+    );
+    seat.looks("text-larger");
+    let larger = seat.settled();
+    assert_eq!(
+        selection(&larger)["words"],
+        expected.as_str(),
+        "at a larger text size"
+    );
+    assert_eq!(selection_layout(&larger)["choices"]["whole"], true);
+    seat.looks("text-smaller");
+
+    // Copy takes the words as they were said, and the selection stays.
+    let copied = seat.presses_in_composer("selection:copy");
+    assert_eq!(selection(&copied)["copied"]["words"], expected.as_str());
+    assert_eq!(selection(&copied)["words"], expected.as_str());
+
+    // Keeping the words moves nothing: the draft, the focus and the stream's place stay,
+    // and the journal has them at its end, labelled as the entry they were said in.
+    let before = seat.settled();
+    let count = notes(&before).len();
+    let pressed = seat.activates("selection:keep");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    let flying = seat.observed();
+    let flights = selection_layout(&flying)["flights"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        flights.len(),
+        1,
+        "The words cross to the journal: {flights:#?}"
+    );
+    assert_eq!(flights[0]["words"], expected.as_str());
+    let kept = seat.settled();
+    assert_eq!(
+        kept["settled"], true,
+        "Nothing waits for the motion: {kept:#}"
+    );
+    assert_eq!(notes(&kept).len(), count + 1);
+    let note = notes(&kept).last().unwrap().clone();
+    assert_eq!(note["text"], expected.as_str(), "{note:#}");
+    assert_eq!(note["kept"]["entry"], index, "{note:#}");
+    assert_eq!(
+        kept["observation"]["composer"], drafted["observation"]["composer"],
+        "Keeping leaves the draft and the focus as they were"
+    );
+    for what in ["stream", "view", "top", "in_view", "composer"] {
+        assert_eq!(
+            kept["table"][what], before["table"][what],
+            "Keeping moved the {what}"
+        );
+    }
+    assert!(
+        selection(&kept)["entry"].is_null(),
+        "Keeping ends the selection"
+    );
+    let landed = seat.advances(45);
+    assert_eq!(
+        selection_layout(&landed)["flights"],
+        json!([]),
+        "In about half a second the words have landed"
+    );
+
+    // Keep it all keeps the whole entry the words were selected in: here an attempt, which
+    // is an entry of its own beside its say.
+    let shown = by_entry(&kept["observation"]);
+    let attempt = shown
+        .iter()
+        .rposition(|item| item["kind"] == "attempt")
+        .expect("Maren's attempt");
+    let attempt_text = shown[attempt]["text"].as_str().unwrap().to_owned();
+    let second = words_at(&kept, attempt)[1];
+    seat.drags(
+        attempt,
+        0,
+        (second[0] + second[2] - 1.0, second[1] + second[3] / 2.0),
+    );
+    let all = seat.presses_in_composer("selection:all");
+    let note = notes(&all).last().unwrap().clone();
+    assert_eq!(note["text"], attempt_text.as_str(), "{note:#}");
+    assert_eq!(note["kept"]["entry"], attempt);
+    assert_eq!(note["kept"]["kind"], "attempt");
+
+    // A drag that runs on into the next entry selects only in the one it began in; Escape
+    // ends it and gives the focus back.
+    let below = words_at(&all, index + 1);
+    let into = seat.drags(
+        index,
+        0,
+        (below[2][0] + 2.0, below[2][1] + below[2][3] / 2.0),
+    );
+    assert_eq!(selection(&into)["entry"], index, "{:#}", selection(&into));
+    let within = selection(&into)["words"].as_str().unwrap().to_owned();
+    assert!(
+        text.starts_with(&within) && !within.is_empty(),
+        "{within:?} of {text:?}"
+    );
+    let ended = seat.keys("Escape");
+    assert!(
+        selection(&ended)["entry"].is_null(),
+        "{:#}",
+        selection(&ended)
+    );
+    assert_eq!(ended["observation"]["composer"]["focus"], WORDS);
+    assert!(selection_layout(&ended)["choices"].is_null());
 }

@@ -34,7 +34,12 @@ impl Handing {
 
     /// Whether `client` may play seats now, in words for the owner.
     pub fn readiness(&self, client: Client) -> String {
-        admission::readiness(client, &Host::this(self.folder())).report()
+        self.ready(client).report()
+    }
+
+    /// Whether `client` may play seats now, check by check.
+    pub fn ready(&self, client: Client) -> admission::Readiness {
+        admission::readiness(client, &Host::this(self.folder()))
     }
 
     /// The launch file of `control`'s seat for its controller epoch. Each epoch has its
@@ -85,9 +90,10 @@ impl Handing {
         self.announce_seat(control, true)
     }
 
-    fn announce_seat(&self, control: &HandedOver, existing: bool) -> Result<String, String> {
+    /// Write the launch file of `control`'s seat for its controller epoch, readable only by
+    /// the owner: where it is.
+    pub fn write_launch(&self, control: &HandedOver) -> Result<PathBuf, String> {
         let file = self.file(control);
-        let client = control.client;
         let stem = self.store.file_stem().map_or_else(
             || "table".into(),
             |stem| stem.to_string_lossy().into_owned(),
@@ -97,7 +103,7 @@ impl Handing {
             credential: control.credential.clone(),
             role: control.role,
             seat: control.pc.to_owned(),
-            client,
+            client: control.client,
             folder: Some(
                 self.folder()
                     .join(format!("{stem}.seats"))
@@ -105,6 +111,12 @@ impl Handing {
             ),
         }
         .write(&file)?;
+        Ok(file)
+    }
+
+    fn announce_seat(&self, control: &HandedOver, existing: bool) -> Result<String, String> {
+        let file = self.write_launch(control)?;
+        let client = control.client;
         let bridge = admission::shell_word(self.bridge.display());
         let unbuilt = if self.bridge.exists() {
             ""

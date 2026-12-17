@@ -13,6 +13,17 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Campaign Unfolded's private data folder, where the tables' stores are kept unless one is
+/// named elsewhere, and what the window keeps for every table.
+pub fn data_folder() -> Result<PathBuf, String> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|data| !data.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .ok_or("neither XDG_DATA_HOME nor HOME is set; give --store PATH")?;
+    Ok(data.join("campaign-unfolded"))
+}
+
 /// Make `folder` and any missing folder above it, each readable only by the owner. A
 /// folder that already exists keeps its permissions.
 pub fn make_folder(folder: &Path) -> Result<(), String> {

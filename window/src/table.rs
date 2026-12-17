@@ -9,7 +9,7 @@
 //! as the window leaving: the console plays the seat again.
 
 use bevy::prelude::*;
-use campaign_table::View;
+use campaign_table::{SeatPresence, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
@@ -35,6 +35,13 @@ pub struct Launch {
     /// The file in that folder that keeps how far each seat's conversation at this table
     /// was read.
     pub reading: PathBuf,
+    /// The file in that folder that keeps the owner's journal at this table, each
+    /// character's notes apart. The window alone reads and writes it.
+    pub journal: PathBuf,
+    /// Whether the window is a sitting's, which `campaign` opened: closing it leaves the
+    /// sitting, and its panel offers "Leave for now".
+    #[serde(default)]
+    pub sitting: bool,
 }
 
 impl Launch {
@@ -52,11 +59,22 @@ pub enum Heard {
     Seat(Box<View>),
     /// The window no longer plays its seat, or cannot reach the table: the table's words.
     Gone(String),
+    /// The sitting stopped after a seat's inspection failed: nothing more reaches the
+    /// window, which reads on. The table's words.
+    SittingStopped(String),
     /// The table's answer to what the window sent: its words when it did what the window
     /// asked, or why it did not.
     Answered(Result<String, String>),
     /// The table's answer to the choice the window sent at a check, in the same form.
     Chose(Result<String, String>),
+    /// The table's answer to the owner's request to end the scene, in the same form.
+    Stopped(Result<String, String>),
+    /// In a sitting, each seat that is not at the table, and where it stands: the owner's
+    /// window alone is told.
+    Seats(Vec<SeatPresence>),
+    /// The table's answer to the owner's request to bring a missing seat back, in the same
+    /// form as `Answered`.
+    BroughtBack(Result<String, String>),
 }
 
 /// The table, as the window reaches it.
@@ -107,6 +125,24 @@ impl Table {
     /// tray's.
     pub fn choose(&self, request: Value) {
         self.send_as(request, Heard::Chose);
+    }
+
+    /// Ask the table to end the scene for the party, as the owner's window alone may, as
+    /// `send` does: its answer is the sitting panel's.
+    pub fn end_scene(&self) {
+        self.send_as(
+            json!({"op": "end_scene", "key": "end_scene"}),
+            Heard::Stopped,
+        );
+    }
+
+    /// Ask the table to bring back the missing seat the window shows as `name`, as the
+    /// owner's window alone may, as `send` does: its answer is the sitting panel's.
+    pub fn bring_back(&self, name: &str) {
+        self.send_as(
+            json!({"op": "bring_back", "seat": name}),
+            Heard::BroughtBack,
+        );
     }
 
     fn send_as(&self, mut request: Value, heard: fn(Result<String, String>) -> Heard) {
@@ -189,8 +225,13 @@ fn follow(launch: &Launch, identity: &OnceLock<String>, posting: &Posting) {
                         )));
                     }
                 }
+                // Where the seats stand comes with each follow in a sitting.
+                if let Ok(seats) = serde_json::from_value(answer["seats"].clone()) {
+                    posting.post(Heard::Seats(seats));
+                }
             }
             Some("replaced") => {}
+            Some("stopped") => return posting.post(Heard::SittingStopped(reason(&answer))),
             _ => return posting.post(Heard::Gone(reason(&answer))),
         }
         request = json!({"op": "follow", "identity": joined});
@@ -270,6 +311,8 @@ mod tests {
             folder: folder.path().to_owned(),
             drafts: folder.path().join("drafts"),
             reading: folder.path().join("reading"),
+            journal: folder.path().join("journal"),
+            sitting: false,
         };
         let posted_when_woken = Arc::new(Mutex::new(Vec::new()));
         let (wakes, posted) = (posted_when_woken.clone(), Arc::new(OnceLock::new()));

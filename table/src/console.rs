@@ -57,6 +57,65 @@ const QUIT_LEAVES_OPEN: &str = "Quitting leaves the scene where it is, for the t
 const WINDOW_HELP: &str = "`/window` opens a window that plays your seat instead of this \
                            console; closing it plays the seat here again.";
 
+/// A line the owner typed, read as its command and the words after it.
+pub(crate) fn command_of(line: &str) -> (&str, &str) {
+    let line = line.trim();
+    let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+    (command, rest.trim())
+}
+
+/// What the owner may type, at the console or at a sitting's terminal, to change who plays
+/// a seat or to end the scene: both read it here, in the same words.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Change<'a> {
+    /// `/hand-over SEAT=CLIENT`, or `/hand-over SEAT`, which names no client.
+    HandOver {
+        seat: &'a str,
+        client: Option<&'a str>,
+    },
+    /// `/take-back SEAT`.
+    TakeBack(&'a str),
+    /// `/sit SEAT`.
+    Sit(&'a str),
+    /// `/stop`.
+    Stop,
+}
+
+/// The command is one of [`Change`]'s, but it names no seat, or `/stop` has words after it:
+/// the owner is shown what they may type.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Unread;
+
+impl<'a> Change<'a> {
+    /// The change `command`, with `rest` after it, asks for; `None` when it is none of these
+    /// commands.
+    pub(crate) fn read(command: &str, rest: &'a str) -> Option<Result<Self, Unread>> {
+        let seat = || Some(rest).filter(|seat| !seat.is_empty()).ok_or(Unread);
+        Some(match command {
+            "/hand-over" => seat().map(|named| match named.split_once('=') {
+                Some((seat, client)) => Change::HandOver {
+                    seat,
+                    client: Some(client),
+                },
+                None => Change::HandOver {
+                    seat: named,
+                    client: None,
+                },
+            }),
+            "/take-back" => seat().map(Change::TakeBack),
+            "/sit" => seat().map(Change::Sit),
+            "/stop" if rest.is_empty() => Ok(Change::Stop),
+            "/stop" => Err(Unread),
+            _ => return None,
+        })
+    }
+}
+
+/// The client `name` names, or the words that say there is none.
+pub(crate) fn client_named(name: &str) -> Result<Client, String> {
+    Client::named(name).ok_or_else(|| format!("There is no client {name}; name claude or codex.\n"))
+}
+
 /// The owner at the console, playing `seat`.
 pub struct Console {
     seat: String,
@@ -85,6 +144,7 @@ pub struct Console {
 /// How the console opens a window for the seat the owner plays: the window program, with a
 /// launch file in the table's private data folder that says where the table listens and what
 /// the window joins with.
+#[derive(Clone)]
 pub struct Windowing {
     /// The window program.
     program: PathBuf,
@@ -97,8 +157,13 @@ pub struct Windowing {
     /// Where the window keeps how far each seat's conversation was read: like the drafts,
     /// beside the store, so another store's history opens at its own start.
     reading: PathBuf,
+    /// Where the window keeps the owner's journal, beside the store as the drafts are. The
+    /// table names the file to the window and never opens it.
+    journal: PathBuf,
     /// The table's socket.
     socket: PathBuf,
+    /// Whether the window is a sitting's, where closing it leaves the sitting.
+    sitting: bool,
 }
 
 impl Windowing {
@@ -110,46 +175,94 @@ impl Windowing {
             log: store.with_extension("window.log"),
             drafts: store.with_extension("drafts"),
             reading: store.with_extension("reading"),
+            journal: store.with_extension("journal"),
             socket: socket.to_owned(),
+            sitting: false,
         }
     }
 
+    /// The window of a sitting, which offers to leave it: closing the window leaves too.
+    /// The window runs in a process group of its own, so that an interrupt at the
+    /// sitting's terminal reaches the sitting alone, which then closes the window. It is
+    /// asked to stop when the thread that opened it ends, as when the sitting's command is
+    /// killed outright and closes nothing itself.
+    pub fn in_a_sitting(mut self) -> Self {
+        self.sitting = true;
+        self
+    }
+
+    /// The command that opens the window by hand.
+    fn command(&self) -> String {
+        format!(
+            "{} --launch {}",
+            crate::admission::shell_word(self.program.display()),
+            crate::admission::shell_word(self.launch.display())
+        )
+    }
+
     /// Write the launch file, readable only by the owner, for the window that joins with
-    /// `credential` to play `pc`, and open the window program with it: what to tell the owner.
-    fn open(&self, credential: &str, pc: &str) -> Result<String, String> {
+    /// `credential` to play `pc`, and start the window program with it.
+    pub fn start(&self, credential: &str, pc: &str) -> Result<std::process::Child, String> {
         let folder = self.launch.parent().unwrap_or(Path::new("."));
-        let launch = serde_json::json!({
+        let mut launch = serde_json::json!({
             "socket": self.socket,
             "credential": credential,
             "seat": pc,
             "folder": folder,
             "drafts": self.drafts,
             "reading": self.reading,
+            "journal": self.journal,
         });
+        if self.sitting {
+            launch["sitting"] = true.into();
+        }
         crate::private::write(&self.launch, &format!("{launch}\n"))?;
-        let command = format!(
-            "{} --launch {}",
-            crate::admission::shell_word(self.program.display()),
-            crate::admission::shell_word(self.launch.display())
-        );
         if !self.program.exists() {
-            return Ok(format!(
+            return Err(format!(
                 "The window program is not built. Build it with `cargo build --locked -p \
-                 campaign-window`, then open the window:\n  {command}\n"
+                 campaign-window`, then open the window:\n  {}\n",
+                self.command()
             ));
         }
         let log = crate::private::append(&self.log)?;
         let errors = log
             .try_clone()
             .map_err(|error| format!("cannot keep {}: {error}", self.log.display()))?;
-        let mut window = Command::new(&self.program)
+        let mut window = Command::new(&self.program);
+        window
             .arg("--launch")
             .arg(&self.launch)
             .stdin(Stdio::null())
             .stdout(log)
-            .stderr(errors)
+            .stderr(errors);
+        if self.sitting {
+            use std::os::unix::process::CommandExt;
+            window.process_group(0);
+            // SAFETY: `prctl` is async-signal-safe, and nothing else runs in the child
+            // between its fork and its exec.
+            unsafe {
+                window.pre_exec(|| {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        window
             .spawn()
-            .map_err(|error| format!("cannot open the window: {error}"))?;
+            .map_err(|error| format!("cannot open the window: {error}"))
+    }
+
+    /// Write the launch file, readable only by the owner, for the window that joins with
+    /// `credential` to play `pc`, and open the window program with it: what to tell the owner.
+    fn open(&self, credential: &str, pc: &str) -> Result<String, String> {
+        let mut window = match self.start(credential, pc) {
+            Ok(window) => window,
+            // A window program that is not built is the owner's to build.
+            Err(unbuilt) if !self.program.exists() => return Ok(unbuilt),
+            Err(error) => return Err(error),
+        };
         // The window runs beside the table; its end is collected here.
         std::thread::spawn(move || window.wait());
         Ok(format!(
@@ -396,8 +509,7 @@ impl Console {
         let told_of_quitting = std::mem::take(&mut self.told_of_quitting);
         let caller = Caller::Owner { seat: &self.seat };
         let key = crate::key::fresh(16);
-        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let rest = rest.trim();
+        let (command, rest) = command_of(line);
         let admin = [
             "/quit",
             "/seats",
@@ -444,6 +556,34 @@ impl Console {
                 Err(refused) => format!("{}\n", refused.0),
             });
         }
+        if let Some(change) = Change::read(command, rest) {
+            return Some(match change {
+                Err(Unread) => format!("{}\n", self.help()),
+                Ok(Change::Stop) => {
+                    let stopped = table.stop(caller, &key);
+                    self.added(table, stopped)
+                }
+                Ok(Change::HandOver { seat, client }) => self.hands_over(table, seat, client),
+                Ok(Change::Sit(seat)) => match table.view(Caller::Owner { seat }) {
+                    Ok(_) => self.moves_to(table, seat),
+                    Err(refused) => format!("{}\n", refused.0),
+                },
+                Ok(Change::TakeBack(seat)) => match table.take_back(seat) {
+                    Ok(()) => {
+                        self.resumes.remove(seat);
+                        match table.view(Caller::Owner { seat }) {
+                            Ok(_) => self.moves_to(table, seat),
+                            // The GM's seat in free play: the owner holds it, and the
+                            // console does not play it.
+                            Err(refused) => {
+                                format!("That seat is yours again. {}\n", refused.0)
+                            }
+                        }
+                    }
+                    Err(refused) => format!("{}\n", refused.0),
+                },
+            });
+        }
         let answer = match (command, rest) {
             ("/quit", "") if told_of_quitting || !leaves_open(table) => return None,
             ("/quit", "") => {
@@ -457,10 +597,6 @@ impl Console {
                     Ok(text) => format!("{text}\n"),
                     Err(refused) => format!("{}\n", refused.0),
                 });
-            }
-            ("/stop", "") => {
-                let stopped = table.stop(caller, &key);
-                return Some(self.added(table, stopped));
             }
             ("/choose", option) => {
                 let Ok(option) = option.parse() else {
@@ -489,33 +625,7 @@ impl Console {
                 Some(revision) => table.narrate_outcome(caller, &key, revision, words),
                 None => return Some("Nothing needs your response now.\n".to_owned()),
             },
-            ("/hand-over" | "/sit" | "/take-back", "") => {
-                return Some(format!("{}\n", self.help()));
-            }
-            ("/hand-over", named) => return Some(self.hands_over(table, named)),
             ("/window", "") => return Some(self.opens_window(table)),
-            ("/sit", seat) => {
-                return Some(match table.view(Caller::Owner { seat }) {
-                    Ok(_) => self.moves_to(table, seat),
-                    Err(refused) => format!("{}\n", refused.0),
-                });
-            }
-            ("/take-back", seat) => {
-                return Some(match table.take_back(seat) {
-                    Ok(()) => {
-                        self.resumes.remove(seat);
-                        match table.view(Caller::Owner { seat }) {
-                            Ok(_) => self.moves_to(table, seat),
-                            // The GM's seat in free play: the owner holds it, and the
-                            // console does not play it.
-                            Err(refused) => {
-                                format!("That seat is yours again. {}\n", refused.0)
-                            }
-                        }
-                    }
-                    Err(refused) => format!("{}\n", refused.0),
-                });
-            }
             ("", "") => return Some(String::new()),
             (command, _) if command.starts_with('/') => return Some(format!("{}\n", self.help())),
             _ => table
@@ -544,20 +654,17 @@ impl Console {
         }
     }
 
-    /// The owner hands the seat `named`, `SEAT=CLIENT` to an agent session of that client
-    /// or `SEAT` to the stand-in they drive by hand: a new controller epoch, with its
+    /// The owner hands `seat` over to an agent session of the client `client` names, or,
+    /// naming none, to the stand-in they drive by hand: a new controller epoch, with its
     /// launch file. A seat already handed over gets a
     /// fresh controller, whose session starts with nothing but what the table tells it.
-    fn hands_over(&mut self, table: &mut Table, named: &str) -> String {
+    fn hands_over(&mut self, table: &mut Table, seat: &str, client: Option<&str>) -> String {
         let Some(handing) = &self.handing else {
             return "This console cannot hand seats over.\n".to_owned();
         };
-        let (seat, client) = match named.split_once('=') {
-            Some((seat, client)) => match Client::named(client) {
-                Some(client) => (seat, Some(client)),
-                None => return format!("There is no client {client}; name claude or codex.\n"),
-            },
-            None => (named, None),
+        let client = match client.map(client_named).transpose() {
+            Ok(client) => client,
+            Err(words) => return words,
         };
         if let Err(refused) = table.hand_over_to(seat, client) {
             return format!("{}\n", refused.0);

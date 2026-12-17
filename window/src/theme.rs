@@ -49,10 +49,14 @@ pub struct Palette {
     pub background: Color,
     pub rail: Color,
     pub card: Color,
+    /// A panel's page beside the conversation.
+    pub page: Color,
     /// An attempt's strip.
     pub strip: Color,
     /// A question's box.
     pub question_fill: Color,
+    /// Words selected in the conversation, as the selected direction draws them.
+    pub selected: Color,
     /// The track of the rail's switch.
     pub field: Color,
     /// Rules, edges and the outlines of the rail's keys.
@@ -60,6 +64,8 @@ pub struct Palette {
     /// What is written.
     pub ink: Color,
     pub soft: Color,
+    /// What the owner wrote in their journal of their own, in the studies' italic.
+    pub own: Color,
     /// An attempt's label and edge, and the chosen option of a switch.
     pub accent: Color,
     /// What asks for the owner: the owner's seat while its say is open, and what the table
@@ -77,11 +83,12 @@ pub struct Palette {
 
 impl Palette {
     /// Every ground the window writes on, by name.
-    pub fn grounds(&self) -> [(&'static str, Color); 6] {
+    pub fn grounds(&self) -> [(&'static str, Color); 7] {
         [
             ("background", self.background),
             ("rail", self.rail),
             ("card", self.card),
+            ("page", self.page),
             ("strip", self.strip),
             ("question_fill", self.question_fill),
             ("field", self.field),
@@ -89,10 +96,11 @@ impl Palette {
     }
 
     /// Every colour the window writes in on those grounds, by name.
-    pub fn inks(&self) -> [(&'static str, Color); 10] {
+    pub fn inks(&self) -> [(&'static str, Color); 11] {
         [
             ("ink", self.ink),
             ("soft", self.soft),
+            ("own", self.own),
             ("accent", self.accent),
             ("open", self.open),
             ("question", self.question),
@@ -114,12 +122,15 @@ pub const DARK: Palette = Palette {
     background: hex(0x17130F),
     rail: hex(0x1D1813),
     card: hex(0x231D17),
+    page: hex(0x1E1913),
     strip: hex(0x2D251D),
     question_fill: hex(0x192126),
+    selected: hex(0x5A4320),
     field: hex(0x1A1511),
     line: hex(0x3A3027),
     ink: hex(0xF1E7D3),
     soft: hex(0xA89A82),
+    own: hex(0xD9CBB0),
     accent: hex(0xE8A33D),
     open: hex(0xE8A33D),
     question: hex(0x9DB4C0),
@@ -138,12 +149,15 @@ pub const LIGHT: Palette = Palette {
     background: hex(0xF3EBDA),
     rail: hex(0xE9DEC6),
     card: hex(0xFBF6EA),
+    page: hex(0xFBF6EA),
     strip: hex(0xF8EED9),
     question_fill: hex(0xE8EDEA),
+    selected: hex(0xE9C9A0),
     field: hex(0xFFFDF7),
     line: hex(0xD3C5A8),
     ink: hex(0x2B2118),
     soft: hex(0x6B5D4B),
+    own: hex(0x4A3B2C),
     accent: hex(0x7B2D22),
     open: hex(0xA04A17),
     question: hex(0x3F5E6E),
@@ -231,6 +245,13 @@ mod tests {
                 "accent",
                 palette.accent,
             );
+            pair(
+                theme.name(),
+                "ink",
+                palette.ink,
+                "selected",
+                palette.selected,
+            );
         }
         // The tray is the same in both themes: its words on its fill and on the felt, and
         // the names of who rolls in their dark colours.
@@ -250,7 +271,7 @@ mod tests {
         pair("tray", "felt", tray::DEEP, "the roll's button", tray::INK);
         assert_eq!(
             pairs,
-            2 * (6 * 10 + 1) + 2 * 8 + 3,
+            2 * (7 * 11 + 2) + 2 * 8 + 3,
             "Every pair is computed"
         );
         assert!(short.is_empty(), "{short:#?}");

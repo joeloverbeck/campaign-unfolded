@@ -55,6 +55,11 @@ cargo fmt --all --check -- --color never || {
   exit 1
 }
 cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
+# The window's tests start the table's programs from beside the window's, and read the
+# dep-info `cargo build` writes beside each to tell a stale one (`table/tests/support`).
+# `cargo test` builds them without it, so a target folder that never built them on their
+# own failed every test of the sitting (#105's review).
+cargo build --locked -p campaign-table
 cargo test --locked "${packages[@]}"
 cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 

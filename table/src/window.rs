@@ -6,10 +6,17 @@
 //! follows every entry its seat sees, which no agent seat may do: every seat's wake rules
 //! stay its own.
 //!
+//! In a sitting, the window alone is told where each handed-over seat stands, as the
+//! sitting's supervisor tells the table: arriving, missing, or on its way back. It travels
+//! beside the seat's view in the window's follow, never in a view, which agents receive
+//! too; nothing is stored, and no seat is woken or told anything when another arrives,
+//! drops or returns. The window alone may ask for a missing seat to be brought back.
+//!
 //! Everything the table does for the window is here. `table.rs` calls it at the points where
 //! a request, a join, a sitting, a handover or the table's close meets the window.
 
 use super::{Answer, BY_DECISIONS, Caller, Refused, Table, UNSEATED, View, capitalized, refused};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -28,6 +35,40 @@ const WINDOW_CLOSED: &str = "This window has closed.";
 pub(super) struct Windows {
     open: Option<Window>,
     closed: HashMap<String, String>,
+    /// Where each handed-over seat that is not at the table stands, in a sitting.
+    standing: Vec<(&'static str, Presence)>,
+    /// The seats the window asked to bring back, until the sitting takes them.
+    bringing: Vec<&'static str>,
+}
+
+/// Where a handed-over seat that is not at the table stands in a sitting, for the owner's
+/// window alone. A seat at the table has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presence {
+    /// Its client was started, and its session has not yet called the table.
+    Arriving,
+    /// Its client ended, its session stopped waiting, or it did not arrive.
+    Missing,
+    /// The owner asked for it to be brought back, and its client is on its way.
+    Returning,
+    /// Bringing it back failed, and nothing more is started for it: the terminal says why.
+    NotBroughtBack,
+}
+
+impl Presence {
+    /// Whether the owner may ask for the seat to be brought back.
+    pub fn missing(self) -> bool {
+        matches!(self, Self::Missing | Self::NotBroughtBack)
+    }
+}
+
+/// A seat that is not at the table, as the owner's window is told of it: by its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatPresence {
+    /// The seat's PC, or the GM, as the seat's view names it.
+    pub name: String,
+    pub standing: Presence,
 }
 
 /// The owner's seat played in a window.
@@ -42,6 +83,8 @@ struct Window {
     follow: Option<Box<dyn Answer>>,
     /// The seat's view as the window was last told it.
     told: Option<View>,
+    /// Where the seats stood as the window was last told it: none, until it is told.
+    told_standing: Vec<SeatPresence>,
 }
 
 impl Windows {
@@ -106,6 +149,7 @@ impl Table {
             identity: None,
             follow: None,
             told: None,
+            told_standing: Vec::new(),
         });
         Ok(credential)
     }
@@ -222,7 +266,19 @@ impl Table {
         let Ok(view) = self.play.view(window.seat) else {
             return;
         };
-        if window.told.as_ref() == Some(&view) {
+        let standing: Vec<SeatPresence> = self
+            .windows
+            .standing
+            .iter()
+            .map(|&(seat, standing)| SeatPresence {
+                name: self.play.name(seat).to_owned(),
+                standing,
+            })
+            .collect();
+        let Some(window) = &mut self.windows.open else {
+            return;
+        };
+        if window.told.as_ref() == Some(&view) && window.told_standing == standing {
             return;
         }
         let shown = window.told.as_ref().map_or(0, |told| told.history.len());
@@ -230,8 +286,50 @@ impl Table {
         let follow = window.follow.take().expect("Held");
         let shown = view.history.len();
         window.told = Some(view.clone());
-        follow
-            .send(json!({"status": "woken", "new": new, "view": view, "shown": shown}).to_string());
+        window.told_standing.clone_from(&standing);
+        follow.send(
+            json!({"status": "woken", "new": new, "view": view, "shown": shown,
+                   "seats": standing})
+            .to_string(),
+        );
+    }
+
+    /// Where each handed-over seat that is not at the table stands, as a sitting's
+    /// supervisor tells it, by the seats' names in the scene: every other seat is at the
+    /// table. The owner's window alone is told, in its follow. Nothing is stored, and
+    /// nothing any seat receives changes.
+    pub fn seats_stand(&mut self, standing: &[(&str, Presence)]) {
+        self.windows.standing = standing
+            .iter()
+            .filter_map(|&(seat, standing)| Some((self.play.seat(seat)?, standing)))
+            .collect();
+        self.tell_window();
+    }
+
+    /// The seats the owner's window asked to bring back since this was last asked: the
+    /// sitting brings each back.
+    pub fn brought_back(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.windows.bringing)
+    }
+
+    /// The owner's window asks for the missing seat its view names `name` to be brought
+    /// back. It is on its way at once, as the window is told, and asked once.
+    pub(super) fn bring_back(&mut self, name: &str) -> Result<String, Refused> {
+        let at = self
+            .windows
+            .standing
+            .iter()
+            .position(|&(seat, _)| self.play.name(seat).eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| Refused(format!("{} is not missing.", capitalized(name.trim()))))?;
+        let (seat, standing) = self.windows.standing[at];
+        let name = capitalized(self.play.name(seat));
+        if !standing.missing() {
+            return Err(Refused(format!("{name} is not missing.")));
+        }
+        self.windows.standing[at].1 = Presence::Returning;
+        self.windows.bringing.push(seat);
+        self.tell_window();
+        Ok(format!("Bringing {name} back."))
     }
 
     /// The window `identity` read its seat as `view`: what it has read, it is not told of
@@ -260,6 +358,7 @@ impl Table {
         let earlier = window.identity.replace(identity.clone());
         let older = window.follow.take();
         window.told = None;
+        window.told_standing = Vec::new();
         if let Some(earlier) = earlier {
             let reason = "The window joined the table again.".to_owned();
             if let Some(older) = older {

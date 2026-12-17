@@ -10,16 +10,19 @@
 //! mark where the unread entries begin, are the reader's (`reading`); the count of the
 //! entries below stands at the rail's edge.
 //!
-//! The rail ends with the text size and the theme switch. Both themes have one layout:
-//! only colours and drawn marks change between them. The text size scales the stream,
-//! its measure with it, so a line holds as many words at every size; the rail keeps its
-//! size, so its controls stay whole in the smallest window.
+//! The rail holds the scene, its beat and the seats; the text size and the theme switch are
+//! in the sitting panel at the upper right (`sitting`), and while the panels are folded the
+//! rail ends with the one button that opens it. Both themes have one layout: only colours
+//! and drawn marks change between them. The rail, the stream and the panel are drawn at the
+//! look's one scale, the stream's measure with it, so a line holds as many words at every
+//! size. Hairlines stay one pixel wide.
 
 use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
-use crate::reading::{self, Entry, NewBelow, Reading, Unread};
+use crate::reading::{self, Back, Entry, NewBelow, Reading, Unread};
 use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
+use crate::sitting::{Act, Panel, Sides, Sitting};
 use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
 use crate::tray::Rolling;
@@ -29,7 +32,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::sprite::{BorderRect, SliceScaleMode, TextureSlicer};
 use bevy::text::{LetterSpacing, LineHeight};
-use campaign_table::Kind;
+use campaign_table::{Kind, Presence};
 
 /// The stream's measure at the selected direction's text size, in logical pixels: the left
 /// margin, the token and the content.
@@ -64,6 +67,26 @@ pub struct Drawn {
     not_yours: Handle<Image>,
     broken: Handle<Image>,
     below: Handle<Image>,
+    /// The sitting panel's marks: ending the scene, and leaving.
+    pub(crate) end: Handle<Image>,
+    pub(crate) leave: Handle<Image>,
+    /// The journal's marks: its book, a note of the owner's own and keeping an entry, its
+    /// stitched spine and the ribbon it folds to.
+    pub(crate) journal: Handle<Image>,
+    pub(crate) note: Handle<Image>,
+    pub(crate) keep: Handle<Image>,
+    pub(crate) spine: Handle<Image>,
+    pub(crate) ribbon: Handle<Image>,
+    /// A note's controls: going to its moment, which turned back is the way back from it,
+    /// moving it up or down, and deleting it.
+    pub(crate) goto: Handle<Image>,
+    pub(crate) up: Handle<Image>,
+    pub(crate) down: Handle<Image>,
+    pub(crate) remove: Handle<Image>,
+    /// An empty seat's mark and its card's dashed outline, in white, tinted with the
+    /// seat's colour: the same in both themes.
+    pub(crate) vacant: Handle<Image>,
+    pub(crate) outline: Handle<Image>,
 }
 
 macro_rules! art {
@@ -101,6 +124,19 @@ macro_rules! drawn {
             not_yours: art!($images, $folder, "not-yours"),
             broken: art!($images, $folder, "broken-outline"),
             below: art!($images, $folder, "below"),
+            end: art!($images, $folder, "end"),
+            leave: art!($images, $folder, "leave"),
+            journal: art!($images, $folder, "journal"),
+            note: art!($images, $folder, "note"),
+            keep: art!($images, $folder, "keep"),
+            spine: art!($images, $folder, "spine"),
+            ribbon: art!($images, $folder, "ribbon"),
+            goto: art!($images, $folder, "goto"),
+            up: art!($images, $folder, "up"),
+            down: art!($images, $folder, "down"),
+            remove: art!($images, $folder, "remove"),
+            vacant: art!($images, "", "vacant"),
+            outline: art!($images, "", "seat-outline"),
         }
     };
 }
@@ -192,19 +228,7 @@ pub fn frame(mut commands: Commands) {
             },
         ))
         .with_children(|frame| {
-            frame.spawn((
-                Rail,
-                Node {
-                    width: percent(100),
-                    height: px(RAIL),
-                    flex_shrink: 0.0,
-                    padding: UiRect::horizontal(px(24)),
-                    align_items: AlignItems::Center,
-                    column_gap: px(16),
-                    border: UiRect::bottom(px(1)),
-                    ..default()
-                },
-            ));
+            frame.spawn((Rail, rail(1.0)));
             frame
                 .spawn((
                     Viewport,
@@ -242,19 +266,43 @@ pub fn frame(mut commands: Commands) {
             ));
             // Over the stream, hanging from the rail's lower edge, in the middle; only the
             // count in it takes the pointer.
+            frame.spawn((Edge, edge_node(1.0), Pickable::IGNORE));
+            // The sitting panel, at the upper right, over everything else.
             frame.spawn((
-                Edge,
+                Panel,
                 Node {
-                    position_type: PositionType::Absolute,
-                    top: px(RAIL - 1.0),
-                    left: px(0),
-                    right: px(0),
-                    justify_content: JustifyContent::Center,
+                    display: Display::None,
                     ..default()
                 },
-                Pickable::IGNORE,
             ));
         });
+}
+
+/// The rail at `scale`.
+fn rail(scale: f32) -> Node {
+    Node {
+        width: percent(100),
+        height: px(RAIL * scale),
+        flex_shrink: 0.0,
+        padding: UiRect::horizontal(px(24.0 * scale)),
+        align_items: AlignItems::Center,
+        column_gap: px(16.0 * scale),
+        border: UiRect::bottom(px(1)),
+        ..default()
+    }
+}
+
+/// Where the count of the entries below hangs, from the rail's lower edge, at `scale`.
+fn edge_node(scale: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        top: px(RAIL * scale - 1.0),
+        left: px(0),
+        right: px(0),
+        justify_content: JustifyContent::Center,
+        column_gap: px(8.0 * scale),
+        ..default()
+    }
 }
 
 /// The stream's column at the text size of `scale`: one measure wide, and narrower only in
@@ -275,25 +323,30 @@ fn stream(scale: f32) -> Node {
     }
 }
 
-/// Paint the frame, the rail and the stream's column in the window's look whenever it
-/// changes.
+/// Paint the frame, the rail and the stream's column in the window's look, and size them
+/// at its scale, whenever it changes.
+#[allow(clippy::type_complexity)] // A Bevy system's queries, each kept apart from the others.
 pub fn paint(
     look: Res<Look>,
     mut clear: ResMut<ClearColor>,
     mut frame: Single<&mut BackgroundColor, (With<Frame>, Without<Rail>)>,
-    mut rail: Single<&mut BackgroundColor, (With<Rail>, Without<Frame>)>,
-    mut edge: Single<&mut BorderColor, With<Rail>>,
-    mut column: Single<&mut Node, With<Stream>>,
+    rail: Single<(&mut BackgroundColor, &mut BorderColor, &mut Node), (With<Rail>, Without<Frame>)>,
+    mut column: Single<&mut Node, (With<Stream>, Without<Rail>, Without<Edge>)>,
+    mut edge: Single<&mut Node, (With<Edge>, Without<Rail>, Without<Stream>)>,
 ) {
     if !look.is_changed() {
         return;
     }
     let palette = look.theme.palette();
+    let scale = look.scale();
     clear.0 = palette.background;
     frame.0 = palette.background;
-    rail.0 = palette.rail;
-    **edge = BorderColor::all(palette.line);
-    **column = stream(look.scale());
+    let (mut fill, mut line, mut node) = rail.into_inner();
+    fill.0 = palette.rail;
+    *line = BorderColor::all(palette.line);
+    *node = self::rail(scale);
+    **column = stream(scale);
+    **edge = edge_node(scale);
 }
 
 /// Take what the table told the window.
@@ -302,11 +355,14 @@ pub fn hear(
     mut shown: ResMut<Shown>,
     mut composer: ResMut<Composer>,
     mut rolling: ResMut<Rolling>,
+    mut sitting: ResMut<Sitting>,
 ) {
     for heard in table.take() {
         match heard {
             Heard::Answered(answer) => composer.answered(answer),
             Heard::Chose(answer) => rolling.answered(answer),
+            Heard::Stopped(answer) => sitting.answered(answer),
+            Heard::BroughtBack(answer) => sitting.brought_back(answer),
             heard => shown.hear(heard),
         }
     }
@@ -343,19 +399,8 @@ pub fn draw(
     *wide = width;
     let shown = &*shown;
     let look = *look;
-    // The rail keeps its size; the stream is drawn at the text size.
-    let rail_drawing = Drawing {
-        faces: &faces,
-        marks: marks.of(look.theme),
-        dice: &marks,
-        palette: look.theme.palette(),
-        look,
-        scale: 1.0,
-    };
-    let draw = Drawing {
-        scale: look.scale(),
-        ..rail_drawing
-    };
+    // The rail and the stream are drawn at one scale.
+    let draw = Drawing::new(&faces, &marks, look);
     if !shown.plays().is_empty() {
         for mut window in &mut windows {
             let title = format!("{} \u{2014} {}", shown.plays(), shown.scene());
@@ -365,14 +410,16 @@ pub fn draw(
         }
     }
     // How far the open tray reaches past the stream's measure on each side: as far as the
-    // studies' tray does, unless the window has no room for it.
+    // studies' tray does, but only into the gap before a panel.
     let column = MEASURE * draw.scale;
-    let room = width.map_or(0.0, |width| (width - column) / 2.0 - 16.0);
+    let sides = width.map(|width| Sides::of(look, width));
+    let room = sides.map_or(0.0, Sides::room);
     let reach = (crate::tray::REACH * column).min(room).max(0.0);
+    let folded = sides.is_some_and(|sides| sides.folded);
     commands.entity(*rail).despawn_related::<Children>();
     commands
         .entity(*rail)
-        .with_children(|rail| rail_drawing.rail(rail, shown));
+        .with_children(|rail| draw.rail(rail, shown, folded));
     commands.entity(*stream).despawn_related::<Children>();
     commands.entity(*stream).with_children(|stream| {
         draw.stream(stream, shown, reading.mark(), &rolling, reach);
@@ -380,7 +427,8 @@ pub fn draw(
 }
 
 /// Draw the count of the entries below at the rail's edge again whenever it or the
-/// window's look changes: nothing while the reader has read everything.
+/// window's look changes: nothing while the reader has read everything. Beside it, while the
+/// reader is at a note's moment, stands the way back to where they were.
 pub fn edge(
     mut commands: Commands,
     mut reading: ResMut<Reading>,
@@ -395,20 +443,19 @@ pub fn edge(
     }
     reading.drew_edge(below);
     commands.entity(*edge).despawn_related::<Children>();
-    if below == 0 {
+    let back = reading.visiting().is_some();
+    if below == 0 && !back {
         return;
     }
-    let draw = Drawing {
-        faces: &faces,
-        marks: marks.of(look.theme),
-        dice: &marks,
-        palette: look.theme.palette(),
-        look: *look,
-        scale: 1.0,
-    };
-    commands
-        .entity(*edge)
-        .with_children(|edge| draw.new_below(edge, below));
+    let draw = Drawing::new(&faces, &marks, *look);
+    commands.entity(*edge).with_children(|edge| {
+        if back {
+            draw.back(edge);
+        }
+        if below > 0 {
+            draw.new_below(edge, below);
+        }
+    });
 }
 
 /// What the window is drawn with: its faces, the theme's marks and colours, and the scale
@@ -427,20 +474,34 @@ pub(crate) struct Drawing<'a> {
 /// The faces' sizes and weights, at the selected direction's text size.
 const TITLE: Set = Set::new(NAMES, 17.0, 600);
 const CARD_NAME: Set = Set::new(NAMES, 13.5, 600);
-const NAME: Set = Set::new(NAMES, 14.5, 600);
-const SMALL: Set = Set::new(TABLE, 11.0, 400);
+pub(crate) const NAME: Set = Set::new(NAMES, 14.5, 600);
+pub(crate) const SMALL: Set = Set::new(TABLE, 11.0, 400);
 const CAPS: Set = Set::new(TABLE, 10.0, 700);
-const SAID: Set = Set::new(SPOKEN, 17.5, 400);
+pub(crate) const SAID: Set = Set::new(SPOKEN, 17.5, 400);
 /// The height of a line of what is said, at the selected direction's text size.
 pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
-const NOTICE: Set = Set::new(NAMES, 16.0, 600);
+pub(crate) const NOTICE: Set = Set::new(NAMES, 16.0, 600);
 /// The rail's controls of the look.
-const KEY: Set = Set::new(TABLE, 11.0, 700);
+pub(crate) const KEY: Set = Set::new(TABLE, 11.0, 700);
 
 /// Each option of the theme switch has one width, so the switch stands still whichever is
 /// chosen and both themes have one layout.
 const OPTION: f32 = 46.0;
+
+impl<'a> Drawing<'a> {
+    /// Drawing in `look`, with the window's faces and the marks of its theme.
+    pub(crate) fn new(faces: &'a Faces, marks: &'a Marks, look: Look) -> Self {
+        Self {
+            faces,
+            marks: marks.of(look.theme),
+            dice: marks,
+            palette: look.theme.palette(),
+            look,
+            scale: look.scale(),
+        }
+    }
+}
 
 impl Drawing<'_> {
     /// `size` logical pixels at the text size.
@@ -484,6 +545,50 @@ impl Drawing<'_> {
         self.text(parent, CAPS, colour, &words.to_uppercase());
     }
 
+    /// `image`, a white mark, `size` square in `colour`.
+    pub(crate) fn tinted(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        image: Handle<Image>,
+        size: f32,
+        colour: Color,
+    ) {
+        parent.spawn((
+            ImageNode::new(image).with_color(colour),
+            Node {
+                width: self.px(size),
+                height: self.px(size),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    }
+
+    /// A dashed outline in `colour` behind what `parent` holds, the size of the box it
+    /// makes, as an empty seat's card and notice draw it.
+    pub(crate) fn dashed(&self, parent: &mut ChildSpawnerCommands, colour: Color) {
+        parent.spawn((
+            ImageNode::new(self.marks.outline.clone())
+                .with_color(colour)
+                .with_mode(NodeImageMode::Sliced(TextureSlicer {
+                    border: BorderRect::all(12.0),
+                    center_scale_mode: SliceScaleMode::Stretch,
+                    sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
+                    max_corner_scale: 1.0,
+                })),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    }
+
     pub(crate) fn image(&self, parent: &mut ChildSpawnerCommands, image: Handle<Image>, size: f32) {
         parent.spawn((
             ImageNode::new(image),
@@ -516,26 +621,39 @@ impl Drawing<'_> {
             });
     }
 
-    fn rail(&self, rail: &mut ChildSpawnerCommands, shown: &Shown) {
+    fn rail(&self, rail: &mut ChildSpawnerCommands, shown: &Shown, folded: bool) {
         let palette = self.palette;
-        // The scene and its beat, at the left; the seats in the middle; the look's controls
-        // at the right, which balances the left so the seats stand in the middle.
+        // The scene and its beat, at the left; the seats in the middle; at the right, which
+        // balances the left so the seats stand in the middle, the button that opens the
+        // sitting panel while it is folded.
         rail.spawn(Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_width: px(0),
             align_items: AlignItems::Center,
-            column_gap: px(10),
+            column_gap: self.px(10.0),
             overflow: Overflow::clip(),
             ..default()
         })
         .with_children(|left| {
-            self.text(left, TITLE, palette.ink, shown.scene());
+            // The scene's name stays on one line: where the seats leave it too little room,
+            // as in the smallest window at the largest steps, its end is cut, and the beat
+            // stays whole.
+            left.spawn(Node {
+                min_width: px(0),
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|name| {
+                self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.4)
+                    .insert(TextLayout::new(Justify::Left, LineBreak::NoWrap));
+            });
             if let Some(beat) = shown.beat() {
                 left.spawn((
                     Node {
-                        padding: UiRect::axes(px(6), px(2)),
+                        padding: UiRect::axes(self.px(6.0), self.px(2.0)),
                         border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(4)),
+                        border_radius: BorderRadius::all(self.px(4.0)),
                         flex_shrink: 0.0,
                         ..default()
                     },
@@ -545,7 +663,7 @@ impl Drawing<'_> {
             }
         });
         rail.spawn(Node {
-            column_gap: px(8),
+            column_gap: self.px(8.0),
             flex_shrink: 0.0,
             ..default()
         })
@@ -559,91 +677,141 @@ impl Drawing<'_> {
             flex_basis: px(0),
             justify_content: JustifyContent::FlexEnd,
             align_items: AlignItems::Center,
-            column_gap: px(14),
+            column_gap: self.px(14.0),
             ..default()
         })
-        .with_children(|right| self.look(right));
+        .with_children(|right| {
+            if folded {
+                // Marked while a seat is missing.
+                self.key(right, Act::Open, palette.ink, shown.missing());
+            }
+        });
     }
 
-    /// The text size, with a key each way, and the theme switch.
-    fn look(&self, right: &mut ChildSpawnerCommands) {
-        let palette = self.palette;
-        right
-            .spawn(Node {
+    /// A key of the window's own: its words in a hairline outline, which the pointer
+    /// presses. `marked`, it has the mark of an empty seat in the open colour, as the
+    /// folded panel's button has while a seat is missing.
+    pub(crate) fn key(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        act: Act,
+        ink: Color,
+        marked: bool,
+    ) {
+        let edge = if marked {
+            self.palette.open
+        } else {
+            self.palette.line
+        };
+        let mut key = parent.spawn((
+            act,
+            Node {
                 align_items: AlignItems::Center,
-                column_gap: px(5),
+                column_gap: self.px(5.0),
+                padding: UiRect::axes(self.px(10.0), self.px(3.0)),
+                border: UiRect::all(px(if marked { 1.5 } else { 1.0 })),
+                border_radius: BorderRadius::all(self.px(5.0)),
                 flex_shrink: 0.0,
                 ..default()
-            })
-            .with_children(|size| {
-                self.text(size, SMALL, palette.soft, "Text size");
-                for (control, at_its_end) in [
-                    (Control::Smaller, self.look.smallest()),
-                    (Control::Larger, self.look.largest()),
-                ] {
-                    // A key that can go no further is written soft.
-                    let ink = if at_its_end {
-                        palette.soft
-                    } else {
-                        palette.ink
-                    };
-                    size.spawn((
+            },
+            BackgroundColor(self.palette.card),
+            BorderColor::all(edge),
+        ));
+        if marked {
+            key.insert(crate::sitting::Marked);
+        }
+        key.observe(crate::sitting::press).with_children(|key| {
+            if marked {
+                self.tinted(key, self.marks.vacant.clone(), 14.0, self.palette.open);
+            }
+            // Words, not capitals: set without the capitals' spacing.
+            self.text_with(key, KEY, ink, act.label(), Justify::Center, 1.4)
+                .insert((Pickable::IGNORE, LetterSpacing::Px(0.0)));
+        });
+    }
+
+    /// The text size, with a key each way, and the theme switch, across `row`, apart. Each
+    /// of them also keeps the folded panel they stand in open.
+    pub(crate) fn look(&self, row: &mut ChildSpawnerCommands) {
+        let palette = self.palette;
+        row.spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: self.px(5.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|size| {
+            self.text(size, SMALL, palette.soft, "Text");
+            for (control, at_its_end) in [
+                (Control::Smaller, self.look.smallest()),
+                (Control::Larger, self.look.largest()),
+            ] {
+                // A key that can go no further is written soft.
+                let ink = if at_its_end {
+                    palette.soft
+                } else {
+                    palette.ink
+                };
+                size.spawn((
+                    control,
+                    Node {
+                        padding: UiRect::axes(self.px(7.0), self.px(2.0)),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(self.px(5.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BorderColor::all(palette.line),
+                ))
+                .observe(look::press)
+                .observe(crate::sitting::kept_open)
+                .with_children(|key| self.control_label(key, KEY, ink, control));
+            }
+        });
+        row.spawn(Node {
+            flex_grow: 1.0,
+            ..default()
+        });
+        row.spawn((
+            Node {
+                padding: UiRect::all(self.px(2.0)),
+                column_gap: self.px(1.0),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(self.px(7.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(palette.field),
+            BorderColor::all(palette.line),
+        ))
+        .with_children(|switch| {
+            for (control, theme) in [(Control::Light, Theme::Light), (Control::Dark, Theme::Dark)] {
+                let chosen = self.look.theme == theme;
+                let (fill, ink, weight) = if chosen {
+                    (palette.accent, palette.on_accent, 700)
+                } else {
+                    (Color::NONE, palette.soft, 400)
+                };
+                switch
+                    .spawn((
                         control,
                         Node {
-                            padding: UiRect::axes(px(7), px(2)),
-                            border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(px(5)),
+                            width: self.px(OPTION),
+                            padding: UiRect::vertical(self.px(3.0)),
+                            border_radius: BorderRadius::all(self.px(5.0)),
+                            justify_content: JustifyContent::Center,
                             flex_shrink: 0.0,
                             ..default()
                         },
-                        BorderColor::all(palette.line),
+                        BackgroundColor(fill),
                     ))
                     .observe(look::press)
-                    .with_children(|key| self.control_label(key, KEY, ink, control));
-                }
-            });
-        right
-            .spawn((
-                Node {
-                    padding: UiRect::all(px(2)),
-                    column_gap: px(1),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(7)),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                BackgroundColor(palette.field),
-                BorderColor::all(palette.line),
-            ))
-            .with_children(|switch| {
-                for (control, theme) in
-                    [(Control::Light, Theme::Light), (Control::Dark, Theme::Dark)]
-                {
-                    let chosen = self.look.theme == theme;
-                    let (fill, ink, weight) = if chosen {
-                        (palette.accent, palette.on_accent, 700)
-                    } else {
-                        (Color::NONE, palette.soft, 400)
-                    };
-                    switch
-                        .spawn((
-                            control,
-                            Node {
-                                width: px(OPTION),
-                                padding: UiRect::vertical(px(3)),
-                                border_radius: BorderRadius::all(px(5)),
-                                justify_content: JustifyContent::Center,
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(fill),
-                        ))
-                        .observe(look::press)
-                        .with_children(|option| {
-                            self.control_label(option, KEY.weighing(weight), ink, control);
-                        });
-                }
-            });
+                    .observe(crate::sitting::kept_open)
+                    .with_children(|option| {
+                        self.control_label(option, KEY.weighing(weight), ink, control);
+                    });
+            }
+        });
     }
 
     /// A control's words, which the pointer passes through to the control.
@@ -661,21 +829,35 @@ impl Drawing<'_> {
     fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card) {
         let palette = self.palette;
         let edge = if card.you { palette.open } else { palette.line };
+        // An empty seat's card turns to a dashed outline in the seat's colour, with the
+        // mark of a vacant seat in place of its token.
+        let empty = card.away.is_some_and(Presence::missing);
+        let colour = named(palette, card.who);
+        let (fill, edge, width) = if empty {
+            (Color::NONE, Color::NONE, 0.0)
+        } else {
+            (palette.card, edge, if card.you { 1.5 } else { 1.0 })
+        };
         cards
             .spawn((
                 Node {
                     align_items: AlignItems::Center,
-                    column_gap: px(8),
-                    padding: UiRect::axes(px(10), px(5)),
-                    border: UiRect::all(px(if card.you { 1.5 } else { 1.0 })),
-                    border_radius: BorderRadius::all(px(6)),
+                    column_gap: self.px(8.0),
+                    padding: UiRect::axes(self.px(10.0), self.px(5.0)),
+                    border: UiRect::all(px(width)),
+                    border_radius: BorderRadius::all(self.px(6.0)),
                     ..default()
                 },
-                BackgroundColor(palette.card),
+                BackgroundColor(fill),
                 BorderColor::all(edge),
             ))
             .with_children(|inside| {
-                self.image(inside, self.marks.token(card.who), 18.0);
+                if empty {
+                    self.dashed(inside, colour);
+                    self.tinted(inside, self.marks.vacant.clone(), 18.0, colour);
+                } else {
+                    self.image(inside, self.marks.token(card.who), 18.0);
+                }
                 inside
                     .spawn(Node {
                         flex_direction: FlexDirection::Column,
@@ -691,8 +873,8 @@ impl Drawing<'_> {
                         words
                             .spawn(Node {
                                 align_items: AlignItems::Center,
-                                column_gap: px(4),
-                                min_height: px(14),
+                                column_gap: self.px(4.0),
+                                min_height: self.px(14.0),
                                 ..default()
                             })
                             .with_children(|status| {
@@ -703,7 +885,13 @@ impl Drawing<'_> {
                                     }
                                     Mark::None => {}
                                 }
-                                let tone = if card.you { palette.open } else { palette.soft };
+                                let tone = if empty {
+                                    colour
+                                } else if card.you {
+                                    palette.open
+                                } else {
+                                    palette.soft
+                                };
                                 self.text(status, SMALL, tone, &card.status);
                             });
                     });
@@ -820,15 +1008,15 @@ impl Drawing<'_> {
             NewBelow,
             Node {
                 align_items: AlignItems::Center,
-                column_gap: px(6),
-                padding: UiRect::new(px(12), px(12), px(4), px(5)),
+                column_gap: self.px(6.0),
+                padding: UiRect::new(self.px(12.0), self.px(12.0), self.px(4.0), self.px(5.0)),
                 border: UiRect {
                     left: px(1),
                     right: px(1),
                     bottom: px(1),
                     top: px(0),
                 },
-                border_radius: BorderRadius::bottom(px(8)),
+                border_radius: BorderRadius::bottom(self.px(8.0)),
                 ..default()
             },
             BackgroundColor(palette.rail),
@@ -839,8 +1027,8 @@ impl Drawing<'_> {
             tab.spawn((
                 ImageNode::new(self.marks.below.clone()),
                 Node {
-                    width: px(12),
-                    height: px(12),
+                    width: self.px(12.0),
+                    height: self.px(12.0),
                     flex_shrink: 0.0,
                     ..default()
                 },
@@ -852,8 +1040,52 @@ impl Drawing<'_> {
         });
     }
 
+    /// The way back from a note's moment to where the reader was, hanging from the rail's
+    /// edge as a tab of the rail, with the arrow that went there turned back.
+    fn back(&self, edge: &mut ChildSpawnerCommands) {
+        let palette = self.palette;
+        edge.spawn((
+            Back,
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: self.px(6.0),
+                padding: UiRect::new(self.px(12.0), self.px(12.0), self.px(4.0), self.px(5.0)),
+                border: UiRect {
+                    left: px(1),
+                    right: px(1),
+                    bottom: px(1),
+                    top: px(0),
+                },
+                border_radius: BorderRadius::bottom(self.px(8.0)),
+                ..default()
+            },
+            BackgroundColor(palette.rail),
+            BorderColor::all(palette.line),
+        ))
+        .observe(reading::press_back)
+        .with_children(|tab| {
+            tab.spawn((
+                ImageNode {
+                    flip_x: true,
+                    ..ImageNode::new(self.marks.goto.clone())
+                },
+                Node {
+                    width: self.px(12.0),
+                    height: self.px(12.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            let words = reading::BACK_WORDS.to_uppercase();
+            self.text_with(tab, KEY, palette.ink, &words, Justify::Left, 1.4)
+                .insert(Pickable::IGNORE);
+        });
+    }
+
     fn line(&self, stream: &mut ChildSpawnerCommands, entry: Entry, line: &Line) {
         let palette = self.palette;
+        let index = entry.0;
         stream
             .spawn((
                 entry,
@@ -948,16 +1180,16 @@ impl Drawing<'_> {
                                     palette.soft,
                                     &format!("Only {names} see this"),
                                 );
-                                self.content(private, line);
+                                self.content(private, index, line);
                             });
                     }
-                    None => self.content(content, line),
+                    None => self.content(content, index, line),
                 });
             });
     }
 
-    /// What an entry says, as its kind shows it.
-    fn content(&self, content: &mut ChildSpawnerCommands, line: &Line) {
+    /// What an entry says, as its kind shows it: the entry at `index` of the seat's history.
+    fn content(&self, content: &mut ChildSpawnerCommands, index: usize, line: &Line) {
         let palette = self.palette;
         let label = line.label.as_deref().unwrap_or_default();
         match line.kind {
@@ -982,7 +1214,7 @@ impl Drawing<'_> {
                     ))
                     .with_children(|strip| {
                         self.label(strip, mark, edge, label);
-                        self.text(strip, SAID.italic(), palette.ink, &line.text);
+                        self.said(strip, SAID.italic(), palette.ink, index, &line.text);
                     });
             }
             Kind::Pass => {
@@ -1011,7 +1243,7 @@ impl Drawing<'_> {
                     .with_children(|box_| {
                         self.label(box_, mark, palette.question, label);
                         let set = if asks { SAID } else { SAID.italic() };
-                        self.text(box_, set, palette.ink, &line.text);
+                        self.said(box_, set, palette.ink, index, &line.text);
                     });
             }
             // A check and its roll stand in the dice tray (`tray`); this is only for one
@@ -1032,16 +1264,32 @@ impl Drawing<'_> {
                     ))
                     .with_children(|felt| {
                         self.caps(felt, tray::LABEL, label);
-                        self.text(felt, TOLD, tray::TEXT, &line.text);
+                        self.said(felt, TOLD, tray::TEXT, index, &line.text);
                     });
             }
             Kind::Outcome => {
                 self.label(content, self.marks.outcome.clone(), palette.soft, label);
             }
             Kind::Said | Kind::Opening | Kind::Narration | Kind::Speech | Kind::Words => {
-                self.text(content, SAID, palette.ink, &line.text);
+                self.said(content, SAID, palette.ink, index, &line.text);
             }
         }
+    }
+
+    /// What the entry at `index` says, in words the owner can select.
+    fn said(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        set: Set,
+        colour: Color,
+        index: usize,
+        words: &str,
+    ) {
+        self.text_with(parent, set, colour, words, Justify::Left, 1.4)
+            .insert(crate::selection::Said {
+                entry: index,
+                text: self.faces.shown(words),
+            });
     }
 
     /// What the table waits for, at the stream's end.

@@ -1,12 +1,15 @@
 //! What the window shows, from the last view the table sent its seat: the rail, the
 //! stream from top to bottom, the words for what the table waits for, and the notice of a
-//! scene that has ended or a seat the window no longer plays. It is the window's report to
-//! an agent seat as well as what it draws, so the two cannot differ.
+//! scene that has ended, a sitting that has stopped or a seat the window no longer plays.
+//! In a sitting, the rail also shows each seat that is not at the table: arriving, empty,
+//! or on its way back, as the table tells the owner's window alone. It is the window's
+//! report to an agent seat as well as what it draws, so the two cannot
+//! differ.
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
 use campaign_table::beats::{BeatView, Reply, Stage};
-use campaign_table::{Entry, Kind, View};
+use campaign_table::{Entry, Kind, Presence, SeatPresence, View};
 use serde_json::{Value, json};
 
 /// The GM, as the window names it.
@@ -77,6 +80,33 @@ pub struct Card {
     pub you: bool,
     pub status: String,
     pub mark: Mark,
+    /// In a sitting, where the seat stands while it is not at the table.
+    pub away: Option<Presence>,
+}
+
+/// The words for where a seat stands while it is not at the table, the one source of the
+/// rail's status beside its name and the sitting panel's notice of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    /// The rail's status, beside the seat's name.
+    pub status: &'static str,
+    /// The title of the panel's notice of the seat.
+    pub title: String,
+}
+
+impl Away {
+    /// The words for the seat named `name`, which stands as `presence` says.
+    pub fn of(presence: Presence, name: &str) -> Self {
+        let (status, title) = match presence {
+            Presence::Arriving => ("taking their seat", format!("{name} is taking their seat")),
+            Presence::Returning => ("on their way back", format!("{name} is on their way back")),
+            Presence::Missing => ("seat is empty", format!("{name}\u{2019}s seat is empty")),
+            Presence::NotBroughtBack => {
+                ("seat is empty", format!("{name} could not be brought back"))
+            }
+        };
+        Self { status, title }
+    }
 }
 
 /// The mark beside a seat's status.
@@ -97,6 +127,8 @@ pub enum State {
     Ended,
     /// The window no longer plays its seat, in the table's words.
     NotYours(String),
+    /// The sitting stopped after a seat's inspection failed: the window reads on.
+    Stopped,
 }
 
 /// The notice that stands at the stream's end once the window has nothing more to show.
@@ -118,10 +150,14 @@ pub struct Notice {
 pub struct Shown {
     view: Option<View>,
     gone: Option<String>,
+    /// The sitting stopped after a seat's inspection failed.
+    stopped: bool,
     revision: u64,
     asks: Option<Asks>,
     /// How many times the table has told the window something.
     heard: u64,
+    /// In a sitting, each seat that is not at the table and where it stands.
+    standing: Vec<SeatPresence>,
 }
 
 /// What the seat is asked to do: the table's pending decision's revision, whether the
@@ -138,8 +174,20 @@ impl Shown {
         match heard {
             Heard::Seat(view) => self.view = Some(*view),
             Heard::Gone(reason) => self.gone = Some(reason),
-            // The table's answer to what the window sent is the composer's or the tray's.
-            Heard::Answered(_) | Heard::Chose(_) => return,
+            Heard::SittingStopped(reason) => {
+                self.gone = Some(reason);
+                self.stopped = true;
+            }
+            // Where the seats stand asks nothing of the window's seat.
+            Heard::Seats(standing) => {
+                self.standing = standing;
+                return;
+            }
+            // The table's answer to what the window sent is the composer's, the tray's or
+            // the sitting panel's.
+            Heard::Answered(_) | Heard::Chose(_) | Heard::Stopped(_) | Heard::BroughtBack(_) => {
+                return;
+            }
         }
         self.heard += 1;
         let asks = Asks {
@@ -167,6 +215,7 @@ impl Shown {
 
     pub fn state(&self) -> State {
         match (&self.gone, &self.view) {
+            (Some(_), _) if self.stopped => State::Stopped,
             (Some(reason), _) => State::NotYours(reason.clone()),
             (None, Some(view)) if view.ended => State::Ended,
             (None, Some(_)) => State::Playing,
@@ -261,6 +310,33 @@ impl Shown {
         }
     }
 
+    /// Where the seat named `name` stands, while the sitting it plays in goes on and the
+    /// seat is not at the table: [`Away::of`] says it in words.
+    pub fn away(&self, name: &str) -> Option<Presence> {
+        if self.state() != State::Playing {
+            return None;
+        }
+        self.standing
+            .iter()
+            .find(|seat| seat.name.eq_ignore_ascii_case(name))
+            .map(|seat| seat.standing)
+    }
+
+    /// The seats that are not at the table, in the rail's order, as the rail shows them.
+    pub fn not_at_the_table(&self) -> Vec<Card> {
+        self.rail()
+            .into_iter()
+            .filter(|card| card.away.is_some())
+            .collect()
+    }
+
+    /// Whether a seat is missing, while the sitting goes on.
+    pub fn missing(&self) -> bool {
+        self.rail()
+            .iter()
+            .any(|card| card.away.is_some_and(Presence::missing))
+    }
+
     /// The rail's seats: the GM, then each PC.
     pub fn rail(&self) -> Vec<Card> {
         let Some(view) = &self.view else {
@@ -276,6 +352,7 @@ impl Shown {
                 Some(Stage::Opening | Stage::Resolving) => Mark::Owed,
                 _ => Mark::None,
             },
+            away: None,
         };
         let pcs = self.pcs();
         let mut cards = vec![gm];
@@ -288,7 +365,9 @@ impl Shown {
                 name: pc.clone(),
                 who: Who::Pc(index),
                 you: index == 0 && !gone,
-                status: if gone {
+                status: if gone && self.stopped {
+                    "the sitting has stopped".to_owned()
+                } else if gone {
                     "no longer played here".to_owned()
                 } else if owed {
                     "say owed".to_owned()
@@ -304,7 +383,26 @@ impl Shown {
                 } else {
                     Mark::None
                 },
+                away: None,
             });
+        }
+        // A seat that is not at the table shows where it stands in place of what it owes.
+        for card in &mut cards {
+            let away = if card.who == Who::Gm {
+                self.away(campaign_table::scene::GM_NAME)
+            } else {
+                self.away(&card.name)
+            };
+            let Some(away) = away else {
+                continue;
+            };
+            card.away = Some(away);
+            card.status = Away::of(away, &card.name).status.to_owned();
+            card.mark = if away.missing() {
+                Mark::None
+            } else {
+                Mark::Owed
+            };
         }
         cards
     }
@@ -548,8 +646,16 @@ impl Shown {
             }),
             State::Ended => Some(Notice {
                 ended: true,
-                title: "The scene has ended.".to_owned(),
-                body: "Nothing more is said here. Close the window when you have read it."
+                title: "The scene has ended".to_owned(),
+                body: "You can still read it, and keep notes from it.".to_owned(),
+            }),
+            // It names no seat and nothing any seat was given: the report is the terminal's.
+            State::Stopped => Some(Notice {
+                ended: false,
+                title: "The sitting has stopped".to_owned(),
+                body: "A seat was given what it should not have, so every seat's client was \
+                       closed. The terminal holds the report. You can still read the scene, \
+                       and keep notes from it."
                     .to_owned(),
             }),
             State::Joining | State::Playing => None,
@@ -563,6 +669,7 @@ impl Shown {
             State::Playing => "playing",
             State::Ended => "ended",
             State::NotYours(_) => "not yours",
+            State::Stopped => "stopped",
         };
         let rail: Vec<Value> = self
             .rail()

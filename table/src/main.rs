@@ -3,6 +3,7 @@
 
 use campaign_table::admission::{self, Client, Host};
 use campaign_table::handing::Handing;
+use campaign_table::private::data_folder;
 use campaign_table::scene::{FREE_PLAY, ORIGINAL, Scene};
 use campaign_table::{
     Caller, Clock, Console, Running, Table, Windowing, rehearsal, sitting, waits,
@@ -187,9 +188,9 @@ fn play() -> Result<(), String> {
     }
     let store = match (store, &asked) {
         (Some(store), _) => store,
-        (None, Asked::Original) => private_data()?.join("original-scene.sqlite"),
-        (None, Asked::FreePlay) => private_data()?.join("free-play.sqlite"),
-        (None, _) => private_data()?.join("rehearsal.sqlite"),
+        (None, Asked::Original) => data_folder()?.join("original-scene.sqlite"),
+        (None, Asked::FreePlay) => data_folder()?.join("free-play.sqlite"),
+        (None, _) => data_folder()?.join("rehearsal.sqlite"),
     };
     let store = std::path::absolute(&store)
         .map_err(|error| format!("cannot find {}: {error}", store.display()))?;
@@ -335,14 +336,4 @@ fn play() -> Result<(), String> {
             std::io::stdout().lock(),
         )
         .map_err(|error| error.to_string())
-}
-
-/// Campaign Unfolded's private data folder.
-fn private_data() -> Result<PathBuf, String> {
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .filter(|data| !data.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .ok_or("neither XDG_DATA_HOME nor HOME is set; give --store PATH")?;
-    Ok(data.join("campaign-unfolded"))
 }

@@ -40,6 +40,8 @@
 #[path = "window.rs"]
 mod window;
 
+pub use window::{Presence, SeatPresence};
+
 use crate::admission::Client;
 use crate::beats::{
     Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Standing, Unanswered,
@@ -74,6 +76,12 @@ const UNSEATED: &str = "This session holds no seat. Join again.";
 pub(crate) const SUPERSEDED: &str = "This session no longer controls its seat.";
 pub(crate) const LEFT: &str = "This session left its seat.";
 pub(crate) const CLOSED: &str = "The table has closed.";
+/// What the owner's window alone is told when the sitting stops after a failed inspection.
+/// It names no seat and no passage: the report is the terminal's.
+const SITTING_STOPPED: &str = "The sitting has stopped.";
+/// What a session that sends a request of the owner's window alone is told. It says only
+/// that a seat does not make it, and names no one who does.
+const NOT_A_SEATS: &str = "The table takes that request from no seat.";
 /// The status of the table's answer to words a seat sent after it had had its say.
 pub(crate) const LATER: &str = "later";
 
@@ -390,6 +398,45 @@ pub struct SeatControl {
     pub seat: &'static str,
     pub pc: &'static str,
     pub controller: Controller,
+}
+
+impl SeatControl {
+    /// The seat's name for the owner: its PC's, or the GM.
+    pub fn name(&self) -> String {
+        capitalized(self.pc)
+    }
+}
+
+impl HandedOver {
+    /// The seat's name for the owner: its PC's, or the GM.
+    pub fn name(&self) -> String {
+        capitalized(self.pc)
+    }
+}
+
+/// The owner's lists of the seats' controls, [`Table::controls`] and
+/// [`Table::handed_over`], each read by seat.
+pub trait Controls {
+    type Control;
+
+    /// The control of `seat`, if the list holds it.
+    fn of(&self, seat: &str) -> Option<&Self::Control>;
+}
+
+impl Controls for [SeatControl] {
+    type Control = SeatControl;
+
+    fn of(&self, seat: &str) -> Option<&SeatControl> {
+        self.iter().find(|control| control.seat == seat)
+    }
+}
+
+impl Controls for [HandedOver] {
+    type Control = HandedOver;
+
+    fn of(&self, seat: &str) -> Option<&HandedOver> {
+        self.iter().find(|control| control.seat == seat)
+    }
 }
 
 /// Who controls a seat: an owner's matter, never shown to a seat.
@@ -1309,6 +1356,19 @@ enum Request {
         key: String,
         beat: u64,
     },
+    /// The owner, in the window, ends the scene for the party, as the console's `/stop`
+    /// does. It is the owner's window's alone: no seat's tools send it, and the table
+    /// refuses it from every session.
+    EndScene {
+        identity: String,
+        key: String,
+    },
+    /// The owner, in a sitting's window, asks for the missing seat its view names `seat`
+    /// to be brought back. It is the owner's window's alone, as `EndScene` is.
+    BringBack {
+        identity: String,
+        seat: String,
+    },
 }
 
 impl Request {
@@ -1335,15 +1395,21 @@ impl Request {
             | Self::AnswerGm { identity, .. }
             | Self::WithdrawAttempt { identity, .. }
             | Self::CallCheck { identity, .. }
-            | Self::RollDice { identity, .. } => Some(identity),
+            | Self::RollDice { identity, .. }
+            | Self::EndScene { identity, .. }
+            | Self::BringBack { identity, .. } => Some(identity),
         }
     }
 
     /// The request, as the owner's diagnostics name it, once its session has joined.
     fn op(&self) -> Option<Op> {
         Some(match self {
-            // Only the owner's window follows, and the owner's diagnostics are of the seats.
-            Self::Join { .. } | Self::Follow { .. } => return None,
+            // Only the owner's window follows and ends the scene, and the owner's
+            // diagnostics are of the seats.
+            Self::Join { .. }
+            | Self::Follow { .. }
+            | Self::EndScene { .. }
+            | Self::BringBack { .. } => return None,
             Self::Context { .. } => Op::Context,
             Self::Dossier { .. } => Op::Dossier,
             Self::Wait { .. } => Op::Wait,
@@ -1392,6 +1458,10 @@ pub struct Table {
     told_owing: HashMap<&'static str, Owed>,
     /// The owner's window for the seat they play: [`window`].
     windows: window::Windows,
+    /// The sessions whose waits were answered with the end of the scene.
+    told_the_end: HashSet<String>,
+    /// The sessions whose clients stopped waiting and have not called since.
+    stopped_waiting: HashSet<String>,
 }
 
 /// A response a seat owes in free play, as the owner is told of it.
@@ -1466,6 +1536,8 @@ impl Table {
             lapses: Vec::new(),
             told_owing: HashMap::new(),
             windows: window::Windows::default(),
+            told_the_end: HashSet::new(),
+            stopped_waiting: HashSet::new(),
         })
     }
 
@@ -1579,6 +1651,21 @@ impl Table {
             .collect()
     }
 
+    /// The scene's PCs the owner holds, none of them handed over, in the party's order.
+    pub fn owners_pcs(&self) -> Vec<&'static str> {
+        self.controls()
+            .into_iter()
+            .filter(|control| control.seat != GM)
+            .filter(|control| {
+                matches!(
+                    control.controller,
+                    Controller::Window | Controller::Console | Controller::Owner
+                )
+            })
+            .map(|control| control.seat)
+            .collect()
+    }
+
     fn pending_revision(&self, seat: &str) -> Option<u64> {
         self.play.pending(seat)
     }
@@ -1645,7 +1732,8 @@ impl Table {
             },
             now,
         );
-        for (_, seat) in frame.hung_up {
+        for (identity, seat) in frame.hung_up {
+            self.stopped_waiting.insert(identity);
             self.lapses.push((seat, Lapse::StoppedWaiting));
         }
         for woken in frame.answers {
@@ -1661,6 +1749,9 @@ impl Table {
     /// The answer to a wait: what is new to the session since it last looked, and its
     /// seat as it stands.
     fn woken(&mut self, identity: &str, view: View, shown: usize) -> serde_json::Value {
+        if view.ended {
+            self.told_the_end.insert(identity.to_owned());
+        }
         let new = view.history[shown.min(view.history.len())..].to_vec();
         let shown = self.shows(identity, view.history.len());
         json!({"status": "woken", "new": new, "view": view, "shown": shown})
@@ -1698,6 +1789,8 @@ impl Table {
                     reply.send(json!({"status": "unseated", "reason": UNSEATED}).to_string());
                     return;
                 }
+                // A session heard from again is at the table again.
+                self.stopped_waiting.remove(identity);
                 match self.seats.hear(identity, self.clock.now()) {
                     Heard::Seated(&seat) => Some(seat),
                     Heard::Ended(_) | Heard::Unknown => None,
@@ -1760,12 +1853,28 @@ impl Table {
     /// The table closes: every session's held wait is answered so. The seats stay handed
     /// over, and their open work stays open.
     pub fn close(&mut self) {
+        self.end_sessions();
+        self.end_window(Some(json!({"status": "closed", "reason": CLOSED})));
+    }
+
+    /// The sitting stopped, as it does when a seat's inspection fails: every session ends
+    /// and its held wait is answered as when the table closes, so no seat learns why. The
+    /// owner's window alone is told that the sitting has stopped, and it reads on: nothing
+    /// more reaches it. The seats stay handed over, and their open work stays open.
+    pub fn stop_sitting(&mut self) {
+        self.end_sessions();
+        self.end_window(Some(
+            json!({"status": "stopped", "reason": SITTING_STOPPED}),
+        ));
+    }
+
+    /// End every session, answering its held wait as when the table closes.
+    fn end_sessions(&mut self) {
         for ended in self.seats.close(CLOSED) {
             if let Some(wait) = ended.wait {
                 wait.send(json!({"status": "closed", "reason": CLOSED}).to_string());
             }
         }
-        self.end_window(Some(json!({"status": "closed", "reason": CLOSED})));
     }
 
     /// Keep the owner's diagnostics of the seats' waits and calls at `path`.
@@ -1969,6 +2078,14 @@ impl Table {
                 key,
                 beat,
             } => accepted(self.roll_dice(session(&identity), &key, beat)),
+            Request::EndScene { identity, key } => match session(&identity) {
+                caller @ Caller::Window { .. } => accepted(self.stop(caller, &key)),
+                _ => refused(NOT_A_SEATS),
+            },
+            Request::BringBack { identity, seat } => match session(&identity) {
+                Caller::Window { .. } => accepted(self.bring_back(&seat)),
+                _ => refused(NOT_A_SEATS),
+            },
         }
     }
 
@@ -1991,6 +2108,7 @@ impl Table {
             && (view.beat.is_none() || view.ended))
             || answered(&view, shown);
         if view.ended && !news {
+            self.told_the_end.insert(identity.to_owned());
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
         }
@@ -2331,6 +2449,45 @@ impl Table {
     /// Whether the scene has ended: nothing more happens in it.
     pub fn ended(&self) -> bool {
         self.play.ended()
+    }
+
+    /// The seats whose sessions have yet to read that the scene has ended: each seat whose
+    /// session is at the table and has not had a wait answered with the end. A seat with no
+    /// session, or whose session stopped waiting and has not called since, is missing, and
+    /// is not among them. None before the scene ends.
+    pub fn yet_to_read_the_end(&self) -> Vec<&'static str> {
+        if !self.play.ended() {
+            return Vec::new();
+        }
+        self.play
+            .scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| match self.seats.holder(seat) {
+                Holder::Session(identity) => {
+                    !self.told_the_end.contains(&identity)
+                        && !self.stopped_waiting.contains(&identity)
+                }
+                _ => false,
+            })
+            .collect()
+    }
+
+    /// The seats whose sessions, at the table, have had a wait answered with the end of the
+    /// scene. None before the scene ends.
+    pub fn read_the_end(&self) -> Vec<&'static str> {
+        if !self.play.ended() {
+            return Vec::new();
+        }
+        self.play
+            .scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| match self.seats.holder(seat) {
+                Holder::Session(identity) => self.told_the_end.contains(&identity),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM

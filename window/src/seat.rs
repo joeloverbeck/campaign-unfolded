@@ -1,27 +1,42 @@
 //! The window at the shared agent seat (`unfolded_tabletop::seat`), without a display: an
 //! agent reads what the window shows, in the words it draws, lets it settle and captures
-//! its picture. It presses the rail's controls of the theme and the text size, and the
-//! count of the entries below at the rail's edge, by their choices; it turns the wheel over
-//! the stream, the component `stream`, and presses Page Up and Page Down. It presses the
+//! its picture. It presses the sitting panel's acts and its controls of the theme and the
+//! text size, the rail's button that opens the folded panel, and the count of the entries
+//! below and the way back from a note's moment at the rail's edge, by their choices, and
+//! Escape; it turns the wheel over
+//! the stream, the component `stream`, and presses Page Up and Page Down, and F11, which
+//! changes the window between full screen and maximized on a stand-in for the owner's
+//! desktop and so changes its size. It presses the
 //! composer's controls and fields by their names as components, and types into its fields
 //! with the shared seat's typed keys. The layout says where the stream's view stands, which
-//! entries it shows, where each control stands and whether it is whole, inside the window
-//! and unclipped, and where the composer stands.
+//! entries it shows and the reader's place among them, where each control stands and
+//! whether it is whole, inside the window and unclipped, where the composer and an open
+//! dice tray stand, and whether the sitting panel is folded, open over the conversation,
+//! and where it stands with its acts. The report says which note's moment the reader is at
+//! and which entry is marked; the layout gives the way back, the note controls that show,
+//! and a deleted note's line.
 
 use crate::composer::{Composer, Dock, Named};
-use crate::draw::{MEASURE, Stream, Viewport};
+use crate::draw::{MEASURE, Rail, SMALLEST, Stream, Viewport};
 use crate::faces::Faces;
+use crate::journal::{
+    self, DeletedLine, Journal, KeepControl, NoteControl, NotesList, Page, Ribbon,
+};
 use crate::look::{Control, Look};
-use crate::reading::{self, Entry, NewBelow, Reading, Unread};
+use crate::reading::{self, Back, Entry, Marked, NewBelow, Reading, Unread};
+use crate::selection::{self, Said, Selection};
 use crate::shown::Shown;
+use crate::sitting::{Act, Panel, Sitting};
 use crate::table::Table;
 use crate::tray::{self, Rolling};
 use bevy::input::keyboard::Key;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy::render::render_resource::Extent3d;
 use bevy::ui::CalculatedClip;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
+use unfolded_tabletop::capture::Surface;
 use unfolded_tabletop::seat::{
     Admission, Focus, Game, Hit, Interrupt, Logical, Name, Observed, SeatKey, TYPED_KEYS, ui_target,
 };
@@ -34,7 +49,8 @@ pub struct Seated;
 
 /// The keys an agent presses in the window: the shared printable keys, which type their
 /// text into the focused field, Space, Enter and Backspace, and Page Up and Page Down, which
-/// move the stream's view a page and never type. None commits: Enter makes a new line, and
+/// move the stream's view a page and never type, and F11, which types nothing either. None
+/// commits: Enter makes a new line, and
 /// only Ctrl+Enter, which the seat cannot press, or the send control sends.
 static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
     let named = |name, code, key| SeatKey {
@@ -52,9 +68,51 @@ static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
             named("Backspace", KeyCode::Backspace, Key::Backspace),
             named("PageUp", KeyCode::PageUp, Key::PageUp),
             named("PageDown", KeyCode::PageDown, Key::PageDown),
+            named("F11", KeyCode::F11, Key::F11),
+            named("Escape", KeyCode::Escape, Key::Escape),
         ])
         .collect()
 });
+
+/// The owner's desktop's bars, in logical pixels, which a maximized window leaves clear:
+/// on the owner's 3072×1728 display, #106's probe found the work area 3005×1696.
+pub const BARS: UVec2 = UVec2::new(67, 32);
+
+/// The desktop the seat's window stands on, which a seat has none of: full screen, the
+/// window has the seat's whole size; maximized, that size less the desktop's [`BARS`], as
+/// the owner's desktop gives it. So F11 changes the window's size at the seat as on the
+/// desktop.
+#[derive(Resource)]
+pub struct Desktop(pub UVec2);
+
+/// Give the seat's window, and the surface it draws on, the size its desktop gives it.
+pub fn desktop(
+    desktop: Res<Desktop>,
+    look: Res<Look>,
+    surface: Res<Surface>,
+    mut images: ResMut<Assets<Image>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let size = if look.full_screen {
+        desktop.0
+    } else {
+        desktop.0.saturating_sub(BARS).max(SMALLEST)
+    };
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    if Vec2::new(window.width(), window.height()) == size.as_vec2() {
+        return;
+    }
+    window.resolution.set(size.x as f32, size.y as f32);
+    if let Some(mut image) = images.get_mut(&surface.image()) {
+        image.resize(Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        });
+    }
+}
 
 impl Game for Seated {
     fn observe(&self, world: &mut World) -> Observed {
@@ -69,8 +127,20 @@ impl Game for Seated {
         };
         let look = *world.resource::<Look>();
         report["theme"] = json!(look.theme.name());
-        report["text_size"] = json!(look.scale());
+        // The owner's step, and the scale the window draws at: the step times what the
+        // window's size gives.
+        report["text_size"] = json!(look.step());
+        report["scale"] = json!(look.scale());
         tray::report(world, &mut report);
+        report["journal"] = world.resource::<Journal>().report();
+        report["selection"] = world
+            .resource::<Selection>()
+            .report(world.resource::<Shown>());
+        let marked = world
+            .query::<&Marked>()
+            .iter(world)
+            .next()
+            .map(|marked| marked.0);
         // The mark where the unread entries begin stands in the stream, before the first of
         // them; the count of the entries below stands at the rail's edge.
         let reading = world.resource::<Reading>();
@@ -84,6 +154,12 @@ impl Game for Seated {
             0 => Value::Null,
             count => json!({"count": count, "words": reading::below(count)}),
         };
+        // The moment of a note the reader went to, and the entry marked for a moment.
+        report["visiting"] = reading.visiting().map_or(
+            Value::Null,
+            |entry| json!({"entry": entry, "back": reading::BACK_WORDS}),
+        );
+        report["marked"] = marked.map_or(Value::Null, |entry| json!(entry));
         Observed {
             observation: report,
             table: layout(world),
@@ -107,6 +183,16 @@ impl Game for Seated {
                 if wanted == reading::CHOICE {
                     found.extend(world.query_filtered::<Entity, With<NewBelow>>().iter(world));
                 }
+                if wanted == reading::BACK {
+                    found.extend(world.query_filtered::<Entity, With<Back>>().iter(world));
+                }
+                found.extend(
+                    world
+                        .query::<(Entity, &Act)>()
+                        .iter(world)
+                        .filter(|(_, act)| act.choice() == wanted)
+                        .map(|(entity, _)| entity),
+                );
                 found
             }
             Name::Component(stream) if stream == STREAM => {
@@ -115,10 +201,29 @@ impl Game for Seated {
                     .single(world)
                     .map_err(|_| "The window shows no stream.".to_owned())?;
                 return match ui_target(world, entity, viewport) {
-                    Some(target) if target.on_screen => Ok(vec![target.position]),
+                    // An entry answers to its own name, so the wheel turns over the stream
+                    // where no entry stands: in a gap between two, or else the view's middle.
+                    Some(target) if target.on_screen => {
+                        let mut at = gaps(world, entity);
+                        at.push(target.position);
+                        Ok(at)
+                    }
                     _ => Err("The stream is not in view.".to_owned()),
                 };
             }
+            Name::Component(wanted) if wanted.starts_with("word:") => {
+                return selection::word_place(world, wanted).unwrap_or_else(|| {
+                    Err(format!(
+                        "{wanted:?} names no word: it is word:<entry>:<word>."
+                    ))
+                });
+            }
+            Name::Component(wanted) if wanted.starts_with("entry:") => world
+                .query::<(Entity, &Entry)>()
+                .iter(world)
+                .filter(|(_, entry)| journal::entry(entry.0) == *wanted)
+                .map(|(entity, _)| entity)
+                .collect(),
             Name::Component(wanted) => world
                 .query::<(Entity, &Named)>()
                 .iter(world)
@@ -135,6 +240,19 @@ impl Game for Seated {
             ));
         };
         match ui_target(world, entity, viewport) {
+            // An entry may hold another, as a check's tray holds its roll: the pointer may
+            // rest anywhere on it that shows, its middle first.
+            Some(target) if target.on_screen && world.get::<Entry>(entity).is_some() => {
+                let at = area(world, entity)
+                    .unwrap_or(Rect::from_center_size(target.position, Vec2::ZERO));
+                let mut places = vec![target.position];
+                for y in [0.1, 0.5, 0.9] {
+                    for x in [0.1, 0.5, 0.9] {
+                        places.push(at.min + at.size() * Vec2::new(x, y));
+                    }
+                }
+                Ok(places)
+            }
             Some(target) if target.on_screen => Ok(vec![target.position]),
             _ => Err(format!("The control {name:?} is not in view.")),
         }
@@ -149,6 +267,46 @@ impl Game for Seated {
                     description: json!({"control": control.label()}),
                 };
             }
+            if let Some(act) = world.get::<Act>(at) {
+                return Hit {
+                    name: Some(Name::Choice(act.choice().to_owned())),
+                    description: json!({"control": act.label()}),
+                };
+            }
+            if world.get::<Panel>(at).is_some() {
+                return Hit {
+                    name: None,
+                    description: json!("the sitting panel"),
+                };
+            }
+            if let Some(named) = world.get::<Named>(at) {
+                return Hit {
+                    name: Some(Name::Component(named.0.clone())),
+                    description: json!({"composer": named.0}),
+                };
+            }
+            if world.get::<Page>(at).is_some() {
+                return Hit {
+                    name: None,
+                    description: json!("the journal"),
+                };
+            }
+            // An entry's words answer to the word under the pointer, so a drag can begin on
+            // one; the entry answers anywhere else on it.
+            if world.get::<Said>(at).is_some()
+                && let Some(word) = selection::word_under(world, at)
+            {
+                return Hit {
+                    name: Some(Name::Component(word.clone())),
+                    description: json!({"word": word}),
+                };
+            }
+            if let Some(entry) = world.get::<Entry>(at) {
+                return Hit {
+                    name: Some(Name::Component(journal::entry(entry.0))),
+                    description: json!({"entry": entry.0}),
+                };
+            }
             if world.get::<NewBelow>(at).is_some() {
                 let count = world.resource::<Reading>().below();
                 return Hit {
@@ -156,16 +314,16 @@ impl Game for Seated {
                     description: json!({"control": reading::below(count)}),
                 };
             }
+            if world.get::<Back>(at).is_some() {
+                return Hit {
+                    name: Some(Name::Choice(reading::BACK.to_owned())),
+                    description: json!({"control": reading::BACK_WORDS}),
+                };
+            }
             if world.get::<Viewport>(at).is_some() {
                 return Hit {
                     name: Some(Name::Component(STREAM.to_owned())),
                     description: json!("the conversation"),
-                };
-            }
-            if let Some(named) = world.get::<Named>(at) {
-                return Hit {
-                    name: Some(Name::Component(named.0.clone())),
-                    description: json!({"composer": named.0}),
                 };
             }
             if world.get::<Dock>(at).is_some() {
@@ -188,10 +346,19 @@ impl Game for Seated {
             unsettled.push("The window has not heard from the table yet.".to_owned());
         }
         if world.resource::<Table>().untaken() {
-            unsettled.push("The table told the window something it has not drawn yet.".to_owned());
+            unsettled.push(UNTAKEN.to_owned());
         }
         if let Some(on_its_way) = world.resource::<Composer>().on_its_way() {
             unsettled.push(on_its_way.to_owned());
+        }
+        if let Some(on_its_way) = world.resource::<Sitting>().on_its_way() {
+            unsettled.push(on_its_way.to_owned());
+        }
+        if world.resource::<Journal>().fitting() {
+            unsettled.push(FITTING.to_owned());
+        }
+        if world.resource::<Selection>().placing() {
+            unsettled.push("The choices over the selection are not placed yet.".to_owned());
         }
         let rolling = world.resource::<Rolling>();
         if rolling.moving() {
@@ -235,9 +402,27 @@ impl Game for Seated {
 
     /// Space shows the result of a roll in motion at once, as the owner's Space does.
     fn interrupts(&self, world: &mut World, input: Interrupt<'_>) -> bool {
-        matches!(input, Interrupt::Key("Space")) && world.resource::<Rolling>().moving()
+        match input {
+            Interrupt::Key("Space") if world.resource::<Rolling>().moving() => true,
+            // The owner types on while a note grows to the lines its words take, and writes
+            // on in the journal while entries arrive in the stream beside it.
+            Interrupt::Key(_) => {
+                let writing =
+                    focused(world).is_some_and(|name| name.starts_with(crate::journal::NOTE));
+                self.unsettled(world)
+                    .iter()
+                    .all(|pending| pending == FITTING || (writing && pending == UNTAKEN))
+            }
+            _ => false,
+        }
     }
 }
+
+/// What the window says while what the table told it waits to be drawn.
+const UNTAKEN: &str = "The table told the window something it has not drawn yet.";
+
+/// What the window says while the journal fits its notes to their lines.
+const FITTING: &str = "The journal is still fitting its notes to their lines.";
 
 /// The name of the composer's control or field that has focus.
 fn focused(world: &World) -> Option<String> {
@@ -251,9 +436,12 @@ fn choices() -> String {
         .iter()
         .map(|control| control.choice())
         .collect();
+    choices.extend(Act::ALL.iter().map(|act| act.choice()));
     choices.push(reading::CHOICE);
+    choices.push(reading::BACK);
     format!(
-        "its controls are {}, the last while entries wait below",
+        "its controls are {}, the panel's while it shows them, the count while entries wait \
+         below and the way back while the reader is at a note's moment",
         choices.join(", ")
     )
 }
@@ -281,15 +469,29 @@ fn area(world: &World, entity: Entity) -> Option<Rect> {
 /// Whether `entity` and everything in it stand inside `bounds`, in logical pixels, and
 /// inside whatever clips them, with half a pixel for rounding.
 fn whole(world: &World, entity: Entity, bounds: Rect) -> bool {
+    whole_but(world, entity, bounds, |_| false)
+}
+
+/// The same, but of what scrolls inside an entity `scrolls` finds, only that it stands
+/// there: what has scrolled out of its view is not drawn.
+fn whole_but(
+    world: &World,
+    entity: Entity,
+    bounds: Rect,
+    scrolls: impl Fn(Entity) -> bool + Copy,
+) -> bool {
     let (Some(node), Some(transform)) = (
         world.get::<ComputedNode>(entity),
         world.get::<UiGlobalTransform>(entity),
     ) else {
         return false;
     };
-    let children_whole = world
-        .get::<Children>(entity)
-        .is_none_or(|children| children.iter().all(|child| whole(world, child, bounds)));
+    let children_whole = scrolls(entity)
+        || world.get::<Children>(entity).is_none_or(|children| {
+            children
+                .iter()
+                .all(|child| whole_but(world, child, bounds, scrolls))
+        });
     if node.is_empty() {
         return children_whole;
     }
@@ -379,6 +581,16 @@ fn layout(world: &mut World) -> Value {
         .iter(world)
         .map(|(entity, entry)| (entity, entry.0))
         .collect();
+    // The reader's place: the first entry that shows in the view, and how far into it, as
+    // a share of its height, the view's top is.
+    let top = view.and_then(|view| {
+        let (at, index) = entries
+            .iter()
+            .filter_map(|(entity, index)| Some((area(world, *entity)?, *index)))
+            .filter(|(at, _)| at.max.y > view.min.y + 0.5)
+            .min_by_key(|(_, index)| *index)?;
+        Some(json!({"entry": index, "into": (view.min.y - at.min.y) / at.height().max(1.0)}))
+    });
     let in_view = view.and_then(|view| {
         let shown: Vec<usize> = entries
             .into_iter()
@@ -400,6 +612,15 @@ fn layout(world: &mut World) -> Value {
     // The count of the entries below, at the rail's edge.
     let new_below = world
         .query_filtered::<Entity, With<NewBelow>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            json!({"at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        });
+    // The way back from a note's moment, at the rail's edge.
+    let back = world
+        .query_filtered::<Entity, With<Back>>()
         .iter(world)
         .next()
         .map(|entity| {
@@ -435,8 +656,185 @@ fn layout(world: &mut World) -> Value {
                    "whole": whole(world, entity, bounds)})
         })
         .collect();
-    json!({"viewport": viewport.map(|size| [size.x, size.y]), "stream": stream,
-           "view": view.map(corners), "in_view": in_view, "follows_newest": follows,
-           "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
-           "tray": tray})
+    // The rail across the top.
+    let rail = world
+        .query_filtered::<Entity, With<Rail>>()
+        .iter(world)
+        .next()
+        .and_then(|entity| area(world, entity))
+        .map(corners);
+    // The open dice tray, in the stream, as a whole.
+    let open_tray = world
+        .query_filtered::<Entity, With<tray::TrayOf>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            json!({"at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        });
+    // The sitting panel, when it shows, and its acts and the rail's button that opens it.
+    let mut acts: Vec<(Entity, Act)> = world
+        .query::<(Entity, &Act)>()
+        .iter(world)
+        .map(|(entity, act)| (entity, *act))
+        .collect();
+    acts.sort_by_key(|(_, act)| Act::ALL.iter().position(|each| each == act));
+    let acts: Vec<Value> = acts
+        .into_iter()
+        .map(|(entity, act)| {
+            json!({"choice": act.choice(), "label": act.label(),
+                   "at": area(world, entity).map(corners), "whole": whole(world, entity, bounds),
+                   "marked": world.get::<crate::sitting::Marked>(entity).is_some(),
+                   "brings": world.get::<crate::sitting::Brings>(entity).map(|brings| &brings.0)})
+        })
+        .collect();
+    let panel = world
+        .query_filtered::<(Entity, &Node), With<Panel>>()
+        .iter(world)
+        .find(|(_, node)| node.display != Display::None)
+        .map(|(entity, _)| entity)
+        .and_then(|entity| Some((entity, area(world, entity)?)))
+        .map(|(entity, at)| {
+            let mut texts = Vec::new();
+            drawn_texts(world, entity, &mut texts);
+            json!({"at": corners(at), "whole": whole(world, entity, bounds), "texts": texts})
+        });
+    let sitting = world.resource::<Sitting>();
+    let width = viewport.map_or(0.0, |size| size.x);
+    let folded = crate::sitting::Sides::of(*world.resource::<Look>(), width).folded;
+    let sitting = json!({"folded": folded, "open": sitting.open(), "asked": sitting.asked(),
+                         "panel": panel, "acts": acts});
+    let journal = journal_layout(world, folded, bounds);
+    let selection = selection::layout(world, view, |world, entity| whole(world, entity, bounds));
+    json!({"selection": selection,
+           "viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
+           "view": view.map(corners), "in_view": in_view, "top": top, "follows_newest": follows,
+           "mark": mark, "new_below": new_below, "back": back, "controls": controls,
+           "composer": composer,
+           "tray": tray, "open_tray": open_tray, "sitting": sitting, "journal": journal})
+}
+
+/// Where the stream's view shows a gap between two entries, in logical pixels: places the
+/// wheel can turn over the stream without resting on an entry.
+fn gaps(world: &mut World, viewport: Entity) -> Vec<Vec2> {
+    let Some(view) = area(world, viewport) else {
+        return Vec::new();
+    };
+    let mut spans: Vec<(usize, Rect)> = world
+        .query::<(Entity, &Entry)>()
+        .iter(world)
+        .map(|(entity, entry)| (entity, entry.0))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|(entity, index)| Some((index, area(world, entity)?)))
+        .collect();
+    spans.sort_by(|one, other| one.1.min.y.total_cmp(&other.1.min.y));
+    spans
+        .windows(2)
+        .filter(|pair| pair[1].1.min.y - pair[0].1.max.y >= 2.0)
+        .map(|pair| Vec2::new(view.center().x, (pair[0].1.max.y + pair[1].1.min.y) / 2.0))
+        .filter(|at| at.y > view.min.y + 1.0 && at.y < view.max.y - 1.0)
+        .collect()
+}
+
+/// Where the journal stands: whether it is folded with the panel and open over the
+/// conversation, its page and the notes in it, whether its last note shows, the ribbon it
+/// folds to, and the control that keeps the entry the pointer rests on.
+fn journal_layout(world: &mut World, folded: bool, bounds: Rect) -> Value {
+    let corners = |at: Rect| [at.min.x, at.min.y, at.width(), at.height()];
+    let shown = |world: &mut World, entity: Entity| {
+        world
+            .get::<Node>(entity)
+            .is_some_and(|node| node.display != Display::None)
+    };
+    let page = world
+        .query_filtered::<Entity, With<Page>>()
+        .iter(world)
+        .next()
+        .filter(|entity| shown(world, *entity))
+        .and_then(|entity| Some((entity, area(world, entity)?)))
+        .map(|(entity, at)| {
+            let mut texts = Vec::new();
+            drawn_texts(world, entity, &mut texts);
+            let scrolls = |entity| world.get::<NotesList>(entity).is_some();
+            json!({"at": corners(at), "whole": whole_but(world, entity, bounds, scrolls),
+                   "texts": texts})
+        });
+    let list = world
+        .query_filtered::<Entity, With<NotesList>>()
+        .iter(world)
+        .next()
+        .and_then(|entity| area(world, entity));
+    let mut fields: Vec<(String, Rect)> = world
+        .query::<(Entity, &Named)>()
+        .iter(world)
+        .filter(|(_, named)| named.0.starts_with(crate::journal::NOTE))
+        .map(|(entity, named)| (entity, named.0.clone()))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|(entity, name)| Some((name, area(world, entity)?)))
+        .collect();
+    fields.sort_by(|one, other| one.1.min.y.total_cmp(&other.1.min.y));
+    let end_shows = match (list, fields.last()) {
+        (Some(list), Some((_, last))) => {
+            last.max.y <= list.max.y + 0.5 && last.min.y >= list.min.y - 0.5
+        }
+        _ => true,
+    };
+    let notes: Vec<Value> = fields
+        .iter()
+        .map(|(name, at)| json!({"name": name, "at": corners(*at)}))
+        .collect();
+    let ribbon = world
+        .query_filtered::<Entity, With<Ribbon>>()
+        .iter(world)
+        .next()
+        .filter(|entity| shown(world, *entity))
+        .and_then(|entity| Some((entity, area(world, entity)?)))
+        .map(|(entity, at)| {
+            let mut texts = Vec::new();
+            drawn_texts(world, entity, &mut texts);
+            json!({"at": corners(at), "whole": whole(world, entity, bounds), "texts": texts})
+        });
+    let keep = world
+        .query::<(Entity, &KeepControl)>()
+        .iter(world)
+        .map(|(entity, control)| (entity, control.0))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .next()
+        .map(|(entity, index)| {
+            json!({"entry": index, "name": journal::keep(index),
+                   "at": area(world, entity).map(corners), "whole": whole(world, entity, bounds)})
+        });
+    // The note controls that show, on the note the pointer rests on or whose field has
+    // focus.
+    let mut controls: Vec<(Entity, String)> = world
+        .query::<(Entity, &Named, &NoteControl, &InheritedVisibility)>()
+        .iter(world)
+        .filter(|(.., visible)| visible.get())
+        .map(|(entity, named, ..)| (entity, named.0.clone()))
+        .collect();
+    controls.sort_by(|one, other| one.1.cmp(&other.1));
+    let controls: Vec<Value> = controls
+        .into_iter()
+        .map(|(entity, name)| {
+            json!({"name": name, "at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        })
+        .collect();
+    // The line a deleted note leaves in its place, with "Undo".
+    let deleted = world
+        .query_filtered::<Entity, With<DeletedLine>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            let mut texts = Vec::new();
+            drawn_texts(world, entity, &mut texts);
+            json!({"at": area(world, entity).map(corners), "texts": texts})
+        });
+    let open = world.resource::<Journal>().open();
+    json!({"folded": folded, "open": open, "page": page, "list": list.map(corners),
+           "notes": notes, "controls": controls, "deleted": deleted, "end_shows": end_shows,
+           "ribbon": ribbon, "keep": keep})
 }

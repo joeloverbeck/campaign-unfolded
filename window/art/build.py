@@ -15,6 +15,10 @@ draws them at. The rest are drawn here in each theme's colours, for what the stu
 draw: a fourth PC's token, the marks of a withdrawal and of an outcome, the marks of a scene
 that has ended and of a seat the window no longer plays, the mark of the entries that arrived
 below the reader, and the broken outline of words only some seats see, as a nine-slice image.
+An empty seat's mark and the dashed outline of its card are drawn once, in white, for the
+window to tint with the seat's colour.
+The sitting panel's marks, ending the scene and leaving, are round 2's drawn elements
+(`art/rounds/02-journal/elements/`), F's, in each theme.
 """
 
 import math
@@ -24,6 +28,7 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 ELEMENTS = HERE.parent.parent / "art/rounds/01-conversation/elements"
+JOURNAL = HERE.parent.parent / "art/rounds/02-journal/elements"
 # Drawn here at this size, then reduced, as the studies' elements were exported at 480.
 BIG = 512
 # Each mark's size in pixels: twice the size the window draws it at, so it stays sharp at
@@ -65,6 +70,19 @@ DARK = dict(
         "question": "m-question-dark",
         "answer": "m-answer-dark",
     },
+    sitting={
+        "end": "end-dark",
+        "leave": "leave-dark",
+        "journal": "journal-dark",
+        "note": "note-dark",
+        "keep": "keep-dark",
+        "goto": "goto-dark",
+        "up": "up-dark",
+        "down": "down-dark",
+        "remove": "remove-dark",
+    },
+    spine="a-spine-dark",
+    ribbon="b-ribbon-dark",
 )
 LIGHT = dict(
     folder=HERE / "light",
@@ -89,7 +107,34 @@ LIGHT = dict(
         "question": "m-question-paper",
         "answer": "m-answer-paper",
     },
+    sitting={
+        "end": "end-paper",
+        "leave": "leave-paper",
+        "journal": "journal-paper",
+        "note": "note-paper",
+        "keep": "keep-paper",
+        "goto": "goto-paper",
+        "up": "up-paper",
+        "down": "down-paper",
+        "remove": "remove-paper",
+    },
+    spine="a-spine-paper",
+    ribbon="b-ribbon-paper",
 )
+
+
+def sitting(theme) -> None:
+    """The sitting panel's marks, ending the scene and leaving, and the journal's, its book,
+    a note of the owner's own, keeping, and going to a note's moment, moving it up or down
+    and deleting it, from round 2's drawn elements
+    (`art/rounds/02-journal/elements/`), as direction F draws them; and the journal's stitched
+    spine and the ribbon it folds to, at half their drawn size."""
+    for name, element in theme["sitting"].items():
+        reduce_from(JOURNAL / f"{element}.png", theme["folder"] / f"{name}.png", NOTICE)
+    for name in ("spine", "ribbon"):
+        image = Image.open(JOURNAL / f"{theme[name]}.png").convert("RGBA")
+        half = (image.width // 2, image.height // 2)
+        image.resize(half, Image.LANCZOS).save(theme["folder"] / f"{name}.png")
 
 
 def reduce(path: Path, element: str, size: int) -> None:
@@ -180,12 +225,28 @@ def broken_outline(theme) -> None:
     # and corners of radius 10, as the studies draw it. It is a nine-slice image of 60
     # pixels whose corners are 12 and whose sides, 36 long, hold two dashes and two gaps,
     # so the sides repeat without a seam. Drawn at four times the size, then reduced.
+    dashed(theme["soft"], theme["folder"] / "broken-outline.png")
+
+
+def vacant() -> None:
+    """An empty seat, as F draws it: round 2's mark of a vacant seat, and the dashed
+    outline its card turns to, the broken outline's, both in white, once for both themes.
+    The window tints each with the seat's own colour."""
+    image = Image.open(JOURNAL / "vacant-dark.png").convert("RGBA")
+    white = Image.new("RGBA", image.size, (255, 255, 255, 0))
+    white.putalpha(image.getchannel("A"))
+    white.resize((NOTICE, NOTICE), Image.LANCZOS).save(HERE / "vacant.png")
+    dashed((255, 255, 255), HERE / "seat-outline.png")
+
+
+def dashed(colour, path: Path) -> None:
+    """The broken outline, in `colour`, at `path`."""
     scale = 4
     side, corner = 60 * scale, 12 * scale
     radius, width = 10 * scale, 6
     image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     pen = ImageDraw.Draw(image)
-    pen.rounded_rectangle((0, 0, side - 1, side - 1), radius=radius, outline=theme["soft"], width=width)
+    pen.rounded_rectangle((0, 0, side - 1, side - 1), radius=radius, outline=colour, width=width)
     clear = (0, 0, 0, 0)
     for start in (corner + 10 * scale, corner + 28 * scale):
         end = start + 8 * scale - 1
@@ -193,7 +254,7 @@ def broken_outline(theme) -> None:
         pen.rectangle((start, side - width - 1, end, side - 1), fill=clear)
         pen.rectangle((0, start, width, end), fill=clear)
         pen.rectangle((side - width - 1, start, side - 1, end), fill=clear)
-    image.resize((side // scale, side // scale), Image.LANCZOS).save(theme["folder"] / "broken-outline.png")
+    image.resize((side // scale, side // scale), Image.LANCZOS).save(path)
 
 
 def main() -> None:
@@ -210,6 +271,8 @@ def main() -> None:
         drawn(folder / "not-yours.png", not_yours(theme), NOTICE)
         drawn(folder / "below.png", below(theme), MARK)
         broken_outline(theme)
+        sitting(theme)
+    vacant()
     dice()
     for name in ("success", "failure"):
         reduce_from(ELEMENTS / "window-stamps" / f"stamp-{name}.png", HERE / f"stamp-{name}.png", STAMP)
