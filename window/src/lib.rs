@@ -215,14 +215,15 @@ fn seated(launch: table::Launch, size: UVec2) -> App {
 
 /// The look the owner keeps for every table, and where it is kept: in Campaign's private
 /// data folder, whatever folder the table's store is in. Where the folder cannot be named,
-/// the look is kept beside the store.
+/// the look is kept beside the store. Until one is kept there, the theme of the look kept
+/// beside the store, where the window kept it before, carries over.
 fn look_of(launch: &table::Launch) -> (look::Kept, look::Look) {
     let folder = campaign_table::private::data_folder().unwrap_or_else(|error| {
         eprintln!("The window keeps its look beside the table's store: {error}");
         launch.folder.clone()
     });
     let kept = look::Kept::in_folder(&folder);
-    let look = kept.read().unwrap_or_else(|error| {
+    let look = kept.read_carrying(&launch.folder).unwrap_or_else(|error| {
         eprintln!("The window starts in its first look: {error}");
         look::Look::default()
     });

@@ -295,6 +295,20 @@ impl Kept {
         })
     }
 
+    /// The look kept there, as [`Kept::read`] gives it; or, while none is kept there yet,
+    /// the theme of the look the window kept beside the table's store, in `beside`, before
+    /// one look was kept for every table. Not its size: that made up for a smaller window.
+    pub fn read_carrying(&self, beside: &Path) -> Result<Look, String> {
+        let old = beside.join(FILE);
+        if self.folder.join(FILE).exists() || beside == self.folder || !old.exists() {
+            return self.read();
+        }
+        Ok(Look {
+            theme: Self::in_folder(beside).read()?.theme,
+            ..Look::default()
+        })
+    }
+
     /// Keep `look`, readable by the owner alone, in a folder only the owner can read.
     pub fn write(&self, look: Look) -> Result<(), String> {
         campaign_table::private::make_folder(&self.folder)?;
@@ -664,6 +678,30 @@ mod tests {
         // A file the window cannot read is left as it is.
         assert!(kept.write(look).is_err(), "It is not replaced");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), unreadable);
+    }
+
+    #[test]
+    fn the_theme_kept_beside_a_store_outside_the_data_folder_carries_over_until_a_look_is_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let kept = Kept::in_folder(data.path());
+        // The window kept its look beside the table's store before one was kept for every
+        // table; that store is outside the private data folder.
+        let old = beside.path().join(FILE);
+        std::fs::write(&old, "{\"theme\":\"light\",\"text_size\":1.5}\n").unwrap();
+        assert_eq!(
+            kept.read_carrying(beside.path()),
+            Ok(Look::default().pressed(Control::Light)),
+            "Its theme, at the first step and full screen"
+        );
+        // Once a look is kept for every table, it is the one read.
+        kept.write(Look::default()).unwrap();
+        assert_eq!(kept.read_carrying(beside.path()), Ok(Look::default()));
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "{\"theme\":\"light\",\"text_size\":1.5}\n",
+            "The old file is left as it was"
+        );
     }
 
     #[test]
