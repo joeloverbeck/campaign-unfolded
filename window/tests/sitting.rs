@@ -1566,12 +1566,17 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     });
     std::thread::sleep(Duration::from_secs(1));
 
-    // Nothing ends at the first press.
+    // Nothing ends at the first press. Maren is missing, so the panel still names her seat.
     window.presses("end-scene");
     let asked = window.settled();
     assert_eq!(
         acts_of(&asked),
-        ["leave-for-now", "go-on-playing", "end-it-for-everyone"],
+        [
+            "bring-back",
+            "leave-for-now",
+            "go-on-playing",
+            "end-it-for-everyone"
+        ],
         "{:#}",
         asked["table"]["sitting"]
     );
