@@ -2,7 +2,8 @@
 //! agent reads what the window shows, in the words it draws, lets it settle and captures
 //! its picture. It presses the sitting panel's acts and its controls of the theme and the
 //! text size, the rail's button that opens the folded panel, and the count of the entries
-//! below at the rail's edge, by their choices, and Escape; it turns the wheel over
+//! below and the way back from a note's moment at the rail's edge, by their choices, and
+//! Escape; it turns the wheel over
 //! the stream, the component `stream`, and presses Page Up and Page Down, and F11, which
 //! changes the window between full screen and maximized on a stand-in for the owner's
 //! desktop and so changes its size. It presses the
@@ -11,14 +12,18 @@
 //! entries it shows and the reader's place among them, where each control stands and
 //! whether it is whole, inside the window and unclipped, where the composer and an open
 //! dice tray stand, and whether the sitting panel is folded, open over the conversation,
-//! and where it stands with its acts.
+//! and where it stands with its acts. The report says which note's moment the reader is at
+//! and which entry is marked; the layout gives the way back, the note controls that show,
+//! and a deleted note's line.
 
 use crate::composer::{Composer, Dock, Named};
 use crate::draw::{MEASURE, Rail, SMALLEST, Stream, Viewport};
 use crate::faces::Faces;
-use crate::journal::{self, Journal, KeepControl, NotesList, Page, Ribbon};
+use crate::journal::{
+    self, DeletedLine, Journal, KeepControl, NoteControl, NotesList, Page, Ribbon,
+};
 use crate::look::{Control, Look};
-use crate::reading::{self, Entry, NewBelow, Reading, Unread};
+use crate::reading::{self, Back, Entry, Marked, NewBelow, Reading, Unread};
 use crate::shown::Shown;
 use crate::sitting::{Act, Panel, Sitting};
 use crate::table::Table;
@@ -127,6 +132,11 @@ impl Game for Seated {
         report["scale"] = json!(look.scale());
         tray::report(world, &mut report);
         report["journal"] = world.resource::<Journal>().report();
+        let marked = world
+            .query::<&Marked>()
+            .iter(world)
+            .next()
+            .map(|marked| marked.0);
         // The mark where the unread entries begin stands in the stream, before the first of
         // them; the count of the entries below stands at the rail's edge.
         let reading = world.resource::<Reading>();
@@ -140,6 +150,12 @@ impl Game for Seated {
             0 => Value::Null,
             count => json!({"count": count, "words": reading::below(count)}),
         };
+        // The moment of a note the reader went to, and the entry marked for a moment.
+        report["visiting"] = reading.visiting().map_or(
+            Value::Null,
+            |entry| json!({"entry": entry, "back": reading::BACK_WORDS}),
+        );
+        report["marked"] = marked.map_or(Value::Null, |entry| json!(entry));
         Observed {
             observation: report,
             table: layout(world),
@@ -162,6 +178,9 @@ impl Game for Seated {
                     .collect();
                 if wanted == reading::CHOICE {
                     found.extend(world.query_filtered::<Entity, With<NewBelow>>().iter(world));
+                }
+                if wanted == reading::BACK {
+                    found.extend(world.query_filtered::<Entity, With<Back>>().iter(world));
                 }
                 found.extend(
                     world
@@ -272,6 +291,12 @@ impl Game for Seated {
                 return Hit {
                     name: Some(Name::Choice(reading::CHOICE.to_owned())),
                     description: json!({"control": reading::below(count)}),
+                };
+            }
+            if world.get::<Back>(at).is_some() {
+                return Hit {
+                    name: Some(Name::Choice(reading::BACK.to_owned())),
+                    description: json!({"control": reading::BACK_WORDS}),
                 };
             }
             if world.get::<Viewport>(at).is_some() {
@@ -388,9 +413,10 @@ fn choices() -> String {
         .collect();
     choices.extend(Act::ALL.iter().map(|act| act.choice()));
     choices.push(reading::CHOICE);
+    choices.push(reading::BACK);
     format!(
-        "its controls are {}, the panel's while it shows them, the last while entries wait \
-         below",
+        "its controls are {}, the panel's while it shows them, the count while entries wait \
+         below and the way back while the reader is at a note's moment",
         choices.join(", ")
     )
 }
@@ -567,6 +593,15 @@ fn layout(world: &mut World) -> Value {
             json!({"at": area(world, entity).map(corners),
                    "whole": whole(world, entity, bounds)})
         });
+    // The way back from a note's moment, at the rail's edge.
+    let back = world
+        .query_filtered::<Entity, With<Back>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            json!({"at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        });
     // The composer, under the stream, when it shows.
     let dock = world
         .query_filtered::<(Entity, &Node), With<Dock>>()
@@ -645,7 +680,8 @@ fn layout(world: &mut World) -> Value {
     let journal = journal_layout(world, folded, bounds);
     json!({"viewport": viewport.map(|size| [size.x, size.y]), "rail": rail, "stream": stream,
            "view": view.map(corners), "in_view": in_view, "top": top, "follows_newest": follows,
-           "mark": mark, "new_below": new_below, "controls": controls, "composer": composer,
+           "mark": mark, "new_below": new_below, "back": back, "controls": controls,
+           "composer": composer,
            "tray": tray, "open_tray": open_tray, "sitting": sitting, "journal": journal})
 }
 
@@ -742,7 +778,34 @@ fn journal_layout(world: &mut World, folded: bool, bounds: Rect) -> Value {
             json!({"entry": index, "name": journal::keep(index),
                    "at": area(world, entity).map(corners), "whole": whole(world, entity, bounds)})
         });
+    // The note controls that show, on the note the pointer rests on or whose field has
+    // focus.
+    let mut controls: Vec<(Entity, String)> = world
+        .query::<(Entity, &Named, &NoteControl, &InheritedVisibility)>()
+        .iter(world)
+        .filter(|(.., visible)| visible.get())
+        .map(|(entity, named, ..)| (entity, named.0.clone()))
+        .collect();
+    controls.sort_by(|one, other| one.1.cmp(&other.1));
+    let controls: Vec<Value> = controls
+        .into_iter()
+        .map(|(entity, name)| {
+            json!({"name": name, "at": area(world, entity).map(corners),
+                   "whole": whole(world, entity, bounds)})
+        })
+        .collect();
+    // The line a deleted note leaves in its place, with "Undo".
+    let deleted = world
+        .query_filtered::<Entity, With<DeletedLine>>()
+        .iter(world)
+        .next()
+        .map(|entity| {
+            let mut texts = Vec::new();
+            drawn_texts(world, entity, &mut texts);
+            json!({"at": area(world, entity).map(corners), "texts": texts})
+        });
     let open = world.resource::<Journal>().open();
     json!({"folded": folded, "open": open, "page": page, "list": list.map(corners),
-           "notes": notes, "end_shows": end_shows, "ribbon": ribbon, "keep": keep})
+           "notes": notes, "controls": controls, "deleted": deleted, "end_shows": end_shows,
+           "ribbon": ribbon, "keep": keep})
 }
