@@ -1829,6 +1829,25 @@ impl Machine {
         assert!(!self.tmux_serves(), "A tmux server was started:\n{shown}");
     }
 
+    /// Every file in the private data folder, with what it holds: what Campaign keeps here.
+    fn kept(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut kept = Vec::new();
+        let mut folders = vec![self.data()];
+        while let Some(folder) = folders.pop() {
+            for found in std::fs::read_dir(&folder).into_iter().flatten() {
+                let path = found.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let held = std::fs::read(&path).unwrap_or_default();
+                    kept.push((path, held));
+                }
+            }
+        }
+        kept.sort();
+        kept
+    }
+
     /// Every client the stand-ins logged has ended, within the time closing them takes.
     fn clients_ended(&self, shown: &dyn Fn() -> String) {
         let started = Instant::now();
@@ -2029,13 +2048,25 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
 
 /// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what
 /// to `fix`, and starts nothing.
-fn refused(machine: &Machine, sitting: &mut Sitting, fault: &str, what: &str, fix: &str) {
-    let shown = sitting.fails();
+fn refused(
+    machine: &Machine,
+    starts: impl FnOnce() -> Sitting,
+    fault: &str,
+    what: &str,
+    fix: &str,
+) {
+    let before = machine.kept();
+    let shown = starts().fails();
     assert!(
         shown.contains(what) && shown.contains(fix),
         "{fault}: the terminal did not say {what:?} and {fix:?}:\n{shown}"
     );
     machine.started_nothing(&shown);
+    assert_eq!(
+        machine.kept(),
+        before,
+        "{fault}: the failed start left its private data changed:\n{shown}"
+    );
 }
 
 #[test]
@@ -2055,10 +2086,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     let arrangement = machine.data().join("tables.json");
     std::fs::create_dir_all(machine.data()).unwrap();
     std::fs::write(&arrangement, "{ not the tables").unwrap();
-    let mut sitting = starts(&[]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[]),
         "the arrangement",
         "cannot be read",
         "mend it or move it aside",
@@ -2071,10 +2101,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
         "not a store at all, but long enough to be read",
     )
     .unwrap();
-    let mut sitting = starts(&[]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[]),
         "the store",
         "cannot be opened",
         "restore it",
@@ -2084,22 +2113,23 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     // A table already runs at the store.
     let socket = machine.store().with_extension("sock");
     let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let before = machine.kept();
     let mut sitting = starts(&[]);
     let shown = sitting.fails();
     assert!(
         shown.contains("The table mill is already open") && shown.contains("leave it first"),
         "{shown}"
     );
+    assert_eq!(machine.kept(), before, "{shown}");
     drop(running);
     std::fs::remove_file(&socket).unwrap();
     machine.started_nothing(&shown);
 
     // The window's program is not built.
     let missing = machine.path("target/debug/campaign-window");
-    let mut sitting = starts(&[("CAMPAIGN_WINDOW_PROGRAM", Some(missing.into()))]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("CAMPAIGN_WINDOW_PROGRAM", Some(missing.into()))]),
         "the window's program",
         "campaign-window is not built",
         "cargo build --locked -p campaign-table -p campaign-window",
@@ -2108,10 +2138,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     let alone = machine.path("alone/campaign");
     std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
     std::fs::copy(&campaign, &alone).unwrap();
-    let mut sitting = machine.starts_with(&alone, &SET_UP, &[]);
     refused(
         &machine,
-        &mut sitting,
+        || machine.starts_with(&alone, &SET_UP, &[]),
         "the launcher",
         "campaign-seat is not built",
         "cargo build --locked -p campaign-table -p campaign-window",
@@ -2127,29 +2156,26 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
         }
     }
     let path = format!("{}:{}", machine.path("bin").display(), tools.display());
-    let mut sitting = starts(&[("PATH", Some(path.into()))]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("PATH", Some(path.into()))]),
         "tmux",
         "tmux, which runs each seat's client, is not installed",
         "Install tmux",
     );
 
     // There is no display.
-    let mut sitting = starts(&[("DISPLAY", None)]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("DISPLAY", None)]),
         "no display",
         "There is no display for the window",
         "from a terminal on your desktop",
     );
     // A local display that nothing serves.
-    let mut sitting = starts(&[("DISPLAY", Some(":987".into()))]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("DISPLAY", Some(":987".into()))]),
         "a display nothing serves",
         "nothing serves the display :987",
         "from a terminal on your desktop",
@@ -2157,10 +2183,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
 
     // A client that will play is not ready: Claude Code is not signed in.
     machine.signs_in(false);
-    let mut sitting = starts(&[]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[]),
         "readiness",
         "Claude Code is not ready to play the GM, Garrow Teague and Maren Esk",
         "Sign the seats' home in with your Claude subscription",
@@ -2255,10 +2280,9 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     let mut changed = kept.clone();
     changed.extend_from_slice(b"\n");
     std::fs::write(&situation, &changed).unwrap();
-    let mut sitting = machine.starts(&set_up);
     refused(
         &machine,
-        &mut sitting,
+        || machine.starts(&set_up),
         "the situation",
         "this rehearsal was prepared from",
         "Prepare it again: campaign-table --prepare-rehearsal",
@@ -2269,10 +2293,9 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     let mut changed = kept.clone();
     changed.extend_from_slice(b"\0");
     std::fs::write(&archive, &changed).unwrap();
-    let mut sitting = machine.starts(&set_up);
     refused(
         &machine,
-        &mut sitting,
+        || machine.starts(&set_up),
         "the archive",
         "this rehearsal was prepared from",
         "Prepare it again: campaign-table --prepare-rehearsal",

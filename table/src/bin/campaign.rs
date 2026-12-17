@@ -253,6 +253,16 @@ fn ready(playing: &[(&'static str, Client)], folder: &Path) -> Result<(), String
     Ok(())
 }
 
+/// Take away the store at `store`, which this start made, with the files beside it that
+/// SQLite keeps while it writes.
+fn unmade(store: &Path) {
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut file = store.as_os_str().to_owned();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 /// `names` in words: `a`, `a and b`, `a, b and c`.
 fn listed(names: &[&str]) -> String {
     match names {
@@ -370,21 +380,37 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         std::env::var_os("DISPLAY").as_deref(),
         Path::new("/tmp/.X11-unix"),
     )?;
+    // Opening the store makes it where none was; a check after that which fails takes it
+    // away again, so that a failed start leaves nothing behind.
+    let made = !store.exists();
     let mut table = Table::open_scene(&store, scene, Clock::system()).map_err(|error| {
+        if made {
+            unmade(&store);
+        }
         format!(
             "The table's store, {}, cannot be opened: {error}. It is left as it is: restore \
              it from a copy, or set the table up again with another --store.",
             store.display()
         )
     })?;
-    std::fs::set_permissions(&store, Permissions::from_mode(0o600))
-        .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
     // A table whose scene has ended opens for reading: it starts no client, so no client
     // is checked.
     let ended = table.ended();
-    if !ended {
-        let playing = playing(&table, scene, character, setting_up.as_ref())?;
-        ready(&playing, &folder)?;
+    let checked = std::fs::set_permissions(&store, Permissions::from_mode(0o600))
+        .map_err(|error| format!("cannot keep {} private: {error}", store.display()))
+        .and_then(|()| {
+            if ended {
+                return Ok(());
+            }
+            let playing = playing(&table, scene, character, setting_up.as_ref())?;
+            ready(&playing, &folder)
+        });
+    if let Err(failed) = checked {
+        if made {
+            drop(table);
+            unmade(&store);
+        }
+        return Err(failed);
     }
 
     table.record_waits(&store.with_extension("waits.jsonl"))?;
