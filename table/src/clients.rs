@@ -51,6 +51,8 @@ pub const PATIENCE: Duration = Duration::from_secs(120);
 const SESSION: &str = "seats";
 /// How often a seat's start is looked at.
 const LOOK: Duration = Duration::from_millis(200);
+/// How long a client's screen stays the same while it waits at its prompt, for [`Terminals::idle`].
+const STILL: Duration = Duration::from_secs(1);
 
 /// The `tmux` server of one table's clients.
 #[derive(Clone, Debug)]
@@ -452,13 +454,27 @@ impl Terminals {
 
     /// Whether `seat`'s client, `client`, shows its prompt.
     fn prompt_shown(&self, seat: &str, client: Client) -> bool {
-        let Some(screen) = self.run(&["capture-pane", "-p", "-t", &target(seat)]) else {
+        self.screen(seat)
+            .is_some_and(|screen| shows_prompt(&screen, client))
+    }
+
+    /// What `seat`'s window shows.
+    fn screen(&self, seat: &str) -> Option<String> {
+        self.run(&["capture-pane", "-p", "-t", &target(seat)])
+    }
+
+    /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt, and its
+    /// screen stays the same for a moment, as a client at work, whose screen moves while
+    /// it works, does not.
+    pub fn idle(&self, seat: &str, client: Client) -> bool {
+        let Some(before) = self
+            .screen(seat)
+            .filter(|screen| shows_prompt(screen, client))
+        else {
             return false;
         };
-        match client {
-            Client::ClaudeCode => screen.contains('❯'),
-            Client::Codex => screen.contains('›') || screen.contains("Ask Codex"),
-        }
+        std::thread::sleep(STILL);
+        self.screen(seat).is_some_and(|after| after == before)
     }
 
     /// Quit the clients of `seats` as the owner would: the seats whose windows were still
@@ -490,6 +506,14 @@ impl Terminals {
     /// End the server, and every window still on it.
     pub fn end(&self) {
         self.run(&["kill-server"]);
+    }
+}
+
+/// Whether `screen` shows `client`'s prompt.
+fn shows_prompt(screen: &str, client: Client) -> bool {
+    match client {
+        Client::ClaudeCode => screen.contains('❯'),
+        Client::Codex => screen.contains('›') || screen.contains("Ask Codex"),
     }
 }
 

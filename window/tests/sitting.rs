@@ -99,6 +99,12 @@ mod stand_in {
     //! the user interrupts does, then shows its prompt and takes the next line typed into
     //! it. A session continued after an earlier one of its seat ended takes only the
     //! directions the earlier ones did not, as a client's history holds what it did.
+    //!
+    //! While it works on a line typed into it, its prompt is gone, as a client's is while it
+    //! works. Told that the scene has ended, it reads the end as a model takes its time:
+    //! a while with no prompt, then a while with its prompt shown but its screen still
+    //! changing, as a client at work shows it; then it logs `read the ending` and waits at
+    //! its prompt, which is when its client may be closed.
 
     use super::support::play::Agent;
     use serde_json::{Value, json};
@@ -107,6 +113,31 @@ mod stand_in {
     use std::path::Path;
     use std::process::Command;
     use std::time::Duration;
+
+    /// The client's prompt.
+    fn prompt(codex: bool) -> char {
+        if codex { '\u{203a}' } else { '\u{276f}' }
+    }
+
+    /// Clear the client's screen, as a client at work no longer shows its prompt.
+    fn works() {
+        print!("\x1b[2J\x1b[H");
+        std::io::stdout().flush().unwrap();
+    }
+
+    /// The session reads that the scene has ended, then waits at its prompt.
+    fn reads_the_end(log: &Path, codex: bool) {
+        works();
+        std::thread::sleep(Duration::from_secs(2));
+        for tick in 0..10 {
+            print!("\r\x1b[2K{} reading {tick}", prompt(codex));
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        note(log, "read the ending");
+        print!("\r\x1b[2K{} ", prompt(codex));
+        std::io::stdout().flush().unwrap();
+    }
 
     fn note(path: &Path, line: &str) {
         let mut file = std::fs::OpenOptions::new()
@@ -245,7 +276,7 @@ mod stand_in {
                 [{"type": "text", "text": planted}]}}});
             note(&folder.with_extension("jsonl"), &told.to_string());
         }
-        print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
+        print!("{} ", prompt(codex));
         std::io::stdout().flush().unwrap();
         if codex && !continued {
             // A fresh Codex takes its opening as its last argument, after its folder.
@@ -262,6 +293,7 @@ mod stand_in {
                 std::thread::sleep(Duration::from_secs(3600));
             }
         }
+        works();
         let directions = root.join("directions").join(&me);
         let answers = root.join("answers").join(&me);
         // How many directions the seat's sessions have taken.
@@ -298,11 +330,12 @@ mod stand_in {
                         "params": {"requestId": waiting, "reason": "Interrupted."}}),
                     );
                     note(&log, "stopped waiting");
-                    print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
+                    print!("{} ", prompt(codex));
                     std::io::stdout().flush().unwrap();
                     let mut typed = String::new();
                     std::io::stdin().lock().read_line(&mut typed).unwrap();
                     note(&log, &format!("typed {}", typed.trim_end()));
+                    works();
                     continue;
                 }
                 let tool = direction["tool"].as_str().unwrap();
@@ -311,6 +344,9 @@ mod stand_in {
                     &answers,
                     &json!({"tool": tool, "text": text, "error": error}).to_string(),
                 );
+                if text.contains(super::SCENE_ENDED) {
+                    reads_the_end(&log, codex);
+                }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -1460,6 +1496,88 @@ fn closing_the_terminal_leaves_in_the_middle_of_a_beat() {
 }
 
 #[test]
+fn an_interrupt_leaves_before_the_gm_opens_the_beat() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::BeforeTheBeat);
+    let scene = mid.machine.scene();
+    assert!(!scene.contains(MILL), "{scene}");
+    mid.sitting.signals_group("-INT");
+    mid.left(&scene);
+}
+
+#[test]
+fn closing_the_terminal_leaves_while_a_say_is_owed() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::SayOwed);
+    let scene = mid.machine.scene();
+    mid.sitting.signals_group("-HUP");
+    mid.sitting.typing = None;
+    mid.left(&scene);
+}
+
+#[test]
+fn leaving_from_the_panel_while_the_gm_owes_an_answer_to_a_question() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::AnswerOwed);
+    let scene = mid.machine.scene();
+    assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
+    mid.left(&scene);
+}
+
+/// Maren's say, which she makes as the sitting is left.
+const IN_FLIGHT: &str = "I climb to the loft and wait there for the miller.";
+
+#[test]
+fn a_request_in_flight_as_a_failing_window_leaves_is_recorded_whole_or_not_at_all() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::SayOwed);
+    let scene = mid.machine.scene();
+    let window = mid.machine.window().expect("The window runs");
+    mid.in_flight = Some("maren");
+    mid.machine.directs(
+        "maren",
+        "say",
+        json!({"beat": 1, "words": IN_FLIGHT, "pass": true}),
+    );
+    let killed = Command::new("kill")
+        .args(["-KILL", &window.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    mid.left(&scene);
+    // Opened again, the store holds Maren's say whole, as she was told it was accepted, or
+    // nothing of it.
+    let after = mid.machine.scene();
+    let answered = mid
+        .machine
+        .answers("maren")
+        .into_iter()
+        .rev()
+        .find(|answer| answer["tool"] == "say");
+    let accepted = answered
+        .as_ref()
+        .is_some_and(|answer| answer["error"] == false);
+    if after.contains(IN_FLIGHT) {
+        assert_eq!(after.matches(IN_FLIGHT).count(), 1, "{after}");
+        assert!(
+            answered.is_none() || accepted,
+            "Maren was refused a say the store holds: {answered:?}"
+        );
+    } else {
+        assert_eq!(after, scene, "The store holds part of Maren's say");
+        assert!(!accepted, "Maren was told her say was accepted: {answered:?}");
+    }
+}
+
+#[test]
 fn a_window_that_fails_leaves_in_the_middle_of_a_beat() {
     let _one = ONE_SITTING
         .lock()
@@ -1518,11 +1636,21 @@ fn until_closed(machine: &Machine, sitting: &Sitting, seat: &str) {
 }
 
 /// Whether `seat`'s stand-in has been told that the scene has ended, in any answer.
-fn read_the_ending(machine: &Machine, seat: &str) -> bool {
+fn told_the_ending(machine: &Machine, seat: &str) -> bool {
     machine
         .answers(seat)
         .iter()
         .any(|answer| answer["text"].as_str().unwrap_or("").contains(SCENE_ENDED))
+}
+
+/// Whether `seat`'s stand-in has been told that the scene has ended and has read it, and
+/// is back at its prompt.
+fn read_the_ending(machine: &Machine, seat: &str) -> bool {
+    told_the_ending(machine, seat)
+        && machine
+            .log(seat)
+            .lines()
+            .any(|line| line == "read the ending")
 }
 
 #[test]
@@ -1592,7 +1720,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     );
     std::thread::sleep(Duration::from_secs(1));
     assert!(!machine.scene().contains(STOPPED), "{}", machine.scene());
-    assert!(!read_the_ending(&machine, "garrow"));
+    assert!(!told_the_ending(&machine, "garrow"));
     for seat in ["gm", "garrow", "maren"] {
         let processes = processes_of(&machine, seat);
         assert!(
@@ -1615,8 +1743,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     assert!(machine.scene().contains(STOPPED), "{}", machine.scene());
     sitting.shows_all(&[
         "Garrow Teague's client is closed: its session has read the ending".to_owned(),
-        "Maren Esk's client is closed: its session has read the ending, or is not at the table"
-            .to_owned(),
+        "Maren Esk's client is closed: its session is not at the table.".to_owned(),
     ]);
     // The GM, which never reads the ending, is closed at the limit and not before.
     assert!(
@@ -1634,7 +1761,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
         "The GM's client was closed after {:?}, before the limit",
         ending.elapsed()
     );
-    assert!(!read_the_ending(&machine, "gm"));
+    assert!(!told_the_ending(&machine, "gm"));
     sitting.sees(&format!(
         "The GM's session has not read the ending in {LIMIT} seconds: its client is closed."
     ));

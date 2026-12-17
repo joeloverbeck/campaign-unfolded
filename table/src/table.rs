@@ -2473,6 +2473,23 @@ impl Table {
             .collect()
     }
 
+    /// The seats whose sessions, at the table, have had a wait answered with the end of the
+    /// scene. None before the scene ends.
+    pub fn read_the_end(&self) -> Vec<&'static str> {
+        if !self.play.ended() {
+            return Vec::new();
+        }
+        self.play
+            .scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| match self.seats.holder(seat) {
+                Holder::Session(identity) => self.told_the_end.contains(&identity),
+                _ => false,
+            })
+            .collect()
+    }
+
     /// Whether the scene waits for a GM: it moves in beats, which nothing plays the GM
     /// in, and the GM's seat is not handed over. For the owner's eyes only.
     pub fn waits_for_gm(&self) -> bool {

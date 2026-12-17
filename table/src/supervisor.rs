@@ -56,10 +56,12 @@
 //! plays every other seat.
 //! **Ending the scene.** End the scene in the window's panel, or `/stop` typed in the
 //! terminal, records the end, and every seat waiting is told. Each seat's client is then
-//! closed once its session has read the ending, which is once the table has answered one of
-//! its waits with the end ([`Table::yet_to_read_the_end`]); at once for a seat that is not at
-//! the table, as one whose client ended, stopped waiting or never called; and after
-//! [`ENDING_LIMIT`] for one that never reads it. Nothing more is started. The window stays
+//! closed once its session has read the ending: once the table has answered one of its
+//! waits with the end ([`Table::read_the_end`]) and the client waits at its prompt again,
+//! its screen still ([`Terminals::idle`]), so a model is not interrupted as it reads; at
+//! once for a seat that is not at the table, as one whose client ended, stopped waiting or
+//! never called; and after [`ENDING_LIMIT`] for one that never reads it, or never comes
+//! back to its prompt. Nothing more is started. The window stays
 //! open to read and keep notes, and closing it leaves as ever. A table whose scene has
 //! ended opens for reading, and starts no client.
 
@@ -1124,9 +1126,10 @@ impl Supervisor {
     }
 
     /// Once the scene at `table` has ended, close each seat's client after its session has
-    /// read the ending: at once for one that has read it, or is not at the table, and for
-    /// the others as they read it, or when the limit has passed, read or not. The window
-    /// stays open. What to tell the owner now.
+    /// read the ending: at once for one not at the table; for one told the end, once its
+    /// client waits at its prompt again, having read it; for the others once they are told
+    /// it and have read it; and for any still open when the limit has passed, read or not.
+    /// The window stays open. What to tell the owner now.
     pub fn ending(&mut self, table: &Table) -> String {
         if self.leaving || self.halted || !table.ended() {
             return String::new();
@@ -1164,15 +1167,58 @@ impl Supervisor {
             return said;
         };
         let unread = table.yet_to_read_the_end();
+        let read = table.read_the_end();
         let due = Instant::now() >= ending.limit;
         let (closing, open): (Vec<String>, Vec<String>) = std::mem::take(&mut ending.open)
             .into_iter()
             .partition(|seat| due || !unread.contains(&seat.as_str()));
         ending.open = open;
-        let closing: Vec<String> = closing
+        // A seat whose session was told the end keeps its client until the client waits at
+        // its prompt again, having read it, or until the limit; the others close at once.
+        let (reading, closing): (Vec<String>, Vec<String>) = closing
             .into_iter()
             .filter(|seat| self.terminals.is_open(seat))
-            .collect();
+            .partition(|seat| !due && read.contains(&seat.as_str()));
+        for seat in reading {
+            let Some(started) = self
+                .started
+                .iter()
+                .find(|started| started.seat.seat == seat)
+            else {
+                continue;
+            };
+            let (name, client) = (started.seat.name.clone(), started.seat.client);
+            ending.unfinished += 1;
+            let terminals = self.terminals.clone();
+            let wake = self.wake.clone();
+            let stopped = self.stopped.clone();
+            let limit = ending.limit;
+            let seconds = self.ending_limit.as_secs();
+            ending.closing.push(std::thread::spawn(move || {
+                let mut idle = false;
+                while !stopped.load(Ordering::SeqCst) && Instant::now() < limit {
+                    idle = terminals.idle(&seat, client);
+                    if idle {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                let mut words = if idle {
+                    format!("{name}'s client is closed: its session has read the ending.\n")
+                } else {
+                    format!(
+                        "{name}'s session was told the ending, but its client was not back at \
+                         its prompt in {seconds} seconds: it is closed.\n"
+                    )
+                };
+                for seat in terminals.close(std::slice::from_ref(&seat)) {
+                    words.push_str(&format!(
+                        "{seat}'s client did not end at Ctrl-C; its terminal was ended.\n"
+                    ));
+                }
+                wake.tell(Told::ClosedAfterTheEnd(words));
+            }));
+        }
         for seat in &closing {
             let name = self
                 .started
@@ -1185,11 +1231,14 @@ impl Supervisor {
                      closed.\n",
                     self.ending_limit.as_secs()
                 )
-            } else {
+            } else if read.contains(&seat.as_str()) {
                 format!(
-                    "{name}'s client is closed: its session has read the ending, or is not at \
-                     the table.\n"
+                    "{name}'s session was told the ending, but its client was not back at its \
+                     prompt in {} seconds: it is closed.\n",
+                    self.ending_limit.as_secs()
                 )
+            } else {
+                format!("{name}'s client is closed: its session is not at the table.\n")
             });
         }
         if !closing.is_empty() {
