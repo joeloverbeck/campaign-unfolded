@@ -97,6 +97,9 @@ pub struct Windowing {
     /// Where the window keeps how far each seat's conversation was read: like the drafts,
     /// beside the store, so another store's history opens at its own start.
     reading: PathBuf,
+    /// Where the window keeps the owner's journal, beside the store as the drafts are. The
+    /// table names the file to the window and never opens it.
+    journal: PathBuf,
     /// The table's socket.
     socket: PathBuf,
 }
@@ -110,6 +113,7 @@ impl Windowing {
             log: store.with_extension("window.log"),
             drafts: store.with_extension("drafts"),
             reading: store.with_extension("reading"),
+            journal: store.with_extension("journal"),
             socket: socket.to_owned(),
         }
     }
@@ -125,6 +129,7 @@ impl Windowing {
             "folder": folder,
             "drafts": self.drafts,
             "reading": self.reading,
+            "journal": self.journal,
         });
         crate::private::write(&self.launch, &format!("{launch}\n"))?;
         let command = format!(

@@ -70,6 +70,13 @@ pub struct Drawn {
     /// The sitting panel's marks: ending the scene, and leaving.
     pub(crate) end: Handle<Image>,
     pub(crate) leave: Handle<Image>,
+    /// The journal's marks: its book, a note of the owner's own and keeping an entry, its
+    /// stitched spine and the ribbon it folds to.
+    pub(crate) journal: Handle<Image>,
+    pub(crate) note: Handle<Image>,
+    pub(crate) keep: Handle<Image>,
+    pub(crate) spine: Handle<Image>,
+    pub(crate) ribbon: Handle<Image>,
 }
 
 macro_rules! art {
@@ -109,6 +116,11 @@ macro_rules! drawn {
             below: art!($images, $folder, "below"),
             end: art!($images, $folder, "end"),
             leave: art!($images, $folder, "leave"),
+            journal: art!($images, $folder, "journal"),
+            note: art!($images, $folder, "note"),
+            keep: art!($images, $folder, "keep"),
+            spine: art!($images, $folder, "spine"),
+            ribbon: art!($images, $folder, "ribbon"),
         }
     };
 }

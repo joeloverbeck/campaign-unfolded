@@ -62,6 +62,8 @@ pub struct Palette {
     /// What is written.
     pub ink: Color,
     pub soft: Color,
+    /// What the owner wrote in their journal of their own, in the studies' italic.
+    pub own: Color,
     /// An attempt's label and edge, and the chosen option of a switch.
     pub accent: Color,
     /// What asks for the owner: the owner's seat while its say is open, and what the table
@@ -92,10 +94,11 @@ impl Palette {
     }
 
     /// Every colour the window writes in on those grounds, by name.
-    pub fn inks(&self) -> [(&'static str, Color); 10] {
+    pub fn inks(&self) -> [(&'static str, Color); 11] {
         [
             ("ink", self.ink),
             ("soft", self.soft),
+            ("own", self.own),
             ("accent", self.accent),
             ("open", self.open),
             ("question", self.question),
@@ -124,6 +127,7 @@ pub const DARK: Palette = Palette {
     line: hex(0x3A3027),
     ink: hex(0xF1E7D3),
     soft: hex(0xA89A82),
+    own: hex(0xD9CBB0),
     accent: hex(0xE8A33D),
     open: hex(0xE8A33D),
     question: hex(0x9DB4C0),
@@ -149,6 +153,7 @@ pub const LIGHT: Palette = Palette {
     line: hex(0xD3C5A8),
     ink: hex(0x2B2118),
     soft: hex(0x6B5D4B),
+    own: hex(0x4A3B2C),
     accent: hex(0x7B2D22),
     open: hex(0xA04A17),
     question: hex(0x3F5E6E),
@@ -255,7 +260,7 @@ mod tests {
         pair("tray", "felt", tray::DEEP, "the roll's button", tray::INK);
         assert_eq!(
             pairs,
-            2 * (7 * 10 + 1) + 2 * 8 + 3,
+            2 * (7 * 11 + 1) + 2 * 8 + 3,
             "Every pair is computed"
         );
         assert!(short.is_empty(), "{short:#?}");

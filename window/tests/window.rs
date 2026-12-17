@@ -1015,7 +1015,7 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_shar
     let report = &ended["observation"];
     assert_eq!(
         report["notice"],
-        json!({"title": "The scene has ended", "body": "You can still read it."})
+        json!({"title": "The scene has ended", "body": "You can still read it, and keep notes from it."})
     );
     assert_eq!(report["waiting"], json!([]), "Nothing is waited for");
     assert_ne!(
@@ -1179,7 +1179,7 @@ fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_t
             "This sitting".to_owned(),
             "only you see this".to_owned(),
             "End the scene?".to_owned(),
-            "Nothing more can happen in this scene once it ends.".to_owned(),
+            "Nothing more can happen in this scene once it ends. Your journal stays.".to_owned(),
             "Go on playing".to_owned(),
             "End it for everyone".to_owned(),
         ]),
@@ -1221,7 +1221,7 @@ fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_t
     let report = &ended["observation"];
     assert_eq!(
         report["notice"],
-        json!({"title": "The scene has ended", "body": "You can still read it."})
+        json!({"title": "The scene has ended", "body": "You can still read it, and keep notes from it."})
     );
     assert!(
         entries(report).starts_with(&before),
@@ -1234,7 +1234,7 @@ fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_t
             "This sitting".to_owned(),
             "only you see this".to_owned(),
             "Close the window".to_owned(),
-            "Everyone has been told that the scene is over.".to_owned(),
+            "Everyone has been told that the scene is over. Your journal is kept.".to_owned(),
         ]),
         "{:?}",
         panel_texts(&ended)
@@ -1798,6 +1798,608 @@ fn a_seat_is_played_in_one_place_and_a_draft_is_offered_only_as_its_own_pc() {
     });
     assert_eq!(ilses["observation"]["composer"]["words"], draft);
     assert_eq!(ilses["observation"]["composer"]["plays"], "Ilse Varrow");
+}
+
+/// The journal, as a response's report gives it.
+fn journal(response: &Value) -> &Value {
+    &response["observation"]["journal"]
+}
+
+/// Where the journal stands, as a response's layout gives it.
+fn journal_layout(response: &Value) -> &Value {
+    &response["table"]["journal"]
+}
+
+/// The notes of the journal, as a response's report gives them.
+fn notes(response: &Value) -> Vec<Value> {
+    journal(response)["notes"].as_array().unwrap().clone()
+}
+
+/// Where the window keeps the journal: beside the table's store.
+fn journal_file(data: &Path) -> PathBuf {
+    data.join("campaign-unfolded/free-play.journal")
+}
+
+/// The entries of a report's stream by their place in the seat's history, the rules where
+/// beats open included and the mark before the unread left out.
+fn by_entry(report: &Value) -> Vec<Value> {
+    report["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["mark"].is_null())
+        .cloned()
+        .collect()
+}
+
+impl Seat {
+    /// Rest the pointer on the entry at `index` of the seat's history, and press the
+    /// control that shows on it to keep it: the window's response once it has settled.
+    fn keeps(&self, index: usize) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let pointed = self.ask(&json!({"op": "point", "revision": revision,
+                                        "component": format!("entry:{index}")}));
+        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
+        let keep = &pointed["table"]["journal"]["keep"];
+        assert_eq!(
+            keep["entry"], index,
+            "The keep control shows on the entry: {keep:#}"
+        );
+        assert_eq!(keep["whole"], true, "{keep:#}");
+        let pressed = self.activates(&format!("journal:keep:{index}"));
+        assert_eq!(pressed["status"], "activated", "{pressed:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+}
+
+#[test]
+fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_owner_alone_and_a_journal_the_window_cannot_read_is_left_as_it_was()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A window tall enough to show every entry of the studies' moment at once.
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        gm: _gm,
+        garrow: _garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("1280x3400");
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    assert_eq!(
+        notes(&first),
+        Vec::<Value>::new(),
+        "The journal starts empty"
+    );
+    assert_eq!(journal(&first)["plays"], "Ilse Varrow");
+    assert_eq!(journal_layout(&first)["folded"], false);
+    assert_eq!(journal_layout(&first)["page"]["whole"], true);
+
+    // The first entry of every kind, kept in turn. Each arrives at the journal's end, as it
+    // was said, under who said it, the beat it was said in and whom it was private with,
+    // and the journal shows it.
+    let stream = by_entry(&first["observation"]);
+    let mut beat = None;
+    let mut kinds: Vec<String> = Vec::new();
+    for (index, item) in stream.iter().enumerate() {
+        if let Some(rule) = item["rule"].as_str() {
+            beat = rule.strip_prefix("Beat ").map(str::to_owned);
+            continue;
+        }
+        let kind = item["kind"].as_str().unwrap().to_owned();
+        if kinds.contains(&kind) {
+            continue;
+        }
+        let kept = seat.keeps(index);
+        kinds.push(kind.clone());
+        let notes = notes(&kept);
+        assert_eq!(
+            notes.len(),
+            kinds.len(),
+            "One note for each press: {notes:#?}"
+        );
+        let note = notes.last().unwrap();
+        let said = item["text"].as_str().filter(|text| !text.is_empty());
+        let said = said.or(item["label"].as_str()).unwrap();
+        assert_eq!(note["text"], said, "The {kind} is kept as it was said");
+        let speaker = item["speaker"].as_str().unwrap();
+        let label = match &beat {
+            Some(beat) => format!("{speaker} \u{b7} beat {beat}"),
+            None => speaker.to_owned(),
+        };
+        assert_eq!(note["label"], label, "{note:#}");
+        assert_eq!(
+            note["kept"]["entry"], index,
+            "The note names its entry: {note:#}"
+        );
+        assert_eq!(note["kept"]["kind"], kind.as_str());
+        assert_eq!(
+            note["privately"].is_null(),
+            item["sees"].is_null(),
+            "Whom the {kind} was private with: {note:#} {item:#}"
+        );
+        assert_eq!(
+            journal_layout(&kept)["end_shows"],
+            true,
+            "The journal shows its new end"
+        );
+    }
+    for kind in [
+        "narration",
+        "speech",
+        "words",
+        "attempt",
+        "pass",
+        "outcome",
+        "question",
+        "answer",
+        "clarification",
+        "clarified",
+        "withdrawal",
+        "check",
+        "roll",
+    ] {
+        assert!(
+            kinds.iter().any(|kept| kept == kind),
+            "No {kind} was kept: {kinds:?}"
+        );
+    }
+    // Words said privately say to whom.
+    let privately = |speaker: &str, kind: &str| {
+        let response = seat.settled();
+        let index = by_entry(&response["observation"])
+            .iter()
+            .position(|item| {
+                item["speaker"] == speaker && item["kind"] == kind && !item["sees"].is_null()
+            })
+            .unwrap_or_else(|| panic!("{speaker} said no {kind} privately"));
+        let kept = seat.keeps(index);
+        notes(&kept).last().unwrap()["privately"].clone()
+    };
+    assert_eq!(privately("Garrow Teague", "words"), "privately to you");
+    let kept = notes(&seat.settled());
+    seat.captures(&pictures.join("every-kind-kept-1280x3400.png"));
+
+    // The journal is kept beside the store, and only the owner can read it.
+    let file = journal_file(&data);
+    let mode = std::fs::metadata(&file)
+        .expect("The journal is kept")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "Only the owner reads the journal");
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let scenes = on_disk["Ilse Varrow"].as_object().unwrap();
+    assert_eq!(scenes.len(), 1, "{on_disk:#}");
+    let in_file = scenes.values().next().unwrap().as_array().unwrap();
+    assert_eq!(in_file.len(), kept.len());
+    for (note, in_file) in kept.iter().zip(in_file) {
+        assert_eq!(note["text"], in_file["text"]);
+        assert_eq!(note["kept"], in_file["kept"]);
+    }
+
+    // Closed and opened again, the window shows the same notes.
+    seat.closes(&mut owner);
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let reopened = seat.until("the journal", |report| {
+        report["journal"]["count"] == kept.len()
+    });
+    assert_eq!(notes(&reopened), kept, "The notes are unchanged");
+    assert_eq!(journal(&reopened)["notice"], Value::Null);
+
+    // A journal the window cannot read is left byte for byte as it was, and the journal
+    // says so. What is kept while the window is open is not written over it.
+    seat.closes(&mut owner);
+    let unreadable = b"{\"Ilse Varrow\": {\"The Night\": [ this is not a journal".to_vec();
+    std::fs::write(&file, &unreadable).unwrap();
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let troubled = seat.until("the journal's notice", |report| {
+        !report["journal"]["notice"].is_null()
+    });
+    assert_eq!(
+        journal(&troubled)["notice"],
+        "Your journal could not be read, so it is left as it was. Nothing written here is kept."
+    );
+    assert_eq!(notes(&troubled), Vec::<Value>::new());
+    let texts = journal_layout(&troubled)["page"]["texts"].clone();
+    assert!(
+        texts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|text| *text == journal(&troubled)["notice"]),
+        "The page shows the notice: {texts:#}"
+    );
+    seat.keeps(1);
+    std::thread::sleep(Duration::from_millis(300));
+    seat.settled();
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        unreadable,
+        "The journal the window could not read is left byte for byte"
+    );
+    seat.captures(&pictures.join("journal-unreadable-1280x3400.png"));
+}
+
+#[test]
+fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_opens_over_the_conversation()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        owner: _owner,
+        data,
+        gm: _gm,
+        mut garrow,
+        maren: _maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    in_both_themes(&seat, &pictures, "journal-empty");
+
+    // Kept entries fill the journal past its height; it shows its end after each.
+    let first = seat.settled();
+    let stream = by_entry(&first["observation"]);
+    let (top, bottom) = in_view(&first);
+    let long: Vec<usize> = (top as usize + 1..bottom as usize)
+        .filter(|index| {
+            stream[*index]["text"]
+                .as_str()
+                .is_some_and(|text| text.len() > 40)
+        })
+        .collect();
+    assert!(long.len() >= 4, "{long:?}");
+    for index in long.iter().cycle().take(12) {
+        let kept = seat.keeps(*index);
+        assert_eq!(
+            journal_layout(&kept)["end_shows"],
+            true,
+            "{:#}",
+            journal_layout(&kept)
+        );
+    }
+    let full = seat.settled();
+    assert!(
+        notes(&full).len() >= 10,
+        "Enough notes to fill the journal: {}",
+        notes(&full).len()
+    );
+
+    // The reader scrolls back and starts a draft. Keeping an entry leaves the draft, the
+    // focus and the stream's place as they were, and the journal shows its new end.
+    seat.scrolls(6.0);
+    let drafted = seat.types(WORDS, "Who keeps the wheel");
+    let before = seat.settled();
+    let (top, bottom) = in_view(&before);
+    let shown = by_entry(&before["observation"]);
+    let index = (top + 1..bottom)
+        .map(|index| index as usize)
+        .find(|index| shown[*index]["rule"].is_null() && !long.contains(index))
+        .expect("An entry in view");
+    let kept = seat.keeps(index);
+    assert_eq!(
+        kept["observation"]["composer"], drafted["observation"]["composer"],
+        "Keeping leaves the draft and the focus as they were"
+    );
+    assert_eq!(kept["observation"]["composer"]["focus"], WORDS);
+    for what in ["stream", "view", "top", "in_view", "composer"] {
+        assert_eq!(
+            kept["table"][what], before["table"][what],
+            "Keeping moved the {what}"
+        );
+    }
+    assert_eq!(journal_layout(&kept)["end_shows"], true);
+    assert_eq!(notes(&kept).last().unwrap()["kept"]["entry"], index);
+    in_both_themes(&seat, &pictures, "journal-open");
+
+    // The line at the journal's foot starts a note of the owner's own, labelled with the
+    // beat it was begun in, and gives it focus.
+    let count = notes(&kept).len();
+    let written = seat.presses_in_composer("journal:write");
+    let note = format!("journal:note:{count}");
+    assert_eq!(written["observation"]["composer"]["focus"], note.as_str());
+    assert_eq!(notes(&written).len(), count + 1);
+    assert_eq!(notes(&written)[count]["label"], "Your note \u{b7} beat 4");
+    assert_eq!(notes(&written)[count]["own"], true);
+
+    // Typing in it while entries arrive loses no key.
+    let words = "she lied about the wheel and her brother is not asleep at all";
+    let speaking = std::thread::spawn(move || {
+        says(
+            &mut garrow,
+            4,
+            json!({"words": "Then I take the yard, and the stair with it.", "pass": true}),
+        );
+        garrow
+    });
+    seat.types(&note, words);
+    let _garrow = speaking.join().unwrap();
+    let arrived = seat.until("Garrow's pass", garrow_has_spoken);
+    assert_eq!(notes(&arrived)[count]["text"], words, "No key was lost");
+    assert_eq!(arrived["observation"]["composer"]["focus"], note.as_str());
+    // It is saved as it is written.
+    let on_disk = std::fs::read_to_string(journal_file(&data)).unwrap();
+    assert!(
+        on_disk.contains(words),
+        "The note is saved as it is written"
+    );
+
+    // Kept while the owner writes, an entry arrives at the end, but the journal does not
+    // move from the note being written.
+    let writing = seat.settled();
+    let at = |response: &Value| {
+        journal_layout(response)["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|drawn| drawn["name"] == note.as_str())
+            .map(|drawn| drawn["at"].clone())
+    };
+    let shown = by_entry(&writing["observation"]);
+    let (top, bottom) = in_view(&writing);
+    let another = (top + 1..bottom)
+        .rev()
+        .map(|index| index as usize)
+        .find(|index| shown[*index]["rule"].is_null())
+        .expect("An entry in view");
+    let kept = seat.keeps(another);
+    assert_eq!(notes(&kept).len(), count + 2);
+    assert_eq!(
+        kept["observation"]["composer"]["focus"],
+        note.as_str(),
+        "The note keeps focus"
+    );
+    assert_eq!(
+        at(&kept),
+        at(&writing),
+        "The journal does not move from the note being written"
+    );
+    assert_eq!(journal_layout(&kept)["end_shows"], false);
+
+    // A note of the owner's own left blank is not kept: it goes once focus leaves it.
+    let blank = seat.presses_in_composer("journal:write");
+    assert_eq!(notes(&blank).len(), count + 3);
+    let left = seat.presses_in_composer(WORDS);
+    assert_eq!(notes(&left).len(), count + 2, "The blank note is gone");
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(journal_file(&data)).unwrap()).unwrap();
+    let in_file = on_disk["Ilse Varrow"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(
+        in_file.as_array().unwrap().len(),
+        count + 2,
+        "and is not kept"
+    );
+
+    // At the step 1.375 the journal folds with the sitting panel, to a ribbon at the left
+    // edge that shows the count of notes.
+    seat.looks("text-larger");
+    seat.looks("text-larger");
+    let folded = seat.looks("text-larger");
+    assert_eq!(look_of(&folded).1, 1.375);
+    let shut = seat.keys("Escape");
+    let layout = journal_layout(&shut);
+    assert_eq!(layout["folded"], true);
+    assert_eq!(layout["open"], false);
+    assert_eq!(layout["page"], Value::Null, "{layout:#}");
+    assert_eq!(layout["ribbon"]["whole"], true, "{layout:#}");
+    let count = notes(&shut).len();
+    assert_eq!(layout["ribbon"]["texts"], json!([count.to_string()]));
+    let stream = &shut["table"]["stream"];
+    assert!(
+        rect(&layout["ribbon"]["at"])[0] + rect(&layout["ribbon"]["at"])[2]
+            <= stream["left"].as_f64().unwrap(),
+        "The ribbon stands at the left edge, beside the conversation"
+    );
+    in_both_themes(&seat, &pictures, "journal-folded");
+
+    // An entry is kept while it is folded, and the ribbon counts it.
+    let shown = by_entry(&shut["observation"]);
+    let (top, bottom) = in_view(&shut);
+    let index = (top + 1..bottom)
+        .rev()
+        .map(|index| index as usize)
+        .find(|index| shown[*index]["rule"].is_null())
+        .unwrap();
+    let kept = seat.keeps(index);
+    assert_eq!(notes(&kept).len(), count + 1);
+    assert_eq!(
+        journal_layout(&kept)["ribbon"]["texts"],
+        json!([(count + 1).to_string()])
+    );
+
+    // The ribbon opens it over the conversation, where it moves nothing; Escape closes it.
+    let closed = seat.settled();
+    let opened = seat.presses_in_composer("journal:ribbon");
+    let layout = journal_layout(&opened);
+    assert_eq!(layout["open"], true);
+    assert_eq!(layout["page"]["whole"], true, "{layout:#}");
+    assert_eq!(layout["end_shows"], true);
+    let page = rect(&layout["page"]["at"]);
+    let stream = &opened["table"]["stream"];
+    assert!(
+        page[0] + page[2] > stream["left"].as_f64().unwrap(),
+        "The open journal stands over the conversation: {page:?}, {stream:#}"
+    );
+    for what in ["stream", "view", "top", "in_view", "rail", "composer"] {
+        assert_eq!(
+            opened["table"][what], closed["table"][what],
+            "Opening the journal moved the {what}"
+        );
+    }
+    journal_open_in_both_themes(&seat, &pictures, "journal-folded-open");
+    let shut_again = seat.keys("Escape");
+    assert_eq!(journal_layout(&shut_again)["open"], false);
+    assert_eq!(journal_layout(&shut_again)["page"], Value::Null);
+}
+
+/// Take the window's picture as `name` with the folded journal open over the conversation,
+/// in the dark theme and in the light, and leave it dark and open. Escape shuts the panel
+/// that changes the theme, and the journal with it, so the ribbon opens it again.
+fn journal_open_in_both_themes(seat: &Seat, pictures: &Path, name: &str) {
+    std::fs::create_dir_all(pictures).unwrap();
+    let reopen = || {
+        seat.keys("Escape");
+        let opened = seat.presses_in_composer("journal:ribbon");
+        assert_eq!(journal_layout(&opened)["open"], true);
+    };
+    seat.captures(&pictures.join(format!("{name}-dark-3072x1728.png")));
+    seat.looks("theme-light");
+    reopen();
+    seat.captures(&pictures.join(format!("{name}-light-3072x1728.png")));
+    seat.looks("theme-dark");
+    reopen();
+}
+
+#[test]
+fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        mut gm,
+        garrow,
+        mut maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("1280x720");
+    let first = seat.until("Maren's say in beat 4", |report| {
+        entries(report).last().map(String::as_str) == Some("Maren Esk (triangle): attempt")
+    });
+    // A phrase planted in a note of the owner's own, beside an entry kept from Maren.
+    let planted = "the lantern under the quern is the signal for the barge";
+    let count = notes(&first).len();
+    seat.presses_in_composer("journal:write");
+    let note = format!("journal:note:{count}");
+    let written = seat.types(&note, planted);
+    assert_eq!(notes(&written)[count]["text"], planted);
+    let marens = by_entry(&written["observation"])
+        .iter()
+        .rposition(|item| item["speaker"] == "Maren Esk" && item["kind"] == "words")
+        .unwrap();
+    seat.keeps(marens);
+    // Words a seat said, which the store holds: the search that finds nothing of the
+    // planted phrase finds these.
+    let said = "Then we sleep in the barn, and no one crosses that yard tonight.";
+    std::thread::sleep(Duration::from_millis(500));
+    let settled = seat.settled();
+
+    // No seat's view holds it, nor the window's stream, nor any file the table or the
+    // window keeps but the journal: the store, the table's record and logs, the window's
+    // log, the drafts and the reading place.
+    for (who, context) in [
+        ("The GM", context(&mut gm)),
+        ("Maren", context(&mut maren)),
+        ("The window's stream", stream_text(&settled["observation"])),
+    ] {
+        assert!(
+            !holds(&context, planted),
+            "{who} holds the note:\n{context}"
+        );
+    }
+    let journal_path = journal_file(&data);
+    let mut searched = Vec::new();
+    let mut found_said = false;
+    let mut folders = vec![data.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if !path.is_file()
+                || path == journal_path
+                || path.extension().is_some_and(|e| e == "png")
+            {
+                continue;
+            }
+            let bytes = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            assert!(!holds(&bytes, planted), "{} holds the note", path.display());
+            found_said |= holds(&bytes, said);
+            searched.push(path);
+        }
+    }
+    assert!(
+        searched
+            .iter()
+            .any(|path| path.ends_with("campaign-unfolded/free-play.window.log")),
+        "The window's log was searched: {searched:#?}"
+    );
+    assert!(
+        found_said,
+        "The same search finds the seats' own words: {searched:#?}"
+    );
+    let kept = String::from_utf8_lossy(&std::fs::read(&journal_path).unwrap()).into_owned();
+    assert!(
+        holds(&kept, planted),
+        "The same search finds it in the journal"
+    );
+
+    // Garrow's window, once the owner sits in his seat, shows none of Ilse's notes.
+    support::free::ends(garrow);
+    owner.until_seats("no session holds it yet");
+    owner.types("/take-back garrow");
+    owner.sees("You now play Garrow Teague at this console.");
+    seat.until("that the seat is no longer its", |report| {
+        report["state"] == "not yours"
+    });
+    seat.quits();
+    let seat = Seat::opened_as(&mut owner, &data, &socket, "Garrow Teague");
+    let his = seat.until("Garrow's journal", |report| {
+        report["journal"]["plays"] == "Garrow Teague"
+    });
+    assert_eq!(
+        notes(&his),
+        Vec::<Value>::new(),
+        "Ilse's notes are not shown as Garrow's"
+    );
+    seat.captures(&pictures.join("garrows-journal-1280x720.png"));
+    let his_own = "the miller owes me a debt";
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:0", his_own);
+    seat.closes_as(&mut owner, "Garrow Teague");
+
+    // Back to Ilse, whose notes are hers alone.
+    owner.types("/sit ilse");
+    owner.sees("You now play Ilse Varrow at this console.");
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let hers = seat.until("Ilse's journal", |report| {
+        report["journal"]["count"] == count + 2
+    });
+    let texts: Vec<Value> = notes(&hers)
+        .iter()
+        .map(|note| note["text"].clone())
+        .collect();
+    assert!(texts.contains(&json!(planted)), "{texts:#?}");
+    assert!(
+        !texts.contains(&json!(his_own)),
+        "Garrow's note is not shown as Ilse's"
+    );
 }
 
 /// The last item of a report's stream.
@@ -2492,6 +3094,29 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
                     "At {size} and step {step} the tray {tray:?} reaches the panel {panel:?}"
                 );
             }
+            // The journal folds with the panel, to its ribbon, and is whole; the open tray
+            // reaches neither the journal nor its ribbon.
+            let journal = &response["table"]["journal"];
+            assert_eq!(
+                journal["folded"], sitting["folded"],
+                "At {size} and step {step}: {journal:#}"
+            );
+            let left = if sitting["folded"] == true {
+                assert_eq!(journal["page"], Value::Null, "{journal:#}");
+                &journal["ribbon"]
+            } else {
+                assert_eq!(journal["ribbon"], Value::Null, "{journal:#}");
+                &journal["page"]
+            };
+            assert_eq!(
+                left["whole"], true,
+                "At {size} and step {step}: {journal:#}"
+            );
+            let (tray, left) = (rect(&tray["at"]), rect(&left["at"]));
+            assert!(
+                left[0] + left[2] <= tray[0],
+                "At {size} and step {step} the tray {tray:?} reaches the journal {left:?}"
+            );
             let lengths = scaled_lengths(&response);
             // The two keys' outlines are four hairlines, and the switch's two, which stay
             // one pixel wide at every step: in the keys' short span they count.
