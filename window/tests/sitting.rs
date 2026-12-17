@@ -391,19 +391,32 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS=
 # for the window on a display, which runs until it closes: it lives as long as the seat,
 # whose process it keeps in window.pid, and a stop ends the seat with it. A seat runs its
 # frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
-# what the window keeps, it has kept as it changed. It is given no display: what it copies
-# stays out of the desktop's clipboard.
+# what the window keeps, it has kept as it changed. A stop that comes before the seat is
+# ready ends the seat as soon as it is known. It is given no display: what it copies stays
+# out of the desktop's clipboard.
+seat= stopping=
+stop() {{
+  stopping=1
+  [[ -n $seat ]] || return
+  kill -TERM "$seat" 2>/dev/null
+  (sleep 2; kill -KILL "$seat" 2>/dev/null) &
+}}
+trap stop TERM INT HUP
 env -u DISPLAY -u WAYLAND_DISPLAY '{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
 launcher=$!
-seat=
 while kill -0 "$launcher" 2>/dev/null; do
   [[ -n $seat ]] || seat=$(cat /proc/"$launcher"/task/*/children 2>/dev/null | tr ' ' '\n' | grep -m 1 .)
   sleep 0.05
 done
-wait "$launcher" || exit $?
+wait "$launcher"
+status=$?
 [[ -n $seat ]] || exit 1
 echo "$seat" > '{pid}'
-trap 'kill -TERM "$seat" 2>/dev/null; (sleep 2; kill -KILL "$seat" 2>/dev/null) &' TERM INT HUP
+if [[ -n $stopping ]]; then
+  stop
+elif ((status != 0)); then
+  exit "$status"
+fi
 while kill -0 "$seat" 2>/dev/null; do
   sleep 0.1 &
   wait $!
@@ -864,6 +877,13 @@ struct Sitting {
 }
 
 impl Sitting {
+    /// The owner types `line` at the command's terminal.
+    fn types(&mut self, line: &str) {
+        let typing = self.typing.as_mut().expect("The terminal takes input");
+        writeln!(typing, "{line}").unwrap();
+        typing.flush().unwrap();
+    }
+
     /// Wait until the terminal shows `text` after what was already read: what it showed up
     /// to and including `text`.
     fn sees(&mut self, text: &str) -> String {
@@ -1019,11 +1039,16 @@ impl Window {
 
     /// The window the sitting of the table `table` opened, once its seat is ready.
     fn opened_at(machine: &Machine, table: &str) -> Self {
+        Self::opened_as(machine, table, 1)
+    }
+
+    /// The `nth` window the sitting of the table `table` opened, once its seat is ready.
+    fn opened_as(machine: &Machine, table: &str, nth: usize) -> Self {
         let log = machine.data().join(format!("{table}.window.log"));
         let started = Instant::now();
         loop {
             let said = std::fs::read_to_string(&log).unwrap_or_default();
-            if said.contains("\"status\":\"ready\"") {
+            if said.matches("\"status\":\"ready\"").count() >= nth {
                 break;
             }
             assert!(
@@ -2971,4 +2996,309 @@ fn a_seat_that_cannot_be_brought_back_says_so_and_nothing_more_is_started_and_fo
     assert!(sessions[1].contains("--continue") && sessions[1].contains("ended"));
     assert!(!sessions[2].contains("--continue") && sessions[2].contains("ended"));
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+impl Machine {
+    /// The stand-ins that have started, each as its seat and controller epoch.
+    fn stand_ins(&self) -> Vec<String> {
+        let mut who: Vec<String> = std::fs::read_dir(self.path("logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        who.sort();
+        who
+    }
+
+    /// Wait until every process the stand-ins of `seat` logged has ended: each client and
+    /// its tool server.
+    fn until_ended(&self, seat: &str) {
+        let started = Instant::now();
+        let running = || -> Vec<u32> {
+            self.log(seat)
+                .lines()
+                .filter_map(|line| {
+                    ["pid ", "bridge "]
+                        .iter()
+                        .find_map(|label| line.strip_prefix(label))
+                })
+                .map(|pid| pid.parse().unwrap())
+                .filter(|pid| !ended(*pid))
+                .collect()
+        };
+        while !running().is_empty() {
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{seat}'s client still runs: {:?}\nThe terminal showed:\n{}",
+                running(),
+                self.terminal.lock().unwrap().lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// The tables the owner has set up, as `campaign` keeps them.
+    fn arrangement(&self) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(self.data().join("tables.json")).unwrap())
+            .unwrap()
+    }
+}
+
+/// The seats' first calls in a sitting of `SET_UP`: each seat's client is up and its
+/// inspection passed, and each read its context.
+fn seated(machine: &Machine, sitting: &mut Sitting) {
+    sitting.shows_all(&NAMES.map(|name| format!("{name}'s client is up.")));
+    for seat in ["gm", "garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+}
+
+/// The sitting was left and ended by itself: no client, window or `tmux` server of it runs.
+fn all_closed(machine: &Machine, sitting: &mut Sitting) {
+    sitting.ends();
+    machine.nothing_runs(sitting);
+    assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+#[test]
+fn handing_a_seat_over_in_a_sitting_closes_its_old_client_and_starts_the_new_one_and_taking_one_back_closes_its_client()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+
+    // Claude Code has lost its sign-in, so it is not ready: the hand-over is refused, and
+    // Garrow's client plays on.
+    machine.signs_in(false);
+    sitting.types("/hand-over garrow=claude");
+    let refused = sitting.sees("plays on.");
+    assert!(refused.contains(": not ready"), "{refused}");
+    machine.plays("garrow", "get_context", json!({}));
+    assert_eq!(machine.stand_ins(), ["garrow-1", "gm-1", "maren-1"]);
+    machine.signs_in(true);
+
+    // Garrow's say is still owed when his seat is handed over to Codex.
+    sitting.types("/hand-over garrow=codex");
+    let handed = sitting.sees("Garrow Teague's client is up.");
+    assert!(
+        handed.contains("Garrow Teague's old client has closed.")
+            && handed.contains("Starting Garrow Teague's Codex session.")
+            && handed.contains("Garrow Teague's inspection after its first call passed."),
+        "{handed}"
+    );
+    // The old client ended, and the new one started without a second command, with its
+    // opening.
+    machine.until_ended("garrow-1");
+    let garrow = machine.sessions("garrow-2");
+    assert_eq!(garrow.len(), 1, "{garrow:?}");
+    assert_eq!(logged(&garrow[0], "client "), ["codex"], "{}", garrow[0]);
+    assert_eq!(logged(&garrow[0], "opening "), [OPENING], "{}", garrow[0]);
+    // The outgoing controller is refused: its credential, presented again by its own tool
+    // server, holds nothing.
+    let mut outgoing = support::play::Agent::admitted(&machine.data().join("mill.garrow.1.seat"));
+    let (said, refused) = outgoing.calls("get_context", json!({}));
+    assert!(
+        refused && said.contains("That credential holds no seat at this table."),
+        "The outgoing controller still plays: {said}"
+    );
+    drop(outgoing);
+    // The incoming controller's context states the seat's open work.
+    let context = machine.plays("garrow-2", "get_context", json!({}));
+    assert!(
+        context.contains("Needs your response: Your say in beat 1"),
+        "{context}"
+    );
+    // Only the owner is told, and not that a client ended.
+    assert!(
+        !sitting.everything().contains("Only you see this"),
+        "{}",
+        sitting.everything()
+    );
+
+    // Taking a seat back closes its client.
+    sitting.types("/take-back maren");
+    let taken = sitting.sees("Maren Esk's client has closed.");
+    assert!(taken.contains("Maren Esk's seat is yours again"), "{taken}");
+    machine.until_ended("maren-1");
+    assert_eq!(
+        machine.stand_ins(),
+        ["garrow-1", "garrow-2", "gm-1", "maren-1"]
+    );
+
+    // Garrow's new client ends, and the window shows his seat empty; taken back, no client
+    // plays it, so the window names it no more.
+    let window = Window::opened(&machine);
+    machine.drops("garrow-2");
+    sitting.sees("Only you see this: Garrow Teague's client has ended.");
+    let empty = window.until("Garrow's seat empty", |report| {
+        report.to_string().contains("seat is empty")
+    });
+    assert_eq!(rail_status(&empty, "Garrow Teague"), "seat is empty");
+    sitting.types("/take-back garrow");
+    sitting.sees("Garrow Teague's seat is yours again");
+    let taken = window.until("a panel that names no seat", |_| {
+        !names_a_seat(&window.settled())
+    });
+    assert!(act_of(&taken, "bring-back").is_none(), "{taken:#}");
+
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    all_closed(&machine, &mut sitting);
+}
+
+/// What the owner drafts and notes as Ilse, and drafts as Maren.
+const ILSE_DRAFT: &str = "I keep my hood up";
+const ILSE_NOTE: &str = "Hobb owes someone";
+const MAREN_DRAFT: &str = "I count the sacks";
+
+#[test]
+fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_drafts_and_journal_and_the_next_start_opens_the_same()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    machine.plays(
+        "gm",
+        "open_beat",
+        json!({"beat": 1, "parts": [{"words": MILL}]}),
+    );
+    let window = Window::opened(&machine);
+    window.until("the open beat", |report| {
+        report["composer"]["form"] == "say"
+    });
+    window.types(WORDS, ILSE_DRAFT);
+    assert_eq!(window.activates("journal:write")["status"], "activated");
+    window.settled();
+    let noted = window.types("journal:note:0", ILSE_NOTE);
+    assert_eq!(
+        noted["observation"]["journal"]["notes"][0]["text"],
+        ILSE_NOTE
+    );
+    let ilse = machine.window().expect("Ilse's window runs");
+
+    // Maren's seat is taken back, and the owner plays her at the window.
+    sitting.types("/take-back maren");
+    sitting.sees("Maren Esk's client has closed.");
+    sitting.types("/sit maren");
+    sitting.sees("The window opens for Maren Esk");
+    let window = Window::opened_as(&machine, "mill", 2);
+    let maren = window.until("Maren's window", |report| report["plays"] == "Maren Esk");
+    // The window it replaces has closed.
+    assert!(ended(ilse), "Ilse's window still runs");
+    assert_eq!(maren["observation"]["composer"]["words"], "");
+    assert_eq!(maren["observation"]["journal"]["notes"], json!([]));
+    window.types(WORDS, MAREN_DRAFT);
+    let maren = machine.window().expect("Maren's window runs");
+
+    // Back to Ilse, with her draft and her journal.
+    sitting.types("/sit ilse");
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened_as(&machine, "mill", 3);
+    let ilse = window.until("Ilse's window", |report| report["plays"] == "Ilse Varrow");
+    assert!(ended(maren), "Maren's window still runs");
+    assert_eq!(ilse["observation"]["composer"]["words"], ILSE_DRAFT);
+    assert_eq!(
+        ilse["observation"]["journal"]["notes"][0]["text"],
+        ILSE_NOTE
+    );
+
+    // And to Maren again, whose draft is hers.
+    sitting.types("/sit maren");
+    sitting.sees("The window opens for Maren Esk");
+    let window = Window::opened_as(&machine, "mill", 4);
+    let maren = window.until("Maren's window", |report| report["plays"] == "Maren Esk");
+    assert_eq!(maren["observation"]["composer"]["words"], MAREN_DRAFT);
+    assert_eq!(maren["observation"]["journal"]["notes"], json!([]));
+
+    // The sitting went on through every change: the command runs, and the seats play.
+    assert!(sitting.child.try_wait().unwrap().is_none());
+    assert!(
+        !sitting.everything().contains("leaving for now"),
+        "{}",
+        sitting.everything()
+    );
+    machine.plays("gm", "get_context", json!({}));
+    assert_eq!(machine.stand_ins(), ["garrow-1", "gm-1", "maren-1"]);
+    // Each character's reading position is kept apart, as their drafts are.
+    let reading = std::fs::read_to_string(machine.store().with_extension("reading")).unwrap();
+    assert!(
+        reading.contains("Ilse Varrow") && reading.contains("Maren Esk"),
+        "{reading}"
+    );
+
+    // Ilse's seat is handed over, and the arrangement names the character the owner plays.
+    sitting.types("/hand-over ilse=codex");
+    sitting.sees("Ilse Varrow's client is up.");
+    assert_eq!(
+        machine.arrangement()["tables"]["mill"]["character"],
+        "maren"
+    );
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.sees("Everything is saved and closed");
+    all_closed(&machine, &mut sitting);
+
+    // The next start opens the same character and clients.
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    let opened = sitting.sees("The window opens for Maren Esk");
+    assert!(!opened.contains("Ilse Varrow's"), "{opened}");
+    let started = sitting.shows_all(&[
+        "The GM's client is up.".to_owned(),
+        "Garrow Teague's client is up.".to_owned(),
+        "Ilse Varrow's client is up.".to_owned(),
+    ]);
+    assert!(
+        started.contains("Ilse Varrow's Codex session.") && !started.contains("Maren Esk's"),
+        "{started}"
+    );
+    let window = Window::opened(&machine);
+    let maren = window.until("Maren's window", |report| {
+        report["plays"] == "Maren Esk" && report["composer"]["words"] == MAREN_DRAFT
+    });
+    assert_eq!(maren["observation"]["state"], "playing");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+}
+
+#[test]
+fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_still_leaves_the_sitting()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    sitting.types("/hand-over ilse=claude");
+    sitting.sees("Ilse Varrow's client is up.");
+    let told = window.until("that it no longer plays Ilse", |report| {
+        report["state"] == "not yours"
+    });
+    assert_eq!(
+        told["observation"]["notice"]["title"],
+        "Ilse Varrow's seat was handed over: this window no longer plays it."
+    );
+    assert_eq!(acts_of(&told), ["close-window"]);
+    let texts = told["table"]["sitting"]["panel"]["texts"].to_string();
+    assert!(texts.contains("Closing it leaves the sitting"), "{texts}");
+    assert!(sitting.child.try_wait().unwrap().is_none());
+
+    assert_eq!(window.presses("close-window")["status"], "exited");
+    let left = sitting.sees("Everything is saved and closed");
+    assert!(
+        left.contains("The window closed: leaving for now"),
+        "{left}"
+    );
+    all_closed(&machine, &mut sitting);
 }

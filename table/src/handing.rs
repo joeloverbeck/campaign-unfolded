@@ -34,7 +34,12 @@ impl Handing {
 
     /// Whether `client` may play seats now, in words for the owner.
     pub fn readiness(&self, client: Client) -> String {
-        admission::readiness(client, &Host::this(self.folder())).report()
+        self.ready(client).report()
+    }
+
+    /// Whether `client` may play seats now, check by check.
+    pub fn ready(&self, client: Client) -> admission::Readiness {
+        admission::readiness(client, &Host::this(self.folder()))
     }
 
     /// The launch file of `control`'s seat for its controller epoch. Each epoch has its
