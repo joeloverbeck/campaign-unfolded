@@ -10,8 +10,11 @@ Flag:
 - a test that asserts only that a flag or variable is set, where the claim is about what the client does with it;
 - a guard that skips the case it names, such as a `connect` filter that ignores local sockets;
 - `unwrap_or_default()`, an empty capture, or a `for` loop over observed requests or logs that passes when the input is missing or empty;
-- docs or runbooks claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim;
-- a pin move whose record in `table/src/admission.rs` lacks a part that step 1 of [Moving a pin](docs/agents/clients.md#moving-a-pin) lists, or says what the profile does with a name in other terms than its code.
+- docs or runbooks claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim.
+
+## A pin move's record is whole
+
+The record of a pin move, in the doc comment of `table/src/admission.rs`, holds each part that steps 1 and 3 of [Moving a pin](docs/agents/clients.md#moving-a-pin) list. Flag a move record that lacks one.
 
 ## A text search must stay quiet on near-misses
 
