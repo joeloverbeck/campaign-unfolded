@@ -6,12 +6,13 @@
 //!
 //! **Leaving.** "Leave for now" in the window's panel closes the window, and closing the
 //! window is the same act. So is the end of the terminal's input, an interrupt, the
-//! terminal's hang-up, a stop signal, and a window that fails. Each closes the window if it
-//! still runs, then ends every client as `scripts/seat-windows close` does, while the table
-//! goes on answering the seats' requests, each recorded whole or not at all; then the held
-//! waits are answered as when any table closes, so no seat is told that the owner left,
-//! and the table stops. What the window keeps, the drafts and how far the conversation was
-//! read, it saves as the owner goes, so a window that fails loses none of it.
+//! terminal's hang-up, a stop signal, and a window that fails. Each answers the held waits
+//! at once, as when any table closes, so no seat is told that the owner left
+//! ([`crate::Running::sit`]); then it closes the window if it still runs and ends every
+//! client as `scripts/seat-windows close` does, while the table goes on answering the
+//! seats' requests, each recorded whole or not at all; and the table stops. What the window
+//! keeps, the drafts, the journal and how far the conversation was read, it saves as the
+//! owner goes, so a window that fails loses none of it.
 //!
 //! **Going on or starting afresh.** Each seat's client continues its earlier session under
 //! the seat's present controller, where it has one ([`Start::of`]). One whose launcher
@@ -55,21 +56,23 @@
 //! plays every other seat.
 //! **Ending the scene.** End the scene in the window's panel, or `/stop` typed in the
 //! terminal, records the end, and every seat waiting is told. Each seat's client is then
-//! closed once its session has read the ending, which is once the table has answered one of
-//! its waits with the end ([`Table::yet_to_read_the_end`]); at once for a seat that is not at
-//! the table, as one whose client ended, stopped waiting or never called; and after
-//! [`ENDING_LIMIT`] for one that never reads it. Nothing more is started. The window stays
+//! closed once its session has read the ending: once the table has answered one of its
+//! waits with the end ([`Table::read_the_end`]) and the client waits at its prompt again,
+//! its screen still ([`Terminals::idle`]), so a model is not interrupted as it reads; at
+//! once for a seat that is not at the table, as one whose client ended, stopped waiting or
+//! never called; and after [`ENDING_LIMIT`] for one that never reads it, or never comes
+//! back to its prompt. Nothing more is started. The window stays
 //! open to read and keep notes, and closing it leaves as ever. A table whose scene has
 //! ended opens for reading, and starts no client.
 
 use crate::admission::Client;
 use crate::arrangement::Arrangement;
 use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals};
-use crate::console::Windowing;
+use crate::console::{Change, Windowing, client_named, command_of};
 use crate::handing::Handing;
 use crate::running::Wake;
 use crate::seat_windows::Captures;
-use crate::table::{Caller, Controller, Lapse, Presence, Table, capitalized};
+use crate::table::{Caller, Controller, Controls, Lapse, Presence, SeatControl, Table};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -538,29 +541,24 @@ impl Supervisor {
                     same.\n"
                 .to_owned();
         }
-        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let rest = rest.trim();
-        match (command, rest) {
-            ("", "") => String::new(),
-            ("/hand-over", named) if !named.is_empty() => self.hands_over(table, named),
-            ("/take-back", seat) if !seat.is_empty() => self.takes_back(table, seat),
-            ("/sit", seat) if !seat.is_empty() => self.sits(table, seat),
-            ("/stop", "") => Self::stops(table),
+        let (command, rest) = command_of(line);
+        match Change::read(command, rest) {
+            None if line.is_empty() => String::new(),
+            Some(Ok(Change::HandOver { seat, client })) => self.hands_over(table, seat, client),
+            Some(Ok(Change::TakeBack(seat))) => self.takes_back(table, seat),
+            Some(Ok(Change::Sit(seat))) => self.sits(table, seat),
+            Some(Ok(Change::Stop)) => Self::stops(table),
             _ => SITTING_HELP.to_owned(),
         }
     }
 
     /// The owner's name for `seat`, if the table has it: its PC's, or the GM.
     fn name_of(table: &Table, seat: &str) -> Option<String> {
-        table
-            .controls()
-            .into_iter()
-            .find(|control| control.seat == seat)
-            .map(|control| capitalized(control.pc))
+        table.controls().of(seat).map(SeatControl::name)
     }
 
     /// What the owner may do with `seat` now that nobody plays it: in words for them.
-    fn unplayed(table: &Table, seat: &str, name: &str) -> String {
+    pub fn unplayed(table: &Table, seat: &str, name: &str) -> String {
         let sit = if table.view(Caller::Owner { seat }).is_ok() {
             format!("/sit {seat} plays it at the window, and ")
         } else {
@@ -572,21 +570,21 @@ impl Supervisor {
         )
     }
 
-    /// The owner hands the seat `named`, `SEAT=CLIENT`, over to a client that is ready:
-    /// a new controller, whose client starts once the old one has closed. What to tell the
-    /// owner.
-    fn hands_over(&mut self, table: &mut Table, named: &str) -> String {
+    /// The owner hands `seat` over to the client `client` names, if it is ready: a new
+    /// controller, whose client starts once the old one has closed. What to tell the owner.
+    fn hands_over(&mut self, table: &mut Table, seat: &str, client: Option<&str>) -> String {
         let Some(changing) = &self.seats else {
             return SITTING_HELP.to_owned();
         };
-        let Some((seat, client)) = named.split_once('=') else {
+        let Some(client) = client else {
             return format!(
-                "In a sitting a client plays each seat you hand over: /hand-over {named}=claude \
+                "In a sitting a client plays each seat you hand over: /hand-over {seat}=claude \
                  or =codex.\n"
             );
         };
-        let Some(client) = Client::named(client) else {
-            return format!("There is no client {client}; name claude or codex.\n");
+        let client = match client_named(client) {
+            Ok(client) => client,
+            Err(words) => return words,
         };
         let Some(name) = Self::name_of(table, seat) else {
             return format!("There is no seat {seat}.\n");
@@ -601,16 +599,11 @@ impl Supervisor {
         if let Err(refused) = table.hand_over_to(seat, Some(client)) {
             return format!("{}\n", refused.0);
         }
-        let control = table
-            .handed_over()
-            .ok()
-            .into_iter()
-            .flatten()
-            .find(|control| control.seat == seat);
-        let Some(control) = control else {
+        let handed = table.handed_over().unwrap_or_default();
+        let Some(control) = handed.of(seat) else {
             return "The table lost the seat it handed over.\n".to_owned();
         };
-        let file = match changing.handing.write_launch(&control) {
+        let file = match changing.handing.write_launch(control) {
             Ok(file) => file,
             Err(error) => return format!("{error}\n"),
         };
@@ -635,6 +628,24 @@ impl Supervisor {
                  the sitting. To play another of your characters there, take its seat back, \
                  /take-back SEAT, then /sit SEAT.\n"
             ));
+            // The arrangement names a character the owner still holds, if any, so that the
+            // next start opens it.
+            if let Some(next) = table.owners_pcs().first().copied() {
+                let data = changing.data.clone();
+                let table_name = self.name.clone();
+                let kept = Arrangement::change(&data, |arrangement| {
+                    if let Some(arranged) = arrangement.tables.get_mut(&table_name) {
+                        arranged.character = next.to_owned();
+                    }
+                });
+                match (kept, Self::name_of(table, next)) {
+                    (Ok(()), Some(next)) => {
+                        out.push_str(&format!("The next start opens {next} at the window.\n"))
+                    }
+                    (Err(error), _) => out.push_str(&format!("{error}\n")),
+                    (Ok(()), None) => {}
+                }
+            }
         }
         out
     }
@@ -669,13 +680,8 @@ impl Supervisor {
             return format!("You play {name} at the window already.\n");
         }
         if let Err(refused) = table.view(Caller::Owner { seat }) {
-            let handed = table
-                .handed_over()
-                .ok()
-                .into_iter()
-                .flatten()
-                .any(|control| control.seat == seat);
-            let first = if handed {
+            let handed = table.handed_over().unwrap_or_default();
+            let first = if handed.of(seat).is_some() {
                 format!(" To play it at the window, take its seat back first: /take-back {seat}")
             } else {
                 String::new()
@@ -1074,9 +1080,8 @@ impl Supervisor {
         let mut out = String::new();
         for (seat, lapse) in lapses {
             let who = controls
-                .iter()
-                .find(|control| control.seat == seat)
-                .map_or_else(|| seat.to_owned(), |control| capitalized(control.pc));
+                .of(seat)
+                .map_or_else(|| seat.to_owned(), SeatControl::name);
             let started = self
                 .started
                 .iter()
@@ -1121,9 +1126,10 @@ impl Supervisor {
     }
 
     /// Once the scene at `table` has ended, close each seat's client after its session has
-    /// read the ending: at once for one that has read it, or is not at the table, and for
-    /// the others as they read it, or when the limit has passed, read or not. The window
-    /// stays open. What to tell the owner now.
+    /// read the ending: at once for one not at the table; for one told the end, once its
+    /// client waits at its prompt again, having read it; for the others once they are told
+    /// it and have read it; and for any still open when the limit has passed, read or not.
+    /// The window stays open. What to tell the owner now.
     pub fn ending(&mut self, table: &Table) -> String {
         if self.leaving || self.halted || !table.ended() {
             return String::new();
@@ -1161,15 +1167,58 @@ impl Supervisor {
             return said;
         };
         let unread = table.yet_to_read_the_end();
+        let read = table.read_the_end();
         let due = Instant::now() >= ending.limit;
         let (closing, open): (Vec<String>, Vec<String>) = std::mem::take(&mut ending.open)
             .into_iter()
             .partition(|seat| due || !unread.contains(&seat.as_str()));
         ending.open = open;
-        let closing: Vec<String> = closing
+        // A seat whose session was told the end keeps its client until the client waits at
+        // its prompt again, having read it, or until the limit; the others close at once.
+        let (reading, closing): (Vec<String>, Vec<String>) = closing
             .into_iter()
             .filter(|seat| self.terminals.is_open(seat))
-            .collect();
+            .partition(|seat| !due && read.contains(&seat.as_str()));
+        for seat in reading {
+            let Some(started) = self
+                .started
+                .iter()
+                .find(|started| started.seat.seat == seat)
+            else {
+                continue;
+            };
+            let (name, client) = (started.seat.name.clone(), started.seat.client);
+            ending.unfinished += 1;
+            let terminals = self.terminals.clone();
+            let wake = self.wake.clone();
+            let stopped = self.stopped.clone();
+            let limit = ending.limit;
+            let seconds = self.ending_limit.as_secs();
+            ending.closing.push(std::thread::spawn(move || {
+                let mut idle = false;
+                while !stopped.load(Ordering::SeqCst) && Instant::now() < limit {
+                    idle = terminals.idle(&seat, client);
+                    if idle {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                let mut words = if idle {
+                    format!("{name}'s client is closed: its session has read the ending.\n")
+                } else {
+                    format!(
+                        "{name}'s session was told the ending, but its client was not back at \
+                         its prompt in {seconds} seconds: it is closed.\n"
+                    )
+                };
+                for seat in terminals.close(std::slice::from_ref(&seat)) {
+                    words.push_str(&format!(
+                        "{seat}'s client did not end at Ctrl-C; its terminal was ended.\n"
+                    ));
+                }
+                wake.tell(Told::ClosedAfterTheEnd(words));
+            }));
+        }
         for seat in &closing {
             let name = self
                 .started
@@ -1182,11 +1231,14 @@ impl Supervisor {
                      closed.\n",
                     self.ending_limit.as_secs()
                 )
-            } else {
+            } else if read.contains(&seat.as_str()) {
                 format!(
-                    "{name}'s client is closed: its session has read the ending, or is not at \
-                     the table.\n"
+                    "{name}'s session was told the ending, but its client was not back at its \
+                     prompt in {} seconds: it is closed.\n",
+                    self.ending_limit.as_secs()
                 )
+            } else {
+                format!("{name}'s client is closed: its session is not at the table.\n")
             });
         }
         if !closing.is_empty() {
@@ -1304,8 +1356,8 @@ impl Supervisor {
             .held_beat()
             .map_or_else(String::new, |beat| format!(" {beat}"));
         format!(
-            "Everything is saved and closed: the scene as it stands, your drafts and where \
-             you stopped reading. No window, client or table of {name} runs.{beat}\nTo come \
+            "Everything is saved and closed: the scene as it stands, your drafts, your journal \
+             and where you stopped reading. No window, client or table of {name} runs.{beat}\nTo come \
              back to it: campaign\n(or campaign {name} once you have opened another table)\n",
             name = self.name
         )
@@ -1348,69 +1400,4 @@ fn end_window(child: &Mutex<Child>) {
     }
     let _ = window.kill();
     let _ = window.wait();
-}
-
-/// The signals that end a sitting, as they arrive: the reading end of the pipe their
-/// handler writes each one to.
-pub struct Signals(std::fs::File);
-
-/// The writing end of the pipe that the signals that end a sitting are written to.
-static SIGNALLED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
-/// Write the signal that arrived to the pipe, for [`Signals::tell`] to read.
-extern "C" fn signalled(signal: libc::c_int) {
-    let byte = u8::try_from(signal).unwrap_or(u8::MAX);
-    // SAFETY: `write` is async-signal-safe, and the pipe outlives the program.
-    unsafe {
-        libc::write(
-            SIGNALLED.load(Ordering::Relaxed),
-            std::ptr::from_ref(&byte).cast(),
-            1,
-        );
-    }
-}
-
-/// Catch the signals that end a sitting: an interrupt, the terminal's hang-up and a stop.
-/// Each is kept until [`Signals::tell`] passes it on. A program the sitting starts has
-/// none of this: a caught signal is reset there to what it does by default, and no signal
-/// is held from it.
-pub fn catch_signals() -> Result<Signals, String> {
-    let cannot = |what: &str| format!("cannot {what} the signals that end a sitting");
-    let mut ends = [0; 2];
-    // SAFETY: `ends` is a place for two descriptors.
-    if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
-        return Err(cannot("hear"));
-    }
-    // SAFETY: the reading end was just opened and nothing else owns it.
-    let reading = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(ends[0]) };
-    // Only the writing end needs not to block: a full pipe already holds a signal.
-    // SAFETY: a plain change to a descriptor this call opened.
-    unsafe { libc::fcntl(ends[0], libc::F_SETFL, 0) };
-    SIGNALLED.store(ends[1], Ordering::Relaxed);
-    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
-        // SAFETY: `action` is initialised and its handler is async-signal-safe.
-        unsafe {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = signalled as extern "C" fn(libc::c_int) as libc::sighandler_t;
-            action.sa_flags = libc::SA_RESTART;
-            libc::sigemptyset(&mut action.sa_mask);
-            if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
-                return Err(cannot("catch"));
-            }
-        }
-    }
-    Ok(Signals(reading))
-}
-
-impl Signals {
-    /// Tell the running table, through `wake`, of each of these signals as it arrives.
-    pub fn tell(self, wake: Wake) {
-        let mut reading = self.0;
-        std::thread::spawn(move || {
-            let mut byte = [0];
-            while std::io::Read::read_exact(&mut reading, &mut byte).is_ok() {
-                wake.tell(Told::Signal(i32::from(byte[0])));
-            }
-        });
-    }
 }

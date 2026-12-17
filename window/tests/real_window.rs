@@ -711,7 +711,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     keep(&idle, "typing-idle.png");
 
     // From the words, which have focus, Tab to the pass and Space chooses it: the say is
-    // ready to send. Tab on, past the start, back to the words.
+    // ready to send. Tab on, past the journal's line that starts a note, which is a stop of
+    // its own since the journal came (#108), and the start, back to the words.
     let chose = Instant::now();
     run.keyboard(&[&["key", "--delay", "200", "Tab", "Tab", "space"]]);
     let (chosen, _) = run
@@ -719,7 +720,7 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
         .unwrap_or_else(|_| panic!("The real keys did not reach the window"));
     let chosen = run.still(chosen);
     keep(&chosen, "typing-pass-chosen.png");
-    run.keyboard(&[&["key", "--delay", "200", "Tab", "Tab", "Tab"]]);
+    run.keyboard(&[&["key", "--delay", "200", "Tab", "Tab", "Tab", "Tab"]]);
 
     // The owner types two lines of words, with Enter between them: Enter makes a new line
     // and sends nothing, though the say is ready.

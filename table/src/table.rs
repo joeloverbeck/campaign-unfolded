@@ -400,6 +400,45 @@ pub struct SeatControl {
     pub controller: Controller,
 }
 
+impl SeatControl {
+    /// The seat's name for the owner: its PC's, or the GM.
+    pub fn name(&self) -> String {
+        capitalized(self.pc)
+    }
+}
+
+impl HandedOver {
+    /// The seat's name for the owner: its PC's, or the GM.
+    pub fn name(&self) -> String {
+        capitalized(self.pc)
+    }
+}
+
+/// The owner's lists of the seats' controls, [`Table::controls`] and
+/// [`Table::handed_over`], each read by seat.
+pub trait Controls {
+    type Control;
+
+    /// The control of `seat`, if the list holds it.
+    fn of(&self, seat: &str) -> Option<&Self::Control>;
+}
+
+impl Controls for [SeatControl] {
+    type Control = SeatControl;
+
+    fn of(&self, seat: &str) -> Option<&SeatControl> {
+        self.iter().find(|control| control.seat == seat)
+    }
+}
+
+impl Controls for [HandedOver] {
+    type Control = HandedOver;
+
+    fn of(&self, seat: &str) -> Option<&HandedOver> {
+        self.iter().find(|control| control.seat == seat)
+    }
+}
+
 /// Who controls a seat: an owner's matter, never shown to a seat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Controller {
@@ -1612,6 +1651,21 @@ impl Table {
             .collect()
     }
 
+    /// The scene's PCs the owner holds, none of them handed over, in the party's order.
+    pub fn owners_pcs(&self) -> Vec<&'static str> {
+        self.controls()
+            .into_iter()
+            .filter(|control| control.seat != GM)
+            .filter(|control| {
+                matches!(
+                    control.controller,
+                    Controller::Window | Controller::Console | Controller::Owner
+                )
+            })
+            .map(|control| control.seat)
+            .collect()
+    }
+
     fn pending_revision(&self, seat: &str) -> Option<u64> {
         self.play.pending(seat)
     }
@@ -2414,6 +2468,23 @@ impl Table {
                     !self.told_the_end.contains(&identity)
                         && !self.stopped_waiting.contains(&identity)
                 }
+                _ => false,
+            })
+            .collect()
+    }
+
+    /// The seats whose sessions, at the table, have had a wait answered with the end of the
+    /// scene. None before the scene ends.
+    pub fn read_the_end(&self) -> Vec<&'static str> {
+        if !self.play.ended() {
+            return Vec::new();
+        }
+        self.play
+            .scene
+            .seats()
+            .map(|seat| seat.id)
+            .filter(|seat| match self.seats.holder(seat) {
+                Holder::Session(identity) => self.told_the_end.contains(&identity),
                 _ => false,
             })
             .collect()

@@ -285,9 +285,9 @@ impl Selection {
     fn began_in_journal(&self, notes: &Query<(), With<NoteField>>) -> bool {
         self.returns.as_ref().is_some_and(|(entity, name)| {
             notes.contains(*entity)
-                || name.as_deref().is_some_and(|name| {
-                    name.starts_with(crate::journal::note(0).trim_end_matches('0'))
-                })
+                || name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with(crate::journal::NOTE))
         })
     }
 

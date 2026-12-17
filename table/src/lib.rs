@@ -20,6 +20,7 @@ mod running;
 pub mod runtime;
 pub mod scene;
 pub mod seat_windows;
+pub mod signals;
 pub mod sitting;
 mod store;
 pub mod supervisor;
@@ -32,6 +33,6 @@ pub use running::{Running, Wake};
 pub use scene::Briefing;
 pub use store::{HandedOver, StoreError};
 pub use table::{
-    Act, Again, Answer, Caller, Choice, Controller, Decision, Entry, Kind, Lapse, NotSaid,
-    Presence, Refused, SeatControl, SeatPresence, Table, View, capitalized,
+    Act, Again, Answer, Caller, Choice, Controller, Controls, Decision, Entry, Kind, Lapse,
+    NotSaid, Presence, Refused, SeatControl, SeatPresence, Table, View, capitalized,
 };

@@ -11,6 +11,9 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
+mod agent_seat;
+
+use agent_seat::{AgentSeat, acts_of, panel_texts};
 use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{
     ALONE, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, EVERYONE, PASS, PRIVATELY, QUESTION, SEND,
@@ -37,7 +40,15 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 /// The window's report and layout as an agent seat reads them.
 struct Seat {
-    socket: PathBuf,
+    seat: AgentSeat,
+}
+
+impl std::ops::Deref for Seat {
+    type Target = AgentSeat;
+
+    fn deref(&self) -> &AgentSeat {
+        &self.seat
+    }
 }
 
 impl Seat {
@@ -56,6 +67,12 @@ impl Seat {
     /// The same, for a table whose window writes `log`.
     fn opened_logging(owner: &mut Owner, log: &Path, socket: &Path, pc: &str) -> Self {
         let earlier = std::fs::read_to_string(log).unwrap_or_default().len();
+        // Held before the window starts, so that a window that never gets ready ends too.
+        let seat = Self {
+            seat: AgentSeat {
+                socket: socket.to_owned(),
+            },
+        };
         owner.types("/window");
         owner.sees(&format!("Opening a window for {pc}."));
         let started = Instant::now();
@@ -71,47 +88,7 @@ impl Seat {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-        Self {
-            socket: socket.to_owned(),
-        }
-    }
-
-    fn ask(&self, request: &Value) -> Value {
-        let started = Instant::now();
-        let line = Connection::open(&self.socket)
-            .expect("The window's seat listens")
-            .ask(&request.to_string(), || {
-                if started.elapsed() < PATIENCE {
-                    Ok(())
-                } else {
-                    Err("The window's seat did not answer")
-                }
-            })
-            .expect("The window's seat answers")
-            .expect("The window's seat answers with a line");
-        serde_json::from_slice(&line).expect("The window's seat answers in JSON")
-    }
-
-    /// Let the window draw what the table told it: its seat's response.
-    fn settled(&self) -> Value {
-        self.ask(&json!({"op": "settle"}))
-    }
-
-    /// Settle until the window's report shows what `done` looks for: that response.
-    fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
-        let started = Instant::now();
-        loop {
-            let response = self.settled();
-            if response["settled"] == true && done(&response["observation"]) {
-                return response;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The window never showed {what}: {:#}",
-                response["observation"]
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        seat
     }
 
     /// The window closes, and the console plays Ilse again.
@@ -141,20 +118,6 @@ impl Seat {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-    }
-
-    /// The window's revision, which a request names to act.
-    fn revision(&self) -> Value {
-        let observed = self.ask(&json!({"op": "observe"}));
-        assert_eq!(observed["status"], "observed", "{observed:#}");
-        observed["revision"].clone()
-    }
-
-    /// Press the control or field the composer names `name`, as the pointer does: the
-    /// seat's response.
-    fn activates(&self, name: &str) -> Value {
-        let revision = self.revision();
-        self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
     }
 
     /// Press the composer's control `name`, which must be pressed, and let the window
@@ -420,10 +383,13 @@ fn mark_of(report: &Value) -> Option<usize> {
 }
 
 impl Drop for Seat {
+    /// The window ends with its test, whether the test passed or failed, and whether its
+    /// seat can still be asked to quit or its folder has gone first.
     fn drop(&mut self) {
         if let Ok(connection) = Connection::open(&self.socket) {
             let _ = connection.ask(r#"{"op":"quit"}"#, || Ok::<(), ()>(()));
         }
+        agent_seat::end_windows_at(&self.socket);
     }
 }
 
@@ -1032,30 +998,6 @@ fn a_window_left_open_after_the_scene_ends_says_so_and_the_stream_keeps_its_shar
         .seat
         .captures(&moment.picture("the-scene-has-ended-light-1920x1080.png"));
     let _ = (&mut moment.gm, &mut moment.garrow, &mut moment.maren);
-}
-
-/// The choices of the sitting panel's acts, and of the rail's button that opens it, that a
-/// response lays out, in order.
-fn acts_of(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["acts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|act| act["choice"].as_str().unwrap().to_owned())
-        .collect()
-}
-
-/// The words the sitting panel shows in a response, in order: none while it does not show.
-fn panel_texts(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["panel"]["texts"]
-        .as_array()
-        .map(|texts| {
-            texts
-                .iter()
-                .map(|text| text.as_str().unwrap().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Whether `inner` stands inside `outer`, with half a pixel for rounding.

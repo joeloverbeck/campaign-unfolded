@@ -9,8 +9,11 @@ use campaign_table::handing::Handing;
 use campaign_table::opening;
 use campaign_table::private::data_folder;
 use campaign_table::scene::{FREE_PLAY, GM, Pc, Scene};
-use campaign_table::supervisor::{Seat, Supervisor, catch_signals};
-use campaign_table::{Caller, Clock, Running, Table, Windowing, capitalized, rehearsal};
+use campaign_table::signals::catch_signals;
+use campaign_table::supervisor::{Seat, Supervisor};
+use campaign_table::{
+    Caller, Clock, Controller, Controls, Running, Table, Windowing, capitalized, rehearsal,
+};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -186,8 +189,40 @@ fn scene_of(arranged: &Arranged) -> Result<&'static Scene, String> {
     Ok(scene)
 }
 
+/// The character the owner plays at the window: the one the arrangement names, `arranged`,
+/// unless its seat has been handed over since, when it is the first in the party the owner
+/// still holds. A table being set up, `setting_up`, opens the character named or none.
+fn at_the_window(
+    table: &Table,
+    scene: &'static Scene,
+    arranged: &'static Pc,
+    setting_up: bool,
+) -> Result<&'static Pc, String> {
+    let owners = table.owners_pcs();
+    if owners.contains(&arranged.id) {
+        return Ok(arranged);
+    }
+    let named = capitalized(arranged.name);
+    if setting_up {
+        return Err(format!(
+            "{named} is handed over, so you cannot play it at the window."
+        ));
+    }
+    owners
+        .first()
+        .and_then(|seat| scene.seat(seat))
+        .ok_or_else(|| {
+            format!(
+                "{named} is handed over, and no other character is yours to play at the window, \
+                 so nothing was started. Take a character's seat back at the table's console, \
+                 /take-back SEAT, and start again."
+            )
+        })
+}
+
 /// The client that will play each seat but the owner's `character`, by the seat's name, once
-/// `set_up`, if any, is recorded: the client it names for the seat, or else the store's.
+/// `set_up`, if any, is recorded: the client it names for the seat, or else the store's. A
+/// seat the owner holds, with no client named, opens with nobody playing it.
 fn playing(
     table: &Table,
     scene: &'static Scene,
@@ -195,12 +230,6 @@ fn playing(
     set_up: Option<&SetUp>,
 ) -> Result<Vec<(&'static str, Client)>, String> {
     let prior = table.handed_over().map_err(|refused| refused.0)?;
-    if prior.iter().any(|control| control.seat == character.id) {
-        return Err(format!(
-            "{} is handed over, so you cannot play it at the window.",
-            capitalized(character.name)
-        ));
-    }
     let mut playing = Vec::new();
     for seat in scene.seats().filter(|seat| seat.id != character.id) {
         let named = set_up.and_then(|set_up| {
@@ -210,12 +239,10 @@ fn playing(
                 .find(|(held, _)| held == seat.id)
                 .map(|(_, client)| *client)
         });
-        let stored = || {
-            prior
-                .iter()
-                .find(|control| control.seat == seat.id)
-                .and_then(|control| control.client)
-        };
+        let stored = || prior.of(seat.id).and_then(|control| control.client);
+        if named.is_none() && prior.of(seat.id).is_none() {
+            continue;
+        }
         let Some(client) = named.or_else(stored) else {
             return Err(format!(
                 "{} is not handed over to a client, so nothing would play it. Set the table up \
@@ -255,6 +282,16 @@ fn ready(playing: &[(&'static str, Client)], folder: &Path) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// Take away the store at `store`, which this start made, with the files beside it that
+/// SQLite keeps while it writes.
+fn unmade(store: &Path) {
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut file = store.as_os_str().to_owned();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
 }
 
 /// `names` in words: `a`, `a and b`, `a, b and c`.
@@ -374,28 +411,53 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         std::env::var_os("DISPLAY").as_deref(),
         Path::new("/tmp/.X11-unix"),
     )?;
+    // Opening the store makes it where none was; a check after that which fails takes it
+    // away again, so that a failed start leaves nothing behind.
+    let made = !store.exists();
     let mut table = Table::open_scene(&store, scene, Clock::system()).map_err(|error| {
+        if made {
+            unmade(&store);
+        }
         format!(
             "The table's store, {}, cannot be opened: {error}. It is left as it is: restore \
              it from a copy, or set the table up again with another --store.",
             store.display()
         )
     })?;
-    std::fs::set_permissions(&store, Permissions::from_mode(0o600))
-        .map_err(|error| format!("cannot keep {} private: {error}", store.display()))?;
     // A table whose scene has ended opens for reading: it starts no client, so no client
     // is checked.
     let ended = table.ended();
-    if !ended {
-        let playing = playing(&table, scene, character, setting_up.as_ref())?;
-        ready(&playing, &folder)?;
-    }
+    let checked = std::fs::set_permissions(&store, Permissions::from_mode(0o600))
+        .map_err(|error| format!("cannot keep {} private: {error}", store.display()))
+        .and_then(|()| at_the_window(&table, scene, character, setting_up.is_some()))
+        .and_then(|character| {
+            if !ended {
+                let playing = playing(&table, scene, character, setting_up.as_ref())?;
+                ready(&playing, &folder)?;
+            }
+            Ok(character)
+        });
+    let character = match checked {
+        Ok(character) => character,
+        Err(failed) => {
+            if made {
+                drop(table);
+                unmade(&store);
+            }
+            return Err(failed);
+        }
+    };
+    // The arrangement names the character opened, which may be another than it named.
+    let arranged = Arranged {
+        character: character.id.to_owned(),
+        ..arranged
+    };
 
     table.record_waits(&store.with_extension("waits.jsonl"))?;
     if let Some(set_up) = &setting_up {
         let prior = table.handed_over().map_err(|refused| refused.0)?;
         for (seat, client) in &set_up.hand_over {
-            let current = prior.iter().find(|control| control.seat == seat);
+            let current = prior.of(seat);
             if current.is_none_or(|control| control.client != Some(*client)) {
                 table
                     .hand_over_to(seat, Some(*client))
@@ -427,7 +489,7 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         };
         seats.push(Seat {
             seat: control.seat.to_owned(),
-            name: capitalized(control.pc),
+            name: control.name(),
             client,
             file: handing.write_launch(control)?,
         });
@@ -463,6 +525,15 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         "{}",
         supervisor.open_window(&windowing, &credential, &capitalized(character.name))?
     );
+    // Each other seat the owner holds, and no stand-in plays, opens with nobody playing it.
+    for control in table.controls() {
+        if !ended && control.seat != character.id && control.controller == Controller::Owner {
+            print!(
+                "{}",
+                Supervisor::unplayed(&table, control.seat, &control.name())
+            );
+        }
+    }
     if ended {
         println!(
             "The scene has ended: the window opens for you to read it, with your journal, and \

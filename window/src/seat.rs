@@ -407,7 +407,8 @@ impl Game for Seated {
             // The owner types on while a note grows to the lines its words take, and writes
             // on in the journal while entries arrive in the stream beside it.
             Interrupt::Key(_) => {
-                let writing = focused(world).is_some_and(|name| name.starts_with("journal:note:"));
+                let writing =
+                    focused(world).is_some_and(|name| name.starts_with(crate::journal::NOTE));
                 self.unsettled(world)
                     .iter()
                     .all(|pending| pending == FITTING || (writing && pending == UNTAKEN))
@@ -767,7 +768,7 @@ fn journal_layout(world: &mut World, folded: bool, bounds: Rect) -> Value {
     let mut fields: Vec<(String, Rect)> = world
         .query::<(Entity, &Named)>()
         .iter(world)
-        .filter(|(_, named)| named.0.starts_with("journal:note:"))
+        .filter(|(_, named)| named.0.starts_with(crate::journal::NOTE))
         .map(|(entity, named)| (entity, named.0.clone()))
         .collect::<Vec<_>>()
         .into_iter()

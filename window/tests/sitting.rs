@@ -14,6 +14,9 @@
 #[path = "../../table/tests/support/mod.rs"]
 mod support;
 
+mod agent_seat;
+
+use agent_seat::{AgentSeat, acts_of, panel_texts};
 use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
 use campaign_window::composer::WORDS;
@@ -26,7 +29,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use unfolded_seat_client::Connection;
 
 /// One sitting at a time: each window renders on the GPU.
 static ONE_SITTING: Mutex<()> = Mutex::new(());
@@ -97,6 +99,12 @@ mod stand_in {
     //! the user interrupts does, then shows its prompt and takes the next line typed into
     //! it. A session continued after an earlier one of its seat ended takes only the
     //! directions the earlier ones did not, as a client's history holds what it did.
+    //!
+    //! While it works on a line typed into it, its prompt is gone, as a client's is while it
+    //! works. Told that the scene has ended, it reads the end as a model takes its time:
+    //! a while with no prompt, then a while with its prompt shown but its screen still
+    //! changing, as a client at work shows it; then it logs `read the ending` and waits at
+    //! its prompt, which is when its client may be closed.
 
     use super::support::play::Agent;
     use serde_json::{Value, json};
@@ -105,6 +113,31 @@ mod stand_in {
     use std::path::Path;
     use std::process::Command;
     use std::time::Duration;
+
+    /// The client's prompt.
+    fn prompt(codex: bool) -> char {
+        if codex { '\u{203a}' } else { '\u{276f}' }
+    }
+
+    /// Clear the client's screen, as a client at work no longer shows its prompt.
+    fn works() {
+        print!("\x1b[2J\x1b[H");
+        std::io::stdout().flush().unwrap();
+    }
+
+    /// The session reads that the scene has ended, then waits at its prompt.
+    fn reads_the_end(log: &Path, codex: bool) {
+        works();
+        std::thread::sleep(Duration::from_secs(2));
+        for tick in 0..10 {
+            print!("\r\x1b[2K{} reading {tick}", prompt(codex));
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        note(log, "read the ending");
+        print!("\r\x1b[2K{} ", prompt(codex));
+        std::io::stdout().flush().unwrap();
+    }
 
     fn note(path: &Path, line: &str) {
         let mut file = std::fs::OpenOptions::new()
@@ -243,7 +276,7 @@ mod stand_in {
                 [{"type": "text", "text": planted}]}}});
             note(&folder.with_extension("jsonl"), &told.to_string());
         }
-        print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
+        print!("{} ", prompt(codex));
         std::io::stdout().flush().unwrap();
         if codex && !continued {
             // A fresh Codex takes its opening as its last argument, after its folder.
@@ -260,6 +293,7 @@ mod stand_in {
                 std::thread::sleep(Duration::from_secs(3600));
             }
         }
+        works();
         let directions = root.join("directions").join(&me);
         let answers = root.join("answers").join(&me);
         // How many directions the seat's sessions have taken.
@@ -296,11 +330,12 @@ mod stand_in {
                         "params": {"requestId": waiting, "reason": "Interrupted."}}),
                     );
                     note(&log, "stopped waiting");
-                    print!("{} ", if codex { '\u{203a}' } else { '\u{276f}' });
+                    print!("{} ", prompt(codex));
                     std::io::stdout().flush().unwrap();
                     let mut typed = String::new();
                     std::io::stdin().lock().read_line(&mut typed).unwrap();
                     note(&log, &format!("typed {}", typed.trim_end()));
+                    works();
                     continue;
                 }
                 let tool = direction["tool"].as_str().unwrap();
@@ -309,6 +344,9 @@ mod stand_in {
                     &answers,
                     &json!({"tool": tool, "text": text, "error": error}).to_string(),
                 );
+                if text.contains(super::SCENE_ENDED) {
+                    reads_the_end(&log, codex);
+                }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -1028,7 +1066,15 @@ fn ended(pid: u32) -> bool {
 
 /// The owner's window at its agent seat.
 struct Window {
-    socket: PathBuf,
+    seat: AgentSeat,
+}
+
+impl std::ops::Deref for Window {
+    type Target = AgentSeat;
+
+    fn deref(&self) -> &AgentSeat {
+        &self.seat
+    }
 }
 
 impl Window {
@@ -1059,44 +1105,9 @@ impl Window {
             std::thread::sleep(Duration::from_millis(50));
         }
         Self {
-            socket: machine.window_socket(),
-        }
-    }
-
-    fn ask(&self, request: &Value) -> Value {
-        let started = Instant::now();
-        let line = Connection::open(&self.socket)
-            .expect("The window's seat listens")
-            .ask(&request.to_string(), || {
-                if started.elapsed() < PATIENCE {
-                    Ok(())
-                } else {
-                    Err("The window's seat did not answer")
-                }
-            })
-            .expect("The window's seat answers")
-            .expect("The window's seat answers with a line");
-        serde_json::from_slice(&line).expect("The window's seat answers in JSON")
-    }
-
-    fn settled(&self) -> Value {
-        self.ask(&json!({"op": "settle"}))
-    }
-
-    /// Settle until the window's report shows what `done` looks for: that response.
-    fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
-        let started = Instant::now();
-        loop {
-            let response = self.settled();
-            if response["settled"] == true && done(&response["observation"]) {
-                return response;
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "The window never showed {what}: {:#}",
-                response["observation"]
-            );
-            std::thread::sleep(Duration::from_millis(50));
+            seat: AgentSeat {
+                socket: machine.window_socket(),
+            },
         }
     }
 
@@ -1115,27 +1126,11 @@ impl Window {
         self.settled()
     }
 
-    /// Press the control named `name`, as the journal's are: the seat's answer.
-    fn activates(&self, name: &str) -> Value {
-        let revision = self.settled()["revision"].clone();
-        self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
-    }
-
     /// Press the panel's or the rail's control `choice`: the seat's answer.
     fn presses(&self, choice: &str) -> Value {
         let revision = self.settled()["revision"].clone();
         self.ask(&json!({"op": "activate", "revision": revision, "choice": choice}))
     }
-}
-
-/// The words the sitting panel shows in a window's response.
-fn panel_texts(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["panel"]["texts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|text| text.as_str().map(str::to_owned))
-        .collect()
 }
 
 /// The rail's status of the seat `name` in a window's response.
@@ -1160,31 +1155,40 @@ fn act_of(response: &Value, choice: &str) -> Option<Value> {
         .cloned()
 }
 
-/// The names of the panel's acts in a window's response.
-fn acts_of(response: &Value) -> Vec<String> {
-    response["table"]["sitting"]["acts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|act| act["choice"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// A note the owner writes in the journal, which no client, log or terminal may show.
 const PLANTED: &str = "the miller hides the ledger under the third stair";
 
 /// The seats' names, as the terminal gives them.
 const NAMES: [&str; 3] = ["The GM", "Garrow Teague", "Maren Esk"];
 
-/// A sitting of the public scene in the middle of its first beat: the GM opened it and
-/// waits, Garrow has had his say and waits, Maren has had hers and waits, and the owner, at
-/// the window as Ilse, has drafted theirs. What the terminal showed as the seats arrived.
+/// Where in its first beat a sitting of the public scene is left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// The GM opened the beat and waits, and Garrow and Maren have had their says and wait.
+    EverySayHad,
+    /// The GM owes the beat's opening, and Garrow and Maren wait for it.
+    BeforeTheBeat,
+    /// The GM opened the beat and waits, Garrow has had his say and waits, and Maren's say
+    /// is owed.
+    SayOwed,
+    /// The GM opened the beat, Garrow asked it a question and waits for the answer, which
+    /// the GM, woken with the question, owes; Maren has had her say and waits.
+    AnswerOwed,
+}
+
+/// A sitting of the public scene in the middle of its first beat, at `stage`, with the
+/// owner at the window as Ilse, who has drafted her say once the beat is open. What the
+/// terminal showed as the seats arrived.
 struct MidBeat {
     machine: Machine,
     sitting: Sitting,
     window: Window,
-    draft: String,
+    draft: Option<String>,
     arrived: String,
+    /// The seats whose waits the table holds.
+    waiting: Vec<&'static str>,
+    /// The seat whose request is in flight as the sitting is left, which may be answered.
+    in_flight: Option<&'static str>,
     /// How many lines each seat's record held, in the order of `NAMES`, before the
     /// sitting was left.
     told: [usize; 3],
@@ -1192,6 +1196,10 @@ struct MidBeat {
 
 impl MidBeat {
     fn new() -> Self {
+        Self::at(Stage::EverySayHad)
+    }
+
+    fn at(stage: Stage) -> Self {
         let machine = Machine::new();
         let mut sitting = machine.starts(&SET_UP);
         sitting.sees("The window opens for Ilse Varrow");
@@ -1202,30 +1210,56 @@ impl MidBeat {
         for seat in ["gm", "garrow", "maren"] {
             machine.plays(seat, "get_context", json!({}));
         }
-        machine.plays(
-            "gm",
-            "open_beat",
-            json!({"beat": 1, "parts": [{"words": MILL}]}),
-        );
-        machine.plays(
-            "garrow",
-            "say",
-            json!({"beat": 1, "words": "I take the yard.", "pass": true}),
-        );
-        machine.plays(
-            "maren",
-            "say",
-            json!({"beat": 1, "words": "I watch the wheel.", "pass": true}),
-        );
-        for seat in ["gm", "garrow", "maren"] {
+        if stage != Stage::BeforeTheBeat {
+            machine.plays(
+                "gm",
+                "open_beat",
+                json!({"beat": 1, "parts": [{"words": MILL}]}),
+            );
+        }
+        if matches!(stage, Stage::EverySayHad | Stage::SayOwed) {
+            machine.plays(
+                "garrow",
+                "say",
+                json!({"beat": 1, "words": "I take the yard.", "pass": true}),
+            );
+        }
+        if stage == Stage::AnswerOwed {
+            machine.plays(
+                "garrow",
+                "ask_gm",
+                json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true}),
+            );
+            let woken = machine.plays("gm", "wait_for_event", json!({}));
+            assert!(woken.contains("Answer question"), "{woken}");
+        }
+        if matches!(stage, Stage::EverySayHad | Stage::AnswerOwed) {
+            machine.plays(
+                "maren",
+                "say",
+                json!({"beat": 1, "words": "I watch the wheel.", "pass": true}),
+            );
+        }
+        let waiting = match stage {
+            Stage::EverySayHad => vec!["gm", "garrow", "maren"],
+            Stage::BeforeTheBeat | Stage::AnswerOwed => vec!["garrow", "maren"],
+            Stage::SayOwed => vec!["gm", "garrow"],
+        };
+        for seat in &waiting {
             machine.directs(seat, "wait_for_event", json!({}));
         }
-        window.until("Maren's say", |report| {
-            report.to_string().contains("I watch the wheel.")
+        let shown = match stage {
+            Stage::BeforeTheBeat => None,
+            Stage::SayOwed => Some("I take the yard."),
+            Stage::EverySayHad | Stage::AnswerOwed => Some("I watch the wheel."),
+        };
+        let draft = shown.map(|shown| {
+            window.until("the last say", |report| report.to_string().contains(shown));
+            let draft = "I keep my hood up".to_owned();
+            let drafted = window.types(WORDS, &draft);
+            assert_eq!(drafted["observation"]["composer"]["words"], draft.as_str());
+            draft
         });
-        let draft = "I keep my hood up".to_owned();
-        let drafted = window.types(WORDS, &draft);
-        assert_eq!(drafted["observation"]["composer"]["words"], draft.as_str());
         // Each wait reaches the table and is held.
         std::thread::sleep(Duration::from_secs(1));
         let told = ["gm", "garrow", "maren"].map(|seat| machine.record(seat).lines().count());
@@ -1236,11 +1270,14 @@ impl MidBeat {
             window,
             draft,
             arrived,
+            waiting,
+            in_flight: None,
         }
     }
 
     /// The sitting was left: nothing of it runs, and what it kept is as it was left.
-    /// `scene` is the scene as the store held it before.
+    /// `scene` is the scene as the store held it before, which a request in flight may
+    /// have added to, whole.
     fn left(&mut self, scene: &str) {
         let shown = self.sitting.ends();
         assert!(
@@ -1251,6 +1288,10 @@ impl MidBeat {
             shown.contains("To come back to it: campaign\n"),
             "The terminal did not say how to come back:\n{shown}"
         );
+        assert!(
+            shown.contains("your drafts, your journal and where you stopped reading"),
+            "The terminal did not say what was saved:\n{shown}"
+        );
         self.machine.nothing_runs(&self.sitting);
         assert!(
             !self.machine.tmux_serves(),
@@ -1260,12 +1301,16 @@ impl MidBeat {
             !self.machine.store().with_extension("sock").exists(),
             "The table's socket is still there"
         );
-        assert_eq!(self.machine.scene(), scene, "The store holds another scene");
-        let drafts: Value = serde_json::from_str(
-            &std::fs::read_to_string(self.machine.store().with_extension("drafts")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(drafts["Ilse Varrow"]["say"]["words"], self.draft.as_str());
+        if self.in_flight.is_none() {
+            assert_eq!(self.machine.scene(), scene, "The store holds another scene");
+        }
+        if let Some(draft) = &self.draft {
+            let drafts: Value = serde_json::from_str(
+                &std::fs::read_to_string(self.machine.store().with_extension("drafts")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(drafts["Ilse Varrow"]["say"]["words"], draft.as_str());
+        }
         let reading: Value = serde_json::from_str(
             &std::fs::read_to_string(self.machine.store().with_extension("reading")).unwrap(),
         )
@@ -1276,18 +1321,29 @@ impl MidBeat {
         );
         // No seat was told that the owner left: since the sitting was left, a seat was told
         // nothing but what any table tells a wait it holds as it closes, and each seat's
-        // held wait was answered so.
+        // held wait was answered so. A seat that held no wait was told nothing, but the
+        // answer to a request it had in flight.
         for (seat, before) in ["gm", "garrow", "maren"].into_iter().zip(&self.told) {
+            if self.in_flight == Some(seat) {
+                continue;
+            }
             let record = self.machine.record(seat);
             let told: Vec<&str> = record
                 .lines()
                 .skip(*before)
                 .filter(|line| line.starts_with("{\"sent\""))
                 .collect();
-            assert!(
-                told.iter().all(|line| line.contains(CLOSED)) && !told.is_empty(),
-                "{seat} was told, after the sitting was left: {told:#?}"
-            );
+            if self.waiting.contains(&seat) {
+                assert!(
+                    told.iter().all(|line| line.contains(CLOSED)) && !told.is_empty(),
+                    "{seat} was told, after the sitting was left: {told:#?}"
+                );
+            } else {
+                assert!(
+                    told.is_empty(),
+                    "{seat}, holding no wait, was told: {told:#?}"
+                );
+            }
         }
     }
 }
@@ -1376,8 +1432,9 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.sitting.sees("The table mill is open");
     mid.sitting.sees("The window opens for Ilse Varrow");
     mid.window = Window::opened(&mid.machine);
+    let kept = mid.draft.clone().expect("The owner drafted");
     let reopened = mid.window.until("the kept draft", |report| {
-        report["composer"]["words"] == mid.draft.as_str()
+        report["composer"]["words"] == kept.as_str()
     });
     assert!(
         reopened["observation"]
@@ -1389,12 +1446,10 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         reopened["observation"]["journal"]["notes"][0]["text"], PLANTED,
         "The journal is kept across leaving and coming back"
     );
-    mid.draft.push_str(" and wait");
+    let kept = format!("{kept} and wait");
+    mid.draft = Some(kept.clone());
     let drafted = mid.window.types(WORDS, " and wait");
-    assert_eq!(
-        drafted["observation"]["composer"]["words"],
-        mid.draft.as_str()
-    );
+    assert_eq!(drafted["observation"]["composer"]["words"], kept.as_str());
     for (seat, record) in ["gm", "garrow", "maren"].into_iter().zip(&records) {
         assert_eq!(&mid.machine.record(seat), record, "{seat} called the table");
     }
@@ -1416,6 +1471,21 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     // log; that line stands for the owner's own sight of the window, which a window on a
     // display does not write.
     assert!(!mid.sitting.everything().contains(PLANTED));
+    let window_log = mid.machine.data().join("mill.window.log");
+    // A report like the agent seat's, holding the note, anywhere else is a leak the search
+    // must find.
+    let decoy = mid.machine.path("logs/decoy");
+    let report = std::fs::read_to_string(&window_log)
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with("{\"adapter\"") && line.contains("\"mode\":\"seat\""))
+        .expect("The window's log holds its seat's report")
+        .to_owned();
+    assert!(
+        report.contains(PLANTED),
+        "The seat's report shows the journal"
+    );
+    std::fs::write(&decoy, format!("{report}\n")).unwrap();
     let mut holding = Vec::new();
     let mut folders = vec![mid.machine.path("")];
     while let Some(folder) = folders.pop() {
@@ -1431,12 +1501,18 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
             }
             let bytes = std::fs::read(found.path()).unwrap();
             let text = String::from_utf8_lossy(&bytes);
-            let telling: Vec<String> = text
-                .lines()
-                .filter(|line| line.contains(PLANTED))
-                .filter(|line| {
-                    !line.starts_with("{\"adapter\"") || !line.contains("\"mode\":\"seat\"")
+            let mut lines: Vec<&str> = text.lines().collect();
+            // The one report the agent seat writes, in the window's log alone.
+            if found.path() == window_log
+                && let Some(report) = lines.iter().position(|line| {
+                    line.starts_with("{\"adapter\"") && line.contains("\"mode\":\"seat\"")
                 })
+            {
+                lines.remove(report);
+            }
+            let telling: Vec<String> = lines
+                .into_iter()
+                .filter(|line| line.contains(PLANTED))
                 .map(|line| line.get(..200).unwrap_or(line).to_owned())
                 .collect();
             if !telling.is_empty() {
@@ -1445,7 +1521,11 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         }
     }
     let journal = mid.machine.store().with_extension("journal");
-    holding.retain(|(file, _)| *file != journal);
+    assert!(
+        holding.iter().any(|(file, _)| *file == decoy),
+        "The search missed a report like the seat's outside the window's log"
+    );
+    holding.retain(|(file, _)| *file != journal && *file != decoy);
     assert!(
         holding.is_empty(),
         "Only the journal holds the owner's note: {holding:#?}"
@@ -1482,6 +1562,91 @@ fn closing_the_terminal_leaves_in_the_middle_of_a_beat() {
 }
 
 #[test]
+fn an_interrupt_leaves_before_the_gm_opens_the_beat() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::BeforeTheBeat);
+    let scene = mid.machine.scene();
+    assert!(!scene.contains(MILL), "{scene}");
+    mid.sitting.signals_group("-INT");
+    mid.left(&scene);
+}
+
+#[test]
+fn closing_the_terminal_leaves_while_a_say_is_owed() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::SayOwed);
+    let scene = mid.machine.scene();
+    mid.sitting.signals_group("-HUP");
+    mid.sitting.typing = None;
+    mid.left(&scene);
+}
+
+#[test]
+fn leaving_from_the_panel_while_the_gm_owes_an_answer_to_a_question() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::AnswerOwed);
+    let scene = mid.machine.scene();
+    assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
+    mid.left(&scene);
+}
+
+/// Maren's say, which she makes as the sitting is left.
+const IN_FLIGHT: &str = "I climb to the loft and wait there for the miller.";
+
+#[test]
+fn a_request_in_flight_as_a_failing_window_leaves_is_recorded_whole_or_not_at_all() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mid = MidBeat::at(Stage::SayOwed);
+    let scene = mid.machine.scene();
+    let window = mid.machine.window().expect("The window runs");
+    mid.in_flight = Some("maren");
+    mid.machine.directs(
+        "maren",
+        "say",
+        json!({"beat": 1, "words": IN_FLIGHT, "pass": true}),
+    );
+    let killed = Command::new("kill")
+        .args(["-KILL", &window.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    mid.left(&scene);
+    // Opened again, the store holds Maren's say whole, as she was told it was accepted, or
+    // nothing of it.
+    let after = mid.machine.scene();
+    let answered = mid
+        .machine
+        .answers("maren")
+        .into_iter()
+        .rev()
+        .find(|answer| answer["tool"] == "say");
+    let accepted = answered
+        .as_ref()
+        .is_some_and(|answer| answer["error"] == false);
+    if after.contains(IN_FLIGHT) {
+        assert_eq!(after.matches(IN_FLIGHT).count(), 1, "{after}");
+        assert!(
+            answered.is_none() || accepted,
+            "Maren was refused a say the store holds: {answered:?}"
+        );
+    } else {
+        assert_eq!(after, scene, "The store holds part of Maren's say");
+        assert!(
+            !accepted,
+            "Maren was told her say was accepted: {answered:?}"
+        );
+    }
+}
+
+#[test]
 fn a_window_that_fails_leaves_in_the_middle_of_a_beat() {
     let _one = ONE_SITTING
         .lock()
@@ -1503,9 +1668,10 @@ const SCENE_ENDED: &str = "The scene has ended.";
 /// What the scene records as the owner ends it.
 const STOPPED: &str = "The party stops here.";
 
-/// The processes of `seat`'s stand-in: its client and its tool server.
+/// The processes of `seat`'s stand-in: its client and its tool server. A stand-in that
+/// logged none never started, and nothing can be said of its processes.
 fn processes_of(machine: &Machine, seat: &str) -> Vec<u32> {
-    machine
+    let processes: Vec<u32> = machine
         .log(seat)
         .lines()
         .filter_map(|line| {
@@ -1513,7 +1679,13 @@ fn processes_of(machine: &Machine, seat: &str) -> Vec<u32> {
                 .or_else(|| line.strip_prefix("bridge "))
         })
         .map(|pid| pid.parse().unwrap())
-        .collect()
+        .collect();
+    assert!(
+        !processes.is_empty(),
+        "{seat}'s stand-in logged no process:\n{}",
+        machine.log(seat)
+    );
+    processes
 }
 
 /// Wait until every process of `seat`'s stand-in has ended.
@@ -1533,11 +1705,21 @@ fn until_closed(machine: &Machine, sitting: &Sitting, seat: &str) {
 }
 
 /// Whether `seat`'s stand-in has been told that the scene has ended, in any answer.
-fn read_the_ending(machine: &Machine, seat: &str) -> bool {
+fn told_the_ending(machine: &Machine, seat: &str) -> bool {
     machine
         .answers(seat)
         .iter()
         .any(|answer| answer["text"].as_str().unwrap_or("").contains(SCENE_ENDED))
+}
+
+/// Whether `seat`'s stand-in has been told that the scene has ended and has read it, and
+/// is back at its prompt.
+fn read_the_ending(machine: &Machine, seat: &str) -> bool {
+    told_the_ending(machine, seat)
+        && machine
+            .log(seat)
+            .lines()
+            .any(|line| line == "read the ending")
 }
 
 #[test]
@@ -1607,11 +1789,11 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     );
     std::thread::sleep(Duration::from_secs(1));
     assert!(!machine.scene().contains(STOPPED), "{}", machine.scene());
-    assert!(!read_the_ending(&machine, "garrow"));
+    assert!(!told_the_ending(&machine, "garrow"));
     for seat in ["gm", "garrow", "maren"] {
         let processes = processes_of(&machine, seat);
         assert!(
-            !processes.is_empty() && processes.iter().all(|pid| !ended(*pid)),
+            processes.iter().all(|pid| !ended(*pid)),
             "{seat}'s client ended at the first press"
         );
     }
@@ -1630,8 +1812,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     assert!(machine.scene().contains(STOPPED), "{}", machine.scene());
     sitting.shows_all(&[
         "Garrow Teague's client is closed: its session has read the ending".to_owned(),
-        "Maren Esk's client is closed: its session has read the ending, or is not at the table"
-            .to_owned(),
+        "Maren Esk's client is closed: its session is not at the table.".to_owned(),
     ]);
     // The GM, which never reads the ending, is closed at the limit and not before.
     assert!(
@@ -1649,7 +1830,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
         "The GM's client was closed after {:?}, before the limit",
         ending.elapsed()
     );
-    assert!(!read_the_ending(&machine, "gm"));
+    assert!(!told_the_ending(&machine, "gm"));
     sitting.sees(&format!(
         "The GM's session has not read the ending in {LIMIT} seconds: its client is closed."
     ));
@@ -1743,11 +1924,11 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut mid = MidBeat::new();
     for seat in ["gm", "garrow", "maren"] {
-        assert!(!read_the_ending(&mid.machine, seat));
+        assert!(!told_the_ending(&mid.machine, seat));
     }
     writeln!(mid.sitting.typing.as_mut().unwrap(), "/stop").unwrap();
-    // Every seat waits, so each reads the ending at once, and its client is closed then,
-    // long before the limit.
+    // Every seat waits, so each is told the ending at once, and its client is closed once
+    // it has read it and is back at its prompt, long before the limit.
     mid.sitting.sees("Every seat's client is closed.");
     for seat in ["gm", "garrow", "maren"] {
         until_closed(&mid.machine, &mid.sitting, seat);
@@ -1842,6 +2023,25 @@ impl Machine {
         let clients: Vec<_> = std::fs::read_dir(self.path("logs")).unwrap().collect();
         assert!(clients.is_empty(), "A client was started:\n{shown}");
         assert!(!self.tmux_serves(), "A tmux server was started:\n{shown}");
+    }
+
+    /// Every file in the private data folder, with what it holds: what Campaign keeps here.
+    fn kept(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut kept = Vec::new();
+        let mut folders = vec![self.data()];
+        while let Some(folder) = folders.pop() {
+            for found in std::fs::read_dir(&folder).into_iter().flatten() {
+                let path = found.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let held = std::fs::read(&path).unwrap_or_default();
+                    kept.push((path, held));
+                }
+            }
+        }
+        kept.sort();
+        kept
     }
 
     /// Every client the stand-ins logged has ended, within the time closing them takes.
@@ -2044,13 +2244,25 @@ fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
 
 /// `campaign` with the one fault `fault` refuses to start: it says `what` failed and what
 /// to `fix`, and starts nothing.
-fn refused(machine: &Machine, sitting: &mut Sitting, fault: &str, what: &str, fix: &str) {
-    let shown = sitting.fails();
+fn refused(
+    machine: &Machine,
+    starts: impl FnOnce() -> Sitting,
+    fault: &str,
+    what: &str,
+    fix: &str,
+) {
+    let before = machine.kept();
+    let shown = starts().fails();
     assert!(
         shown.contains(what) && shown.contains(fix),
         "{fault}: the terminal did not say {what:?} and {fix:?}:\n{shown}"
     );
     machine.started_nothing(&shown);
+    assert_eq!(
+        machine.kept(),
+        before,
+        "{fault}: the failed start left its private data changed:\n{shown}"
+    );
 }
 
 #[test]
@@ -2070,10 +2282,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     let arrangement = machine.data().join("tables.json");
     std::fs::create_dir_all(machine.data()).unwrap();
     std::fs::write(&arrangement, "{ not the tables").unwrap();
-    let mut sitting = starts(&[]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[]),
         "the arrangement",
         "cannot be read",
         "mend it or move it aside",
@@ -2086,10 +2297,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
         "not a store at all, but long enough to be read",
     )
     .unwrap();
-    let mut sitting = starts(&[]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[]),
         "the store",
         "cannot be opened",
         "restore it",
@@ -2099,22 +2309,23 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     // A table already runs at the store.
     let socket = machine.store().with_extension("sock");
     let running = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let before = machine.kept();
     let mut sitting = starts(&[]);
     let shown = sitting.fails();
     assert!(
         shown.contains("The table mill is already open") && shown.contains("leave it first"),
         "{shown}"
     );
+    assert_eq!(machine.kept(), before, "{shown}");
     drop(running);
     std::fs::remove_file(&socket).unwrap();
     machine.started_nothing(&shown);
 
     // The window's program is not built.
     let missing = machine.path("target/debug/campaign-window");
-    let mut sitting = starts(&[("CAMPAIGN_WINDOW_PROGRAM", Some(missing.into()))]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("CAMPAIGN_WINDOW_PROGRAM", Some(missing.into()))]),
         "the window's program",
         "campaign-window is not built",
         "cargo build --locked -p campaign-table -p campaign-window",
@@ -2123,10 +2334,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     let alone = machine.path("alone/campaign");
     std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
     std::fs::copy(&campaign, &alone).unwrap();
-    let mut sitting = machine.starts_with(&alone, &SET_UP, &[]);
     refused(
         &machine,
-        &mut sitting,
+        || machine.starts_with(&alone, &SET_UP, &[]),
         "the launcher",
         "campaign-seat is not built",
         "cargo build --locked -p campaign-table -p campaign-window",
@@ -2142,29 +2352,26 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
         }
     }
     let path = format!("{}:{}", machine.path("bin").display(), tools.display());
-    let mut sitting = starts(&[("PATH", Some(path.into()))]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("PATH", Some(path.into()))]),
         "tmux",
         "tmux, which runs each seat's client, is not installed",
         "Install tmux",
     );
 
     // There is no display.
-    let mut sitting = starts(&[("DISPLAY", None)]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("DISPLAY", None)]),
         "no display",
         "There is no display for the window",
         "from a terminal on your desktop",
     );
     // A local display that nothing serves.
-    let mut sitting = starts(&[("DISPLAY", Some(":987".into()))]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[("DISPLAY", Some(":987".into()))]),
         "a display nothing serves",
         "nothing serves the display :987",
         "from a terminal on your desktop",
@@ -2172,10 +2379,9 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
 
     // A client that will play is not ready: Claude Code is not signed in.
     machine.signs_in(false);
-    let mut sitting = starts(&[]);
     refused(
         &machine,
-        &mut sitting,
+        || starts(&[]),
         "readiness",
         "Claude Code is not ready to play the GM, Garrow Teague and Maren Esk",
         "Sign the seats' home in with your Claude subscription",
@@ -2270,10 +2476,9 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     let mut changed = kept.clone();
     changed.extend_from_slice(b"\n");
     std::fs::write(&situation, &changed).unwrap();
-    let mut sitting = machine.starts(&set_up);
     refused(
         &machine,
-        &mut sitting,
+        || machine.starts(&set_up),
         "the situation",
         "this rehearsal was prepared from",
         "Prepare it again: campaign-table --prepare-rehearsal",
@@ -2284,10 +2489,9 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     let mut changed = kept.clone();
     changed.extend_from_slice(b"\0");
     std::fs::write(&archive, &changed).unwrap();
-    let mut sitting = machine.starts(&set_up);
     refused(
         &machine,
-        &mut sitting,
+        || machine.starts(&set_up),
         "the archive",
         "this rehearsal was prepared from",
         "Prepare it again: campaign-table --prepare-rehearsal",
@@ -3280,8 +3484,23 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
     let window = Window::opened(&machine);
+    // The owner takes Garrow's and Maren's seats back, and plays neither yet.
+    for (seat, name) in [("garrow", "Garrow Teague"), ("maren", "Maren Esk")] {
+        sitting.types(&format!("/take-back {seat}"));
+        sitting.sees(&format!("{name}'s client has closed."));
+    }
     sitting.types("/hand-over ilse=claude");
-    sitting.sees("Ilse Varrow's client is up.");
+    let handed = sitting.sees("Ilse Varrow's client is up.");
+    // The arrangement names a character the owner still holds, the first in the party.
+    assert_eq!(
+        machine.arrangement()["tables"]["mill"]["character"],
+        "garrow",
+        "{handed}"
+    );
+    assert!(
+        handed.contains("The next start opens Garrow Teague at the window."),
+        "{handed}"
+    );
     let told = window.until("that it no longer plays Ilse", |report| {
         report["state"] == "not yours"
     });
@@ -3301,4 +3520,54 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
         "{left}"
     );
     all_closed(&machine, &mut sitting);
+
+    // The next start opens the character the arrangement names, with Ilse's client and
+    // the GM's, and says that nobody plays Maren, whose seat the owner took back.
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    let opened = sitting.sees("maren=claude or =codex hands the seat over.");
+    assert!(
+        opened.contains("The window opens for Garrow Teague")
+            && opened.contains(
+                "Nobody plays Maren Esk now: /sit maren plays it at the window, and /hand-over \
+             maren=claude or =codex hands the seat over."
+            ),
+        "{opened}"
+    );
+    let started = sitting.shows_all(&[
+        "The GM's client is up.".to_owned(),
+        "Ilse Varrow's client is up.".to_owned(),
+    ]);
+    assert!(
+        !started.contains("Garrow Teague's client") && !started.contains("Maren Esk's client"),
+        "{started}"
+    );
+    let window = Window::opened(&machine);
+    let garrow = window.until("Garrow's window", |report| {
+        report["plays"] == "Garrow Teague"
+    });
+    assert_eq!(garrow["observation"]["state"], "playing");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+
+    // With every character handed over, nothing starts, and the terminal says what to do.
+    let store = machine.store();
+    {
+        let mut table =
+            campaign_table::Table::open_scene(&store, &FREE_PLAY, campaign_table::Clock::system())
+                .unwrap();
+        for seat in ["garrow", "maren"] {
+            table.hand_over_to(seat, Some(Client::Codex)).unwrap();
+        }
+    }
+    machine.starts_afresh();
+    let before = machine.kept();
+    let shown = machine.starts(&[]).fails();
+    assert!(
+        shown.contains("no other character is yours to play at the window")
+            && shown.contains("/take-back"),
+        "{shown}"
+    );
+    machine.started_nothing(&shown);
+    assert_eq!(machine.kept(), before, "{shown}");
 }
