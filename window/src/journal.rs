@@ -437,6 +437,18 @@ impl Journal {
         self.notes[place].1.kept.as_ref().map(|source| source.entry)
     }
 
+    /// Go to the moment of the kept note `id` in the conversation, as `reading` visits its
+    /// entry. A folded journal open over the conversation closes, so that it covers none
+    /// of the entry. Whether there was a moment to go to.
+    fn goes_to(&mut self, id: u64, reading: &mut Reading) -> bool {
+        let Some(entry) = self.source(id) else {
+            return false;
+        };
+        reading.visit(entry);
+        self.open = false;
+        true
+    }
+
     /// Move the note `id` one place up, or down: whether it moved.
     pub fn shift(&mut self, id: u64, up: bool) -> bool {
         let Some(at) = self.place_of(id) else {
@@ -664,9 +676,11 @@ fn keys(
                     journal.focus_undo = true;
                 }
             }
-            KeyCode::KeyM => match focused().and_then(|id| journal.source(id)) {
-                Some(entry) if reading.visiting() != Some(entry) => {
-                    reading.visit(entry);
+            KeyCode::KeyM => match focused() {
+                Some(id)
+                    if journal.source(id).is_some() && reading.visiting() != journal.source(id) =>
+                {
+                    journal.goes_to(id, &mut reading);
                 }
                 _ => reading.back(),
             },
@@ -728,17 +742,15 @@ fn keeps_focus(mut acquire: On<AcquireFocus>) {
 fn label_pressed(
     mut event: On<PointerClick>,
     labels: Query<&NoteLabel>,
-    journal: Res<Journal>,
+    mut journal: ResMut<Journal>,
     mut reading: ResMut<Reading>,
 ) {
     event.propagate(false);
     if event.button != PointerButton::Primary {
         return;
     }
-    if let Ok(label) = labels.get(event.entity)
-        && let Some(entry) = journal.source(label.0)
-    {
-        reading.visit(entry);
+    if let Ok(label) = labels.get(event.entity) {
+        journal.goes_to(label.0, &mut reading);
     }
 }
 
@@ -762,9 +774,7 @@ fn control_pressed(
     };
     match does {
         Does::Go => {
-            if let Some(entry) = journal.source(id) {
-                reading.visit(entry);
-            }
+            journal.goes_to(id, &mut reading);
         }
         Does::Up | Does::Down => {
             journal.shift(id, does == Does::Up);
@@ -1988,6 +1998,37 @@ mod tests {
         );
         journal.save();
         assert_eq!(book.notes("Ilse Varrow", "Mill"), Ok(vec![first, second]));
+    }
+
+    #[test]
+    fn going_to_a_moment_closes_the_folded_journal_open_over_the_conversation() {
+        let folder = tempfile::tempdir().unwrap();
+        // At 1280 wide the panels fold from the step 1.125 on.
+        let mut app = keyboard(folder.path(), 2);
+        let journal = holding(folder.path(), vec![kept(5, "Garrow Teague", 2, None)]);
+        let mut reading = Reading::default();
+        reading.opened(("Ilse Varrow".to_owned(), "Mill".to_owned()), 12, None);
+        app.insert_resource(journal).insert_resource(reading);
+        press(&mut app, KeyCode::KeyB, true);
+        assert!(app.world().resource::<Journal>().open(), "Ctrl+B opens it");
+        let field = app.world_mut().spawn(NoteField(1)).id();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(field, FocusCause::Navigated);
+        press(&mut app, KeyCode::KeyM, true);
+        assert_eq!(app.world().resource::<Reading>().visiting(), Some(5));
+        assert!(
+            !app.world().resource::<Journal>().open(),
+            "The journal open over the conversation would cover the entry"
+        );
+        // The label and the arrow go there the same way.
+        let mut journal = app.world_mut().resource_mut::<Journal>();
+        journal.open = true;
+        let mut reading = Reading::default();
+        reading.opened(("Ilse Varrow".to_owned(), "Mill".to_owned()), 12, None);
+        assert!(journal.goes_to(1, &mut reading));
+        assert!(!journal.open());
+        assert_eq!(reading.visiting(), Some(5));
     }
 
     #[test]
