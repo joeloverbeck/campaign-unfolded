@@ -44,7 +44,7 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.353 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`, whose opening comment records what each move of a pin rested on.
+The table admits Claude Code 2.1.353 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
 
 Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2.1.347 and 2.1.348 on 2026-12-15, on 2.1.349 on 2026-12-16, on 2.1.351 on 2026-12-17, and on 2.1.353 on 2026-12-21.
 
