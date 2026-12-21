@@ -166,14 +166,16 @@ command that fails says `FAILED:` and why, and ends with an error. SEAT is gm, g
                       to be said of every seat
   press NAME          press a control, by the name `look` gives it
   type FIELD WORDS    type WORDS into a field of the composer
-  seats [closed]      each seat's client, its conversations, the lines typed into them, and
-                      the tools beyond its seat's own; `closed` once no window may be open
+  seats [closed]      each seat's client, its conversations, the lines typed into them, the
+                      models that answered, and the tools beyond its seat's own; `closed`
+                      once no window may be open
   screens STEP        keep what each seat's window shows in screens/STEP-SEAT.txt
   end SEAT [--kill]   end that seat's client alone, as a client that dropped, and show what
                       it left running
   left                what still runs or lies there of the sitting: nothing, once it is left
 """
 import glob, hashlib, json, os, re, signal, socket, subprocess, sys, time
+from collections import Counter
 from pathlib import Path
 
 RUN = Path(__file__).resolve().parent
@@ -370,6 +372,23 @@ def typed(kept):
             yield from (part["text"] for part in parts if part["type"] == "text")
 
 
+def models(kept):
+    """Each model that answered, with its replies on Claude Code or its turns on Codex, and the
+    other models in the totals Claude Code keeps as it ends. One reply can span many records,
+    and a conversation without totals says nothing of other models."""
+    answers, totals = {}, None
+    for record, payload in kept:
+        if record["type"] == "assistant" and record["message"]["model"] != "<synthetic>":
+            answers[record["message"]["id"]] = record["message"]["model"]
+        if record["type"] == "turn_context":
+            answers[payload["turn_id"]] = f"{payload['model']} at {payload['effort']}"
+        if record["type"] == "cost-state":
+            totals = (totals or set()) | set(record["modelUsage"])
+    counts = Counter(answers.values())
+    others = "not kept" if totals is None else ", ".join(sorted(totals - set(counts))) or "none"
+    return ", ".join(f"{model} ({count})" for model, count in counts.items()), others
+
+
 def tools(kept):
     """The tools the client was offered, none unless every request's are kept, and those it
     called."""
@@ -433,10 +452,14 @@ def seats(closed):
             print(f"  conversation {each.name}: {each.stat().st_size} bytes, last written "
                   f"{at(each.stat().st_mtime)}")
             print("".join(f"    typed: {line!r}\n" for line in lines), end="")
+            answered, others = models(kept)
+            print(f"    answered by: {answered or 'not known'}; others in its own totals: {others}")
             print(f"    beyond its seat's own tools: offered {beyond(offered)}; "
                   f"called {beyond(called)}")
             if not lines:
                 missing.append(f"a typed line in {each.name}")
+            if not answered:
+                missing.append(f"a model's answer in {each.name}")
             if not offered:
                 missing.append(f"the tools offered in {each.name}")
     return not missing or fail(f"not found: {'; '.join(missing)}")
@@ -574,7 +597,7 @@ sys.exit(0 if main(sys.argv[1:]) else 1)
 
 Run each block whole, with the longest timeout your shell gives, since one wait can take five minutes. A command that fails says `FAILED:` and why, and the commands joined to it by `&&` do not run: see what the window and the terminal show, and go on by hand from there where the steps still can. `"$RUN/drive" look` shows the window, and `tail -30 "$RUN/terminal.txt"` the terminal. Write down what each step asks before you go on.
 
-**Each seat, at each step.** `"$RUN/drive" seats` shows, for each seat, how the launcher last started its client, every conversation the client keeps for the seat, every line given to it as its user's words, and the tools beyond its seat's own. Keep its output for the report.
+**Each seat, at each step.** `"$RUN/drive" seats` shows, for each seat, how the launcher last started its client, every conversation the client keeps for the seat, every line given to it as its user's words, the models that answered, and the tools beyond its seat's own. Keep its output for the report.
 
 | | Went on with its own session | Got a fresh one |
 | --- | --- | --- |
@@ -592,7 +615,9 @@ Judge Codex by the first two rows alone. By its source it does not end when it f
 
 **Tools.** `--help` of Claude Code 2.1.353 says that `--strict-mcp-config` leaves the client's built-in tool servers in place. `seats` is where one would show: it lists each tool, beyond the seat's own, that the client's conversation says it was offered or called. Expected are `EndConversation` on [Claude Code](../../README.md#play-a-seat-with-claude-code-or-codex), and on Codex the three for MCP resources under `functions` and the six of its own threads under `codex_tui`, which [its profile](../../table/src/admission.rs) cannot remove. Any other, and any call of one, is a finding.
 
-`drive` reads the form that conversations of Codex 0.177.3, 0.177.4 and 0.179.0 and of Claude Code 2.1.346, 2.1.348 and 2.1.353 have. If it says `not found:` of a typed line that a client's screen shows, or of the tools offered, that client now keeps another form: judge the lines by the screens, and report the tools as not known.
+**Models.** `--readiness` gives the model a seat is set to play on, and `answered by:` the one that played: each model with its replies on Claude Code, or with its turns and their effort on Codex. Any but the seat's own is a finding. Claude Code's own totals, kept as it ends, also name the models it called beside the seat's turns. Haiku 4.5 is expected there ([#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152)), and any other is a finding. Codex keeps no totals, and Claude Code none before it first ends: `not kept` leaves other models unknown.
+
+`drive` reads the form that conversations of Codex 0.177.3, 0.177.4 and 0.179.0 and of Claude Code 2.1.346, 2.1.348 and 2.1.353 have. If it says `not found:` of a typed line that a client's screen shows, of a model's answer, or of the tools offered, that client now keeps another form: judge the lines by the screens, and report the models and the tools as not known.
 
 **What woke each seat.** `campaign-table --waits`, in [step 9](#9-after-the-run), gives each wake with its time and cause, and `commands.txt` the time of each of your commands, which places the wake in its step. Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat, and the table closing or the client ending is no wake. The report's session numbers are no sign of a fresh session: a client that comes back in its own session may keep its number or get another. A wait `answered at once: woken` names no cause. Something was already there for the seat: work, such as a second question, the answer to its own question, or the end of the scene. The other seats' calls just before it show which, or your own in `commands.txt`, since `--waits` leaves out what you do at the window.
 
@@ -740,6 +765,7 @@ Leave the store and the run's folder where they are. The conversations are priva
 Post one comment on #117, and no private path or conversation text beyond the public scene:
 
 - Each client's version, model and effort from `--readiness`, and that the owner checked each account's billing, with the date.
+- For each seat, the models that answered with their counts, and any other in its client's own totals, from `seats`.
 - The start and end times, the beats played, and whether this was the run or the repeat.
 - For each seat at each of steps 1, 3, 5, 7 and 8, one row: its own session or a fresh one, and which of [the signs](#the-run) showed it; any line typed wrongly; what woke it since the row before; how its client closed; any process left running.
 - Any wake outside the listed events, from `waits.txt`.
