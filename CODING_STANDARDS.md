@@ -11,7 +11,7 @@ Flag:
 - a guard that skips the case it names, such as a `connect` filter that ignores local sockets;
 - `unwrap_or_default()`, an empty capture, or a `for` loop over observed requests or logs that passes when the input is missing or empty;
 - a search of a whole serialized response (`.to_string().contains(…)`), negated or not, for words that no field of that response carries. Read the field that holds them, as `panel_texts` and `rail_status` do. A wait for "Maren Esk is taking" in the observation passed on every response: only the panel's texts hold those words (#137);
-- docs or runbooks claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim.
+- docs, runbooks, code comments or commit messages claiming real-client behaviour that no recorded run showed. Name the run, or narrow the claim. Two comments and a commit message said that Claude Code's title call goes to another model than the seat's, which nobody had seen (#152).
 
 ## A pin move's record is whole
 

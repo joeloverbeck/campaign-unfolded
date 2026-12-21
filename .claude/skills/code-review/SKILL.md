@@ -57,7 +57,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue both sub-agent calls together. They may run in the background: wait for both reports before aggregating them or fixing a finding.
 
 **Standards sub-agent prompt** should include:
 

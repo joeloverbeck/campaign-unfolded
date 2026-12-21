@@ -280,7 +280,7 @@ It runs the window as an X11 client on an isolated display that Xvfb serves, so 
 
 Hosted CI does not run it. `scripts/check-workspace` runs it when the branch changes the window against `origin/main`.
 
-Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a path under `docs/` or `art/` that code names and that does not exist. CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
+Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a path under `docs/` or `art/` that code names and that does not exist. `scripts/check-workspace` runs it first, and CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
 
 ## Licensing and upstream material
 
