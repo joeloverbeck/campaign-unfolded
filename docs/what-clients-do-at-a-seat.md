@@ -132,11 +132,11 @@ Codex would ask the smaller `gpt-5.6-luna`, but a seat's catalog lists the seat'
 
 ### A recap while you are away
 
-Codex asks for a recap of the conversation once it has three completed turns and 30 minutes have passed since its terminal lost focus and its last turn ended, unless a turn is running, as one is while a seat holds its wait.
+The seats' profile turns this call off, with `auto_recap = false` under `[tui]`. By Codex's source, `/recap` typed into a seat's window would still ask for one.
 
-In the table's own tmux windows, detaching with Ctrl-b d counts as losing focus for the window on show, if it was also on show when you attached, so that Codex seat can make the call. A seat whose window nobody attached to cannot. A seat you start by hand can make it in any terminal that reports focus. A run against a stand-in model on 2026-12-21 showed the recap after a detach, and none in a window never attached to.
+Left on, Codex asks for a recap of the conversation once it has three completed turns and 30 minutes have passed since its terminal lost focus and its last turn ended, unless a turn is running, as one is while a seat holds its wait. In the table's own tmux windows, detaching with Ctrl-b d counts as losing focus for the window on show, if it was also on show when you attached. A seat you start by hand loses it in any terminal that reports focus.
 
-The profile leaves it on: `auto_recap = false` under `[tui]` would stop it, but the live check would need 30 minutes more to show that it does.
+A check that takes half an hour, and so runs only when it is [named](#checking-the-codex-profile), detaches from two seats' windows after three turns: the seat as launched must ask for no recap within 32 minutes, and a control without the setting must ask.
 
 ## What a Codex seat can use and reach
 
@@ -161,6 +161,10 @@ The interactive client always gives the model its own thread tools, which no set
 ### Codex's task list
 
 Since 0.179.0 the task list that `/agents` opens in a Codex window also holds your account's Codex Cloud tasks unless a setting turns that off. No tool reaches them, but whoever sits at the window could open one there, so each home sets `tui_multi_backend = false`; `scripts/check-clients codex` opens the list and fails if the window asks the Cloud's host, and its control, a seat without that setting, must ask it.
+
+### The warning in a Codex seat's status line
+
+Every Codex seat's window shows `⚠ 1 warning` in its status line. Opened with F2, it reads `Running without the shared background server: --profile requires embedded mode.` That is as intended: each seat starts with a profile of its own, and so runs no server that other sessions could join. A second warning, or another text, is news.
 
 ### A Codex seat's home across hand-overs
 
@@ -219,3 +223,5 @@ It then pauses a PC seat at a usage limit and at a refused sign-in, as described
 `scripts/check-clients codex` took 8 minutes on 2026-12-21 with the tests already built, five of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed, for the record above after a pin move.
 
 Run it after any change to the Codex profile and before moving the Codex pin; `scripts/check-clients codex` runs it and records it when it passes. CI has no Codex, so there it only says it was skipped.
+
+One part runs only when it is named, because Codex waits 30 minutes before it asks for a recap and no setting shortens that: `CAMPAIGN_CODEX_LIVE=recap cargo test -p campaign-table --test codex_live`. Run it when Codex's pin moves and after a change to `auto_recap`.

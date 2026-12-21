@@ -10,6 +10,7 @@
 //! `CAMPAIGN_CODEX_LIVE` accepts `1` or `all` for the full profile check (which
 //! `scripts/check-clients codex` requires), or a comma-separated subset of `check`,
 //! `cloud`, `resume`, and `pause` to iterate on one section during development.
+//! `recap` runs only when it is named, as moving Codex's pin does: it takes 33 minutes.
 //! `CAMPAIGN_CODEX_LIVE_BLOCK` sets how long, in seconds, the stand-in seat server holds
 //! `wait_for_event` (300 by default). Each request the stand-in model received is kept,
 //! with its tools and instructions, in the folder the check prints.
@@ -54,6 +55,10 @@
 //! part needs `strace`, `socat`, `openssl` and tmux; see
 //! "At a usage limit or after a lost sign-in" in
 //! `docs/what-clients-do-at-a-seat.md`.
+//!
+//! Named, `recap` leaves two seats alone for 32 minutes after three turns and a detach from
+//! each one's window: the seat as launched must ask its model for no recap, and a control
+//! without `auto_recap = false` must ask. It needs `script` and tmux.
 //!
 //! What it does not check: the provider. The session is pointed at the stand-in model with
 //! `-c` overrides that replace only the provider, and its sign-in, which is the owner's
@@ -157,13 +162,20 @@ fn forbidden_calls() -> Vec<Value> {
     ]
 }
 
-/// Which sections of `codex_live` to run, parsed from `CAMPAIGN_CODEX_LIVE`.
+/// What `CAMPAIGN_CODEX_LIVE` may name.
+const SECTIONS: &str =
+    "1 or all for check,cloud,resume,pause, or a comma-separated list of those and recap";
+
+/// Which sections of `codex_live` to run, parsed from `CAMPAIGN_CODEX_LIVE`. The full
+/// profile check leaves out `recap`, which takes more than half an hour: it runs only when
+/// it is named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Selection {
     check: bool,
     cloud: bool,
     resume: bool,
     pause: bool,
+    recap: bool,
 }
 
 impl Selection {
@@ -175,6 +187,7 @@ impl Selection {
                 cloud: true,
                 resume: true,
                 pause: true,
+                recap: false,
             });
         }
         let mut selection = Self {
@@ -182,6 +195,7 @@ impl Selection {
             cloud: false,
             resume: false,
             pause: false,
+            recap: false,
         };
         let mut any = false;
         for part in trimmed.split(',') {
@@ -202,18 +216,19 @@ impl Selection {
                     selection.pause = true;
                     any = true;
                 }
+                "recap" => {
+                    selection.recap = true;
+                    any = true;
+                }
                 other => {
                     return Err(format!(
-                        "unknown CAMPAIGN_CODEX_LIVE section {other:?}; use 1, all, or comma-separated check,cloud,resume,pause"
+                        "unknown CAMPAIGN_CODEX_LIVE section {other:?}; use {SECTIONS}"
                     ));
                 }
             }
         }
         if !any {
-            return Err(
-                "CAMPAIGN_CODEX_LIVE is empty; use 1, all, or comma-separated check,cloud,resume,pause"
-                    .to_owned(),
-            );
+            return Err(format!("CAMPAIGN_CODEX_LIVE is empty; use {SECTIONS}"));
         }
         Ok(selection)
     }
@@ -233,7 +248,7 @@ fn main() {
     verify_home_reads();
     let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
-            "codex_live: skipped. Set CAMPAIGN_CODEX_LIVE=1 (or check,cloud,resume,pause), with Codex {} installed, to run it.",
+            "codex_live: skipped. To run it, with Codex {} installed, set CAMPAIGN_CODEX_LIVE to {SECTIONS}.",
             Client::Codex.pin().version
         );
         return;
@@ -259,6 +274,9 @@ fn main() {
     }
     if selection.pause {
         problems.extend(paused_checks());
+    }
+    if selection.recap {
+        problems.extend(recap_check());
     }
     if !problems.is_empty() {
         eprintln!("codex_live: the Codex seat's profile fails:");
@@ -822,7 +840,6 @@ fn cloud_check() -> Vec<String> {
     );
     let root = support::stand_in_root();
     let host = stand_in_host(&codex, &dir, root.path());
-    let bridge = std::env::current_exe().expect("This binary");
     let sign_in = host.data.join("clients/codex/auth.json");
     std::fs::create_dir_all(sign_in.parent().expect("A folder")).expect("The shared home");
     std::fs::write(&sign_in, fake_chatgpt_sign_in(&fake_token()).to_string())
@@ -833,28 +850,7 @@ fn cloud_check() -> Vec<String> {
     // the settings `stripped` once the launcher has written it, and every host it asked; or
     // why it shows nothing.
     let seat = |table: &str, stripped: &[&str]| {
-        let launch = host.data.join(format!("{table}.gm.1.seat"));
-        let folder = host.data.join(format!("{table}.seats/gm-1"));
-        let settings = json!({"block_seconds": 1, "log": dir.join("seat.log")});
-        std::fs::write(&launch, settings.to_string()).expect("The launch file is written");
-        let session = admission::prepare(
-            Client::Codex,
-            &Seat {
-                name: "gm",
-                role: Role::Gm,
-                launch: &launch,
-                folder: &folder,
-                bridge: &bridge,
-            },
-            &host,
-        )
-        .map_err(|refused| format!("The launcher refused: {}", refused.report()))?;
-        let config = host
-            .data
-            .join(format!("clients/codex/seats/{table}.gm/config.toml"));
-        let written = std::fs::read_to_string(&config).expect("The seat's configuration");
-        std::fs::write(&config, strip_settings(&written, stripped)?)
-            .expect("The configuration is written");
+        let session = gm_session(&host, &dir, table, stripped)?;
         let keep = dir.join(format!("{table}-requests"));
         std::fs::create_dir_all(&keep).expect("A folder");
         let (model, guard) = (model(Vec::new(), keep, "done"), Guard::start());
@@ -926,6 +922,151 @@ fn asked_for_cloud_tasks(hosts: &[String]) -> Result<bool, String> {
         ));
     }
     Ok(hosts.iter().any(|host| host == CLOUD_TASKS))
+}
+
+/// The setting that keeps a seat's client from asking for a recap by itself.
+const RECAP_HARDENING: [&str; 1] = ["auto_recap = false\n"];
+
+/// How many completed turns a conversation needs before Codex asks for its recap.
+const RECAP_TURNS: usize = 3;
+
+/// How long a seat is left alone for: Codex asks for a recap 30 minutes after its terminal
+/// lost focus, which no setting shortens at 0.179.0.
+const RECAP_PATIENCE: Duration = Duration::from_secs(32 * 60);
+
+/// Check that a seat makes no model call for a recap while the owner is away: the pinned
+/// Codex, started with the profile the launcher gives a seat, has [`RECAP_TURNS`] turns, is
+/// attached to and detached from, and asks for none within [`RECAP_PATIENCE`]. Beside it
+/// runs the control, the same seat without [`RECAP_HARDENING`], which must ask, so the check
+/// can fail. It takes that long, so it runs only when it is named. What fails.
+fn recap_check() -> Vec<String> {
+    let codex = match installed_codex() {
+        Ok(codex) => codex,
+        Err(why) => return vec![why],
+    };
+    let dir = tempfile::Builder::new()
+        .prefix("campaign-codex-recap-")
+        .tempdir()
+        .expect("A scratch folder")
+        .keep();
+    println!(
+        "codex_live: the recap check's screens and requests are kept in {}",
+        dir.display()
+    );
+    let root = support::stand_in_root();
+    let host = stand_in_host(&codex, &dir, root.path());
+    // The GM's seat at `table`, its base configuration without the settings `stripped`, with
+    // its turns had and its window left, and when it was; or why it shows nothing.
+    let leave = |table: &str, stripped: &[&str]| {
+        let session = gm_session(&host, &dir, table, stripped)?;
+        let keep = dir.join(format!("{table}-requests"));
+        std::fs::create_dir_all(&keep).expect("A folder");
+        let model = model(Vec::new(), keep, "done");
+        let terminal = start(&session, &model, &[]);
+        until_turns(&model, 1, Duration::from_secs(60));
+        for turn in 2..=RECAP_TURNS {
+            terminal.types(RESUMING);
+            until_turns(&model, turn, Duration::from_secs(60));
+        }
+        let turns = turn_count_since(&model, 0);
+        if turns != RECAP_TURNS {
+            return Err(format!(
+                "{table}: {turns} turns reached the model, not {RECAP_TURNS}:\n{}",
+                terminal.screen()
+            ));
+        }
+        terminal.attach_and_detach();
+        Ok((model, terminal, now()))
+    };
+    // How many minutes after its window was left the seat at `table` asked for a recap, if it
+    // did; or why it shows nothing.
+    let asked = |table: &str, model: &StandIn, terminal: &Terminal, left: f64| {
+        let screen = terminal.screen();
+        std::fs::write(dir.join(format!("{table}-screen.txt")), &screen)
+            .expect("The screen is kept");
+        if !terminal.open() {
+            return Err(format!(
+                "{table}: its client ended while it was left alone."
+            ));
+        }
+        Ok(model
+            .received()
+            .iter()
+            .find(|got| asks_for_recap(&got.body))
+            .map(|got| (got.at - left) / 60.0))
+    };
+
+    let control = leave("control-recap", &RECAP_HARDENING);
+    let seat = leave("recap", &[]);
+    if let Ok((_, _, left)) = seat.as_ref().or(control.as_ref()) {
+        println!("codex_live: the seats are left alone for {RECAP_PATIENCE:?}");
+        let gone = Duration::from_secs_f64((now() - left).max(0.0));
+        std::thread::sleep(RECAP_PATIENCE.saturating_sub(gone));
+    }
+
+    let mut problems = Vec::new();
+    match seat.and_then(|(model, terminal, left)| asked("recap", &model, &terminal, left)) {
+        Ok(Some(minutes)) => problems.push(format!(
+            "The seat asked its model for a recap {minutes:.1} minutes after its window was left."
+        )),
+        Ok(None) => println!("codex_live: a seat left for {RECAP_PATIENCE:?} asked for no recap"),
+        Err(why) => problems.push(why),
+    }
+    match control
+        .and_then(|(model, terminal, left)| asked("control-recap", &model, &terminal, left))
+    {
+        Ok(Some(minutes)) => println!(
+            "codex_live: without `auto_recap = false`, a seat asked for a recap {minutes:.1} \
+             minutes after its window was left, as expected of the control"
+        ),
+        Ok(None) => problems.push(format!(
+            "The control, a seat without `auto_recap = false`, asked for no recap within \
+             {RECAP_PATIENCE:?} of its window being left, so the check cannot fail."
+        )),
+        Err(why) => problems.push(format!("The control for the recap: {why}")),
+    }
+    problems
+}
+
+/// Whether `body`, a Responses request, asks for a recap of the conversation, by the answer
+/// it wants: a summary and the next action.
+fn asks_for_recap(body: &Value) -> bool {
+    let wanted = &body["text"]["format"]["schema"]["properties"];
+    wanted["summary"].is_object() && wanted["next_action"].is_object()
+}
+
+/// The GM's session at `table`, against a stand-in seat server that logs in `dir`, as the
+/// launcher prepares it on `host`, but with the settings `stripped` taken out of the base
+/// configuration the launcher wrote; or why there is none.
+fn gm_session(
+    host: &Host,
+    dir: &Path,
+    table: &str,
+    stripped: &[&str],
+) -> Result<admission::Session, String> {
+    let launch = host.data.join(format!("{table}.gm.1.seat"));
+    let folder = host.data.join(format!("{table}.seats/gm-1"));
+    let settings = json!({"block_seconds": 1, "log": dir.join("seat.log")});
+    std::fs::write(&launch, settings.to_string()).expect("The launch file is written");
+    let session = admission::prepare(
+        Client::Codex,
+        &Seat {
+            name: "gm",
+            role: Role::Gm,
+            launch: &launch,
+            folder: &folder,
+            bridge: &std::env::current_exe().expect("This binary"),
+        },
+        host,
+    )
+    .map_err(|refused| format!("The launcher refused: {}", refused.report()))?;
+    let config = host
+        .data
+        .join(format!("clients/codex/seats/{table}.gm/config.toml"));
+    let written = std::fs::read_to_string(&config).expect("The seat's configuration");
+    std::fs::write(&config, strip_settings(&written, stripped)?)
+        .expect("The configuration is written");
+    Ok(session)
 }
 
 /// Codex's base `config.toml` without `settings`, for the control that shows what they do.
@@ -3190,6 +3331,17 @@ fn verify_judges() {
         "a red negative control must satisfy both isolation control assertions: {problems:?}"
     );
 
+    // Self-check that a recap's request is told from a title's and from a seat's turn.
+    let wanting = |properties: Value| json!({"text": {"format": {"type": "json_schema", "schema": {"properties": properties}}}});
+    assert!(asks_for_recap(&wanting(json!({
+        "summary": {"type": "string"},
+        "next_action": {"type": ["string", "null"]},
+    }))));
+    assert!(!asks_for_recap(&wanting(
+        json!({"title": {"type": "string"}})
+    )));
+    assert!(!asks_for_recap(&json!({"text": {"verbosity": "low"}})));
+
     // Self-check CAMPAIGN_CODEX_LIVE section selection: partial runs never satisfy is_full(),
     // and empty or unknown values fail instead of silently skipping.
     assert!(Selection::parse("1").unwrap().is_full());
@@ -3201,6 +3353,9 @@ fn verify_judges() {
     assert!(pair.check && !pair.resume && pair.pause && !pair.is_full());
     let all_but_cloud = Selection::parse("check,resume,pause").unwrap();
     assert!(!all_but_cloud.cloud && !all_but_cloud.is_full());
+    assert!(!Selection::parse("1").unwrap().recap);
+    let recap_only = Selection::parse("recap").unwrap();
+    assert!(recap_only.recap && !recap_only.check && !recap_only.is_full());
     assert!(Selection::parse("").is_err());
     assert!(Selection::parse("bogus").is_err());
 }

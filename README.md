@@ -139,7 +139,7 @@ At a limit, each client [offers a paid way on](docs/what-clients-do-at-a-seat.md
 Know two more things before you play:
 
 - Claude Code tells its model [your account's email address](docs/what-clients-do-at-a-seat.md#your-email-address), and no flag, setting or environment variable of 2.1.346 removes it.
-- Codex makes some model calls of its own on your plan's quota, which the table never sees. It asks for [a title for each conversation](docs/what-clients-do-at-a-seat.md#a-title-for-each-conversation) and can ask for [a recap while you are away](docs/what-clients-do-at-a-seat.md#a-recap-while-you-are-away). The seats' profile turns off the one Claude Code made, [a name for each session](docs/what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request), but the client may still send a one-token `quota` request before a session's first turn.
+- Codex makes a model call of its own on your plan's quota, which the table never sees: it asks for [a title for each conversation](docs/what-clients-do-at-a-seat.md#a-title-for-each-conversation). The seats' profile turns off its other one, [a recap while you are away](docs/what-clients-do-at-a-seat.md#a-recap-while-you-are-away). It also turns off the one Claude Code made, [a name for each session](docs/what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request), but the client may still send a one-token `quota` request before a session's first turn.
 
 [What each client does at a seat](docs/what-clients-do-at-a-seat.md) records the rest: the tools and homes each client's seats get, how those homes are signed in, and what was measured when.
 

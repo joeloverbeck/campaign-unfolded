@@ -552,6 +552,46 @@ impl Terminal {
     pub fn open(&self) -> bool {
         self.tmux(&["list-panes"]).is_some()
     }
+
+    /// Attach to the window from a terminal of the check's own and leave it with Ctrl-b d,
+    /// as the table tells the owner to. Fails unless tmux saw the terminal come and go. It
+    /// needs `script`.
+    pub fn attach_and_detach(&self) {
+        let attached = || {
+            self.tmux(&["list-clients"])
+                .is_some_and(|clients| !clients.trim().is_empty())
+        };
+        let attach = format!(
+            "stty cols 200 rows 50 && exec tmux -L {} attach",
+            self.socket
+        );
+        let mut owner = Command::new("script")
+            .args(["-qfec", &attach, "/dev/null"])
+            .env("TERM", "xterm-256color")
+            // Inside the owner's own tmux, it would refuse to attach.
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("script starts");
+        wait_for(
+            Duration::from_secs(10),
+            "a terminal to attach to the window",
+            attached,
+        );
+        std::thread::sleep(Duration::from_secs(2));
+        let mut keys = owner.stdin.take().expect("A piped keyboard");
+        keys.write_all(b"\x02d").expect("Ctrl-b d is typed");
+        keys.flush().expect("Ctrl-b d is typed");
+        wait_for(
+            Duration::from_secs(10),
+            "the terminal to leave the window",
+            || !attached(),
+        );
+        drop(keys);
+        owner.wait().expect("script ends");
+    }
 }
 
 impl Drop for Terminal {
