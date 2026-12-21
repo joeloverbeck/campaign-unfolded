@@ -99,6 +99,41 @@ The profile turns the title off with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`. The
 
 With the variable, the check saw no such request, and both turns of the seat's session were those of its control without the variable, but for the session's identifier. The check fails on any request to the model but a turn and the quota request; its control must ask for a title. The next live run shows whether Haiku leaves the client's totals.
 
+### 2.1.353 to 2.1.354, 2026-12-21
+
+The Claude Code pin moved from 2.1.353 to 2.1.354 on 2026-12-21, with no live run between.
+
+**A seat's model changes with it.** The profile asks for `opus`, and 2.1.354 turns that into Opus 5.6 (`claude-opus-5-6`) where 2.1.353 turned it into Opus 5.5. The profile stays as it is: the owner chose "Opus at high effort" for Claude Code seats, with no version ([#11](https://github.com/joeloverbeck/campaign-unfolded/issues/11)). The model configuration page, read the same day, gives `opus` as Opus 5.6 on the Anthropic API. It says that a resumed session keeps its saved model, but for a few cases, and that `--model` chooses another, which the table passes at each start, so a seat that began on Opus 5.5 should go on with Opus 5.6; no run has shown that. To hold a seat on one version, the page gives the full name, such as `claude-opus-5-5`.
+
+Checked with `scripts/compare-claude-versions 2.1.353 2.1.354`: `claude --help` prints the same text, and none of the 72 names the table relies on is gone. Seventeen are on a different number of the lines that `strings -n 6` prints from the program, or occur a different number of times in them. The text around each was compared:
+
+- `--continue` (29), `--profile` (22), `ANTHROPIC_BASE_URL` (45), `ANTHROPIC_PROFILE` (33), `HTTP_PROXY` (26) and `mcpServers` (60) occur as often in both.
+- `--allowedTools` (7 to 8), `--permission-mode` (15 to 16), `--tools` (30 to 32) and `--version` (31 to 33) are in new advice on `claude -p`, on another program's command and on a runner's git.
+- `ANTHROPIC_API_KEY` (51 to 52), `XDG_CONFIG_HOME` (15 to 16) and `loggedIn` (2 to 3) are in new advice on the `ant` command, and `CLAUDE_CODE_OAUTH_TOKEN` (38 to 39) and `forceLoginOrgUUID` (40 to 43) in new messages on a sign-in from another organization.
+- `apiKeyHelper` (40 to 42) is in reworded errors on a key helper, and `firstParty` (24 to 23) in the program's own names.
+
+The profile sets none of the new environment variables the script lists, and a session inherits only `INHERITED`. No page read names a new one. Of the names listed apart, five are cuts, since both programs hold the whole name equally often: `ANTHROPIC_UNIX_SOCKET`, `ANTHROPIC_WORK_SECRET`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_MARL_SORREL_UNTIL` and `MCP_REQUIRED_KEY_ABSENT`. Two are gone or renamed, since 2.1.354 holds them only inside `CLAUDE_CODE_SESSION_NAMED_BY_PERSON` and `CLAUDE_CODE_TIMED_MODEL_HASHES`: `CLAUDE_CODE_SESSION_NAME` and `CLAUDE_CODE_TIMED_MODEL`. The table uses neither.
+
+Claude Code's changelog, read at https://github.com/anthropics/claude-code/blob/5871ec6ea95113fc2d9de352db98b91eb6a48862/CHANGELOG.md, has a long entry for 2.1.354. None of it asks for a change to the profile. These come near a seat:
+
+- Opus 5.6 is the default Opus, and effort starts at medium on it. The profile gives `--effort high`, and the check's turns went out at high effort.
+- Three faults around the sign-in are fixed: an idle session losing its login while a sleeping laptop was briefly awake, every prompt failing once the sign-in expired beside a leftover lock folder, and the plan not being saved after a brief error during sign-in.
+- A resumed conversation that is still open in another terminal now gives a notice. A sitting closes a seat's client before it opens another; someone who starts a seat by hand in two terminals may see it.
+- Shift+Up and Shift+Down now set the effort in a terminal. A level picked in the session outranks `--effort`, so a stray key in a seat's own window could move the seat off high effort. This was read and not tried.
+- The default Opus now requires data retention, except for an organization confirmed for zero retention. A seat's private context goes to that model.
+- A conversation that cannot be saved now says so at the first failed save.
+
+The documentation, read the same day and not versioned, at the same seven pages, leaves out the same names as at the move before, so none is newly documented. The words "No conversation found to continue" are in both releases' programs, once each.
+
+The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.354 as `scripts/check-clients claude --no-record` on 2026-12-21, passed, its full-paths control again listing folders of the owner's home. Its requests were set beside those kept from 2.1.353's check of the same day:
+
+- The seat was offered the same six tools, its five and `EndConversation`, and its turns went out at high effort.
+- The model's name and what the system prompt says of it changed. The prompt also lost a passage on confirming actions that are hard to reverse and one on original games, and gained one on help with AI development and one on sexual content and edits of real people's pictures.
+- The one-token `quota` request still names Haiku 4.5. No request but the turns and this one went out.
+- The control that still asks for a title asked twice, of the seat's own model, now `claude-opus-5-6`, at medium effort.
+
+The next live run confirms the subscription route, and that a seat plays on Opus 5.6 there.
+
 ## Codex
 
 ### 0.177.0 to 0.177.3, 2026-12-12
