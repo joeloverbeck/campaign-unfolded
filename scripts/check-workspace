@@ -78,7 +78,7 @@ if [[ -z ${CI:-} ]]; then
 fi
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
-# ignore their response.
+# ignore their response, client checks that use a support module left out above.
 scripts/check-tests
 
 # rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
