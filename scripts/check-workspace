@@ -27,8 +27,14 @@ fi
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
-claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs table/tests/support)
-codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs table/tests/support)
+# shellcheck source=SCRIPTDIR/lib/client-support.sh
+source scripts/lib/client-support.sh
+support_sources=(table/tests/support)
+for module in "${unused_by_client_checks[@]}"; do
+  support_sources+=(":(exclude)table/tests/support/$module.rs")
+done
+claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs "${support_sources[@]}")
+codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs "${support_sources[@]}")
 changed=()
 # A change to the window runs its real X11 route too. Its keyboard test had broken at #108,
 # when the journal took a Tab stop, and no check ran it until two merges later (#105's retro).
