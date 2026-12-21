@@ -41,6 +41,19 @@ The typing change still follows step 4 above.
 
 The owner added `unfolded_dev_tools::bevy_version` to the scope on 16 December 2026 ([owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7760972383)).
 
+## EVID-6 waiver extended 2026-12-21
+
+The owner extended the waiver of 2026-12-15 on 21 December 2026 under `ADOPT-2`, for the three mechanisms below alone. It waives the same rule: `EVID-6`'s three materially different real cases and an independent holdout before cross-product adoption. That waiver ends for a given mechanism at an eighth game, and Poker Unfolded is the eighth game. Its adoption of `unfolded-random`, for its spec [#19](https://github.com/joeloverbeck/poker-unfolded/issues/19), ends that waiver for those three. This one covers Campaign's use of them from that adoption on. It does not edit the constitution, and it activates no work.
+
+- **Scope.** `unfolded-random`'s fresh seed, generator and index, as Campaign Unfolded uses them with at least one existing Unfolded game.
+- **Not covered.** The shuffle, which no Campaign waiver covers. Every other mechanism of the waiver of 2026-12-15 keeps its own ends.
+- **Reason.** As on 15 December: Campaign needs dice for its stand-in check, the shared repository holds them, and the owner ruled that Campaign duplicates no behavior it holds.
+- **Accepted risk.** As on 15 December: Campaign's use may expose assumptions the existing games share, so a later case may force an interface change or a reversal.
+- **Appetite.** As on 15 December: two active hours per extraction attempt, then reassess. This extension plans no extraction.
+- **Ends.** For a given mechanism: a ninth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer.
+
+[Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7900235220)
+
 ## Visual direction before a spec
 
 First check whether an accepted direction already covers the proposed experience. If it does, cite the design in the spec. When a new visual direction is warranted, the owner chooses it **before anyone drafts the spec**.
