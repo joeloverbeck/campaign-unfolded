@@ -1780,10 +1780,12 @@ impl Table {
         let seat = match request.identity() {
             // The owner's window plays the seat the console plays, as the owner; one that no
             // longer plays it is told why, whatever it asks.
-            Some(identity) if self.windows.knows(identity) => match self.window_seat(identity) {
-                Ok(seat) => Some(seat),
-                Err(reason) => return reply.send(refused(&reason).to_string()),
-            },
+            Some(identity) if self.windows.knows(identity) => {
+                match self.window_seat(identity, &request) {
+                    Ok(seat) => Some(seat),
+                    Err(reason) => return reply.send(refused(&reason).to_string()),
+                }
+            }
             Some(identity) => {
                 if self.grant(identity).is_none() {
                     // Sessions are the running table's alone: after a restart it knows none,
@@ -1862,12 +1864,11 @@ impl Table {
     /// The sitting stopped, as it does when a seat's inspection fails: every session ends
     /// and its held wait is answered as when the table closes, so no seat learns why. The
     /// owner's window alone is told that the sitting has stopped, and it reads on: nothing
-    /// more reaches it. The seats stay handed over, and their open work stays open.
+    /// more reaches it. One that has not joined yet still may, to read the scene and be told
+    /// so. The seats stay handed over, and their open work stays open.
     pub fn stop_sitting(&mut self) {
         self.end_sessions();
-        self.end_window(Some(
-            json!({"status": "stopped", "reason": SITTING_STOPPED}),
-        ));
+        self.stop_window();
     }
 
     /// End every session, answering its held wait as when the table closes.
