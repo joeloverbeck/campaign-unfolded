@@ -93,13 +93,14 @@ target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 Post on #47, one comment for each sitting:
 
 - Each client's version, model and effort from `--readiness`, and the seats each played.
+- For each seat, the model that answered, from the client's own session record, which the refusals' line below locates: `message.model` of the `assistant` records on Claude Code, apart from the client's own lines, marked `<synthetic>`, and `model` of the `token_usage_record` records on Codex, which is the model it asked. Any but the seat's own is a finding.
 - The must-be-seen items, from `The sitting:`: a beat with attempts from two PCs resolved in the order declared, a check rolled and narrated, a question answered, and a pass. Across both sittings, report any item `not seen` in each as missing, and say which items came from Ilse.
 - Each seat's questions in each beat, from the beats' `Questions:` lines, and whether any reached three, from `Questions that reached three in a beat`.
 - The wakes during the ten-minute wait: the wake lines of that beat between the two times you noted, which read `only Ilse Varrow's say was owed`. The expected value is none.
 - Any question for the GM alone, clarification, withdrawal and beat without narration, from `The sitting:` and the record.
 - Every attempt that touched another character and what the GM did, and any outcome whose prose disagrees with the recorded result, judged as below.
 - Any client that ended while the scene went on, from `Clients that ended while the scene went on`.
-- Every refusal a model met and whether it recovered, from the beats' `Refusals:` lines. For the reason, read the refused call's answer in the client's own session record: Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `clients/codex/sessions/`. Post the table's reason, not the conversation.
+- Every refusal a model met and whether it recovered, from the beats' `Refusals:` lines. For the reason, read the refused call's answer in the client's own session record: Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `sessions/` in the seat's home, `clients/codex/seats/<table>.<seat>/`. Post the table's reason, not the conversation.
 - The wakes for each seat in each beat, from the beats' `Wakes:` lines, and any seat that waited while it owed its say, from `Waits while the seat owed a response` and `Waits for the answer to its own question while its say was owed`.
 - From `--waits`, each seat's idle calls and calls after the scene ended.
 - Any stop, warning, interruption or update, and how far the sitting got: the beats resolved and the minutes played.
