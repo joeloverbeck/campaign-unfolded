@@ -8,7 +8,8 @@
 # The window's package is checked here and not in hosted CI: its Bevy build took 3 minutes
 # 32 seconds and 1.06 GB of memory at its peak on the owner's machine with a warm cache of
 # nothing else, and its tests draw on a GPU, which hosted runners lack (#49).
-set -euo pipefail
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
 packages=(--workspace)

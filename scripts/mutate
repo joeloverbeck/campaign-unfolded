@@ -17,7 +17,8 @@
 # Exit 0: red on the mutant. Exit 1: green on it, so the check cannot see this change.
 # Exit 2: the check failed on the original, the mutant was not applied, or the file was not
 # restored.
-set -euo pipefail
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 export LC_ALL=C
 
 fail() {

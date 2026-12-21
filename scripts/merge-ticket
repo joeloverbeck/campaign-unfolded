@@ -10,7 +10,8 @@
 # BRANCH is the implementer's branch on origin, and CHECKED-HEAD the commit its report names
 # as the one `scripts/check-workspace` passed at. A merge that conflicts is aborted, for a
 # merger subagent.
-set -euo pipefail
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 if (($# != 4)); then
   echo "usage: scripts/merge-ticket INTEGRATION BRANCH CHECKED-HEAD MESSAGE" >&2

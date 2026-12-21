@@ -14,7 +14,8 @@
 #
 # --store names the table whose private data folder keeps the record, as it does for
 # campaign-table; by default, the default table's.
-set -euo pipefail
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
 which=${1:-all}
