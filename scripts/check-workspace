@@ -64,9 +64,9 @@ agent_seat_windows() {
 }
 running_before=$(agent_seat_windows)
 
-# The docs too, since this is the check a merge waits for: a paragraph that check-docs refuses
-# passed here, and nothing told the agent to run it (#152). Hosted CI runs it as a job of its
-# own, with the pinned Lychee.
+# The docs too, since the agent runs this check before a merge: a paragraph that check-docs
+# refuses would have passed here, and no agent page said to run it (#152). Hosted CI runs it
+# as a job of its own, with the pinned Lychee.
 if [[ -z ${CI:-} ]]; then
   scripts/check-docs
 fi
