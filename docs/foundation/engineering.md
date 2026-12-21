@@ -72,6 +72,20 @@ This adoption follows step 4 above: unfolded-tabletop's pull request and Cuba Li
 
 [Owner's decision on unfolded-tabletop #213](https://github.com/joeloverbeck/unfolded-tabletop/issues/213#issuecomment-7913128947), and the [activation record](https://github.com/joeloverbeck/unfolded-tabletop/issues/213#issuecomment-7913264358)
 
+## EVID-6 waiver extended 2026-12-21 for the window's mechanisms
+
+The owner extended the waiver of 2026-12-15 again on 21 December 2026 under `ADOPT-2`, in the decision that covers the first illustrated hand of Poker Unfolded, the eighth game. It waives the same rule: `EVID-6`'s three materially different real design cases and a further holdout unused in design. For each mechanism below, the extension covers Campaign's use from the day Poker adopts it. Until then the waiver of 2026-12-15 applies as it stands. The extension does not edit the constitution, and it activates no work in Campaign.
+
+- **Scope.** The `wgpu-hal` patch, and from `unfolded-dev-tools` `shared_pins`, `bevy_version`, `window_capture::geometry` and `window_capture::capture`, as Campaign Unfolded uses them.
+- **Not covered.** Every other mechanism and every earlier waiver keeps its own terms.
+- **Reason.** Poker needs the family's tested graphics versions and patch, and a way to verify what its owner can click and see. Copies of these tools would be a second version to maintain.
+- **Accepted risk.** The existing uses establish no independent holdout. The games may share a mistaken assumption about a driver, manifest coverage, scaling, focus or pixel format. A check may miss drift, and a capture may differ from the owner's display. The adoption may have to be narrowed or reversed.
+- **Required evidence.** One immutable merged revision across the shared packages and the patch, and checks of the actual manifests, locked build, window, inputs and captured consequences. Campaign keeps its own policy, checks, decision and reversible change, and reverts an adapter and its dependency change together.
+- **Appetite.** The existing interfaces and the necessary records only. Work stops after two active hours without an inspectable result, after three failed repair cycles at one boundary, or sooner at any applicable stop. It returns to the owner if shared code, a consumer migration or another mechanism is needed. The decision's ticket and play-session numbers are for Poker's hand.
+- **Ends.** For a given mechanism: a ninth game adopting it, publication to crates.io, a promise of general reuse, or loss of the second real consumer. If the interface or the accepted risk materially changes, reassess before relying on it again.
+
+[Owner's decision on Poker Unfolded #36](https://github.com/joeloverbeck/poker-unfolded/issues/36#issuecomment-7923497462), which is the authoritative text, and the [owner's comment on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7923913022)
+
 ## Visual direction before a spec
 
 First check whether an accepted direction already covers the proposed experience. If it does, cite the design in the spec. When a new visual direction is warranted, the owner chooses it **before anyone drafts the spec**.
