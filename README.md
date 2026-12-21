@@ -182,7 +182,7 @@ These checks start model turns and use your subscription, so they run only when 
 
 A decision stays open however long its player takes. While the table waits, the scene, its fiction and everyone's options stay as they are. A waiting session is woken only when something reaches its seat, and nothing asks a model whether anything happened.
 
-If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. A client that closes while it waits is told of once, as closed. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one.
+If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one. A client that closes while the table holds its wait gives one notice, that it closed; one that breaks its wait first and closes later gives two.
 
 A resumed session starts idle in either client: type the line the launcher shows into its window. Each client keeps its session's identifier when it resumes, so the seat's tools join as the same session even if its old tool server never left the seat. To replace a session that cannot resume, hand the seat over again at the console with `/hand-over SEAT=CLIENT`.
 

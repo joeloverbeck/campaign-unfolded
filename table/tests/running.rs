@@ -13,6 +13,7 @@ use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// A seat file whose bridge reaches the table through a socket that passes every request
@@ -618,6 +619,86 @@ fn a_client_that_ends_while_it_waits_is_told_of_once_as_ended() {
     );
     assert!(!told.contains("stopped waiting"), "{told}");
     owner.leaves();
+}
+
+/// A seat file whose bridge reaches the table through a socket that passes on every request
+/// and answer, but gives the table a wait only once the session has left, as a wait still on
+/// its way when the client ends arrives.
+fn waits_arrive_after_leaving(seat: &Path, folder: &Path) -> PathBuf {
+    let mut launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(seat).unwrap()).expect("A seat file is JSON");
+    let table = PathBuf::from(launch["socket"].as_str().expect("The table's socket"));
+    let late = folder.join("late.sock");
+    let listener = UnixListener::bind(&late).expect("The late socket opens");
+    let left = Arc::new((Mutex::new(false), Condvar::new()));
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let Ok(mut client) = client else {
+                return;
+            };
+            let (table, left) = (table.clone(), left.clone());
+            std::thread::spawn(move || {
+                let mut request = String::new();
+                BufReader::new(&client).read_line(&mut request).unwrap();
+                let op = serde_json::from_str::<Value>(&request).unwrap()["op"].clone();
+                let (gone, told) = &*left;
+                if op == "wait" {
+                    drop(
+                        told.wait_while(gone.lock().unwrap(), |gone| !*gone)
+                            .unwrap(),
+                    );
+                }
+                let mut answering = UnixStream::connect(&table).expect("The table listens");
+                answering.write_all(request.as_bytes()).unwrap();
+                answering.shutdown(Shutdown::Write).unwrap();
+                let mut answer = Vec::new();
+                answering.read_to_end(&mut answer).unwrap();
+                if op == "leave" {
+                    *gone.lock().unwrap() = true;
+                    told.notify_all();
+                }
+                // A bridge that let go of its request reads no answer.
+                let _ = client.write_all(&answer);
+            });
+        }
+    });
+    launch["socket"] = json!(late);
+    let seat = folder.join("late.seat");
+    std::fs::write(&seat, launch.to_string()).unwrap();
+    seat
+}
+
+#[test]
+fn a_client_that_ends_as_it_starts_to_wait_is_told_of_once_and_does_not_join_again() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "ilse", "--hand-over", "garrow"]);
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision 1)");
+    let mut agent = Agent::launch(&waits_arrive_after_leaving(&seat, data.path()));
+    agent.calls("get_context", json!({}));
+
+    agent.sends(json!({"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "wait_for_event", "arguments": {}}}));
+    support::free::ends(agent);
+    owner.sees("Only you see this: Garrow Teague's session has ended.");
+    owner.until_seats("Garrow Teague: handed over, no session holds it yet");
+    let told = owner.everything();
+    owner.leaves();
+    let calls = campaign_table::waits::read(
+        &data
+            .path()
+            .join("campaign-unfolded/original-scene.waits.jsonl"),
+    )
+    .unwrap();
+
+    assert_eq!(
+        told.matches("Only you see this: Garrow Teague's").count(),
+        1,
+        "{told}"
+    );
+    // The session read its seat and left it. A second session would be one that joined again.
+    assert!(calls.iter().any(|call| call.client_ended()), "{calls:#?}");
+    assert!(calls.iter().all(|call| call.session == 1), "{calls:#?}");
 }
 
 /// Send `agent`'s bridge the signal that `kill` calls `name`.
