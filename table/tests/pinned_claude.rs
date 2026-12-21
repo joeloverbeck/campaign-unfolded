@@ -18,6 +18,9 @@
 //! files and sockets a client could reach. No request reaches Anthropic, and nothing
 //! uses the owner's sign-ins.
 //!
+//! Every check here accounts for each request to the model, by what it carries: see
+//! [`Kind`]. One of a kind it does not know, or that the profile turns off, fails it.
+//!
 //! Two more checks pause a PC seat at a running table: the launcher starts the client as
 //! the owner does, and the fake server answers the turn after get_context with a usage
 //! limit, or with a refused sign-in. See "At a usage limit or after a lost sign-in"
@@ -59,6 +62,9 @@ const CLIENT_TOOL_FLAG: &str = "tengu_umber_kestrel";
 const SUGGESTION_FLAG: &str = "tengu_chomp_inflection";
 /// The variable that turns prompt suggestions off, which the control leaves out.
 const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+/// The variable that turns off the client's request for a name for each session, which the
+/// control leaves out.
+const TITLE: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
 /// How long the check watches a session after its turn for a model call nobody asked for.
 /// Against the fake server, 2.1.346 asked for a suggestion 0.05 seconds after the turn.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -397,8 +403,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
 
     // The control: the same session without CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
     // asks the model for a prompt suggestion after its turn, so the checks of calls after
-    // a turn above can fail. It runs last, since `--continue` would find its transcript.
-    // Its trace is kept apart from the seat's.
+    // a turn above can fail. It runs after the resumed session, since `--continue` would
+    // find its transcript. Its trace is kept apart from the seat's.
     let suggesting: Vec<(OsString, OsString)> = session
         .env
         .iter()
@@ -475,6 +481,59 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         "With its files named by their full paths, the client listed in the owner's home:\n{}",
         listed.join("\n")
     );
+
+    // Every request to the model so far, of the seat's session, the resumed one and the
+    // controls, is a turn or the quota request.
+    let received = model.received();
+    assert_eq!(
+        unaccounted(&received, &SEATS_KINDS),
+        Vec::<String>::new(),
+        "A client also asked the model for something the check does not expect"
+    );
+
+    // The control: the same session without CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 asks the
+    // model for a title, so the check above can fail, and for nothing else the check does
+    // not know. Its trace is kept apart from the seat's.
+    let titled: Vec<(OsString, OsString)> = session
+        .env
+        .iter()
+        .filter(|(key, _)| key != TITLE)
+        .cloned()
+        .collect();
+    one_turn(
+        &command_line(&session),
+        &titled,
+        &session.folder,
+        typed,
+        &kept.join("screen-title-control.txt"),
+        &model,
+        &record,
+    );
+    std::fs::rename(&trace, kept.join("strace-title-control.log")).unwrap();
+    std::fs::write(&trace, &seat_trace).unwrap();
+    let control = &model.received()[received.len()..];
+    let bodies: Vec<&Value> = control.iter().map(|request| &request.body).collect();
+    std::fs::write(
+        kept.join("requests-title-control.json"),
+        serde_json::to_string_pretty(&bodies).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        unaccounted(control, &[Kind::Turn, Kind::Quota, Kind::Title]),
+        Vec::<String>::new(),
+        "Without {TITLE}=1 the client also asked the model for something the check does not know"
+    );
+    let titles: Vec<String> = bodies
+        .iter()
+        .filter(|body| kind(body) == Some(Kind::Title))
+        .map(|body| model_and_effort(body))
+        .collect();
+    assert!(
+        !titles.is_empty(),
+        "Without {TITLE}=1 the session asked for no title either, so the check cannot tell \
+         whether the profile turns it off"
+    );
+    println!("Without {TITLE}=1, the client asked for a title: {titles:?}");
 }
 
 /// What each of `turns` last asked the model, shortened.
@@ -824,20 +883,179 @@ fn sign_in_as_a_fake_subscription(home: &Path) {
     std::fs::write(&path, config.to_string()).unwrap();
 }
 
-/// The session's own turns: requests that carry its system prompt with the seat's part,
-/// not the client's side requests such as naming the session. A prompt suggestion carries
-/// the session's conversation, so it counts as one.
+/// What Claude Code asks a model for at a seat, as the check knows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// The session's own turn. A prompt suggestion carries the session's conversation,
+    /// tools and system prompt, so it counts as one.
+    Turn,
+    /// One token, before a session's first turn.
+    Quota,
+    /// A name for the session, from its first line.
+    Title,
+}
+
+/// What a seat's client asks a model for with the launch profile. The profile turns the
+/// title off.
+const SEATS_KINDS: [Kind; 2] = [Kind::Turn, Kind::Quota];
+
+/// What the Messages request `body` asks for, by what it carries; `None` for a kind the
+/// check does not know. Each was read in the requests kept from 2.1.353 on 2026-12-21.
+fn kind(body: &Value) -> Option<Kind> {
+    let offers_tools = body["tools"]
+        .as_array()
+        .is_some_and(|tools| !tools.is_empty());
+    let system: Vec<&str> = body["system"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    let told = |words: &str| system.iter().any(|text| text.contains(words));
+    if offers_tools {
+        return told("campaign-seat tools").then_some(Kind::Turn);
+    }
+    if body["max_tokens"] == 1
+        && body["system"].is_null()
+        && body["messages"] == json!([{"role": "user", "content": "quota"}])
+    {
+        return Some(Kind::Quota);
+    }
+    let fields: Option<Vec<&String>> = body["output_config"]["format"]["schema"]["properties"]
+        .as_object()
+        .map(|fields| fields.keys().collect());
+    (told("You are naming a coding session") && fields.is_some_and(|fields| fields == ["title"]))
+        .then_some(Kind::Title)
+}
+
+/// Whether `request` asks the Messages API for a message, not to count tokens.
+fn asks_a_model(request: &Request) -> bool {
+    request.path.starts_with("/v1/messages")
+        && !request.path.starts_with("/v1/messages/count_tokens")
+}
+
+/// Each request to the model among `received` that is of none of the kinds `known`, with
+/// what it is, its model and effort, and the start of what it carries.
+fn unaccounted(received: &[Request], known: &[Kind]) -> Vec<String> {
+    received
+        .iter()
+        .filter(|request| asks_a_model(request))
+        .filter(|request| !kind(&request.body).is_some_and(|kind| known.contains(&kind)))
+        .map(|request| {
+            let what = kind(&request.body)
+                .map_or("a kind the check does not know".to_owned(), |kind| {
+                    format!("{kind:?}")
+                });
+            let body: String = request.body.to_string().chars().take(4000).collect();
+            format!("{what}, to {}: {body}", model_and_effort(&request.body))
+        })
+        .collect()
+}
+
+/// The model the Messages request `body` names, with its effort.
+fn model_and_effort(body: &Value) -> String {
+    let effort = body["output_config"]["effort"].as_str();
+    format!(
+        "{} at {}",
+        body["model"].as_str().unwrap_or("no model"),
+        effort.map_or("no effort".to_owned(), |effort| format!("{effort} effort"))
+    )
+}
+
+/// The session's own turns among `requests`: see [`Kind::Turn`].
 fn main_turns(requests: &[Value]) -> Vec<Value> {
     requests
         .iter()
-        .filter(|request| {
-            request["tools"].is_array()
-                && request["system"]
-                    .to_string()
-                    .contains("campaign-seat tools")
-        })
+        .filter(|request| kind(request) == Some(Kind::Turn))
         .cloned()
         .collect()
+}
+
+/// The check accounts for each request to the model by what it carries, and shows one it
+/// cannot name: one with the seat's prompt but no tools, one with tools but another prompt,
+/// one that resembles the quota or the title request, and one with no readable body. A
+/// title is shown too, to a check that does not expect one. A request to count tokens asks
+/// for no message.
+#[test]
+fn a_request_to_the_model_of_a_kind_the_check_does_not_know_is_shown() {
+    let request = |path: &str, body: Value| Request {
+        at: 0.0,
+        method: "POST".to_owned(),
+        path: path.to_owned(),
+        headers: Vec::new(),
+        body,
+    };
+    let messages = |body: Value| request("/v1/messages?beta=true", body);
+    let text = |text: &str| json!([{"type": "text", "text": text}]);
+    let tools = json!([{"name": "mcp__campaign-seat__get_context"}]);
+    let seats = text("Use only the campaign-seat tools.");
+    let naming = text("You are naming a coding session so the user can pick it out.");
+    let asks = |field: &str| {
+        json!({"effort": "medium",
+            "format": {"type": "json_schema", "schema": {"properties": {field: {"type": "string"}}}}})
+    };
+    let quota = |words: &str, tokens: u32| {
+        messages(json!({"model": "small", "max_tokens": tokens,
+            "messages": [{"role": "user", "content": words}]}))
+    };
+    let turn = messages(json!({"model": "seats", "system": seats, "tools": tools}));
+    let title = messages(json!({"model": "small", "system": naming, "tools": [],
+        "output_config": asks("title")}));
+
+    let known = [
+        turn.clone(),
+        quota("quota", 1),
+        request("/v1/messages/count_tokens", json!({"model": "seats"})),
+    ];
+    assert_eq!(unaccounted(&known, &SEATS_KINDS), Vec::<String>::new());
+    let named = [turn, title.clone()];
+    assert_eq!(
+        unaccounted(&named, &[Kind::Turn, Kind::Title]),
+        Vec::<String>::new()
+    );
+    let shown = unaccounted(&[title], &SEATS_KINDS);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].starts_with("Title, to small at medium effort: "),
+        "{shown:?}"
+    );
+
+    let every = [Kind::Turn, Kind::Quota, Kind::Title];
+    for (what, stranger) in [
+        (
+            "the seat's prompt with no tools",
+            messages(json!({"model": "seats", "system": seats, "tools": []})),
+        ),
+        (
+            "tools with another prompt",
+            messages(json!({"model": "seats", "system": naming, "tools": tools})),
+        ),
+        ("another word than quota", quota("ping", 1)),
+        ("more than one token", quota("quota", 2)),
+        (
+            "the title's prompt for another field",
+            messages(json!({"model": "small", "system": naming, "output_config": asks("recap")})),
+        ),
+        (
+            "a title by another prompt",
+            messages(
+                json!({"model": "small", "system": text("Summarize the session."),
+                "output_config": asks("title")}),
+            ),
+        ),
+        ("no readable body", messages(Value::Null)),
+        (
+            "another path under messages",
+            request("/v1/messages/other", json!({"model": "small"})),
+        ),
+    ] {
+        let shown = unaccounted(&[stranger], &every);
+        assert_eq!(shown.len(), 1, "{what} was let pass");
+        assert!(
+            shown[0].starts_with("a kind the check does not know, to "),
+            "{what}: {shown:?}"
+        );
+    }
 }
 
 /// A folder the client opens in the owner's home is marked opened, or listed when the same
@@ -1148,6 +1366,11 @@ fn the_pinned_claude_code_with_a_lost_sign_in_pauses_its_seats_decision_and_move
 fn paused(stop: Stop) {
     let observed = pause(&ClaudeCode, stop);
     let mut problems = observed.problems();
+    problems.extend(
+        unaccounted(&observed.received, &SEATS_KINDS)
+            .into_iter()
+            .map(|request| format!("Claude Code also asked the model for {request}")),
+    );
     // Only the fake server was reached, with the subscription's sign-in.
     for request in &observed.received {
         if request.header("x-api-key").is_some() {
@@ -1243,7 +1466,7 @@ impl PausedClient for ClaudeCode {
                         "error_description": "Refresh token not found or invalid"}),
                 );
             }
-            if !ClaudeCode.is_messages(request) {
+            if !asks_a_model(request) {
                 return answering(request);
             }
             if ClaudeCode.is_turn(request) && tool_result(&request.body).is_some() {
@@ -1318,19 +1541,11 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     }
 
     fn is_turn(&self, request: &Request) -> bool {
-        self.is_messages(request) && main_turns(std::slice::from_ref(&request.body)).len() == 1
+        asks_a_model(request) && kind(&request.body) == Some(Kind::Turn)
     }
 
     fn returned(&self, request: &Request) -> Option<String> {
         tool_result(&request.body)
-    }
-}
-
-impl ClaudeCode {
-    /// Whether `request` asks the Messages API for a message, not to count tokens.
-    fn is_messages(&self, request: &Request) -> bool {
-        request.path.starts_with("/v1/messages")
-            && !request.path.starts_with("/v1/messages/count_tokens")
     }
 }
 
@@ -1397,6 +1612,12 @@ exec {real} "$@"
     // prepared part and tools, fails the free PC's check, so the check can fail.
     let control = seat("maren", Role::Pc, Role::FreePc);
 
+    // The control's session included: no seat's client asks the model for anything else.
+    assert_eq!(
+        unaccounted(&model.received(), &SEATS_KINDS),
+        Vec::<String>::new(),
+        "A client also asked the model for something the check does not expect"
+    );
     assert_eq!(pc.problems(), Vec::<String>::new(), "The free PC's seat");
     assert_eq!(gm.problems(), Vec::<String>::new(), "The free GM's seat");
     if let Some(why) = control.not_a_control() {

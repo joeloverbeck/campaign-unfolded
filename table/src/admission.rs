@@ -269,6 +269,31 @@
 //! the seat's model, and `EndConversation` is described as for a user who asks to end the
 //! conversation permanently. The next live run confirms the subscription route.
 //!
+//! Beside a seat's turns, Claude Code 2.1.353 made two calls to a model in that check, read
+//! on 2026-12-21 (#152). The requests kept from 2.1.351's check hold both too:
+//! - *The title*: a request for a name for the session, from the first line typed. It offers
+//!   no tools, its system prompt opens "You are naming a coding session", and it asks for one
+//!   field, `title`. Against the fake model server it went to the seat's own model,
+//!   `claude-opus-5-5`, at medium effort, twice in a session of one turn. Nobody has seen the
+//!   request on the subscription. What is known there: the sessions page says it goes to "the
+//!   small/fast model, normally a Haiku-class model"; and #152 records that the client's own
+//!   totals name Haiku 5.5 in all 35 conversations kept until that day, from 2.1.346 on. In
+//!   the two of the live run of 2026-12-21 (#117), the amount was the same, with 16 tokens of
+//!   output. Its effort there is not known.
+//! - *The quota request*: one token, before the first turn, which 2.1.353 sends to
+//!   `claude-haiku-4-5-20251001` with no effort. The live totals name no Haiku 4.5.
+//!
+//! The profile turns the title off with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`. The
+//! environment-variable page, read the same day, says that it stops updates of the
+//! terminal's title, "also skips the background small/fast-model request that generates a
+//! session title", and turns off status reports to the terminal; the sessions page says that
+//! a terminal session then gets no title. The table reads neither the terminal's title nor
+//! its status, and a seat resumes with `--continue`, not by a title. With the variable, the
+//! check saw no such request, and both turns of the seat's session were those of its control
+//! without the variable, but for the session's identifier. The check fails on any request to
+//! the model but a turn and the quota request; its control must ask for a title. The next
+//! live run shows whether Haiku leaves the client's totals.
+//!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
 //! `--version`, `--profile`, `-C/--cd`, `resume --last` and `login status`, as the
@@ -823,6 +848,11 @@ impl Host {
                 // table never sees. The variable outranks the `promptSuggestionEnabled`
                 // setting. See `docs/what-clients-do-at-a-seat.md`.
                 ("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "false".into()),
+                // No name for the session: a model call beside its turns, to a small model
+                // and not the seat's. The variable also stops the client from setting the
+                // terminal's title or reporting its status there, which the table reads
+                // nowhere. See `docs/what-clients-do-at-a-seat.md`.
+                ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1".into()),
                 // No plugin marketplace registers itself in the seats' home.
                 (
                     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
