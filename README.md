@@ -270,7 +270,7 @@ A shorter passage, such as a heading, a label or a one-word reply, is too short 
 
 Use the [party archive inventory](docs/foundation/private-data.md#inspecting-a-private-party-archive) for a spoiler-free readback of an owner-supplied ZIP. Its regression tests run on invented documents with `cargo test --locked --manifest-path tools/party-readback/Cargo.toml`.
 
-Run `scripts/check-workspace` to check the Rust workspace. It runs formatting, Clippy and the tests. It also confirms that every unfolded-tabletop package comes from one revision, that the lockfile holds the window's Bevy at one version and one wgpu with unfolded-tabletop's `wgpu-hal`, and that the table's package reaches no Bevy.
+Run `scripts/check-workspace` to check the docs and the Rust workspace. It runs `scripts/check-docs`, formatting, Clippy and the tests. It also confirms that every unfolded-tabletop package comes from one revision, that the lockfile holds the window's Bevy at one version and one wgpu with unfolded-tabletop's `wgpu-hal`, and that the table's package reaches no Bevy.
 
 Run `scripts/real-window` to see, in the real window on an X11 display, that an idle window shows a new entry by itself. A scripted seat speaks at a running table while the window receives no input, and the window's pixels, read through unfolded-tabletop's window reader, must show the say within 10 seconds. Its control, the same run with the window's waker turned off, must not show the say in that time, and must show it once the window is exposed.
 
@@ -280,7 +280,7 @@ It runs the window as an X11 client on an isolated display that Xvfb serves, so 
 
 Hosted CI does not run it. `scripts/check-workspace` runs it when the branch changes the window against `origin/main`.
 
-Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a path under `docs/` or `art/` that code names and that does not exist. CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
+Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a path under `docs/` or `art/` that code names and that does not exist. `scripts/check-workspace` runs it before any build, and CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
 
 ## Licensing and upstream material
 
