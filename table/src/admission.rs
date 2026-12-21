@@ -1738,7 +1738,7 @@ fn share_sign_in(root: &Path, home: &Path) -> Result<(), String> {
 }
 
 /// The seats' Codex home's own configuration: subscription sign-in only, the OpenAI
-/// provider, no shell, web, apps, plugins, subagents, skills or ancestor project
+/// provider, no shell, web, apps, plugins, subagents, skills, recaps or ancestor project
 /// discovery, and a read-only sandbox that never asks.
 const CODEX_BASE: &str = "# The seats' Codex home, written by Campaign Unfolded's table.
 forced_login_method = \"chatgpt\"
@@ -1776,6 +1776,11 @@ enabled = false
 
 [tools.experimental_request_user_input]
 enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
 
 # The client's own thread tools take this name. A server of that name, which never runs,
 # keeps them from becoming a tool server; the client then offers fewer of them.

@@ -1338,6 +1338,9 @@ fn a_codex_seat_calls_its_tools_directly_with_no_tool_that_reads_files_or_waits_
         "[skills.bundled]\nenabled = false\n",
         "[agents]\nenabled = false\n",
         "[tools.experimental_request_user_input]\nenabled = false\n",
+        // On by default: the window would ask the model for a recap, on the plan's quota,
+        // once the owner had been away for 30 minutes.
+        "[tui]\nauto_recap = false\n",
         // The client's own thread tools give way to a server of their name that never runs.
         "[mcp_servers.codex_tui]\ncommand = \"false\"\nenabled = false\n",
     ] {
