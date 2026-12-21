@@ -453,7 +453,8 @@ def seats(closed):
                   f"{at(each.stat().st_mtime)}")
             print("".join(f"    typed: {line!r}\n" for line in lines), end="")
             answered, others = models(kept)
-            print(f"    replies by model: {answered or 'not known'}; others in its totals: {others}")
+            print(f"    replies by model: {answered or 'not known'}; "
+                  f"others in its totals: {others}")
             print(f"    beyond its seat's own tools: offered {beyond(offered)}; "
                   f"called {beyond(called)}")
             if not lines:
