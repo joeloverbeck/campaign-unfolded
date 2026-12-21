@@ -46,7 +46,7 @@ Then make the run's own folder, from the checkout, and take the three files the 
 RUN=~/.local/share/campaign-117
 install -d -m 700 "$RUN"
 for file in start window drive; do
-  rm -f "$RUN/$file"
+  rm -f "${RUN:?}/${file:?}"
   awk -v mark="<!-- file: $file -->" '
     $0 == mark { found = 1; next }
     found == 1 && /^```/ { found = 2; next }
@@ -594,7 +594,7 @@ Judge Codex by the first two rows alone. By its source it does not end when it f
 
 `drive` reads the form that conversations of Codex 0.177.3, 0.177.4 and 0.179.0 and of Claude Code 2.1.346, 2.1.348 and 2.1.353 have. If it says `not found:` of a typed line that a client's screen shows, or of the tools offered, that client now keeps another form: judge the lines by the screens, and report the tools as not known.
 
-**What woke each seat.** `campaign-table --waits`, in [step 9](#9-after-the-run), gives each wake with its time and cause, and `commands.txt` the time of each of your commands, which places the wake in its step. Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat, and the table closing or the client ending is no wake. Its session numbers are no sign of a fresh session: a client that is brought back gets a new number either way.
+**What woke each seat.** `campaign-table --waits`, in [step 9](#9-after-the-run), gives each wake with its time and cause, and `commands.txt` the time of each of your commands, which places the wake in its step. Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat, and the table closing or the client ending is no wake. The report's session numbers are no sign of a fresh session: a client that comes back in its own session may keep its number or get another. A wait `answered at once: woken` names no cause. Something was already there for the seat: work, such as a second question, the answer to its own question, or the end of the scene. The other seats' calls just before it show which, or your own in `commands.txt`, since `--waits` leaves out what you do at the window.
 
 ### 1. Start
 
