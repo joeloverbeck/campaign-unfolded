@@ -164,7 +164,7 @@ Since 0.179.0 the task list that `/agents` opens in a Codex window also holds yo
 
 ### The warning in a Codex seat's status line
 
-A Codex seat's window shows `⚠ 1 warning` in its status line, as in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) with 0.179.0. Opened with F2 in that day's stand-in check, of a PC's seat and a GM's, it read `Running without the shared background server: --profile requires embedded mode.` That is as intended: each seat starts with a profile of its own, and so runs no server that other sessions could join. A second warning, or another text, is news.
+A Codex seat's window shows `⚠ 1 warning` in its status line, as in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) with 0.179.0. Opened with F2 in that day's stand-in check, of a PC's seat and a GM's, it read `Running without the shared background server: --profile requires embedded mode.` That is as intended: each seat starts with a profile of its own, and so runs no server that other sessions could join. A second warning, or another text, is news: `scripts/check-clients codex` fails on one in its own sessions, and one in a live run is a finding.
 
 ### A Codex seat's home across hand-overs
 

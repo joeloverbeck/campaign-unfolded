@@ -25,8 +25,8 @@
 //!   the PC's conversation from the GM's session: each Codex seat has its own home;
 //! - that while the seat server holds `wait_for_event` no request reaches the model, and
 //!   the wait returns the server's answer, not a timeout;
-//! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
-//!   window shows on F2;
+//! - that Codex warns at startup of its one known reason, the seat's `--profile`, and of
+//!   nothing else, such as a deprecated key, in the warnings its window shows on F2;
 //! - that a seat's window, its task list opened with `/agents`, asks nothing of the host of
 //!   the owner's Codex Cloud tasks, by a proxy that must see its sign-in, with a control that
 //!   strips `tui_multi_backend = false` and must ask it.
@@ -41,7 +41,7 @@
 //! variables, removes its `/tmp/seat-*` runtime folder on exit, touches no owner home bait
 //! outside the table's data folder (including a planted ancestor `.git/HEAD`,
 //! `.codex/config.toml`, and `.agents/skills/owner-bait/SKILL.md`), injects no
-//! `<skills_instructions>` or bait into model requests, and emits no deprecation warnings; a
+//! `<skills_instructions>` or bait into model requests, and shows no warning but the known one; a
 //! fresh `--launch` control afterwards confirms the prior conversation does not appear without
 //! `--resume`, and a built-in unhardened negative control (stripping `project_root_markers =
 //! []`, `[skills]`, and `[skills.bundled]` from a scratch copy of the seat home while keeping
@@ -1532,7 +1532,8 @@ fn close_terminal(terminal: &Terminal, label: &str) {
 }
 
 /// Check the saved screen and warnings files of a Codex session: fail if either is missing
-/// or empty, if startup warnings failed to open, or if any deprecation warning was shown.
+/// or empty, if the startup warnings did not open, or if Codex showed any but
+/// [`STARTUP_WARNING`], such as one of a deprecated key.
 fn check_warnings(screen: &Path, problems: &mut Vec<String>) {
     let Ok(shown) = std::fs::read_to_string(screen) else {
         problems.push(format!("No screen captured at {}.", screen.display()));
@@ -1557,18 +1558,44 @@ fn check_warnings(screen: &Path, problems: &mut Vec<String>) {
         ));
         return;
     }
-    if shown.to_lowercase().contains("f2 to view") && !warnings.contains("Warnings ·") {
+    let views = warning_views(&warnings);
+    if views.is_empty() {
         problems.push(format!(
-            "Codex showed startup warnings, but its warnings view never opened, in {}",
+            "Codex showed no startup warning, or its warnings view never opened, in {}",
             warnings_path.display()
         ));
     }
-    if warnings.to_lowercase().contains("deprecated") {
+    let expected = format!("Warnings · 1 of 1 · Startup: {STARTUP_WARNING}");
+    if let Some(other) = views.iter().find(|view| **view != expected) {
         problems.push(format!(
-            "Codex warns of a deprecated key in the profile, in {}",
+            "Codex warns of something other than the one warning every seat shows, in {}: {other}",
             warnings_path.display()
         ));
     }
+}
+
+/// The one warning Codex 0.179.0 shows as a seat starts: it runs with a profile of its own.
+const STARTUP_WARNING: &str =
+    "Running without the shared background server: --profile requires embedded mode.";
+
+/// Each view of a startup warning in `captured`, the screens kept after F2: its heading,
+/// which counts the warnings, and its text up to the line of keys below it.
+fn warning_views(captured: &str) -> Vec<String> {
+    let mut lines = captured
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let mut views = Vec::new();
+    while let Some(line) = lines.next() {
+        if line.starts_with("Warnings ·") {
+            let text: Vec<&str> = lines
+                .by_ref()
+                .take_while(|line| !line.contains("esc dismiss"))
+                .collect();
+            views.push(format!("{line}: {}", text.join(" ")));
+        }
+    }
+    views
 }
 
 /// Verify an `strace` log: fail if missing, empty, containing no `connect(` syscall, or
@@ -2885,8 +2912,8 @@ fn base64url(bytes: &[u8]) -> String {
 fn verify_judges() {
     let dir = tempfile::tempdir().expect("A scratch folder");
 
-    // Finding 1: check_warnings rejects empty screen, empty warnings, and unopened F2 view,
-    // and accepts a non-empty screen + opened warnings view without deprecations.
+    // Finding 1: check_warnings rejects empty screen, empty warnings, unopened F2 view and any
+    // warning but the known one, and accepts that one alone.
     let empty_screen = dir.path().join("empty.txt");
     std::fs::write(&empty_screen, "   \n").unwrap();
     std::fs::write(empty_screen.with_extension("warnings"), "ok\n").unwrap();
@@ -2923,19 +2950,55 @@ fn verify_judges() {
         "F2 prompt without opened warnings view must fail check_warnings: {problems:?}"
     );
 
-    let ok_screen = dir.path().join("ok.txt");
-    std::fs::write(&ok_screen, "1 warning · f2 to view\n").unwrap();
-    std::fs::write(
-        ok_screen.with_extension("warnings"),
-        "Warnings · 1 of 1 · Startup\nRunning without shared server.\n",
-    )
-    .unwrap();
+    let unwarned = dir.path().join("unwarned.txt");
+    std::fs::write(&unwarned, "• done\n").unwrap();
+    std::fs::write(unwarned.with_extension("warnings"), "• done\n").unwrap();
     let mut problems = Vec::new();
-    check_warnings(&ok_screen, &mut problems);
+    check_warnings(&unwarned, &mut problems);
+    assert!(
+        problems.iter().any(|p| p.contains("no startup warning")),
+        "a screen that names no warning must fail check_warnings: {problems:?}"
+    );
+
+    // One warning as Codex 0.179.0 lays it out on F2, one view after another. No run has
+    // shown two: their headings here are assumed from that one's.
+    let warned = |views: &[(&str, &str)]| {
+        let shown = dir.path().join("shown.txt");
+        std::fs::write(&shown, "⚠ 1 warning · f2 to view\n").unwrap();
+        let views: String = views
+            .iter()
+            .map(|(heading, text)| {
+                format!(
+                    "• done\n\n  Warnings · {heading} · Startup\n\n  {text}\n\n\n  \
+                     k keep & next · esc dismiss & close · ^o copy\n"
+                )
+            })
+            .collect();
+        std::fs::write(shown.with_extension("warnings"), views).unwrap();
+        let mut problems = Vec::new();
+        check_warnings(&shown, &mut problems);
+        problems
+    };
+    let known = "Running without the shared background server: --profile requires embedded mode.";
+    let deprecated = "`tools.sleep` is deprecated and will be removed.";
+    let problems = warned(&[("1 of 1", known), ("1 of 1", known)]);
     assert!(
         problems.is_empty(),
-        "valid screen/warnings must pass check_warnings: {problems:?}"
+        "the one known warning must pass check_warnings: {problems:?}"
     );
+    for views in [
+        &[("1 of 1", deprecated)][..],
+        &[("1 of 1", "Running without the shared background server.")],
+        &[("1 of 2", known), ("2 of 2", deprecated)],
+        // A second warning that the kept views did not reach.
+        &[("1 of 2", known)],
+    ] {
+        let problems = warned(views);
+        assert!(
+            problems.iter().any(|p| p.contains("other than the one")),
+            "{views:?} must fail check_warnings: {problems:?}"
+        );
+    }
 
     // Finding 2: check_trace rejects missing, empty, no-connect, and strayed traces, and
     // accepts a loopback-only connect trace.
