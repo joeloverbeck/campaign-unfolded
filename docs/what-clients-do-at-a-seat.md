@@ -84,9 +84,17 @@ Only a live run in which a seat ends a turn and stays open can show that none co
 
 ### A name for each session, and a quota request
 
-Claude Code 2.1.353 also asks a model to name each session: a call beside the seat's turns, on your plan's quota, that offers no tools and never reaches the table. Against the fake model server it goes to the seat's own model. On the subscription it very likely goes to Haiku 5.5: in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319), the client's own totals showed the same small Haiku amount in each of its two conversations, but nobody has seen that request itself. [#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152) holds the evidence and is to settle the call.
+Claude Code asks a model to name each session: a call beside the seat's turns, on your plan's quota, that offers no tools and never reaches the table. The profile turns it off with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`.
+
+Claude Code's documentation says that the variable skips this request, and names two other effects: the client no longer sets the terminal's title, nor reports its status there. The table uses neither.
+
+The fake-server check fails if a session, fresh or resumed, asks for a name; its control, the same session without the variable, must ask for one. On 2026-12-21, 2.1.353 asked for none with the variable, and the seat's turns were the same as without it.
+
+Without the variable, the call goes to the seat's own model at medium effort against the fake model server. On your subscription it very likely went to Haiku 5.5, not the seat's model: the documentation names a Haiku-class model, and in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) the client's own totals showed the same small Haiku amount in each of its two conversations. Nobody has seen that request itself. No live run has yet shown Haiku gone from the totals. [#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152) holds the evidence.
 
 Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server on 2026-12-21, 2.1.353 named Haiku 4.5 for it. The live run's totals name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
+
+The fake-server check fails on any request to the model but a seat's turn and this one, and shows it.
 
 ### Your email address
 

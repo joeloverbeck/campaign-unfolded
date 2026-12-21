@@ -370,6 +370,27 @@ fn a_claude_code_seat_switches_prompt_suggestions_off() {
     }
 }
 
+/// Claude Code's request for a name for each session, a model call beside its turns that
+/// the table never sees, is off in fresh and resumed sessions; see
+/// `docs/what-clients-do-at-a-seat.md`. The pinned check (`tests/pinned_claude.rs`)
+/// observes that no such call is made.
+#[test]
+fn a_claude_code_seat_switches_the_sessions_title_off() {
+    let machine = Machine::new().confirmed();
+    let (launch, folder) = (machine.launch_file(), machine.folder());
+    let seat = seat(&machine, &launch, &folder);
+
+    let fresh = admission::prepare(Client::ClaudeCode, &seat, &machine.host).unwrap();
+    let resumed = admission::resume(Client::ClaudeCode, &seat, &machine.host).unwrap();
+
+    for session in [&fresh, &resumed] {
+        assert_eq!(
+            env_of(session, "CLAUDE_CODE_DISABLE_TERMINAL_TITLE").as_deref(),
+            Some("1")
+        );
+    }
+}
+
 /// No session is given the owner's session bus, runtime folder or display; see
 /// `docs/what-clients-do-at-a-seat.md`.
 #[test]
