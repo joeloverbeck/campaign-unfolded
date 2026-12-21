@@ -15,7 +15,7 @@ Flag:
 
 ## A pin move's record is whole
 
-The record of a pin move, in the doc comment of `table/src/admission.rs`, holds each part that steps 1 and 3 of [Moving a pin](docs/agents/clients.md#moving-a-pin) list. Flag a move record that lacks one.
+The record of a pin move, in [`docs/agents/pin-moves.md`](docs/agents/pin-moves.md), holds each part that steps 1 and 3 of [Moving a pin](docs/agents/clients.md#moving-a-pin) list. Flag a move record that lacks one.
 
 ## A text search must stay quiet on near-misses
 
