@@ -4,11 +4,12 @@
 //! it: which seat and client, when it was asked and answered, whether the seat had
 //! anything to act on, and how it ended. For a wait the table held, that is when the wait
 //! started and ended and what ended it: what reached the seat and whose move it was, or
-//! that the client stopped waiting. It also counts the lines that reached the seat while
-//! the wait was held without waking it, because the seat had had its say. Calls made
-//! while the seat had nothing to act on are what an idle session costs, as far as the
-//! table can see. Words the table accepts from a seat are play, never idle; a refused
-//! call is counted, and so are words not said because the seat had had its say.
+//! that the client stopped waiting or ended. In a prepared scene, it also counts the lines
+//! that reached the seat while the wait was held without waking it, because the seat had
+//! had its say. Calls made while the seat had nothing to act on are what an idle session
+//! costs, as far as the table can see. Words the table accepts from a seat are play, never
+//! idle; a refused call is counted, and so are words not said because the seat had had its
+//! say.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts, and in free
 //! play the beat the answer showed, the PCs whose say it still waited for, and whether a
@@ -103,7 +104,7 @@ mod outcome {
     pub const REFUSED: &str = "refused";
     /// Refused, as the seat had been handed to a new controller.
     pub const SUPERSEDED: &str = "superseded";
-    /// Refused, as the session had left its seat.
+    /// Refused, as the session had left its seat, or a held wait ended as it left.
     pub const LEFT: &str = "left";
     /// The client stopped waiting.
     pub const HUNG_UP: &str = "hung up";
@@ -129,9 +130,10 @@ impl Call {
         self.op == Op::Leave
     }
 
-    /// Whether the table refused the call, with why in the owner's words.
+    /// Whether the table refused the call, with why in the owner's words. A wait it held
+    /// until the session left its seat was not refused: its client ended while it waited.
     pub fn refusal(&self) -> Option<&'static str> {
-        if self.client_ended() {
+        if self.client_ended() || (self.held && self.outcome == outcome::LEFT) {
             return None;
         }
         match self.outcome.as_str() {
@@ -501,9 +503,10 @@ pub const UNSEEN: &str = "These lines cannot show a model turn that called no to
      reached the table, or what the provider metered. Look for those in the client's own \
      session record and on the account's usage page.";
 
-/// The calls in words for the owner: by client, then seat, each in the order it was
-/// asked, with what each wait cost.
-pub fn report(calls: &[Call]) -> String {
+/// The calls at the table kept in `store`, in words for the owner: by client, then seat, each
+/// in the order it was asked, with what each wait cost. The store is only read.
+pub fn report(store: &Path, calls: &[Call]) -> Result<String, String> {
+    let prepared = crate::store::holds_prepared_scene(store)?;
     let mut groups: Vec<(Option<Client>, &str, Vec<&Call>)> = Vec::new();
     for call in calls {
         match groups
@@ -530,12 +533,12 @@ pub fn report(calls: &[Call]) -> String {
             }
             out.push_str(&format!("    {}\n", line(call)));
         }
-        out.push_str(&summary(&group));
+        out.push_str(&summary(&group, prepared));
     }
     out.push('\n');
     out.push_str(UNSEEN);
     out.push('\n');
-    out
+    Ok(out)
 }
 
 /// One call in words. An idle call that was not a held wait is marked `!`.
@@ -596,8 +599,10 @@ fn line(call: &Call) -> String {
 /// report counts the waits woken after at least this long.
 const LONG_WAIT: u64 = 30 * 60 * 1000;
 
-/// The held waits, idle calls and calls after the scene ended of one client's seat.
-fn summary(group: &[&Call]) -> String {
+/// The held waits, idle calls and calls after the scene ended of one client's seat. Only a
+/// `prepared` scene has a floor, so only there can a seat have had its say: elsewhere no
+/// line that woke nobody is counted, and to say there were none would be untrue.
+fn summary(group: &[&Call], prepared: bool) -> String {
     let held: Vec<&&Call> = group
         .iter()
         .filter(|call| call.op == Op::Wait && call.held)
@@ -631,6 +636,7 @@ fn summary(group: &[&Call]) -> String {
     let withheld: usize = held.iter().map(|call| call.withheld).sum();
     let quieted = held.iter().filter(|call| call.withheld > 0).count();
     out.push_str(&match withheld {
+        0 if !prepared => String::new(),
         0 => "  Lines that reached a held wait without waking it, as the seat had had its say: \
               none.\n"
             .to_owned(),

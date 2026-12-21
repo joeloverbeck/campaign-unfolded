@@ -635,6 +635,51 @@ fn a_pc_that_waits_while_it_owes_its_say_is_answered_at_once_with_its_say() {
     assert!(!garrow.contains("woken by"), "{report}");
 }
 
+#[test]
+fn the_report_of_waits_in_free_play_claims_no_count_of_lines_that_woke_nobody() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    opens(&mut gm, 1, MILL);
+    acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    let garrow_waits = waits(garrow);
+    until_sessions_wait(&mut owner, 1);
+    // Maren's words reach Garrow's held wait and do not wake it: the scene's end does.
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "words": "I watch the wheel.", "pass": true}),
+    );
+    until_sessions_wait(&mut owner, 1);
+    owner.types("/stop");
+    owner.sees(ENDED);
+    let (garrow, woken) = garrow_waits.join().unwrap();
+    drop((gm, garrow, maren));
+    owner.leaves();
+
+    assert!(woken.contains("I watch the wheel."), "{woken}");
+    // A sitting's report names its store and no kind of scene, as the runbooks do.
+    let store = data.path().join("campaign-unfolded/free-play.sqlite");
+    let named = std::process::Command::new(env!("CARGO_BIN_EXE_campaign-table"))
+        .arg("--waits")
+        .arg("--store")
+        .arg(&store)
+        .output()
+        .expect("The table reports");
+    assert!(named.status.success(), "{named:?}");
+    for report in [
+        reports(data.path(), "--waits"),
+        String::from_utf8(named.stdout).unwrap(),
+    ] {
+        let garrow = &report[at(&report, "seat garrow:")..];
+        let garrow = &garrow[..at(garrow, "\n\n")];
+        assert!(garrow.contains("Waits held: 1; woken: 1;"), "{report}");
+        assert!(
+            !report.contains("Lines that reached a held wait"),
+            "{report}"
+        );
+    }
+}
+
 /// A table of free play in this process, on a clock that moves only when the test moves
 /// it, as `tests/waiting.rs` keeps one for the prepared scene: the binary always tells the
 /// time by the system's clock.

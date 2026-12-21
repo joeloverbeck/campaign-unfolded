@@ -584,6 +584,42 @@ fn a_client_that_ends_its_tool_servers_input_as_it_terminates_it_tells_the_owner
     owner.leaves();
 }
 
+#[test]
+fn a_client_that_ends_while_it_waits_is_told_of_once_as_ended() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "ilse", "--hand-over", "garrow"]);
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision 1)");
+
+    // A client that is killed closes its tool server's input; one that quits as Codex
+    // 0.179.0 does sends it SIGTERM as well.
+    for terminated in [false, true] {
+        let mut agent = Agent::launch(&seat);
+        agent.calls("get_context", json!({}));
+        agent.sends(json!({"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+            "params": {"name": "wait_for_event", "arguments": {}}}));
+        owner.until_seats("Garrow Teague: handed over, held by a session: waiting");
+        if terminated {
+            signal(&agent, "-STOP");
+            agent.requests = None;
+            signal(&agent, "-TERM");
+            signal(&agent, "-CONT");
+        }
+        support::free::ends(agent);
+        owner.sees("Only you see this: Garrow Teague's session has ended.");
+        owner.until_seats("Garrow Teague: handed over, no session holds it yet");
+    }
+
+    let told = owner.everything();
+    assert_eq!(
+        told.matches("Only you see this: Garrow Teague's").count(),
+        2,
+        "One notice for each of the two clients that ended:\n{told}"
+    );
+    assert!(!told.contains("stopped waiting"), "{told}");
+    owner.leaves();
+}
+
 /// Send `agent`'s bridge the signal that `kill` calls `name`.
 fn signal(agent: &Agent, name: &str) {
     let sent = Command::new("kill")

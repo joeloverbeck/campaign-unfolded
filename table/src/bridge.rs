@@ -473,7 +473,7 @@ pub fn serve(
         output.flush()
     };
     let held: Mutex<HashMap<String, Held>> = Mutex::new(HashMap::new());
-    std::thread::scope(|scope| {
+    let served = std::thread::scope(|scope| {
         let read = (|| -> io::Result<()> {
             for line in input.lines() {
                 let line = line?;
@@ -514,9 +514,10 @@ pub fn serve(
                             Ok(answer) => rendered(&answer),
                             Err(reason) => tool_result(&reason, true),
                         };
-                        held.lock().expect("Not poisoned").remove(&id.to_string());
-                        // A cancelled request is answered by nobody.
-                        if !stop.load(Ordering::SeqCst) {
+                        // Nobody is answered once the request is cancelled or the client
+                        // has gone: either takes the wait from those held.
+                        let awaited = held.lock().expect("Not poisoned").remove(&id.to_string());
+                        if awaited.is_some() {
                             let _ = write(&result(&id, answer));
                         }
                     });
@@ -529,14 +530,19 @@ pub fn serve(
             Ok(())
         })();
         // The client has gone: nobody reads what a held wait would tell, and the seat is
-        // free for the session that plays it next.
-        for (_, Held(stop)) in held.lock().expect("Not poisoned").drain() {
+        // free for the session that plays it next. The session leaves before it lets go of
+        // its waits, so that the table hears that the client ended, and not first that one
+        // still open stopped waiting.
+        let waits = std::mem::take(&mut *held.lock().expect("Not poisoned"));
+        bridge.seat.leave(gateway);
+        for Held(stop) in waits.into_values() {
             stop.store(true, Ordering::SeqCst);
         }
         read
-    })?;
+    });
+    // A wait that was still being sent as the session left may have joined the table again.
     bridge.seat.leave(gateway);
-    Ok(())
+    served
 }
 
 fn ask(gateway: &mut impl Gateway, request: &Value) -> Result<Value, String> {

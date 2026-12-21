@@ -182,7 +182,7 @@ These checks start model turns and use your subscription, so they run only when 
 
 A decision stays open however long its player takes. While the table waits, the scene, its fiction and everyone's options stay as they are. A waiting session is woken only when something reaches its seat, and nothing asks a model whether anything happened.
 
-If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one.
+If a seat's client breaks its wait, as an interruption or the 24-hour tool timeout does, or the client closes, the console tells you at once, and only you. A client that closes while it waits is told of once, as closed. It shows the words to type in the session if it is still open. For a closed client, it shows `campaign-seat --resume FILE`, which continues the seat's own session where it stopped, and `--launch`, which starts a fresh one.
 
 A resumed session starts idle in either client: type the line the launcher shows into its window. Each client keeps its session's identifier when it resumes, so the seat's tools join as the same session even if its old tool server never left the seat. To replace a session that cannot resume, hand the seat over again at the console with `/hand-over SEAT=CLIENT`.
 
@@ -192,7 +192,7 @@ While it runs, the table keeps your diagnostics of the seats' waits and calls be
 
 Words the table accepts from a seat, a PC's in character or the GM's narration, are play and never count as idle; a refused call, such as a choice on a stale decision, counts. Words a seat sends after it has had its say read `not said, as it had had its say`, and always count as idle, even when lines it had not seen were waiting for it: the call did nothing, and those lines were not its to answer yet.
 
-A held wait that other seats' lines reached without waking it, because its seat had had its say, says how many reached it before it was woken or ended, and the report totals them for each seat under `Lines that reached a held wait without waking it`.
+In a prepared scene, a held wait that other seats' lines reached without waking it, because its seat had had its say, says how many reached it before it was woken or ended, and the report totals them for each seat under `Lines that reached a held wait without waking it`. Free play counts none of these, so its report leaves that line out; each wait there says how many new lines it was woken with.
 
 When the scene ends, the table tells every seat that there is nothing more to wait for, so a call a seat makes after that with nothing new to see is the client not stopping rather than what waiting costs: the report counts it apart, under `Calls after the scene ended`. A seat's tool server leaving when its client ends is shown but is not a call of the model's, so it never counts.
 
