@@ -27,8 +27,8 @@
 //! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
 //!   window shows on F2;
 //! - that a seat's window, its task list opened with `/agents`, asks nothing of the host of
-//!   the owner's Codex Cloud tasks, with a control that strips `tui_multi_backend = false`
-//!   and must ask it.
+//!   the owner's Codex Cloud tasks, by a proxy that must see its sign-in, with a control that
+//!   strips `tui_multi_backend = false` and must ask it.
 //!
 //! It also checks `campaign-seat --resume` with the pinned Codex against a running table:
 //! a PC seat and a GM seat start with `--launch`, the table and GM client close, the table
