@@ -184,7 +184,7 @@ The client also calls the model by itself, on the plan's quota, in short-lived t
 *The recap* is off since [#149](https://github.com/joeloverbeck/campaign-unfolded/issues/149): the profile sets `[tui] auto_recap = false`. `CAMPAIGN_CODEX_LIVE=recap` runs the part of `tests/codex_live.rs` that shows it, against a stand-in model. It gives two seats three turns each, attaches to each one's window, leaves it with Ctrl-b d and waits 32 minutes. On 2026-12-21:
 
 - the seat as launched asked for no recap, and the control without the setting asked for one 30.0 minutes after its window was left;
-- with the profile as it was before the setting, the check failed, since the seat as launched asked after 30.0 minutes;
+- with the profile as it was before the setting, the check failed twice over: the seat as launched asked after 30.0 minutes, and the control had no setting to go without;
 - with a control that kept the setting, the check failed, since the control asked for none.
 
 The requests went to `gpt-6.2-sol` at `high`. The stand-in's answer was no recap, and the client asked once more 30 seconds later. By the source, `/recap` typed into the window still asks for one (`tui/src/app/recap.rs`, `recap_trigger_enabled`).

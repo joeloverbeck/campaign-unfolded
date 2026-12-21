@@ -531,6 +531,19 @@ fn tool_output(body: &Value) -> Option<String> {
     })
 }
 
+/// What to say of the first of `tools` that is not on PATH, if one is not.
+fn missing_tool(tools: &[&str]) -> Option<String> {
+    tools
+        .iter()
+        .find(|tool| {
+            !Command::new("sh")
+                .args(["-c", &format!("command -v {tool}")])
+                .output()
+                .is_ok_and(|out| out.status.success())
+        })
+        .map(|tool| format!("{tool} is not installed."))
+}
+
 /// The installed Codex, which must be the pinned one.
 fn installed_codex() -> Result<PathBuf, String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -934,6 +947,39 @@ const RECAP_TURNS: usize = 3;
 /// lost focus, which no setting shortens at 0.179.0.
 const RECAP_PATIENCE: Duration = Duration::from_secs(32 * 60);
 
+/// A seat that has had its turns and whose window was attached to and left.
+struct LeftSeat {
+    table: String,
+    model: StandIn,
+    terminal: Terminal,
+    /// When its window was left, in seconds since the epoch.
+    at: f64,
+}
+
+impl LeftSeat {
+    /// How many minutes after its window was left the seat asked for a recap, if it did; or
+    /// why it shows nothing. Its screen is kept in `dir`.
+    fn asked(&self, dir: &Path) -> Result<Option<f64>, String> {
+        let table = &self.table;
+        std::fs::write(
+            dir.join(format!("{table}-screen.txt")),
+            self.terminal.screen(),
+        )
+        .expect("The screen is kept");
+        if !self.terminal.open() {
+            return Err(format!(
+                "{table}: its client ended while it was left alone."
+            ));
+        }
+        Ok(self
+            .model
+            .received()
+            .iter()
+            .find(|got| asks_for_recap(&got.body))
+            .map(|got| (got.at - self.at) / 60.0))
+    }
+}
+
 /// Check that a seat makes no model call for a recap while the owner is away: the pinned
 /// Codex, started with the profile the launcher gives a seat, has [`RECAP_TURNS`] turns, is
 /// attached to and detached from, and asks for none within [`RECAP_PATIENCE`]. Beside it
@@ -944,6 +990,9 @@ fn recap_check() -> Vec<String> {
         Ok(codex) => codex,
         Err(why) => return vec![why],
     };
+    if let Some(missing) = missing_tool(&["tmux", "script"]) {
+        return vec![missing];
+    }
     let dir = tempfile::Builder::new()
         .prefix("campaign-codex-recap-")
         .tempdir()
@@ -955,8 +1004,8 @@ fn recap_check() -> Vec<String> {
     );
     let root = support::stand_in_root();
     let host = stand_in_host(&codex, &dir, root.path());
-    // The GM's seat at `table`, its base configuration without the settings `stripped`, with
-    // its turns had and its window left, and when it was; or why it shows nothing.
+    // The GM's seat at `table`, its base configuration without the settings `stripped`, once
+    // it has had its turns and its window was left; or why it shows nothing.
     let leave = |table: &str, stripped: &[&str]| {
         let session = gm_session(&host, &dir, table, stripped)?;
         let keep = dir.join(format!("{table}-requests"));
@@ -976,45 +1025,31 @@ fn recap_check() -> Vec<String> {
             ));
         }
         terminal.attach_and_detach();
-        Ok((model, terminal, now()))
-    };
-    // How many minutes after its window was left the seat at `table` asked for a recap, if it
-    // did; or why it shows nothing.
-    let asked = |table: &str, model: &StandIn, terminal: &Terminal, left: f64| {
-        let screen = terminal.screen();
-        std::fs::write(dir.join(format!("{table}-screen.txt")), &screen)
-            .expect("The screen is kept");
-        if !terminal.open() {
-            return Err(format!(
-                "{table}: its client ended while it was left alone."
-            ));
-        }
-        Ok(model
-            .received()
-            .iter()
-            .find(|got| asks_for_recap(&got.body))
-            .map(|got| (got.at - left) / 60.0))
+        Ok(LeftSeat {
+            table: table.to_owned(),
+            model,
+            terminal,
+            at: now(),
+        })
     };
 
     let control = leave("control-recap", &RECAP_HARDENING);
     let seat = leave("recap", &[]);
-    if let Ok((_, _, left)) = seat.as_ref().or(control.as_ref()) {
+    if let Ok(last) = seat.as_ref().or(control.as_ref()) {
         println!("codex_live: the seats are left alone for {RECAP_PATIENCE:?}");
-        let gone = Duration::from_secs_f64((now() - left).max(0.0));
+        let gone = Duration::from_secs_f64((now() - last.at).max(0.0));
         std::thread::sleep(RECAP_PATIENCE.saturating_sub(gone));
     }
 
     let mut problems = Vec::new();
-    match seat.and_then(|(model, terminal, left)| asked("recap", &model, &terminal, left)) {
+    match seat.and_then(|seat| seat.asked(&dir)) {
         Ok(Some(minutes)) => problems.push(format!(
             "The seat asked its model for a recap {minutes:.1} minutes after its window was left."
         )),
         Ok(None) => println!("codex_live: a seat left for {RECAP_PATIENCE:?} asked for no recap"),
         Err(why) => problems.push(why),
     }
-    match control
-        .and_then(|(model, terminal, left)| asked("control-recap", &model, &terminal, left))
-    {
+    match control.and_then(|seat| seat.asked(&dir)) {
         Ok(Some(minutes)) => println!(
             "codex_live: without `auto_recap = false`, a seat asked for a recap {minutes:.1} \
              minutes after its window was left, as expected of the control"
@@ -1989,14 +2024,8 @@ fn resume_check_inner() -> Vec<String> {
         Ok(codex) => codex,
         Err(why) => return vec![why],
     };
-    for tool in ["tmux", "strace", "script"] {
-        let found = Command::new("sh")
-            .args(["-c", &format!("command -v {tool}")])
-            .output()
-            .is_ok_and(|out| out.status.success());
-        if !found {
-            return vec![format!("{tool} is not installed.")];
-        }
+    if let Some(missing) = missing_tool(&["tmux", "strace", "script"]) {
+        return vec![missing];
     }
     let dir = support::Scratch::new();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("codex-resume-check");
@@ -3264,7 +3293,11 @@ fn verify_judges() {
 
     // Self-check the settings each negative control goes without: stripping them leaves
     // everything else, and fails if any one of them is missing.
-    for settings in [&ANCESTOR_SKILL_HARDENING[..], &CLOUD_HARDENING] {
+    for settings in [
+        &ANCESTOR_SKILL_HARDENING[..],
+        &CLOUD_HARDENING,
+        &RECAP_HARDENING,
+    ] {
         let base = format!("model_provider = \"openai\"\n{}", settings.concat());
         assert_eq!(
             strip_settings(&base, settings).as_deref(),
@@ -3329,6 +3362,13 @@ fn verify_judges() {
     assert!(
         problems.is_empty(),
         "a red negative control must satisfy both isolation control assertions: {problems:?}"
+    );
+
+    // Self-check that a tool that is not installed is named, and one that is, is not.
+    assert_eq!(missing_tool(&["sh"]), None);
+    assert_eq!(
+        missing_tool(&["sh", "no-such-tool"]).as_deref(),
+        Some("no-such-tool is not installed.")
     );
 
     // Self-check that a recap's request is told from a title's and from a seat's turn.

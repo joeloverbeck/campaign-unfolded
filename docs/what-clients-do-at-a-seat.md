@@ -136,7 +136,7 @@ The seats' profile turns this call off, with `auto_recap = false` under `[tui]`.
 
 Left on, Codex asks for a recap of the conversation once it has three completed turns and 30 minutes have passed since its terminal lost focus and its last turn ended, unless a turn is running, as one is while a seat holds its wait. In the table's own tmux windows, detaching with Ctrl-b d counts as losing focus for the window on show, if it was also on show when you attached. A seat you start by hand loses it in any terminal that reports focus.
 
-A check that takes half an hour, and so runs only when it is [named](#checking-the-codex-profile), detaches from two seats' windows after three turns: the seat as launched must ask for no recap within 32 minutes, and a control without the setting must ask.
+On 2026-12-21, Codex 0.179.0 was run at two seats against a stand-in model, and each one's window was left with Ctrl-b d after three turns. The seat as launched asked for no recap in 32 minutes, and a control without the setting asked for one after 30. The [record](agents/pin-moves.md#the-recap-turned-off-the-titles-model-and-the-startup-warning-01790-2026-12-21) has the runs that showed the check can fail. The check takes half an hour, so it runs only when it is [named](#checking-the-codex-profile).
 
 ## What a Codex seat can use and reach
 
@@ -164,7 +164,7 @@ Since 0.179.0 the task list that `/agents` opens in a Codex window also holds yo
 
 ### The warning in a Codex seat's status line
 
-Every Codex seat's window shows `⚠ 1 warning` in its status line. Opened with F2, it reads `Running without the shared background server: --profile requires embedded mode.` That is as intended: each seat starts with a profile of its own, and so runs no server that other sessions could join. A second warning, or another text, is news.
+A Codex seat's window shows `⚠ 1 warning` in its status line, as in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) with 0.179.0. Opened with F2 in that day's stand-in check, of a PC's seat and a GM's, it read `Running without the shared background server: --profile requires embedded mode.` That is as intended: each seat starts with a profile of its own, and so runs no server that other sessions could join. A second warning, or another text, is news.
 
 ### A Codex seat's home across hand-overs
 
