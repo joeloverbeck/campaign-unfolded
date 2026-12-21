@@ -17,9 +17,9 @@
 //! present controller, in the seat's folder of that controller's epoch, continues it
 //! ([`Start::of`]). Once a client is up, its holder may wait for its session's first call
 //! to the table ([`Terminals::first_call`]): a launcher that ends first refused to continue
-//! the session, or its client ended. Claude Code 2.1.351's program holds the words "No
-//! conversation found to continue", for `--continue` in a folder with none; Codex 0.177.4's
-//! source (`codex-rs/tui/src/lib.rs` at `rust-v0.177.4`) starts a fresh conversation for
+//! the session, or its client ended. Claude Code 2.1.353's program holds the words "No
+//! conversation found to continue", for `--continue` in a folder with none; Codex 0.179.0's
+//! source (`codex-rs/tui/src/lib.rs` at `rust-v0.179.0`) starts a fresh conversation for
 //! `resume --last` when the folder holds none, and ends only when it cannot look. Neither
 //! was run here; the first live run of a sitting shows what each does. A client still open
 //! and silent is left open.
