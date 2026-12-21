@@ -178,3 +178,17 @@ The client also calls the model by itself, on the plan's quota, in short-lived t
   Three sessions of 0.179.0 with a seat's profile showed the first two that day, against a stand-in model, in tmux servers started as the table's are: after three turns, the one attached to and detached from asked for a recap 30 minutes later, and neither the one never attached to nor one detached from with `auto_recap = false` did in 32.
 
 `scripts/check-clients codex --no-record` passed on 0.179.0 on 2026-12-21, its paused runs showing the words the README records for a usage limit and a refused sign-in. The next live run confirms the subscription route.
+
+### The recap turned off, the title's model and the startup warning, 0.179.0, 2026-12-21
+
+*The recap* is off since [#149](https://github.com/joeloverbeck/campaign-unfolded/issues/149): the profile sets `[tui] auto_recap = false`. `CAMPAIGN_CODEX_LIVE=recap` runs the part of `tests/codex_live.rs` that shows it, against a stand-in model. It gives two seats three turns each, attaches to each one's window, leaves it with Ctrl-b d and waits 32 minutes. On 2026-12-21:
+
+- the seat as launched asked for no recap, and the control without the setting asked for one 30.0 minutes after its window was left;
+- with the profile as it was before the setting, the check failed, since the seat as launched asked after 30.0 minutes;
+- with a control that kept the setting, the check failed, since the control asked for none.
+
+The requests went to `gpt-6.2-sol` at `high`. The stand-in's answer was no recap, and the client asked once more 30 seconds later. By the source, `/recap` typed into the window still asks for one (`tui/src/app/recap.rs`, `recap_trigger_enabled`).
+
+*The title* goes to `gpt-6.2-sol` at `high` on the subscription route too: the [live run of #117](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) saw one such call, at the fresh start only. That no longer rests on the source.
+
+*The startup warning.* A Codex seat's status line shows `⚠ 1 warning`. Opened with F2 in the sessions of the live check of 2026-12-21, it was one of one: `Running without the shared background server: --profile requires embedded mode.` It is the background server of the record above, kept off by the seat's own `--profile`. #117's report took the cause to be the log line `TUI task delegation is unavailable without its MCP server`. The same session logged that line, but no warning shows it.
