@@ -93,7 +93,7 @@ target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 Post on #47, one comment for each sitting:
 
 - Each client's version, model and effort from `--readiness`, and the seats each played.
-- For each seat, the model that answered, from the client's own session record, which the refusals' line below locates: `message.model` of the `assistant` records on Claude Code, and `model` and `effort` of the `turn_context` records on Codex. Any but the seat's own is a finding.
+- For each seat, the model that answered, from the client's own session record, which the refusals' line below locates: `message.model` of the `assistant` records on Claude Code, apart from the client's own lines, marked `<synthetic>`, and `model` of the `token_usage_record` records on Codex, which is the model it asked. Any but the seat's own is a finding.
 - The must-be-seen items, from `The sitting:`: a beat with attempts from two PCs resolved in the order declared, a check rolled and narrated, a question answered, and a pass. Across both sittings, report any item `not seen` in each as missing, and say which items came from Ilse.
 - Each seat's questions in each beat, from the beats' `Questions:` lines, and whether any reached three, from `Questions that reached three in a beat`.
 - The wakes during the ten-minute wait: the wake lines of that beat between the two times you noted, which read `only Ilse Varrow's say was owed`. The expected value is none.

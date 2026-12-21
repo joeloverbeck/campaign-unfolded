@@ -373,15 +373,15 @@ def typed(kept):
 
 
 def models(kept):
-    """Each model that answered, with its replies on Claude Code or its turns on Codex, and the
-    other models in the totals Claude Code keeps as it ends. One reply can span many records,
-    and a conversation without totals says nothing of other models."""
+    """The replies by model, and the other models in the totals Claude Code keeps as it ends.
+    One reply can span many records, and a conversation without totals says nothing of other
+    models."""
     answers, totals = {}, None
     for record, payload in kept:
         if record["type"] == "assistant" and record["message"]["model"] != "<synthetic>":
             answers[record["message"]["id"]] = record["message"]["model"]
-        if record["type"] == "turn_context":
-            answers[payload["turn_id"]] = f"{payload['model']} at {payload['effort']}"
+        if record["type"] == "token_usage_record":
+            answers[payload["response_id"]] = payload.get("model", "a model not named")
         if record["type"] == "cost-state":
             totals = (totals or set()) | set(record["modelUsage"])
     counts = Counter(answers.values())
@@ -453,7 +453,7 @@ def seats(closed):
                   f"{at(each.stat().st_mtime)}")
             print("".join(f"    typed: {line!r}\n" for line in lines), end="")
             answered, others = models(kept)
-            print(f"    answered by: {answered or 'not known'}; others in its own totals: {others}")
+            print(f"    replies by model: {answered or 'not known'}; others in its totals: {others}")
             print(f"    beyond its seat's own tools: offered {beyond(offered)}; "
                   f"called {beyond(called)}")
             if not lines:
@@ -615,9 +615,9 @@ Judge Codex by the first two rows alone. By its source it does not end when it f
 
 **Tools.** `--help` of Claude Code 2.1.353 says that `--strict-mcp-config` leaves the client's built-in tool servers in place. `seats` is where one would show: it lists each tool, beyond the seat's own, that the client's conversation says it was offered or called. Expected are `EndConversation` on [Claude Code](../../README.md#play-a-seat-with-claude-code-or-codex), and on Codex the three for MCP resources under `functions` and the six of its own threads under `codex_tui`, which [its profile](../../table/src/admission.rs) cannot remove. Any other, and any call of one, is a finding.
 
-**Models.** `--readiness` gives the model a seat is set to play on, and `answered by:` the one that played: each model with its replies on Claude Code, or with its turns and their effort on Codex. Any but the seat's own is a finding. Claude Code's own totals, kept as it ends, also name the models it called beside the seat's turns. Haiku 4.5 is expected there ([#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152)), and any other is a finding. Codex keeps no totals, and Claude Code none before it first ends: `not kept` leaves other models unknown.
+**Models.** `--readiness` gives the model a seat is set to play on, and `replies by model:` counts what the client recorded for each reply. Any model but the seat's own is a finding. Claude Code records the model that answered, and Codex the one it asked. When the server names another, [Codex's source](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/session/mod.rs#L5439) has it warn in the seat's window that the request `was routed to` another model, so look for that in the kept screens. That was read and not run. Claude Code's own totals, kept as it ends, also name the models it called beside the seat's turns. `claude-haiku-5-5` is expected there ([#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152)), as the run of 2026-12-21 showed, and any other is a finding. A Codex conversation names no model called beside the seat's turns, and Claude Code's has no totals before the client first ends: `not kept` leaves such models unknown.
 
-`drive` reads the form that conversations of Codex 0.177.3, 0.177.4 and 0.179.0 and of Claude Code 2.1.346, 2.1.348 and 2.1.353 have. If it says `not found:` of a typed line that a client's screen shows, of a model's answer, or of the tools offered, that client now keeps another form: judge the lines by the screens, and report the models and the tools as not known.
+`drive` reads the form that conversations of Codex 0.177.3, 0.177.4 and 0.179.0 and of Claude Code 2.1.346, 2.1.348 and 2.1.353 have. If it says `not found:` of a typed line that a client's screen shows, of a model's answer though its seat has called the table, or of the tools offered, that client now keeps another form: judge the lines by the screens, and report the models and the tools as not known.
 
 **What woke each seat.** `campaign-table --waits`, in [step 9](#9-after-the-run), gives each wake with its time and cause, and `commands.txt` the time of each of your commands, which places the wake in its step. Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat, and the table closing or the client ending is no wake. The report's session numbers are no sign of a fresh session: a client that comes back in its own session may keep its number or get another. A wait `answered at once: woken` names no cause. Something was already there for the seat: work, such as a second question, the answer to its own question, or the end of the scene. The other seats' calls just before it show which, or your own in `commands.txt`, since `--waits` leaves out what you do at the window.
 
