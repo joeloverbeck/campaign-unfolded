@@ -493,4 +493,11 @@ fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_
         report.contains("wait_for_event held") && report.contains("the client stopped waiting"),
         "{report}"
     );
+    // In a prepared scene the count of lines that woke nobody can be none, and says so.
+    assert!(
+        report.contains(
+            "Lines that reached a held wait without waking it, as the seat had had its say: none."
+        ),
+        "{report}"
+    );
 }

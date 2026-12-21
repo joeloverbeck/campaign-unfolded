@@ -1927,7 +1927,13 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     );
     assert!(!machine.tmux_serves(), "A tmux server runs for no client");
     assert_eq!(window.presses("close-window")["status"], "exited");
-    sitting.ends();
+    let shown = sitting.ends();
+    assert!(
+        shown
+            .contains("The window closed: the scene has ended, and what is still open closes now.")
+            && !shown.contains("leaving for now"),
+        "{shown}"
+    );
     machine.nothing_runs(&sitting);
     assert_eq!(machine.scene(), scene, "Reading the scene changed it");
 }
@@ -1966,6 +1972,12 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
     assert_eq!(acts_of(&ended_window), ["close-window"]);
     assert_eq!(mid.window.presses("close-window")["status"], "exited");
     let shown = mid.sitting.ends();
+    assert!(
+        shown
+            .contains("The window closed: the scene has ended, and what is still open closes now.")
+            && !shown.contains("leaving for now"),
+        "{shown}"
+    );
     assert!(shown.contains("To read it again: campaign\n"), "{shown}");
     mid.machine.nothing_runs(&mid.sitting);
     assert!(!mid.machine.tmux_serves());
@@ -1999,6 +2011,76 @@ fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drop
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
     sitting.sees("Everything is saved and closed");
     sitting.ends();
+    assert!(!machine.tmux_serves(), "The table's tmux server still runs");
+}
+
+#[test]
+fn a_client_that_ends_while_it_waits_gives_one_notice_that_it_has_ended() {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    for seat in ["gm", "garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    // Maren waits for the first beat, and her client is ended with SIGTERM, as the live run
+    // of #117 ended one.
+    machine.directs("maren", "wait_for_event", json!({}));
+    let started = Instant::now();
+    while !machine.record("maren").contains("wait_for_event") {
+        assert!(started.elapsed() < PATIENCE, "{}", machine.log("maren"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The wait reaches the table and is held.
+    std::thread::sleep(Duration::from_secs(1));
+    let [client, _] = processes_of(&machine, "maren")[..] else {
+        panic!(
+            "Not one client and its tool server:\n{}",
+            machine.log("maren")
+        );
+    };
+    let sent = Command::new("kill")
+        .args(["-TERM", &client.to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success(), "kill failed: {sent}");
+    sitting.sees("Maren Esk's client has ended. Bring it back from the window's panel.");
+    let empty = window.until("Maren's seat empty", |response| {
+        panel_texts(response).contains(&"Maren Esk\u{2019}s seat is empty".to_owned())
+    });
+    assert_eq!(
+        act_of(&empty, "bring-back").map(|act| act["brings"].clone()),
+        Some(json!("Maren Esk"))
+    );
+    until_closed(&machine, &sitting, "maren");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    let shown = sitting.ends();
+    assert_eq!(
+        shown.matches("Only you see this: ").count(),
+        1,
+        "One client ended, and one notice tells of it:\n{shown}"
+    );
+    // The table held the wait until the client ended, and nobody was answered.
+    let waits = std::fs::read_to_string(machine.store().with_extension("waits.jsonl")).unwrap();
+    let held = waits
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|call| call["seat"] == "maren" && call["op"] == "wait")
+        .map(|call| call["held"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(held, [json!(true)], "{waits}");
+    let record = machine.record("maren");
+    let last = record.lines().last().unwrap();
+    assert!(
+        last.starts_with("{\"received\"") && last.contains("wait_for_event"),
+        "Her client was told something after it had ended: {last}"
+    );
+    machine.nothing_runs(&sitting);
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
 }
 

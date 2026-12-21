@@ -158,28 +158,42 @@ fn stored(number: impl TryInto<i64>) -> i64 {
 /// starts afresh. A store that cannot be read is an error naming its path. The store is only
 /// read: nothing is created or changed.
 pub(crate) fn recorded_scene(path: &Path) -> Result<Option<String>, String> {
+    read_only(path, "meta", "SELECT value FROM meta WHERE key = 'scene'")
+}
+
+/// Whether the store at `path` holds a prepared scene, whichever it is: only such a scene
+/// starts with a decision open, where free play starts with a beat. One that holds no scene
+/// holds no prepared one. It is read as [`recorded_scene`] reads it.
+pub(crate) fn holds_prepared_scene(path: &Path) -> Result<bool, String> {
+    let decision: Option<i64> = read_only(path, "decision", "SELECT id FROM decision")?;
+    Ok(decision.is_some())
+}
+
+/// The value `query` finds in `table` of the store at `path`, or none when it finds none, or
+/// there is no such table or no store. The store is only read.
+fn read_only<T: rusqlite::types::FromSql>(
+    path: &Path,
+    table: &str,
+    query: &str,
+) -> Result<Option<T>, String> {
     let unread = |error: &dyn std::fmt::Display| {
         format!("the store {} cannot be read: {error}", path.display())
     };
     if !path.try_exists().map_err(|error| unread(&error))? {
         return Ok(None);
     }
-    let read = || -> rusqlite::Result<Option<String>> {
+    let read = || -> rusqlite::Result<Option<T>> {
         let connection =
             Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let has_meta: bool = connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
-            [],
+        let has_table: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [table],
             |row| row.get(0),
         )?;
-        if !has_meta {
+        if !has_table {
             return Ok(None);
         }
-        connection
-            .query_row("SELECT value FROM meta WHERE key = 'scene'", [], |row| {
-                row.get(0)
-            })
-            .optional()
+        connection.query_row(query, [], |row| row.get(0)).optional()
     };
     read().map_err(|error| unread(&error))
 }

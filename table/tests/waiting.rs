@@ -288,7 +288,7 @@ fn the_report_counts_the_waits_woken_after_30_minutes_or_more() {
     answered(&gm_waits).expect("The GM is woken");
     answered(&garrow_waits).expect("Garrow is woken");
 
-    let report = waits::report(&waits::read(&waiting.waits).unwrap());
+    let report = waits::report(&waiting.store, &waits::read(&waiting.waits).unwrap()).unwrap();
 
     let gm_part = seat_part(&report, "Codex, seat gm");
     assert!(
@@ -389,7 +389,7 @@ fn a_pcs_words_said_with_nothing_to_act_on_are_play_and_not_idle_calls() {
         [Op::Context, Op::Context],
         "Only Garrow's looks again with nothing new to see were idle: {calls:#?}"
     );
-    let report = waits::report(&calls);
+    let report = waits::report(&waiting.store, &calls).unwrap();
     let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     assert!(
         garrow_part.contains("Idle calls besides held waits: 2 (get_context, get_context)."),
@@ -411,7 +411,7 @@ fn a_session_leaving_its_seat_when_its_client_ends_is_not_an_idle_call() {
             .any(|call| call.seat == "garrow" && call.op == Op::Leave),
         "The leave is in the diagnostics: {calls:#?}"
     );
-    let report = waits::report(&calls);
+    let report = waits::report(&waiting.store, &calls).unwrap();
     let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     assert!(
         garrow_part.contains("Idle calls besides held waits: none."),
@@ -503,7 +503,7 @@ fn words_sent_after_a_seat_has_had_its_say_are_an_idle_call_even_with_lines_unse
         .unwrap_or_else(|| panic!("Garrow's words not said: {calls:#?}"));
     assert_eq!(not_said.unseen, 1, "{not_said:#?}");
     assert!(not_said.idle(), "{not_said:#?}");
-    let report = waits::report(&calls);
+    let report = waits::report(&waiting.store, &calls).unwrap();
     let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     // Garrow's second look, with nothing new to see, is idle too.
     assert!(
@@ -551,7 +551,7 @@ fn calls_after_the_scene_ended_are_reported_apart_from_idle_calls_during_play() 
         [Op::Wait, Op::Speak],
         "{calls:#?}"
     );
-    let report = waits::report(&calls);
+    let report = waits::report(&waiting.store, &calls).unwrap();
     let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     assert!(
         garrow_part.contains("Idle calls besides held waits: 1 (choose_option)."),
@@ -581,7 +581,7 @@ fn the_one_call_that_reads_the_ending_is_not_flagged() {
     let waited = answered(&waiting.wait(&garrow)).expect("A wait after the end is answered");
 
     assert_eq!(waited["status"], "ended", "{waited}");
-    let report = waits::report(&waits::read(&waiting.waits).unwrap());
+    let report = waits::report(&waiting.store, &waits::read(&waiting.waits).unwrap()).unwrap();
     let garrow_part = seat_part(&report, "Claude Code, seat garrow");
     assert!(
         garrow_part
@@ -624,7 +624,7 @@ fn superseded_calls_and_leave_after_take_back_keep_the_outgoing_sessions_client(
             "Every outgoing call must stay attributed to Claude Code: {call:#?}"
         );
     }
-    let report = waits::report(&calls);
+    let report = waits::report(&waiting.store, &calls).unwrap();
     assert!(
         !report.contains("No client named"),
         "Taken-back session must not split into No client named:\n{report}"
@@ -691,7 +691,7 @@ fn superseded_calls_and_leave_after_hand_over_to_another_client_keep_the_outgoin
             "Epoch 2 call must be attributed to Claude Code: {call:#?}"
         );
     }
-    let report = waits::report(&calls);
+    let report = waits::report(&waiting.store, &calls).unwrap();
     let codex_part = seat_part(&report, "Codex, seat gm");
     assert!(
         codex_part.contains("Controller 1")

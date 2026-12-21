@@ -19,9 +19,9 @@
 //! of tools, decides what a seat may do.
 //!
 //! **Waiting.** `wait_for_event` is held on a thread of its own until the table answers,
-//! so the session's other calls go on. An MCP cancellation of the call, or the end of the
-//! bridge's input, ends the wait: the bridge leaves the table, which sees its client hang
-//! up.
+//! so the session's other calls go on. An MCP cancellation of the call ends the wait: the
+//! table sees its client hang up. At the end of the bridge's input the session leaves its
+//! seat, and the table ends the wait with it.
 
 use crate::scene::{GM, Scene};
 use crate::table::{Entry, LATER, Table, View};
@@ -276,15 +276,25 @@ impl Leaving {
     }
 }
 
-/// What the bridge presents for its seat. Clones share the identity.
+/// Where the session stands with the table.
+enum Standing {
+    /// It joins with its next request.
+    Apart,
+    /// It has joined, and the shared seat registry knows it by this identity.
+    Joined(String),
+    /// It has left its seat, as its client ended, and does not join again.
+    Left,
+}
+
+/// What the bridge presents for its seat. Clones share where the session stands.
 #[derive(Clone)]
 struct Seat {
     credential: String,
     /// The client tool's own identifiers of its session, if it gives any.
     session: Option<String>,
     role: Role,
-    /// What the shared seat registry knows this session by, once it has joined.
-    identity: Arc<Mutex<Option<String>>>,
+    /// Locked while the session joins or leaves, so that neither overtakes the other.
+    standing: Arc<Mutex<Standing>>,
     /// How much of its seat's history the table has shown this session, as its last answer
     /// that said so told it: what the session tells a table that started again when it joins
     /// it again.
@@ -298,7 +308,7 @@ impl Bridge {
                 credential,
                 session,
                 role: Role::Pc,
-                identity: Arc::new(Mutex::new(None)),
+                standing: Arc::new(Mutex::new(Standing::Apart)),
                 shown: Arc::new(Mutex::new(None)),
             },
         }
@@ -394,10 +404,11 @@ impl Seat {
     /// that no longer knows the session, as after it restarted, is joined again with the
     /// seat's credential and asked once more, with the same key.
     fn ask(&self, gateway: &mut impl Gateway, mut request: Value) -> Result<Value, String> {
-        request["identity"] = json!(self.join(gateway)?);
+        let identity = self.join(gateway)?;
+        request["identity"] = json!(identity);
         let mut answer = ask(gateway, &request)?;
         if answer["status"] == "unseated" {
-            *self.identity.lock().expect("Not poisoned") = None;
+            self.unseated(&identity);
             request["identity"] = json!(self.join(gateway)?);
             answer = ask(gateway, &request)?;
         }
@@ -407,17 +418,31 @@ impl Seat {
         Ok(answer)
     }
 
-    /// The session leaves its seat, if it holds one.
+    /// The table no longer knows the session as `identity`: it is to join again, unless it
+    /// has joined again since, or left.
+    fn unseated(&self, identity: &str) {
+        let mut standing = self.standing.lock().expect("Not poisoned");
+        if matches!(&*standing, Standing::Joined(joined) if joined == identity) {
+            *standing = Standing::Apart;
+        }
+    }
+
+    /// The session leaves its seat, if it holds one, and does not join again: a request
+    /// still on its way as its client ended must not take the seat back.
     fn leave(&self, gateway: &mut impl Gateway) {
-        if let Some(identity) = self.identity.lock().expect("Not poisoned").take() {
+        let mut standing = self.standing.lock().expect("Not poisoned");
+        if let Standing::Joined(identity) = std::mem::replace(&mut *standing, Standing::Left) {
             let _ = gateway.ask(&json!({"op": "leave", "identity": identity}).to_string());
         }
     }
 
     /// This session's identity, joining the table first if it has not.
     fn join(&self, gateway: &mut impl Gateway) -> Result<String, String> {
-        if let Some(identity) = self.identity.lock().expect("Not poisoned").clone() {
-            return Ok(identity);
+        let mut standing = self.standing.lock().expect("Not poisoned");
+        match &*standing {
+            Standing::Joined(identity) => return Ok(identity.clone()),
+            Standing::Left => return Err(crate::table::LEFT.to_owned()),
+            Standing::Apart => {}
         }
         let shown = *self.shown.lock().expect("Not poisoned");
         let answer = ask(
@@ -434,7 +459,7 @@ impl Seat {
                     .unwrap_or("The table refused this seat.")
                     .to_owned()
             })?;
-        *self.identity.lock().expect("Not poisoned") = Some(identity.to_owned());
+        *standing = Standing::Joined(identity.to_owned());
         Ok(identity.to_owned())
     }
 }
@@ -514,9 +539,10 @@ pub fn serve(
                             Ok(answer) => rendered(&answer),
                             Err(reason) => tool_result(&reason, true),
                         };
-                        held.lock().expect("Not poisoned").remove(&id.to_string());
-                        // A cancelled request is answered by nobody.
-                        if !stop.load(Ordering::SeqCst) {
+                        // Nobody is answered once the request is cancelled or the client
+                        // has closed the input: either takes the wait from those held.
+                        let awaited = held.lock().expect("Not poisoned").remove(&id.to_string());
+                        if awaited.is_some() {
                             let _ = write(&result(&id, answer));
                         }
                     });
@@ -529,14 +555,16 @@ pub fn serve(
             Ok(())
         })();
         // The client has gone: nobody reads what a held wait would tell, and the seat is
-        // free for the session that plays it next.
-        for (_, Held(stop)) in held.lock().expect("Not poisoned").drain() {
+        // free for the session that plays it next. The session leaves before it lets go of
+        // its waits, so that the table hears that the client ended, and not first that one
+        // still open stopped waiting.
+        let waits = std::mem::take(&mut *held.lock().expect("Not poisoned"));
+        bridge.seat.leave(gateway);
+        for Held(stop) in waits.into_values() {
             stop.store(true, Ordering::SeqCst);
         }
         read
-    })?;
-    bridge.seat.leave(gateway);
-    Ok(())
+    })
 }
 
 fn ask(gateway: &mut impl Gateway, request: &Value) -> Result<Value, String> {

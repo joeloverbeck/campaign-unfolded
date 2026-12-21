@@ -704,7 +704,7 @@ impl Supervisor {
         let credential = match table.offer_window(seat) {
             Ok(credential) => credential,
             Err(refused) => {
-                out.push_str(&self.leave(&refused.0));
+                out.push_str(&self.leave(table, &refused.0));
                 return out;
             }
         };
@@ -718,7 +718,7 @@ impl Supervisor {
             Ok(opened) => out.push_str(&opened),
             Err(why) => {
                 out.push_str(&format!("{why}\n"));
-                out.push_str(&self.leave("The window could not open"));
+                out.push_str(&self.leave(table, "The window could not open"));
                 return out;
             }
         }
@@ -761,13 +761,16 @@ impl Supervisor {
     }
 
     /// What the supervisor heard: what to tell the owner.
-    pub fn told(&mut self, told: Told) -> String {
+    pub fn told(&mut self, table: &Table, told: Told) -> String {
         match told {
-            Told::Signal(signal) => self.leave(match signal {
-                libc::SIGINT => "Interrupted",
-                libc::SIGHUP => "The terminal closed",
-                _ => "Stopped",
-            }),
+            Told::Signal(signal) => {
+                let cause = match signal {
+                    libc::SIGINT => "Interrupted",
+                    libc::SIGHUP => "The terminal closed",
+                    _ => "Stopped",
+                };
+                self.leave(table, cause)
+            }
             Told::WindowEnded(number) => {
                 if self
                     .window
@@ -775,7 +778,7 @@ impl Supervisor {
                     .is_some_and(|window| window.number == number)
                 {
                     self.window = None;
-                    self.leave("The window closed")
+                    self.leave(table, "The window closed")
                 } else {
                     String::new()
                 }
@@ -1302,7 +1305,7 @@ impl Supervisor {
     /// Leave the sitting, for `cause`: close the window and every client while the table
     /// answers the seats' requests, then tell the running table so. What to tell the owner
     /// now.
-    pub fn leave(&mut self, cause: &str) -> String {
+    pub fn leave(&mut self, table: &Table, cause: &str) -> String {
         if self.leaving {
             return String::new();
         }
@@ -1339,6 +1342,10 @@ impl Supervisor {
             };
             wake.tell(Told::Closed(said));
         });
+        // Nobody comes back to play a scene that has ended, and its clients may be closed.
+        if table.ended() {
+            return format!("{cause}: the scene has ended, and what is still open closes now.\n");
+        }
         format!("{cause}: leaving for now, and closing the window and every seat's client.\n")
     }
 

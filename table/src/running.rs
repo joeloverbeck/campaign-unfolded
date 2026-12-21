@@ -215,7 +215,7 @@ impl Running {
         while let Ok(arrival) = self.arrivals.recv() {
             match arrival {
                 Arrival::Typed(line) => say(sitting.typed(table, &line)),
-                Arrival::Ended => say(sitting.leave("The terminal's input ended")),
+                Arrival::Ended => say(sitting.leave(table, "The terminal's input ended")),
                 Arrival::Requests => {
                     self.serve(table);
                     say(sitting.tended(table));
@@ -224,7 +224,7 @@ impl Running {
                     say(closed);
                     break;
                 }
-                Arrival::Told(told) => say(sitting.told(told)),
+                Arrival::Told(told) => say(sitting.told(table, told)),
             }
             // The owner's window alone learns where the seats stand.
             sitting.stand(table);
