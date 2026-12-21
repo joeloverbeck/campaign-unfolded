@@ -1,6 +1,6 @@
 # What each pin move rested on
 
-Each record says what a move of a client's [pin](clients.md#moving-a-pin) rested on when it was made, and each finding what was read or measured at the version it names. They are a history: what holds now is in [what each client does at a seat](../what-clients-do-at-a-seat.md) and in `table/src/admission.rs`, which also holds the constants the records name, such as `MCP_CONFIG_FILE` and `INHERITED`. A path that begins `tests/` is in `table/`.
+Each record says what a move of a client's [pin](clients.md#moving-a-pin) rested on when it was made, and each finding what was read or measured at the version it names. They are a history: what holds now is in [what each client does at a seat](../what-clients-do-at-a-seat.md) and in `table/src/admission.rs`, which also holds the constants the records name, such as `MCP_CONFIG_FILE` and `INHERITED`. The sources for the Codex seats' shared sign-in are named there too, at `share_sign_in`. A finding continues the record above it. A path that begins `tests/` is in `table/`.
 
 The text of [what each client does at a seat](../what-clients-do-at-a-seat.md) stood in the README until 2026-12-21, so the records below that name the README mean that page.
 
@@ -88,7 +88,7 @@ The documentation, read the same day and not versioned, at the same seven pages,
 
 The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.353 as `scripts/check-clients claude --no-record` on 2026-12-21, passed, its full-paths control again listing folders of the owner's home. Its requests were set beside those kept from 2.1.351's check of 2026-12-17. Apart from its version, the client changed two things: the one-token `quota` request before the first turn names Haiku 4.5 in place of the seat's model, and `EndConversation` is described as for a user who asks to end the conversation permanently. The next live run confirms the subscription route.
 
-### Two calls beside a seat's turns, read at 2.1.353 on 2026-12-21
+#### Two calls beside a seat's turns, read at 2.1.353 on 2026-12-21
 
 Beside a seat's turns, Claude Code 2.1.353 made two calls to a model in that check, read on 2026-12-21 ([#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152)). The requests kept from 2.1.351's check hold both too:
 
@@ -113,11 +113,12 @@ The first live run confirms it.
 
 The live isolation probe of 2026-12-12 ([#14](https://github.com/joeloverbeck/campaign-unfolded/issues/14)) found that profile left the Codex seat's model in code mode: one JavaScript `exec` tool with `view_image`, `apply_patch` and the MCP resource tools inside it, `wait`, `clock.sleep` and the async user-message tools beside it, and the client's own `codex_tui` thread tools; and a held `wait_for_event` polled by a model turn about every 10 s.
 
-Read in openai/codex at rust-v0.177.3: `core/src/tools/mod.rs` (`requested_tool_mode`: the model catalog's `tool_mode` overrides the `code_mode` features, and `gpt-6.2-sol` ships `code_mode_only` in `models-manager/models.json`); `model-provider/src/provider.rs` (a configured `model_catalog_json` makes a static catalog that no refresh replaces, for the OpenAI provider too);
+Read in openai/codex at rust-v0.177.3:
 
-`core/src/tools/spec_plan.rs` (`apply_patch` comes from the catalog's `apply_patch_tool_type`, `clock`, `request_user_input_async` and `send_message_to_user_async` from its `experimental_supported_tools`, tool search, which hides tool servers' tools behind it, from `supports_search_tool`; `view_image`, `sleep_tool`, `goals` and `shell_snapshot` are features; `request_user_input` is `[tools.experimental_request_user_input]`; the MCP resource tools come with any tool server);
-
-and `tui/src/dynamic_tools_mcp.rs`, `app_server_session.rs` and `dynamic_tools.rs` (the interactive client always adds its `codex_tui` thread tools: as a tool server of all thirteen, or, when a configured server already has that name, as six deferred ones, `list_threads`, `list_archived_threads`, `read_thread`, `wait_threads`, `set_thread_title` and `set_thread_archived`; no setting removes them).
+- `core/src/tools/mod.rs` (`requested_tool_mode`: the model catalog's `tool_mode` overrides the `code_mode` features, and `gpt-6.2-sol` ships `code_mode_only` in `models-manager/models.json`);
+- `model-provider/src/provider.rs` (a configured `model_catalog_json` makes a static catalog that no refresh replaces, for the OpenAI provider too);
+- `core/src/tools/spec_plan.rs` (`apply_patch` comes from the catalog's `apply_patch_tool_type`, `clock`, `request_user_input_async` and `send_message_to_user_async` from its `experimental_supported_tools`, tool search, which hides tool servers' tools behind it, from `supports_search_tool`; `view_image`, `sleep_tool`, `goals` and `shell_snapshot` are features; `request_user_input` is `[tools.experimental_request_user_input]`; the MCP resource tools come with any tool server);
+- and `tui/src/dynamic_tools_mcp.rs`, `app_server_session.rs` and `dynamic_tools.rs` (the interactive client always adds its `codex_tui` thread tools: as a tool server of all thirteen, or, when a configured server already has that name, as six deferred ones, `list_threads`, `list_archived_threads`, `read_thread`, `wait_threads`, `set_thread_title` and `set_thread_archived`; no setting removes them).
 
 `codex debug models --bundled` prints the catalog the program ships. The opt-in check `table/tests/codex_live.rs` runs the pinned Codex with this profile against a stand-in model and records what each request offers.
 
