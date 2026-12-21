@@ -370,8 +370,8 @@ fn a_claude_code_seat_switches_prompt_suggestions_off() {
     }
 }
 
-/// Claude Code's request for a name for each session, a call to another model than the
-/// seat's that the table never sees, is off in fresh and resumed sessions; see
+/// Claude Code's request for a name for each session, a model call beside its turns that
+/// the table never sees, is off in fresh and resumed sessions; see
 /// `docs/what-clients-do-at-a-seat.md`. The pinned check (`tests/pinned_claude.rs`)
 /// observes that no such call is made.
 #[test]

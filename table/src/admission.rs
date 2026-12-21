@@ -848,10 +848,10 @@ impl Host {
                 // table never sees. The variable outranks the `promptSuggestionEnabled`
                 // setting. See `docs/what-clients-do-at-a-seat.md`.
                 ("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "false".into()),
-                // No name for the session: a model call beside its turns, to a small model
-                // and not the seat's. The variable also stops the client from setting the
-                // terminal's title or reporting its status there, which the table reads
-                // nowhere. See `docs/what-clients-do-at-a-seat.md`.
+                // No name for the session: a model call beside its turns, on the
+                // subscription very likely to a small model. The variable also stops the
+                // client from setting the terminal's title or reporting its status there,
+                // which the table reads nowhere. See `docs/what-clients-do-at-a-seat.md`.
                 ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1".into()),
                 // No plugin marketplace registers itself in the seats' home.
                 (

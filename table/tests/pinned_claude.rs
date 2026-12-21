@@ -234,12 +234,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
             "The model was offered other tools than the seat's and {CLIENT_TOOL}"
         );
     }
-    let system: Vec<&str> = first["system"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| block["text"].as_str())
-        .collect();
+    let system = system_texts(first);
     let role = admission::role_instructions(Role::Pc);
     assert!(
         system.iter().any(|text| text.contains(role.trim())),
@@ -401,30 +396,48 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     }
     println!("Prompt history:\n{history}");
 
-    // The control: the same session without CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
-    // asks the model for a prompt suggestion after its turn, so the checks of calls after
-    // a turn above can fail. It runs after the resumed session, since `--continue` would
-    // find its transcript. Its trace is kept apart from the seat's.
-    let suggesting: Vec<(OsString, OsString)> = session
-        .env
-        .iter()
-        .filter(|(key, _)| key != SUGGESTIONS)
-        .cloned()
-        .collect();
-    let idle = one_turn(
-        &command_line(&session),
-        &suggesting,
-        &session.folder,
-        typed,
-        &kept.join("screen-suggestion-control.txt"),
-        &model,
-        &record,
+    // Every request of the seat's session, its transcript control and the resumed one is a
+    // turn or the quota request.
+    accounted("The seat's client", &model.received(), &SEATS_KINDS);
+
+    // The same session without the variable `variable` of its profile, with its screen and
+    // its trace kept under `name`, apart from the seat's: its requests, and those after its
+    // turn.
+    let without = |variable: &str, name: &str| -> (Vec<Request>, Vec<Value>) {
+        let env: Vec<(OsString, OsString)> = session
+            .env
+            .iter()
+            .filter(|(key, _)| key != variable)
+            .cloned()
+            .collect();
+        let earlier = model.received().len();
+        let idle = one_turn(
+            &command_line(&session),
+            &env,
+            &session.folder,
+            typed,
+            &kept.join(format!("screen-{name}.txt")),
+            &model,
+            &record,
+        );
+        std::fs::rename(&trace, kept.join(format!("strace-{name}.log"))).unwrap();
+        std::fs::write(&trace, &seat_trace).unwrap();
+        (model.received().split_off(earlier), idle)
+    };
+
+    // The control: without CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false the session asks the
+    // model for a prompt suggestion after its turn, so the checks of calls after a turn
+    // above can fail. It runs after the resumed session, since `--continue` would find its
+    // transcript.
+    let (received, idle) = without(SUGGESTIONS, "suggestion-control");
+    accounted(
+        &format!("Without {SUGGESTIONS}=false, the client"),
+        &received,
+        &[Kind::Turn, Kind::Quota, Kind::Suggestion],
     );
-    std::fs::rename(&trace, kept.join("strace-suggestion-control.log")).unwrap();
-    std::fs::write(&trace, &seat_trace).unwrap();
     assert!(
-        !idle.is_empty(),
-        "Without {SUGGESTIONS}=false the session made no model call after its turn either, \
+        idle.iter().any(|body| kind(body) == Some(Kind::Suggestion)),
+        "Without {SUGGESTIONS}=false the session asked for no suggestion after its turn either, \
          so the check cannot tell whether the profile turns prompt suggestions off"
     );
     println!(
@@ -454,6 +467,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         2,
         "The profile no longer names mcp.json and role.md from the seat's folder: {line:?}"
     );
+    let earlier = model.received().len();
     one_turn(
         &full_paths_line,
         &session.env,
@@ -482,46 +496,25 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         listed.join("\n")
     );
 
-    // Every request to the model so far, of the seat's session, the resumed one and the
-    // controls, is a turn or the quota request.
-    let received = model.received();
-    assert_eq!(
-        unaccounted(&received, &SEATS_KINDS),
-        Vec::<String>::new(),
-        "A client also asked the model for something the check does not expect"
+    accounted(
+        "With its files named by their full paths, the client",
+        &model.received()[earlier..],
+        &SEATS_KINDS,
     );
 
-    // The control: the same session without CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 asks the
-    // model for a title, so the check above can fail, and for nothing else the check does
-    // not know. Its trace is kept apart from the seat's.
-    let titled: Vec<(OsString, OsString)> = session
-        .env
-        .iter()
-        .filter(|(key, _)| key != TITLE)
-        .cloned()
-        .collect();
-    one_turn(
-        &command_line(&session),
-        &titled,
-        &session.folder,
-        typed,
-        &kept.join("screen-title-control.txt"),
-        &model,
-        &record,
-    );
-    std::fs::rename(&trace, kept.join("strace-title-control.log")).unwrap();
-    std::fs::write(&trace, &seat_trace).unwrap();
-    let control = &model.received()[received.len()..];
-    let bodies: Vec<&Value> = control.iter().map(|request| &request.body).collect();
+    // The control: without CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 the session asks the model
+    // for a title, so the checks of what else it asks can fail.
+    let (received, _) = without(TITLE, "title-control");
+    let bodies: Vec<&Value> = received.iter().map(|request| &request.body).collect();
     std::fs::write(
         kept.join("requests-title-control.json"),
         serde_json::to_string_pretty(&bodies).unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        unaccounted(control, &[Kind::Turn, Kind::Quota, Kind::Title]),
-        Vec::<String>::new(),
-        "Without {TITLE}=1 the client also asked the model for something the check does not know"
+    accounted(
+        &format!("Without {TITLE}=1, the client"),
+        &received,
+        &[Kind::Turn, Kind::Quota, Kind::Title],
     );
     let titles: Vec<String> = bodies
         .iter()
@@ -536,22 +529,36 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     println!("Without {TITLE}=1, the client asked for a title: {titles:?}");
 }
 
-/// What each of `turns` last asked the model, shortened.
-fn asked(turns: &[Value]) -> Vec<String> {
-    turns
+/// What each of `requests` last asked the model, shortened.
+fn asked(requests: &[Value]) -> Vec<String> {
+    requests
         .iter()
-        .map(|turn| {
-            let text: Vec<&str> = turn["messages"]
-                .as_array()
-                .and_then(|messages| messages.last())
-                .and_then(|last| last["content"].as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|block| block["text"].as_str())
-                .collect();
-            text.join("\n").chars().take(200).collect()
-        })
+        .map(|request| last_asked(request).chars().take(200).collect())
         .collect()
+}
+
+/// The text of the last message the Messages request `body` carries.
+fn last_asked(body: &Value) -> String {
+    let text: Vec<&str> = body["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .and_then(|last| last["content"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    text.join("\n")
+}
+
+/// Fail, naming the session `which`, if any request to the model among `received` is of
+/// none of the kinds `known`.
+fn accounted(which: &str, received: &[Request], known: &[Kind]) {
+    let unaccounted = unaccounted(received, known);
+    assert!(
+        unaccounted.is_empty(),
+        "{which} also asked the model for something the check does not expect:\n{}",
+        unaccounted.join("\n")
+    );
 }
 
 /// The command line that starts `session`.
@@ -569,10 +576,9 @@ fn command_line(session: &admission::Session) -> Vec<OsString> {
 /// what it keeps. What the terminal showed is kept in `screen`. `record` is the seat
 /// server's record.
 ///
-/// Before quitting, it watches the session for [`SETTLE`] more. It returns the session's
-/// turns that reached the model after the turn ended, when the fake model answered with
-/// no call: model calls with the session's conversation that nobody asked for, such as
-/// Claude Code's prompt suggestions.
+/// Before quitting, it watches the session for [`SETTLE`] more. It returns the requests
+/// that reached the model after the turn ended, when the fake model answered with no call:
+/// model calls that nobody asked for, such as Claude Code's prompt suggestions.
 fn one_turn(
     line: &[OsString],
     env: &[(OsString, OsString)],
@@ -646,12 +652,11 @@ fn one_turn(
         .iter()
         .map(|request| request.body.clone())
         .collect();
-    let turns = main_turns(&bodies);
-    let ended = turns
+    let ended = bodies
         .iter()
-        .position(|turn| !calls_get_context(turn))
+        .position(|body| kind(body) == Some(Kind::Turn) && !calls_get_context(body))
         .expect("The fake model ended the session's turn");
-    turns[ended + 1..].to_vec()
+    bodies[ended + 1..].to_vec()
 }
 
 /// Whether the `strace` line `line` opens a file to read or write it, not only to look at
@@ -886,17 +891,19 @@ fn sign_in_as_a_fake_subscription(home: &Path) {
 /// What Claude Code asks a model for at a seat, as the check knows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// The session's own turn. A prompt suggestion carries the session's conversation,
-    /// tools and system prompt, so it counts as one.
+    /// The session's own turn: it offers tools and carries the seat's system prompt.
     Turn,
+    /// A prompt suggestion: a turn's tools, system prompt and conversation, with a line of
+    /// the client's own last.
+    Suggestion,
     /// One token, before a session's first turn.
     Quota,
     /// A name for the session, from its first line.
     Title,
 }
 
-/// What a seat's client asks a model for with the launch profile. The profile turns the
-/// title off.
+/// What a seat's client asks a model for with the launch profile, which turns prompt
+/// suggestions and the title off.
 const SEATS_KINDS: [Kind; 2] = [Kind::Turn, Kind::Quota];
 
 /// What the Messages request `body` asks for, by what it carries; `None` for a kind the
@@ -905,15 +912,15 @@ fn kind(body: &Value) -> Option<Kind> {
     let offers_tools = body["tools"]
         .as_array()
         .is_some_and(|tools| !tools.is_empty());
-    let system: Vec<&str> = body["system"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| block["text"].as_str())
-        .collect();
+    let system = system_texts(body);
     let told = |words: &str| system.iter().any(|text| text.contains(words));
     if offers_tools {
-        return told("campaign-seat tools").then_some(Kind::Turn);
+        let suggests = last_asked(body).starts_with("[SUGGESTION MODE:");
+        return told("campaign-seat tools").then_some(if suggests {
+            Kind::Suggestion
+        } else {
+            Kind::Turn
+        });
     }
     if body["max_tokens"] == 1
         && body["system"].is_null()
@@ -926,6 +933,16 @@ fn kind(body: &Value) -> Option<Kind> {
         .map(|fields| fields.keys().collect());
     (told("You are naming a coding session") && fields.is_some_and(|fields| fields == ["title"]))
         .then_some(Kind::Title)
+}
+
+/// The texts of the system prompt the Messages request `body` carries.
+fn system_texts(body: &Value) -> Vec<&str> {
+    body["system"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .collect()
 }
 
 /// Whether `request` asks the Messages API for a message, not to count tokens.
@@ -1011,6 +1028,22 @@ fn a_request_to_the_model_of_a_kind_the_check_does_not_know_is_shown() {
     let named = [turn, title.clone()];
     assert_eq!(
         unaccounted(&named, &[Kind::Turn, Kind::Title]),
+        Vec::<String>::new()
+    );
+    // The seat's conversation, with a line of the client's own after it.
+    let suggestion = messages(json!({"model": "seats", "system": seats, "tools": tools,
+    "messages": [
+        {"role": "user", "content": text("Take your seat.")},
+        {"role": "user", "content": text("[SUGGESTION MODE: Suggest what the user might type.]")},
+    ]}));
+    let shown = unaccounted(std::slice::from_ref(&suggestion), &SEATS_KINDS);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].starts_with("Suggestion, to seats at "),
+        "{shown:?}"
+    );
+    assert_eq!(
+        unaccounted(&[suggestion], &[Kind::Suggestion]),
         Vec::<String>::new()
     );
     let shown = unaccounted(&[title], &SEATS_KINDS);
@@ -1613,11 +1646,7 @@ exec {real} "$@"
     let control = seat("maren", Role::Pc, Role::FreePc);
 
     // The control's session included: no seat's client asks the model for anything else.
-    assert_eq!(
-        unaccounted(&model.received(), &SEATS_KINDS),
-        Vec::<String>::new(),
-        "A client also asked the model for something the check does not expect"
-    );
+    accounted("A client", &model.received(), &SEATS_KINDS);
     assert_eq!(pc.problems(), Vec::<String>::new(), "The free PC's seat");
     assert_eq!(gm.problems(), Vec::<String>::new(), "The free GM's seat");
     if let Some(why) = control.not_a_control() {
