@@ -149,11 +149,19 @@ for entry in "${changed[@]}"; do
   print_first_ten "$work/around-new-only"
 done
 
-# Environment variable names that one release has and the other not. The program stores
-# names back to back, so each is cut at the next known prefix, and a cut can keep a letter
-# or two of its neighbour. So a name still found anywhere in the other release's strings,
-# or one that differs only in its last three letters from a name on the other side, is a
-# cut, not a change.
+# Environment variable names, of up to 50 letters, that one release has and the other not. The
+# program stores names back to back, so each is cut at the next known prefix, and a cut can
+# keep letters of its neighbour. A name that stands whole in the other release's strings was
+# only cut there, and is left out. These are listed apart, since the script cannot tell them
+# from a change:
+# - A whole known name with one to three letters after it may be that name cut late, as `This`
+#   after CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC gave ..._TRAFFICT.
+# - A new and a gone name that part inside a word, within the last three letters of the
+#   shorter, may be two cuts of one name, as CLAUDE_CODE_REPOSITORY_CHOSE_ROUTEPSM and
+#   ..._ROUTEPYTHONPATH are. Names that part just after an underscore share only a prefix:
+#   CLAUDE_CODE_ENABLE_XAA once hid CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR (#146).
+# - A name that the other release holds only inside a longer one may be gone or new there, as
+#   CLAUDE_CODE_SESSION_NAME is from 2.1.354, which has ..._SESSION_NAMED_BY_PERSON.
 variables() {
   grep -o -E '[A-Z][A-Z0-9_]{6,}' "$1" \
     | perl -pe 's/(?<!_)(CLAUDE_|ANTHROPIC_|DISABLE_|ENABLE_|AWS_|OTEL_|MCP_|USE_|BASH_|MAX_|SETUP_|GIT_|VERTEX_|CLOUD_|IS_|FORCE_|SKIP_)/\n$1/g' \
@@ -165,27 +173,63 @@ variables "$work/strings-$new" > "$work/variables-$new"
 comm -13 "$work/variables-$old" "$work/variables-$new" > "$work/added"
 comm -23 "$work/variables-$old" "$work/variables-$new" > "$work/removed"
 perl -e '
-  my ($added, $removed, $old_strings, $new_strings, $new, $new_only) = @ARGV;
+  my ($added, $removed, $old_strings, $new_strings, $old, $new, $new_only, $old_names, $new_names) = @ARGV;
   sub lines { open my $f, "<", $_[0] or die "$_[0]: $!"; chomp(my @l = <$f>); @l }
   sub slurp { local $/; open my $f, "<", $_[0] or die "$_[0]: $!"; <$f> }
   sub common { my ($a, $b) = @_; my $n = 0; $n++ while $n < length($a) && $n < length($b) && substr($a, $n, 1) eq substr($b, $n, 1); $n }
-  my @added = lines($added);
-  my @removed = lines($removed);
-  my ($in_old, $in_new) = (slurp($old_strings), slurp($new_strings));
-  my %cut;
-  for my $a (@added) {
-    for my $r (@removed) {
-      my $shorter = length($a) < length($r) ? length($a) : length($r);
-      if (common($a, $r) >= $shorter - 3) { $cut{$a} = $cut{$r} = 1 }
+  my @old_names = lines($old_names);
+  my @new_names = lines($new_names);
+  my %known = map { $_ => 1 } @old_names, @new_names;
+  # Whether $name may be $whole and the first letters of what follows it.
+  sub late_cut { my ($whole, $name) = @_; $name =~ /^\Q$whole\E[A-Z0-9]{1,3}$/ && $whole !~ /_$/ }
+  # What to say of a name listed apart.
+  my %doubt;
+  # The names of @names that the other release may not have: its version, strings and names.
+  sub changes {
+    my ($version, $strings, $theirs, @names) = @_;
+    my $text = slurp($strings);
+    my @changes;
+    for my $name (@names) {
+      if (index($text, $name) >= 0) {
+        next if $text =~ /\Q$name\E(?![A-Z0-9_])/;
+        my @longer = grep { index($_, $name) == 0 } @$theirs;
+        # Only cut late there, or a bare prefix such as CLAUDE_CODE.
+        next if grep { late_cut($name, $_) || $_ eq "${name}_" } @longer;
+        $doubt{$name} = "In $version only inside a longer name: $name (" . ($longer[0] // "none listed") . ")";
+      }
+      push @changes, $name;
+    }
+    @changes;
+  }
+  my @only_new = changes($old, $old_strings, \@old_names, lines($added));
+  my @only_old = changes($new, $new_strings, \@new_names, lines($removed));
+  for my $name (@only_new, @only_old) {
+    my ($whole) = grep { $known{$_} && late_cut($_, $name) } map { substr($name, 0, -$_) } 1 .. 3;
+    $doubt{$name} //= "May be a cut, not a change: $name ($whole and what follows it)" if $whole;
+  }
+  # A name listed apart already is no half of a pair.
+  my @unpaired_old = grep { !$doubt{$_} } @only_old;
+  for my $n (grep { !$doubt{$_} } @only_new) {
+    for my $o (@unpaired_old) {
+      my $same = common($n, $o);
+      my $shorter = length($n) < length($o) ? length($n) : length($o);
+      next if $same == $shorter || $same < $shorter - 3 || substr($n, $same - 1, 1) eq "_";
+      $doubt{$n} //= "May be a cut, not a change: $n (one name with $o)";
+      $doubt{$o} //= "May be a cut, not a change: $o (one name with $n)";
     }
   }
-  my @only_new = grep { !$cut{$_} && index($in_old, $_) < 0 } @added;
-  my @only_old = grep { !$cut{$_} && index($in_new, $_) < 0 } @removed;
-  print "Environment variables only in $new: ", (@only_new ? join(" ", @only_new) : "none"), "\n";
-  print "Environment variables gone from $new: ", (@only_old ? join(" ", @only_old) : "none"), "\n";
+  sub report {
+    my ($where, @names) = @_;
+    my @plain = grep { !$doubt{$_} } @names;
+    print "Environment variables $where: ", (@plain ? join(" ", @plain) : "none"), "\n";
+    print "  $doubt{$_}\n" for grep { $doubt{$_} } @names;
+  }
+  report("only in $new", @only_new);
+  report("gone from $new", @only_old);
   open my $out, ">", $new_only or die "$new_only: $!";
   print $out "$_\n" for @only_new;
-' "$work/added" "$work/removed" "$work/strings-$old" "$work/strings-$new" "$new" "$work/new-only"
+' "$work/added" "$work/removed" "$work/strings-$old" "$work/strings-$new" "$old" "$new" \
+  "$work/new-only" "$work/variables-$old" "$work/variables-$new"
 
 # The sources docs/agents/clients.md names, fetched now: the documentation pages, which are
 # not versioned, and the changelog at the commit read. What the script cannot fetch it says,
