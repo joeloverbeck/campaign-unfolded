@@ -54,6 +54,38 @@ if ! find table/tests window/tests -name '*.rs' -exec perl -0777 -ne '
   failed=true
 fi
 
+# A change to a support module that no client check uses runs no client check, so neither
+# check, nor a support module it may reach, uses one. Outside `//` comments, it finds the
+# module's name after `support::`, `super::`, `self::` or `crate::`, in the braces of such a
+# path, and at the head of a path, as `support/mod.rs` names its modules. A glob import, a
+# renamed `support`, or a file in a folder below `support` passes it.
+# shellcheck source=SCRIPTDIR/lib/client-support.sh
+source scripts/lib/client-support.sh
+if ((${#unused_by_client_checks[@]})); then
+  unused=$(IFS='|' && echo "${unused_by_client_checks[*]}")
+  reached=(table/tests/pinned_claude.rs table/tests/codex_live.rs)
+  for file in table/tests/support/*.rs; do
+    [[ $file =~ /($unused)\.rs$ ]] || reached+=("$file")
+  done
+  for file in "${reached[@]}"; do
+    if [[ ! -r $file ]]; then
+      echo "error: cannot read $file, which the client checks are built from" >&2
+      failed=true
+    fi
+  done
+  if ! UNUSED=$unused perl -0777 -ne '
+    s{//[^\n]*}{}g;
+    while (/\b(?:support|super|self|crate)::(?:(?:$ENV{UNUSED})\b|\{[^;]*?(?<!::)\b(?:$ENV{UNUSED})\b\s*(?:::|,|\}|as\b))|(?<![\w:])(?:$ENV{UNUSED})::/g) {
+      print "$ARGV:", 1 + (substr($_, 0, $+[0]) =~ tr/\n//), ": a client check uses this support module: take it out of scripts/lib/client-support.sh\n";
+      $found = 1;
+    }
+    END { exit($found ? 1 : 0) }
+  ' "${reached[@]}"; then
+    echo "error: scripts/check-workspace would miss a change that a client check depends on" >&2
+    failed=true
+  fi
+fi
+
 if $failed; then
   exit 1
 fi
