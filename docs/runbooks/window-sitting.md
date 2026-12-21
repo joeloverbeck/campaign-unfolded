@@ -21,7 +21,7 @@ The window runs at its agent seat: the same window program without a display, wh
 ## What stops the run
 
 - **A client that is not ready:** `--readiness` or `campaign` reports it, or a client asks to sign in or to update.
-- **A failed inspection.** The terminal says `… inspection after its first call failed`, and the sitting closes every client itself. The window says `The sitting has stopped`. If it had not yet joined the table, it says `That credential holds no seat at this table.` instead and shows no scene ([#147](https://github.com/joeloverbeck/campaign-unfolded/issues/147)): go by the terminal. Either way, press `close-window`. Read the report with the command the terminal names, and quote only the kind of finding. That table fails again at each start.
+- **A failed inspection.** The terminal says `… inspection after its first call failed`, and the sitting closes every client itself. The window says `The sitting has stopped`, also when it had not yet joined the table, and still shows the scene. Press `close-window`. Read the report with the command the terminal names, and quote only the kind of finding. That table fails again at each start.
 - **A wake outside the listed events**, as in [the free play sitting](free-play-sitting.md#the-listed-events). You see it only in [step 9](#9-after-the-run), so it stops the repeat.
 - **Anything that would charge beyond the plan.** An offer of credits or extra usage is not a stop while extra usage is off, as in [the free play sitting](free-play-sitting.md): decline it, record it, and go on.
 - **The ceiling.**

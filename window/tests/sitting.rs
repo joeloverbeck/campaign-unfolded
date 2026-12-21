@@ -432,7 +432,8 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS=
 # frames only as it is asked, so a stop it has not heeded within two seconds is made a kill:
 # what the window keeps, it has kept as it changed. A stop that comes before the seat is
 # ready ends the seat as soon as it is known. It is given no display: what it copies stays
-# out of the desktop's clipboard.
+# out of the desktop's clipboard. While hold-window lies there it starts no seat, and a stop
+# then ends it at once.
 seat= stopping=
 stop() {{
   stopping=1
@@ -441,6 +442,8 @@ stop() {{
   (sleep 2; kill -KILL "$seat" 2>/dev/null) &
 }}
 trap stop TERM INT HUP
+while [[ -e '{hold}' && -z $stopping ]]; do sleep 0.05; done
+[[ -z $stopping ]] || exit 0
 env -u DISPLAY -u WAYLAND_DISPLAY '{window}' "$@" --agent-seat --seat-size {size} --socket '{socket}' &
 launcher=$!
 while kill -0 "$launcher" 2>/dev/null; do
@@ -462,6 +465,7 @@ while kill -0 "$seat" 2>/dev/null; do
 done
 "#,
                 window = env!("CARGO_BIN_EXE_campaign-window"),
+                hold = machine.path("hold-window").display(),
                 socket = machine.window_socket().display(),
                 size = size,
                 pid = machine.path("window.pid").display()
@@ -635,6 +639,11 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=claude CAMPAIGN_STAND_IN_ARGS
     /// Hold `seat`'s stand-in before it reaches its tool server, or let it go.
     fn holds_seat(&self, seat: &str, held: bool) {
         self.holding(&format!("hold-{seat}"), held);
+    }
+
+    /// Hold the window's program before it starts its seat, or let it go.
+    fn holds_window(&self, held: bool) {
+        self.holding("hold-window", held);
     }
 
     fn holding(&self, hold: &str, held: bool) {
@@ -2065,12 +2074,9 @@ impl Machine {
     }
 }
 
-/// A sitting of the public scene in which Garrow's stand-in, held until the GM has opened
-/// the first beat and Maren has had her say, is then told `planted` by its seat: the window,
-/// once it shows Maren's say, and how many lines the GM's and Maren's records held then.
-fn told_at_its_first_call(machine: &Machine, sitting: &mut Sitting) -> (Window, [usize; 2]) {
-    sitting.sees("The window opens for Ilse Varrow");
-    let window = Window::opened(machine);
+/// In a sitting of the public scene whose stand-in for Garrow is held, the GM opens the
+/// first beat and Maren has her say, and both then wait for the table.
+fn opened_without_garrow(machine: &Machine, sitting: &mut Sitting) {
     sitting.shows_all(&[
         "The GM's inspection after its first call passed.".to_owned(),
         "Maren Esk's inspection after its first call passed.".to_owned(),
@@ -2091,6 +2097,15 @@ fn told_at_its_first_call(machine: &Machine, sitting: &mut Sitting) -> (Window, 
     for seat in ["gm", "maren"] {
         machine.directs(seat, "wait_for_event", json!({}));
     }
+}
+
+/// A sitting of the public scene in which Garrow's stand-in, held until the GM has opened
+/// the first beat and Maren has had her say, is then told `planted` by its seat: the window,
+/// once it shows Maren's say, and how many lines the GM's and Maren's records held then.
+fn told_at_its_first_call(machine: &Machine, sitting: &mut Sitting) -> (Window, [usize; 2]) {
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(machine);
+    opened_without_garrow(machine, sitting);
     window.until("Maren's say", |response| {
         response["observation"]
             .to_string()
@@ -2101,6 +2116,56 @@ fn told_at_its_first_call(machine: &Machine, sitting: &mut Sitting) -> (Window, 
     let told = ["gm", "maren"].map(|seat| machine.record(seat).lines().count());
     machine.holds_seat("garrow", false);
     (window, told)
+}
+
+/// `window` says that the sitting has stopped and that the terminal holds the report,
+/// offers to close it alone, and shows the scene as far as Maren's say. Neither it nor the
+/// terminal names anything of the passage Garrow's seat was told.
+fn says_that_the_sitting_stopped(window: &Window, sitting: &Sitting) {
+    let shown = window.until("the sitting stopped", |response| {
+        response["observation"]["notice"]["title"].is_string()
+    });
+    let report = &shown["observation"];
+    let notice = &report["notice"];
+    assert_eq!(notice["title"], "The sitting has stopped", "{notice:#}");
+    assert_eq!(report["state"], "stopped", "{report:#}");
+    assert!(
+        notice["body"]
+            .as_str()
+            .unwrap()
+            .contains("The terminal holds the report"),
+        "{notice:#}"
+    );
+    assert_eq!(acts_of(&shown), ["close-window"], "{:#}", shown["table"]);
+    let ilse = report["rail"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|card| card["name"] == "Ilse Varrow")
+        .cloned();
+    assert_eq!(
+        ilse.map(|card| card["status"].clone()),
+        Some(json!("the sitting has stopped")),
+        "{:#}",
+        report["rail"]
+    );
+    let everything = shown.to_string();
+    for word in PASSAGE_WORDS {
+        assert!(
+            !everything.contains(word),
+            "The window shows {word}: {shown:#}"
+        );
+        assert!(
+            !sitting.everything().contains(word),
+            "The terminal shows {word}:\n{}",
+            sitting.everything()
+        );
+    }
+    assert!(
+        everything.contains(MILL),
+        "The scene is still there to read"
+    );
+    assert!(everything.contains("I watch the wheel."));
 }
 
 #[test]
@@ -2143,51 +2208,7 @@ fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none
         );
     }
 
-    // The window says that the sitting has stopped and that the terminal holds the report,
-    // and names nothing of the passage. The owner can still read the scene.
-    let shown = window.until("the sitting stopped", |response| {
-        response["observation"]["state"] == "stopped"
-    });
-    let report = &shown["observation"];
-    let notice = &report["notice"];
-    assert_eq!(notice["title"], "The sitting has stopped", "{notice:#}");
-    assert!(
-        notice["body"]
-            .as_str()
-            .unwrap()
-            .contains("The terminal holds the report"),
-        "{notice:#}"
-    );
-    assert_eq!(acts_of(&shown), ["close-window"], "{:#}", shown["table"]);
-    let ilse = report["rail"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|card| card["name"] == "Ilse Varrow")
-        .cloned();
-    assert_eq!(
-        ilse.map(|card| card["status"].clone()),
-        Some(json!("the sitting has stopped")),
-        "{:#}",
-        report["rail"]
-    );
-    let everything = shown.to_string();
-    for word in PASSAGE_WORDS {
-        assert!(
-            !everything.contains(word),
-            "The window shows {word}: {shown:#}"
-        );
-        assert!(
-            !sitting.everything().contains(word),
-            "The terminal shows {word}:\n{}",
-            sitting.everything()
-        );
-    }
-    assert!(
-        everything.contains(MILL),
-        "The scene is still there to read"
-    );
-    assert!(everything.contains("I watch the wheel."));
+    says_that_the_sitting_stopped(&window, &sitting);
 
     // Pictures of a stopped sitting in both themes, at the size of the owner's display.
     let pictures = pictures(&machine);
@@ -2210,6 +2231,92 @@ fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none
     );
     let window_ended = machine.window().is_none_or(ended);
     assert!(window_ended, "The window still runs");
+}
+
+/// A sitting on `machine` that Garrow's failed inspection stopped after Maren's say, while
+/// the window's program is held before it joins. `once_maren_has_spoken` is done before
+/// Garrow's stand-in is let go.
+fn stopped_with_the_window_held(
+    machine: &Machine,
+    once_maren_has_spoken: impl FnOnce(),
+) -> Sitting {
+    machine.part("garrow", "leaks");
+    machine.holds_seat("garrow", true);
+    machine.holds_window(true);
+    let mut sitting = machine.starts(&SET_UP);
+    sitting.sees("The window opens for Ilse Varrow");
+    opened_without_garrow(machine, &mut sitting);
+    once_maren_has_spoken();
+    machine.holds_seat("garrow", false);
+    sitting.sees("Garrow Teague's inspection after its first call failed.");
+    sitting.sees("Every seat's client is closed.");
+    assert!(
+        !machine.window_socket().exists(),
+        "The window opened before the sitting stopped"
+    );
+    sitting
+}
+
+#[test]
+fn a_window_that_joins_after_a_failed_inspection_says_that_the_sitting_has_stopped_and_shows_the_scene()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let mut sitting = stopped_with_the_window_held(&machine, || ());
+
+    machine.holds_window(false);
+    let window = Window::opened(&machine);
+    says_that_the_sitting_stopped(&window, &sitting);
+
+    let left = window.presses("close-window");
+    assert_eq!(left["status"], "exited", "{left:#}");
+    sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
+}
+
+#[test]
+fn a_window_between_two_requests_as_the_sitting_stops_reads_the_scene_is_told_so_and_does_nothing_else()
+ {
+    let _one = ONE_SITTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Machine::new();
+    let file = machine.data().join("mill.window");
+    // It joins as the window's program does, and has asked for nothing as the sitting stops.
+    let mut joined = None;
+    let mut sitting = stopped_with_the_window_held(&machine, || {
+        joined = Some(support::window::Window::joins(&file));
+    });
+    let window = joined.expect("The window joined");
+
+    let stopped = json!({"status": "refused", "reason": "The sitting has stopped."});
+    for request in [
+        json!({"op": "say", "key": "late", "beat": 1, "words": "I open the door.", "pass": true}),
+        json!({"op": "end_scene", "key": "late"}),
+        json!({"op": "wait"}),
+    ] {
+        assert_eq!(window.asks(request.clone()), stopped, "{request}");
+    }
+    let view = &window.context()["view"];
+    assert_eq!(view["ended"], false, "{view:#}");
+    let history = view["history"].to_string();
+    assert!(history.contains(MILL), "{history}");
+    assert!(history.contains("I watch the wheel."), "{history}");
+    assert!(!history.contains("I open the door."), "{history}");
+    assert_eq!(
+        window.asks(json!({"op": "follow"})),
+        json!({"status": "stopped", "reason": "The sitting has stopped."})
+    );
+    // Told once, it holds nothing more, and its credential joins nothing.
+    assert_eq!(window.asks(json!({"op": "context"})), stopped);
+    let again = support::window::presents(&support::window::launched_with(&file));
+    assert_eq!(again, support::window::holds_no_seat());
+
+    sitting.signals_group("-INT");
+    sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
 }
 
 #[test]

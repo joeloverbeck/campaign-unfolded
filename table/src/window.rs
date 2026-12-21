@@ -15,7 +15,10 @@
 //! Everything the table does for the window is here. `table.rs` calls it at the points where
 //! a request, a join, a sitting, a handover or the table's close meets the window.
 
-use super::{Answer, BY_DECISIONS, Caller, Refused, Table, UNSEATED, View, capitalized, refused};
+use super::{
+    Answer, BY_DECISIONS, Caller, Refused, Request, SITTING_STOPPED, Table, UNSEATED, View,
+    capitalized, refused,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -85,6 +88,9 @@ struct Window {
     told: Option<View>,
     /// Where the seats stood as the window was last told it: none, until it is told.
     told_standing: Vec<SeatPresence>,
+    /// The sitting stopped while the window was not following: it may still join and read
+    /// the scene, and its next follow is told so.
+    stopped: bool,
 }
 
 impl Windows {
@@ -150,6 +156,7 @@ impl Table {
             follow: None,
             told: None,
             told_standing: Vec::new(),
+            stopped: false,
         });
         Ok(credential)
     }
@@ -214,17 +221,47 @@ impl Table {
         self.windows.closed.insert(identity, reason);
     }
 
-    /// The seat of a request from the window `identity`, one [`Windows::knows`]: the seat it
-    /// plays, as the owner, or why it no longer does, whatever it asks.
-    pub(super) fn window_seat(&self, identity: &str) -> Result<&'static str, String> {
+    /// The sitting stopped: the window is told so by its held follow, and no longer plays
+    /// its seat. One that holds no follow, because it has not joined yet or is between two
+    /// requests, is told by its next, and can read the scene until then.
+    pub(super) fn stop_window(&mut self) {
+        match &mut self.windows.open {
+            Some(window) if window.follow.is_none() => window.stopped = true,
+            _ => self.end_window_as_stopped(),
+        }
+    }
+
+    /// The window's held follow is told that the sitting has stopped, and the window no
+    /// longer plays its seat.
+    fn end_window_as_stopped(&mut self) {
+        self.end_window(Some(
+            json!({"status": "stopped", "reason": SITTING_STOPPED}),
+        ));
+    }
+
+    /// The seat of `request` from the window `identity`, one [`Windows::knows`]: the seat it
+    /// plays, as the owner, or why it no longer does, whatever it asks. A window that has
+    /// yet to be told that the sitting stopped reads, follows and leaves, and does nothing
+    /// else.
+    pub(super) fn window_seat(
+        &self,
+        identity: &str,
+        request: &Request,
+    ) -> Result<&'static str, String> {
         if let Some(reason) = self.windows.closed.get(identity) {
             return Err(reason.clone());
         }
-        self.windows
-            .open
-            .as_ref()
-            .map(|window| window.seat)
-            .ok_or_else(|| UNSEATED.to_owned())
+        let Some(window) = &self.windows.open else {
+            return Err(UNSEATED.to_owned());
+        };
+        let still_allowed = matches!(
+            request,
+            Request::Context { .. } | Request::Follow { .. } | Request::Leave { .. }
+        );
+        if window.stopped && !still_allowed {
+            return Err(SITTING_STOPPED.to_owned());
+        }
+        Ok(window.seat)
     }
 
     /// The window that holds its seat asks to wait as an agent seat does: it is told that it
@@ -245,6 +282,9 @@ impl Table {
                 json!({"status": "replaced", "reason": "A newer follow replaced this one."})
                     .to_string(),
             );
+        }
+        if window.stopped {
+            return self.end_window_as_stopped();
         }
         self.tell_window();
     }
