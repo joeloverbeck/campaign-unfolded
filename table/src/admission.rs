@@ -400,6 +400,10 @@
 //! (`4c4bec5c32`) is offered only to a session started with no prompt, never to a seat's. The
 //! sources named above for tools, ancestor discovery, folder trust and the shared sign-in
 //! still read as described there.
+//!
+//! `scripts/check-clients codex --no-record` passed on 0.179.0 on 2026-12-21, its paused
+//! runs showing the words the README records for a usage limit and a refused sign-in. The
+//! next live run confirms the subscription route.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
