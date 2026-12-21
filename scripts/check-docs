@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Check the repository's own Markdown, its glossary, its art sources, and the pages its code names.
+# Check the repository's own Markdown, its glossary, its art sources, and the paths its code names.
 # The adopted constitution is kept verbatim.
 set -Eeuo pipefail
-trap 'echo "${0##*/}: stopped at line $LINENO: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
-mapfile -t pages < <(git ls-files -- ':(top,glob)*.md' 'docs/*.md' 'art/*.md' \
-    ':(exclude)AGENTS.md' ':(exclude)docs/principles/')
+mapfile -d '' -t pages < <(git ls-files -z --cached --others --exclude-standard -- \
+    ':(top,glob)*.md' 'docs/*.md' 'art/*.md' ':(exclude)AGENTS.md' ':(exclude)docs/principles/')
 
 # A glossary entry uses the glossary's own words. It fails on a word or pair of words that an _Avoid_
 # line lists, alone or with a plural s, unless the word is part of a term's name, as "question" is.
@@ -53,7 +53,7 @@ if git grep --untracked -l -a -E '(^|[^A-Za-z0-9._-])/(home|Users)/[A-Za-z0-9._-
 fi
 
 # Git merges a line and a reviewer compares one, so a paragraph holds one subject and stays short
-# enough to read whole. The README's lines once ran to 2,680 characters, and #117's only merge
+# enough to read whole. The README's lines once ran to 2,676 characters, and #117's only merge
 # conflict fell inside one of them (#155).
 if ! printf '%s\0' "${pages[@]}" | xargs -0 perl -CSD -ne '
     chomp;
@@ -65,12 +65,17 @@ if ! printf '%s\0' "${pages[@]}" | xargs -0 perl -CSD -ne '
 fi
 
 # Lychee reads Markdown alone, so a page that a comment or a script names could move unseen. This
-# fails when a page named by its path from the root does not exist, and when it finds none named.
-named=$(git grep --untracked -n -o -P '(?<![\w./-])(docs|art)/[\w./-]+\.md\b' -- '*.rs' scripts .github)
-missing=$(while IFS= read -r use; do [[ -f ${use##*:} ]] || echo "$use"; done <<<"$named")
+# fails when a file or folder under docs/ or art/, named by its path from the root in any other
+# text file, does not exist, and when it finds none named. It does not look for a heading named
+# after `#`, or follow a relative path.
+named=$(git grep --untracked -I -n -o -P '(?<![\w./-])(docs|art)/[\w./-]*\w' -- ':!*.md') || {
+    echo "check-docs: found no path under docs/ or art/ in the code; correct the search" >&2
+    exit 1
+}
+missing=$(while IFS= read -r use; do [[ -e ${use##*:} ]] || echo "$use"; done <<<"$named")
 if [[ -n $missing ]]; then
     echo "$missing" >&2
-    echo "check-docs: the pages above do not exist; name where their text stands now" >&2
+    echo "check-docs: the paths above do not exist; name where their text stands now" >&2
     exit 1
 fi
 

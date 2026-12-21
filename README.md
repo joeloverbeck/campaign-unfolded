@@ -30,7 +30,7 @@ One seat holds the floor at a time, set by the open decision: the GM until it po
 
 While the GM holds the floor, only its pose or its narration of what follows a choice gives the others their line back; its other narration does not. While a PC decides, each of that PC's lines gives one back to the seats that heard it, and its choice gives every seat one. Until its line is back, the seat's status says `You have had your say` and what gives its line back, other seats' words do not wake its session, and words it sends anyway are not said: the table answers, without an error, with what gives its line back.
 
-Seats that each answer every line at once would otherwise talk on among themselves faster than you can read, as they did in [the mixed exchange of 2026-12-14](https://github.com/joeloverbeck/campaign-unfolded/issues/17#issuecomment-7686810049). While a PC decides, each of their lines gives the GM one more, so the world's people can answer them line for line.
+Without this rule, seats that each answer every line at once would talk on among themselves faster than you can read, as they did in [the mixed exchange of 2026-12-14](https://github.com/joeloverbeck/campaign-unfolded/issues/17#issuecomment-7686810049). While a PC decides, each of their lines gives the GM one more, so the world's people can answer them line for line.
 
 The rule binds every seat alike, whoever plays it, and no seat is told who plays another. It is a local rule for these prepared scenes; conversation while no decision is open is a later spec's. The table keeps it in memory, so a table that starts again gives every seat its line again.
 
@@ -196,7 +196,7 @@ A held wait that other seats' lines reached without waking it, because its seat 
 
 When the scene ends, the table tells every seat that there is nothing more to wait for, so a call a seat makes after that with nothing new to see is the client not stopping rather than what waiting costs: the report counts it apart, under `Calls after the scene ended`. A seat's tool server leaving when its client ends is shown but is not a call of the model's, so it never counts.
 
-They hold no words of the fiction and no credential, though they can show that one PC told another something privately. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered.
+The diagnostics hold no words of the fiction and no credential, though they can show that one PC told another something privately. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered.
 
 For each seat, the report counts the waits woken after 30 minutes or more, the pause [AC-08](docs/foundation/acceptance.md) asks a pending decision to survive. The [long-wait run](docs/runbooks/long-wait.md) uses them for each client.
 
@@ -264,7 +264,7 @@ A situation in free play's form gives the GM's preparation in place of decisions
 
 A shorter passage, such as a heading, a label or a one-word reply, is too short to show where it came from, so it is not looked for, and the report says how many were not. A shorter sentence or list item, or part of a sentence such as a clause, is found only within its whole passage, and is not counted. A passage retold in other words is not found either.
 
-It is the only command that unpacks the `gm` folder. It names seats by position, and passages and lines of the seat's record instead of quoting the party's words, and exits with an error when a passage it looked for reached the seat other than from one who knew it.
+`--inspect` is the only command that unpacks the `gm` folder. It names seats by position, and passages and lines of the seat's record instead of quoting the party's words, and exits with an error when a passage it looked for reached the seat other than from one who knew it.
 
 ## Preparation and checks
 
@@ -280,7 +280,7 @@ It runs the window as an X11 client on an isolated display that Xvfb serves, so 
 
 Hosted CI does not run it. `scripts/check-workspace` runs it when the branch changes the window against `origin/main`.
 
-Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a page under `docs/` or `art/` that code names and that does not exist. CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
+Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a path under `docs/` or `art/` that code names and that does not exist. CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
 
 ## Licensing and upstream material
 

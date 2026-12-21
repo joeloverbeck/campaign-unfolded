@@ -11,7 +11,7 @@
 # as the one `scripts/check-workspace` passed at. A merge that conflicts is aborted, for a
 # merger subagent.
 set -Eeuo pipefail
-trap 'echo "${0##*/}: stopped at line $LINENO: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 if (($# != 4)); then
   echo "usage: scripts/merge-ticket INTEGRATION BRANCH CHECKED-HEAD MESSAGE" >&2
