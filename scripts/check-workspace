@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Check the workspace: the docs, then the Rust packages' formatting, lints and tests, and that
-# the table's package reaches no Bevy. Every unfolded-tabletop package and the `wgpu-hal`
-# patch are held at one full commit by the shared `shared_pins` check, which
-# `table/tests/shared_pins.rs` runs.
+# Check the workspace: the docs and the shell scripts, then the Rust packages' formatting,
+# lints and tests, and that the table's package reaches no Bevy. Every unfolded-tabletop
+# package and the `wgpu-hal` patch are held at one full commit by the shared `shared_pins`
+# check, which `table/tests/shared_pins.rs` runs.
 # Beside it, `table/tests/bevy_version.rs` runs the shared `bevy_version` check: `Cargo.lock`
 # holds the window's Bevy at one version, and one wgpu with the patch's `wgpu-hal`.
 #
@@ -13,10 +13,10 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
-# What the last line reports, read before anything runs. A check once started on the commit
-# before the one meant, whose commit a hook had just refused (#146's session).
+# What the last line reports, read before anything runs. A check once started on the previous
+# commit, because a hook had just refused the new one (#146's session).
 head=$(git rev-parse HEAD)
-uncommitted=$(git status --porcelain | wc -l)
+uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
 packages=(--workspace)
 if [[ -n ${CI:-} ]]; then
   packages+=(--exclude campaign-window)
@@ -81,8 +81,9 @@ if [[ -z ${CI:-} ]]; then
   scripts/check-docs
 fi
 
-# Every file under scripts is a bash script or a part of one.
-git ls-files -z --cached --others --exclude-standard -- scripts | xargs -0 shellcheck -x
+# Every file under scripts is a bash script or a part of one, and so is the tests' stand-in seat.
+git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake-campaign-seat \
+  | xargs -0 shellcheck -x
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
