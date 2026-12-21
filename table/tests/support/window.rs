@@ -81,6 +81,29 @@ pub fn ask(socket: &Path, request: &Value, stop: &AtomicBool) -> Option<Value> {
     Some(serde_json::from_slice(&line).expect("One JSON answer"))
 }
 
+/// What the console wrote in the launch file `file`.
+pub fn launched_with(file: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).expect("The launch file is JSON")
+}
+
+/// A window presents the credential of `launch`, what a launch file held, to the table: its
+/// answer.
+pub fn presents(launch: &Value) -> Value {
+    let socket = Path::new(launch["socket"].as_str().expect("A socket"));
+    let credential = launch["credential"].as_str().expect("A credential");
+    ask(
+        socket,
+        &json!({"op": "join", "credential": credential, "session": null}),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+}
+
+/// What the table answers a credential that joins nothing.
+pub fn holds_no_seat() -> Value {
+    json!({"status": "refused", "reason": "That credential holds no seat at this table."})
+}
+
 /// The window, joined to the table as the seat the owner plays.
 #[derive(Clone)]
 pub struct Window {
@@ -91,19 +114,11 @@ pub struct Window {
 impl Window {
     /// The window opened with the launch file `file` joins the table.
     pub fn joins(file: &Path) -> Self {
-        let launch: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap())
-            .expect("The launch file is JSON");
-        let socket = PathBuf::from(launch["socket"].as_str().expect("A socket"));
-        let credential = launch["credential"].as_str().expect("A credential");
-        let joined = ask(
-            &socket,
-            &json!({"op": "join", "credential": credential, "session": null}),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
+        let launch = launched_with(file);
+        let joined = presents(&launch);
         assert_eq!(joined["status"], "joined", "{joined}");
         Self {
-            socket,
+            socket: PathBuf::from(launch["socket"].as_str().expect("A socket")),
             identity: joined["identity"].as_str().unwrap().to_owned(),
         }
     }

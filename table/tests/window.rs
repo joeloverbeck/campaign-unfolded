@@ -532,6 +532,26 @@ fn a_hand_over_or_a_sit_ends_the_windows_hold_and_the_window_is_told_so_in_plain
 }
 
 #[test]
+fn the_credential_of_a_window_that_was_replaced_or_closed_joins_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, _gm, _garrow, _maren) = seated(data.path());
+
+    // The first window has not joined when a second is opened in its place.
+    let replaced = window::launched_with(&window::opens(&mut owner, data.path()));
+    let file = window::opens(&mut owner, data.path());
+    let closed = window::launched_with(&file);
+    let nothing = window::holds_no_seat();
+    assert_eq!(window::presents(&replaced), nothing, "Replaced");
+    let window = Window::joins(&file);
+    owner.sees("You play Ilse Varrow in the window now.");
+    assert_eq!(window::presents(&replaced), nothing, "Replaced and held");
+    window.closes();
+    assert_eq!(window::presents(&closed), nothing, "Closed");
+    owner.sees("The window no longer plays Ilse Varrow: you play Ilse Varrow here again.");
+    owner.leaves();
+}
+
+#[test]
 fn only_the_window_follows_every_entry_and_the_window_does_not_wait_as_an_agent_seat_does() {
     let data = tempfile::tempdir().unwrap();
     let mut owner = window::launch(data.path(), SEATED);

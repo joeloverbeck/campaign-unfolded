@@ -227,10 +227,16 @@ impl Table {
     pub(super) fn stop_window(&mut self) {
         match &mut self.windows.open {
             Some(window) if window.follow.is_none() => window.stopped = true,
-            _ => self.end_window(Some(
-                json!({"status": "stopped", "reason": SITTING_STOPPED}),
-            )),
+            _ => self.end_window_as_stopped(),
         }
+    }
+
+    /// The window's held follow is told that the sitting has stopped, and the window no
+    /// longer plays its seat.
+    fn end_window_as_stopped(&mut self) {
+        self.end_window(Some(
+            json!({"status": "stopped", "reason": SITTING_STOPPED}),
+        ));
     }
 
     /// The seat of `request` from the window `identity`, one [`Windows::knows`]: the seat it
@@ -248,11 +254,11 @@ impl Table {
         let Some(window) = &self.windows.open else {
             return Err(UNSEATED.to_owned());
         };
-        let reads = matches!(
+        let still_allowed = matches!(
             request,
             Request::Context { .. } | Request::Follow { .. } | Request::Leave { .. }
         );
-        if window.stopped && !reads {
+        if window.stopped && !still_allowed {
             return Err(SITTING_STOPPED.to_owned());
         }
         Ok(window.seat)
@@ -278,7 +284,7 @@ impl Table {
             );
         }
         if window.stopped {
-            return self.stop_window();
+            return self.end_window_as_stopped();
         }
         self.tell_window();
     }

@@ -2208,8 +2208,6 @@ fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none
         );
     }
 
-    // The window says that the sitting has stopped and that the terminal holds the report,
-    // and names nothing of the passage. The owner can still read the scene.
     says_that_the_sitting_stopped(&window, &sitting);
 
     // Pictures of a stopped sitting in both themes, at the size of the owner's display.
@@ -2236,16 +2234,19 @@ fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none
 }
 
 /// A sitting on `machine` that Garrow's failed inspection stopped after Maren's say, while
-/// the window's program is held before it joins. `before` is done once Maren has had her
-/// say, before Garrow's stand-in is let go.
-fn stopped_before_the_window(machine: &Machine, before: impl FnOnce()) -> Sitting {
+/// the window's program is held before it joins. `once_maren_has_spoken` is done before
+/// Garrow's stand-in is let go.
+fn stopped_with_the_window_held(
+    machine: &Machine,
+    once_maren_has_spoken: impl FnOnce(),
+) -> Sitting {
     machine.part("garrow", "leaks");
     machine.holds_seat("garrow", true);
     machine.holds_window(true);
     let mut sitting = machine.starts(&SET_UP);
     sitting.sees("The window opens for Ilse Varrow");
     opened_without_garrow(machine, &mut sitting);
-    before();
+    once_maren_has_spoken();
     machine.holds_seat("garrow", false);
     sitting.sees("Garrow Teague's inspection after its first call failed.");
     sitting.sees("Every seat's client is closed.");
@@ -2263,7 +2264,7 @@ fn a_window_that_joins_after_a_failed_inspection_says_that_the_sitting_has_stopp
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let machine = Machine::new();
-    let mut sitting = stopped_before_the_window(&machine, || ());
+    let mut sitting = stopped_with_the_window_held(&machine, || ());
 
     machine.holds_window(false);
     let window = Window::opened(&machine);
@@ -2285,7 +2286,7 @@ fn a_window_between_two_requests_as_the_sitting_stops_reads_the_scene_is_told_so
     let file = machine.data().join("mill.window");
     // It joins as the window's program does, and has asked for nothing as the sitting stops.
     let mut joined = None;
-    let mut sitting = stopped_before_the_window(&machine, || {
+    let mut sitting = stopped_with_the_window_held(&machine, || {
         joined = Some(support::window::Window::joins(&file));
     });
     let window = joined.expect("The window joined");
@@ -2310,19 +2311,8 @@ fn a_window_between_two_requests_as_the_sitting_stops_reads_the_scene_is_told_so
     );
     // Told once, it holds nothing more, and its credential joins nothing.
     assert_eq!(window.asks(json!({"op": "context"})), stopped);
-    let launch: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    let again = support::window::ask(
-        &window.socket,
-        &json!({"op": "join", "credential": launch["credential"], "session": null}),
-        &std::sync::atomic::AtomicBool::new(false),
-    );
-    assert_eq!(
-        again,
-        Some(json!({
-            "status": "refused",
-            "reason": "That credential holds no seat at this table."
-        }))
-    );
+    let again = support::window::presents(&support::window::launched_with(&file));
+    assert_eq!(again, support::window::holds_no_seat());
 
     sitting.signals_group("-INT");
     sitting.ends();
