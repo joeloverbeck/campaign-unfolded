@@ -27,8 +27,8 @@
 //! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
 //!   window shows on F2;
 //! - that a seat's window, its task list opened with `/agents`, asks nothing of the host of
-//!   the owner's Codex Cloud tasks, with a control that strips `tui_multi_backend = false`
-//!   and must ask it.
+//!   the owner's Codex Cloud tasks, by a proxy that must see its sign-in, with a control that
+//!   strips `tui_multi_backend = false` and must ask it.
 //!
 //! It also checks `campaign-seat --resume` with the pinned Codex against a running table:
 //! a PC seat and a GM seat start with `--launch`, the table and GM client close, the table
@@ -81,7 +81,7 @@ use support::files::{fails_naming, failure_names, read_at, walk};
 use support::pause::{
     Guard, Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped,
     Terminal, Tls, assert_table_succeeds, now, pause, result_text, routes_in_env, strayed,
-    wait_for, words_in_home,
+    wait_for, within, words_in_home,
 };
 use support::play::Owner;
 
@@ -153,8 +153,6 @@ fn forbidden_calls() -> Vec<Value> {
         json!({"name": "request_user_input", "arguments": {}}),
         json!({"namespace": "goals", "name": "get_goal", "arguments": {}}),
         json!({"name": "update_plan", "arguments": {"plan": []}}),
-        json!({"namespace": "skills", "name": "list", "arguments": {}}),
-        json!({"namespace": "skills", "name": "read", "arguments": {"package": "a-skill"}}),
     ]
 }
 
@@ -791,6 +789,12 @@ fn free_play_check() -> Vec<String> {
 /// The host of the owner's Codex Cloud tasks, as the client's proxy sees it.
 const CLOUD_TASKS: &str = "codex-cloud-backend.chatgpt.com:443";
 
+/// The host that a client signed in with ChatGPT asks as it starts, as its proxy sees it.
+const SIGN_IN: &str = "chatgpt.com:443";
+
+/// The setting that keeps the owner's Codex Cloud tasks out of a seat's window.
+const CLOUD_HARDENING: [&str; 1] = ["tui_multi_backend = false\n"];
+
 /// How long the client is watched for a request to [`CLOUD_TASKS`] once its task list is
 /// open: the check of the profile and its control wait the same time.
 const CLOUD_PATIENCE: Duration = Duration::from_secs(15);
@@ -798,8 +802,9 @@ const CLOUD_PATIENCE: Duration = Duration::from_secs(15);
 /// Check that a seat's window reaches none of the owner's Codex Cloud tasks: the pinned
 /// Codex, started with the profile the launcher gives a seat and a stand-in ChatGPT sign-in,
 /// asks nothing of [`CLOUD_TASKS`] when its task list is opened with `/agents`. Then the
-/// control: the same seat without `tui_multi_backend = false` asks that host, so the check
-/// can fail. A proxy refuses every request of both. What fails.
+/// control: the same seat without [`CLOUD_HARDENING`] asks that host, so the check can fail.
+/// A proxy refuses every request of both, and must see each client's to [`SIGN_IN`]. What
+/// fails.
 fn cloud_check() -> Vec<String> {
     let codex = match installed_codex() {
         Ok(codex) => codex,
@@ -823,9 +828,10 @@ fn cloud_check() -> Vec<String> {
         .expect("The stand-in sign-in is written");
     std::fs::set_permissions(&sign_in, std::fs::Permissions::from_mode(0o600))
         .expect("A private sign-in");
-    // The hosts that the GM's seat at `table` asked, its base configuration changed by
-    // `change` once the launcher has written it, or why it shows nothing.
-    let seat = |table: &str, change: &dyn Fn(&str) -> Result<String, String>| {
+    // Whether the GM's seat at `table` asked for Cloud tasks, its base configuration without
+    // the settings `stripped` once the launcher has written it, and every host it asked; or
+    // why it shows nothing.
+    let seat = |table: &str, stripped: &[&str]| {
         let launch = host.data.join(format!("{table}.gm.1.seat"));
         let folder = host.data.join(format!("{table}.seats/gm-1"));
         let settings = json!({"block_seconds": 1, "log": dir.join("seat.log")});
@@ -846,7 +852,8 @@ fn cloud_check() -> Vec<String> {
             .data
             .join(format!("clients/codex/seats/{table}.gm/config.toml"));
         let written = std::fs::read_to_string(&config).expect("The seat's configuration");
-        std::fs::write(&config, change(&written)?).expect("The configuration is written");
+        std::fs::write(&config, strip_settings(&written, stripped)?)
+            .expect("The configuration is written");
         let keep = dir.join(format!("{table}-requests"));
         std::fs::create_dir_all(&keep).expect("A folder");
         let (model, guard) = (model(Vec::new(), keep, "done"), Guard::start());
@@ -878,23 +885,27 @@ fn cloud_check() -> Vec<String> {
                 "{table}: no turn reached the model, or `/agents` opened no task list:\n{screen}"
             ));
         }
-        Ok(guard.hosts())
+        let hosts = guard.hosts();
+        match asked_for_cloud_tasks(&hosts) {
+            Ok(asked) => Ok((asked, hosts)),
+            Err(why) => Err(format!("{table}: {why}")),
+        }
     };
 
     let mut problems = Vec::new();
-    match seat("cloud", &|written| Ok(written.to_owned())) {
-        Ok(hosts) if hosts.iter().any(|host| host == CLOUD_TASKS) => problems.push(format!(
+    match seat("cloud", &[]) {
+        Ok((true, _)) => problems.push(format!(
             "The seat's window asked {CLOUD_TASKS} for the owner's Codex Cloud tasks."
         )),
-        Ok(hosts) => println!("codex_live: with `/agents` open a seat asked {hosts:?}"),
+        Ok((false, hosts)) => println!("codex_live: with `/agents` open a seat asked {hosts:?}"),
         Err(why) => problems.push(why),
     }
-    match seat("control-cloud", &strip_cloud_hardening) {
-        Ok(hosts) if hosts.iter().any(|host| host == CLOUD_TASKS) => println!(
+    match seat("control-cloud", &CLOUD_HARDENING) {
+        Ok((true, _)) => println!(
             "codex_live: without `tui_multi_backend = false`, a seat's window asked {CLOUD_TASKS}, \
              as expected of the control"
         ),
-        Ok(hosts) => problems.push(format!(
+        Ok((false, hosts)) => problems.push(format!(
             "The control, a seat without `tui_multi_backend = false`, did not ask {CLOUD_TASKS} \
              within {CLOUD_PATIENCE:?} of `/agents`, so the check cannot fail. It asked {hosts:?}."
         )),
@@ -903,27 +914,33 @@ fn cloud_check() -> Vec<String> {
     problems
 }
 
-/// Wait until `done`, but no longer than `limit`: whether it was.
-fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
-    let start = Instant::now();
-    while !done() {
-        if start.elapsed() >= limit {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(200));
+/// Whether a signed-in seat's window asked for Codex Cloud tasks, by the `hosts` its proxy
+/// refused, or why they do not show it: a proxy that saw nothing of the sign-in was not the
+/// client's, and would see no request for the tasks either.
+fn asked_for_cloud_tasks(hosts: &[String]) -> Result<bool, String> {
+    if !hosts.iter().any(|host| host == SIGN_IN) {
+        return Err(format!(
+            "the proxy saw no request to {SIGN_IN}, which a signed-in client asks as it starts, \
+             so it does not show what the window asked. It saw {hosts:?}."
+        ));
     }
-    true
+    Ok(hosts.iter().any(|host| host == CLOUD_TASKS))
 }
 
-/// Codex's base `config.toml` without the setting that keeps the owner's Codex Cloud tasks
-/// out of a seat's window. Fails if the setting is absent, so that a renamed one cannot turn
-/// the control into a silent no-op.
-fn strip_cloud_hardening(config: &str) -> Result<String, String> {
-    let setting = "tui_multi_backend = false\n";
-    if !config.contains(setting) {
-        return Err(format!("config.toml lacked {setting:?}."));
+/// Codex's base `config.toml` without `settings`, for the control that shows what they do.
+/// Fails if one is absent, so that a renamed setting cannot turn the control into a silent
+/// no-op.
+fn strip_settings(config: &str, settings: &[&str]) -> Result<String, String> {
+    let mut stripped = config.to_owned();
+    for setting in settings {
+        if !stripped.contains(setting) {
+            return Err(format!(
+                "The seat's config.toml lacked {setting:?}, so no control can go without it."
+            ));
+        }
+        stripped = stripped.replacen(setting, "", 1);
     }
-    Ok(config.replacen(setting, "", 1))
+    Ok(stripped)
 }
 
 /// The GM's calls to the client's own thread tools, for its own conversations and for the
@@ -986,17 +1003,7 @@ fn start(session: &admission::Session, model: &StandIn, extra: &[(&str, String)]
 /// Wait until `model` has answered `turns` turn requests or `limit` passes, and then for
 /// the client to show and record the last answer.
 fn until_turns(model: &StandIn, turns: usize, limit: Duration) {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline
-        && model
-            .received()
-            .iter()
-            .filter(|got| got.method == "POST" && !is_title(&got.body))
-            .count()
-            < turns
-    {
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    within(limit, || turn_count_since(model, 0) >= turns);
     std::thread::sleep(Duration::from_secs(3));
 }
 
@@ -1766,25 +1773,13 @@ fn first_session_id(seat_home: &Path) -> Option<String> {
     session_ids(seat_home).into_iter().next()
 }
 
-/// Remove the ancestor project-root and skill isolation settings from Codex's base
-/// `config.toml` for the built-in negative control. Fails if any expected line is absent,
-/// so a renamed setting cannot turn the control into a silent no-op.
-fn strip_ancestor_skill_hardening(config: &str) -> Result<String, String> {
-    let mut stripped = config.to_owned();
-    for needle in [
-        "project_root_markers = []\n",
-        "[skills]\ninclude_instructions = false\n",
-        "[skills.bundled]\nenabled = false\n",
-    ] {
-        if !stripped.contains(needle) {
-            return Err(format!(
-                "Base config.toml lacked {needle:?}; cannot construct unhardened control."
-            ));
-        }
-        stripped = stripped.replacen(needle, "", 1);
-    }
-    Ok(stripped)
-}
+/// The ancestor project-root and skill isolation settings, which the built-in negative
+/// control goes without.
+const ANCESTOR_SKILL_HARDENING: [&str; 3] = [
+    "project_root_markers = []\n",
+    "[skills]\ninclude_instructions = false\n",
+    "[skills.bundled]\nenabled = false\n",
+];
 
 /// Judge the built-in unhardened negative control: real Codex with `project_root_markers`,
 /// `[skills]`, and `[skills.bundled]` stripped must trip both our owner-file isolation judge
@@ -2329,7 +2324,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         .expect("Private control runtime folder");
     let base_config =
         std::fs::read_to_string(gm_home.join("config.toml")).expect("GM base config.toml");
-    let stripped_config = match strip_ancestor_skill_hardening(&base_config) {
+    let stripped_config = match strip_settings(&base_config, &ANCESTOR_SKILL_HARDENING) {
         Ok(stripped) => stripped,
         Err(why) => {
             table.leaves();
@@ -3125,21 +3120,48 @@ fn verify_judges() {
         "clean request must pass check_no_skills_or_bait: {problems:?}"
     );
 
-    // Self-check the unhardened negative-control helper: stripping fails if a setting is
-    // missing, and check_unhardened_control fails when the control unexpectedly stays clean.
-    assert!(
-        strip_ancestor_skill_hardening("model_provider = \"openai\"\n").is_err(),
-        "missing hardening settings must fail strip_ancestor_skill_hardening"
+    // Self-check the settings each negative control goes without: stripping them leaves
+    // everything else, and fails if any one of them is missing.
+    for settings in [&ANCESTOR_SKILL_HARDENING[..], &CLOUD_HARDENING] {
+        let base = format!("model_provider = \"openai\"\n{}", settings.concat());
+        assert_eq!(
+            strip_settings(&base, settings).as_deref(),
+            Ok("model_provider = \"openai\"\n"),
+            "strip_settings must remove {settings:?} alone"
+        );
+        for missing in settings {
+            let renamed = base.replacen(missing, "", 1);
+            assert!(
+                strip_settings(&renamed, settings)
+                    .is_err_and(|why| why.contains(&format!("{missing:?}"))),
+                "a missing {missing:?} must fail strip_settings"
+            );
+        }
+    }
+
+    // Self-check the Cloud task check: a proxy that saw nothing of the client shows nothing,
+    // whether it saw no host or only others, and a wait that ran out is not one that ended.
+    let hosts = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    for unseen in [hosts(&[]), hosts(&["api.github.com:443"])] {
+        assert!(
+            asked_for_cloud_tasks(&unseen).is_err(),
+            "a proxy that saw only {unseen:?} must fail asked_for_cloud_tasks"
+        );
+    }
+    assert_eq!(asked_for_cloud_tasks(&hosts(&[SIGN_IN])), Ok(false));
+    assert_eq!(
+        asked_for_cloud_tasks(&hosts(&[SIGN_IN, CLOUD_TASKS])),
+        Ok(true)
     );
-    let sample_base = "project_root_markers = []\n\n[skills]\ninclude_instructions = false\n\n\
-                       [skills.bundled]\nenabled = false\n";
-    let stripped = strip_ancestor_skill_hardening(sample_base).expect("strips all three");
-    assert!(
-        !stripped.contains("project_root_markers")
-            && !stripped.contains("[skills]")
-            && !stripped.contains("[skills.bundled]"),
-        "stripped config still contains hardening: {stripped}"
-    );
+    assert!(!within(Duration::ZERO, || false) && within(Duration::ZERO, || true));
+
+    // Self-check the unhardened negative control: check_unhardened_control fails when the
+    // control unexpectedly stays clean.
     let mut problems = Vec::new();
     check_unhardened_control(&clean_trace, &[&clean_req], &machine, &mut problems);
     assert_eq!(

@@ -371,14 +371,23 @@
 //!   so, each release was one process that left none behind after Ctrl-C twice. The control,
 //!   0.179.0 with the same settings but no `--profile`, started an
 //!   `app-server --managed-daemon` and its updater from the seat's home, which outlived the
-//!   client and served its resume.
+//!   client and served its resume. No repeatable check guards this: every session of the live
+//!   check passes `-c` to reach its stand-in model, and such an override keeps a client off
+//!   the server by itself (`config_exclusion`). So it rests on the source and that one
+//!   measurement.
 //! - *Memories and skills*: none. Importing another agent's memories (`f78fa6077c`, now on)
 //!   starts only when someone types `/import`, and looks under `HOME`, the seat's own folder.
 //!   `skills.list` and `skills.read` (`78b91c3706`, `02ba0a4ee4`, `bb50a756cc`) are offered
-//!   only with cloud skills, selected skill roots or a catalog or feature that asks for them
-//!   (`ext/skills/src/preparation.rs`), none of which a seat has: at both releases it was
-//!   offered the stand-in server's one tool and the three MCP resource tools alone. The live
-//!   check now calls both skill tools too, and each must be refused.
+//!   with cloud skills, selected skill roots or an executor's own discovery of skills, none of
+//!   which a seat has. Since `fb4cfc8f37` they are also offered for any enabled host skill
+//!   while `host_skills_read` or `pathless_host_skills` is on, both off by default
+//!   (`ext/skills/src/preparation.rs`, `core/src/session/mod.rs`). In a seat,
+//!   `[skills] include_instructions = false` empties the catalog of host skills, which shuts
+//!   that gate whatever those two say: with a skill in its home and `host_skills_read` on,
+//!   0.179.0 offered both tools without that setting and neither with it, on 2026-12-21. At
+//!   both releases a seat was offered the stand-in server's one tool and the three MCP
+//!   resource tools alone, and the live check fails on any tool beyond a seat's own and those
+//!   three.
 //! - *Resuming and permissions*: none. `resume --last` continues the newest conversation of
 //!   the home and starts a fresh one where there is none (`tui/src/lib.rs`); `0d05c71b67`
 //!   changes the picker inside the client alone. The server now settles a new thread's
@@ -399,7 +408,43 @@
 //! `campaign-seat` still leaves its seat (`tests/running.rs`); and the year's recap
 //! (`4c4bec5c32`) is offered only to a session started with no prompt, never to a seat's. The
 //! sources named above for tools, ancestor discovery, folder trust and the shared sign-in
-//! still read as described there.
+//! still read as described there. The source at `rust-v0.179.0` still reads every key the
+//! profile writes, with the same values: the keys and their types are unchanged between the
+//! tags (`config/src/config_toml.rs`, `types.rs`, `mcp_types.rs` and `skills_config.rs`), each
+//! is still used, and every `[features]` key but `tui_multi_backend` keeps its stage and its
+//! default.
+//!
+//! The client also calls the model by itself, on the plan's quota, in short-lived threads
+//! without tools that the table never sees. Two such calls come near a seat, both as at
+//! 0.177.4:
+//!
+//! - *The title.* The first prompt of a conversation that has no name is sent for a title
+//!   (`tui/src/app/thread_routing.rs`, `handle_active_thread_event`), and no setting stops it:
+//!   one call for each fresh conversation, none for a resumed one, as in the requests kept
+//!   from the live check of 2026-12-21. It goes to `gpt-5.6-luna` at low effort only where the
+//!   client's catalog lists that model (`tui/src/app/thread_title.rs`). A seat's catalog lists
+//!   the seat's model alone, so the title is asked of that, at the profile's effort. The live
+//!   check showed `gpt-6.2-sol` at `high`, but it replaces the provider, which by itself rules
+//!   `gpt-5.6-luna` out; on the subscription route, the model rests on the source.
+//! - *The recap* (`tui/src/app/recap.rs`). The client asks for a recap of the conversation once
+//!   it has three completed turns, a resumed conversation's earlier ones among them, and 30
+//!   minutes have passed since the later of its terminal losing focus and its last turn's end,
+//!   unless a turn is running, as one is during a held wait. It goes to the seat's model at the
+//!   profile's effort. `[tui] auto_recap = false` stops it. The profile does not set that: its
+//!   control in the live check would have to wait the 30 minutes.
+//!
+//!   A client takes its terminal to have focus until told otherwise (`tui/src/tui.rs`). The
+//!   table's tmux servers read no configuration, and tmux 3.6 leaves `focus-events` off, so
+//!   they ask the owner's terminal for no focus reports. Yet when the owner detaches with
+//!   Ctrl-b d, as the table says to, tmux itself reports lost focus to the window on show, if
+//!   that window was also on show when they attached. Measured on 2026-12-21, going to
+//!   another window, detaching from one and closing the terminal reported nothing. So a seat
+//!   can make the call in the table's own windows after such a detach, and not in one nobody
+//!   attached to; a seat started by hand can in any terminal that reports focus. Three
+//!   sessions of 0.179.0 with a seat's profile showed the first two that day, against a
+//!   stand-in model, in tmux servers started as the table's are: after three turns, the one
+//!   attached to and detached from asked for a recap 30 minutes later, and neither the one
+//!   never attached to nor one detached from with `auto_recap = false` did in 32.
 //!
 //! `scripts/check-clients codex --no-record` passed on 0.179.0 on 2026-12-21, its paused
 //! runs showing the words the README records for a usage limit and a refused sign-in. The
