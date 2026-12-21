@@ -14,7 +14,8 @@
 #
 # It runs on an isolated X11 display that Xvfb serves, so no window opens on your screen,
 # and keeps the frames it compared in a new folder, which it names.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "${0##*/}: stopped at line $LINENO: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 
 if (($# > 0)); then
   echo "usage: scripts/real-window" >&2

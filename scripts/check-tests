@@ -4,7 +4,8 @@
 # wall time on the owner's machine (#137's retro), so a probe of one search is
 # `scripts/mutate FILE 'LINE' 'MUTANT' -- scripts/check-tests`.
 # Each finding names its file, its line and what to do instead.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "${0##*/}: stopped at line $LINENO: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 cd "$(git rev-parse --show-toplevel)"
 failed=false
 

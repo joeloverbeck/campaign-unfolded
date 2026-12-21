@@ -10,7 +10,8 @@
 #
 # old defaults to the table's pin, new to the installed release. Both must be kept by
 # Claude Code's installer, in ~/.local/share/claude/versions.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "${0##*/}: stopped at line $LINENO: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 export LC_ALL=C
 
 cd "$(git rev-parse --show-toplevel)"
