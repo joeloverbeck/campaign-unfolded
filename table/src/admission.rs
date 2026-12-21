@@ -264,7 +264,7 @@
 //! `[skills.bundled] enabled` to true. The base configuration therefore sets
 //! `project_root_markers = []`, `[skills] include_instructions = false`, and
 //! `[skills.bundled] enabled = false`. `table/tests/codex_live.rs` verifies this against
-//! the pinned Codex 0.177.4 with an ancestor `.git/HEAD`, `.codex/config.toml`, and
+//! the pinned Codex with an ancestor `.git/HEAD`, `.codex/config.toml`, and
 //! `.agents/skills/owner-bait/SKILL.md` planted in the stand-in owner's home, together
 //! with a built-in negative control that strips those three settings and confirms Codex
 //! opens ancestor `.codex/config.toml`, scans `.agents/skills`, and injects
@@ -284,6 +284,51 @@
 //! `derive_permission_profile`) and `approval_policy = "never"` (`core/src/config/mod.rs`)
 //! remain explicit, and `project_root_markers = []` keeps project-layer discovery scoped
 //! to the seat's own folder alone (which has no `.codex`).
+//!
+//! The Codex pin moved from 0.177.4 to 0.179.0 on 2026-12-21 (#145).
+//! `rust-v0.177.4...rust-v0.179.0` (`50c90d2e92...def35dcf1e`) has 390 commits. The installed
+//! releases, compared directly, print the same `codex --help`, `codex resume --help`,
+//! `codex login --help` and `codex debug models --bundled`, byte for byte. Their sources at
+//! both tags, and the two releases run with a seat's own profile and no `-c` override
+//! against a stand-in of every host they asked, give each group of changes this effect on a
+//! seat:
+//!
+//! - *The background server* (`5c28256138`, `2dd6f1db54`, `d6c8ee3f93`): none.
+//!   `tui/src/daemon_startup.rs` (`exclusion`) keeps a client started with `--profile`, as
+//!   every seat is, fresh or resumed, from starting or joining one, at both tags; the first
+//!   two commits act only on a client that joined one, the third only in `codex update`. Run
+//!   so, each release was one process that left none behind after Ctrl-C twice. The control,
+//!   0.179.0 with the same settings but no `--profile`, started an
+//!   `app-server --managed-daemon` and its updater from the seat's home, which outlived the
+//!   client and served its resume.
+//! - *Memories and skills*: none. Importing another agent's memories (`f78fa6077c`, now on)
+//!   starts only when someone types `/import`, and looks under `HOME`, the seat's own folder.
+//!   `skills.list` and `skills.read` (`78b91c3706`, `02ba0a4ee4`, `bb50a756cc`) are offered
+//!   only with cloud skills, selected skill roots or a catalog or feature that asks for them
+//!   (`ext/skills/src/preparation.rs`), none of which a seat has: at both releases it was
+//!   offered the stand-in server's one tool and the three MCP resource tools alone. The live
+//!   check now calls both skill tools too, and each must be refused.
+//! - *Resuming and permissions*: none. `resume --last` continues the newest conversation of
+//!   the home and starts a fresh one where there is none (`tui/src/lib.rs`); `0d05c71b67`
+//!   changes the picker inside the client alone. The server now settles a new thread's
+//!   permissions (`06a7dda18f`, `0f1e5ff669`), from the same configuration; a resumed
+//!   thread's are its saved ones or the configuration's, which are the same in a seat. Every
+//!   turn, launched and resumed, was recorded with `never`, `read-only`, `gpt-6.2-sol` and
+//!   `high`, as at 0.177.4.
+//!
+//! Outside those groups, one change reached a seat's window. `tui_multi_backend` is on by
+//! default since `32734e51a9`: a client signed in with ChatGPT adds the account's Codex Cloud
+//! tasks to the list that `/agents` opens, where whoever sits at the window could open one.
+//! The model's thread tools stay on the local conversations
+//! (`tui/src/app/app_server_events.rs`). Run so, 0.179.0 asked
+//! `codex-cloud-backend.chatgpt.com` once the list was open and 0.177.4 did not, so the
+//! profile sets `tui_multi_backend = false`; the live check opens the list and has a control
+//! without the setting. Two more changes need none: the client now closes its tool server's
+//! input as it sends `SIGTERM`, and kills it 2 seconds later (`142cc38efc`), and
+//! `campaign-seat` still leaves its seat (`tests/running.rs`); and the year's recap
+//! (`4c4bec5c32`) is offered only to a session started with no prompt, never to a seat's. The
+//! sources named above for tools, ancestor discovery, folder trust and the shared sign-in
+//! still read as described there.
 
 use crate::private;
 use serde::{Deserialize, Serialize};
@@ -308,7 +353,7 @@ pub const PINNED: [Pin; 2] = [
     },
     Pin {
         client: Client::Codex,
-        version: "0.177.4",
+        version: "0.179.0",
         model: "gpt-6.2-sol",
         effort: "high",
     },
@@ -1924,7 +1969,7 @@ fn seat_key(launch: &Path) -> String {
 }
 
 /// Sign the Codex home `home` in with the owner's one sign-in in `root`: its `auth.json`
-/// is a link to the root's. Codex 0.177.4 reads through the link, saves a refreshed token
+/// is a link to the root's. Codex 0.179.0 reads through the link, saves a refreshed token
 /// onto the link's target by rename, so the link stays, and commits a refresh under a lock
 /// beside that target, compared with what it read, as for sessions sharing one home
 /// (openai/codex `login/src/auth/storage.rs`, `storage_file.rs`, `storage_commit.rs`).
@@ -1979,6 +2024,8 @@ view_image = false
 sleep_tool = false
 goals = false
 shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
 
 # With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
 [agents]
