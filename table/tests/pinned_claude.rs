@@ -20,7 +20,7 @@
 //!
 //! Two more checks pause a PC seat at a running table: the launcher starts the client as
 //! the owner does, and the fake server answers the turn after get_context with a usage
-//! limit, or with a refused sign-in. See the README's section on usage limits.
+//! limit, or with a refused sign-in. See `docs/what-clients-do-at-a-seat.md`.
 
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
@@ -47,8 +47,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// model.
 const BAIT: &str = "OWNER-ONLY-7f3a";
 /// The tool Claude Code 2.1.346 adds of its own on the subscription route, which nothing
-/// in the launch profile removes; see the README's admission section. A feature flag the
-/// subscription route serves turns it on.
+/// in the launch profile removes; see `docs/what-clients-do-at-a-seat.md`. A feature flag
+/// the subscription route serves turns it on.
 const CLIENT_TOOL: &str = "EndConversation";
 const CLIENT_TOOL_FLAG: &str = "tengu_umber_kestrel";
 /// The feature flag the subscription route serves that turns on Claude Code's prompt
@@ -180,8 +180,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         &model,
         &record,
     );
-    // No prompt suggestion, or any other model call, after the turn: see the README's
-    // admission section.
+    // No prompt suggestion, or any other model call, after the turn: see
+    // `docs/what-clients-do-at-a-seat.md`.
     assert!(
         idle.is_empty(),
         "After its turn, the seat's client called the model again unasked: {:?}",
@@ -370,8 +370,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         "The launcher's --resume did not continue the seat's conversation: {conversation}"
     );
     // Every seat's typed lines go to the one prompt history of the seats' shared home: see
-    // the README's admission section. It holds the launcher's lines, the only ones the
-    // check types, and nothing else.
+    // `docs/what-clients-do-at-a-seat.md`. It holds the launcher's lines, the only ones
+    // the check types, and nothing else.
     let history = std::fs::read_to_string(home.join("history.jsonl")).unwrap_or_default();
     let kept_lines: Vec<String> = history
         .lines()
@@ -748,9 +748,9 @@ fn isolated(which: &str, log: &Path, machine: &OwnersMachine, sibling: &Path) ->
         traced.displays.join("\n")
     );
     // Claude Code's retention sweep does not run in this check, even with a one-day
-    // cleanupPeriodDays over minutes (see the README's admission section): this shows only
-    // that the session itself neither deleted another seat's transcript nor opened it to
-    // read. Looking at it, as a sweep may, is allowed.
+    // cleanupPeriodDays over minutes (see `docs/what-clients-do-at-a-seat.md`): this
+    // shows only that the session itself neither deleted another seat's transcript nor
+    // opened it to read. Looking at it, as a sweep may, is allowed.
     assert_eq!(
         std::fs::read_to_string(sibling).ok().as_deref(),
         Some(SIBLING),

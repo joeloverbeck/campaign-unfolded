@@ -3,7 +3,8 @@
 # seats, against a stand-in model on 127.0.0.1, and record each client whose checks pass.
 # The launcher plays no client until its record matches the installed version and the
 # current launch profile. The checks spend no quota and use none of the owner's sign-ins:
-# see docs/runbooks/pinned-claude-check.md for Claude Code and the README for Codex.
+# see docs/runbooks/pinned-claude-check.md for Claude Code, and "Checking the Codex profile"
+# in docs/what-clients-do-at-a-seat.md for Codex.
 #
 # usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record] [--force]
 #

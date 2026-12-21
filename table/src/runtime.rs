@@ -1,6 +1,6 @@
 //! A seat's runtime folder while its sessions run: each seat's sessions share one in the
-//! machine's `/tmp` (see the README's admission section), and the launcher removes it when
-//! the last of them ends.
+//! machine's `/tmp` (see `docs/what-clients-do-at-a-seat.md`), and the launcher removes it
+//! when the last of them ends.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};

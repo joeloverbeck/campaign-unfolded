@@ -31,6 +31,9 @@ for version in "$old" "$new"; do
   [[ -f $versions/$version && -x $versions/$version ]] \
     || fail "no Claude Code $version in $versions."
 done
+client_page=docs/what-clients-do-at-a-seat.md
+flags=$(grep -o -E 'tengu_[a-z0-9_]+' "$client_page") \
+  || fail "found no feature flag (tengu_…) in $client_page; name the file that holds them now."
 if [[ $old == "$new" ]]; then
   echo "compare-claude-versions: $old is both releases; nothing to compare."
   exit 0
@@ -57,13 +60,13 @@ fi
 
 # The names the table relies on: the profile's flags, environment variables and settings
 # keys, the route variables and settings it refuses, all string literals in admission.rs;
-# and the feature flags the README names. An upper-case name needs an underscore and eight
-# letters, and a settings key two words, so that words such as HOME, JSON or theme, found
-# everywhere, are left out. A name in neither release is someone else's.
+# and the feature flags the client page names. An upper-case name needs an underscore and
+# eight letters, and a settings key two words, so that words such as HOME, JSON or theme,
+# found everywhere, are left out. A name in neither release is someone else's.
 {
   grep -o -E '"(--[a-z][a-zA-Z-]+|[A-Z][A-Z0-9]*_[A-Z0-9_]+|[a-z]+[A-Z][A-Za-z]+)"' \
     table/src/admission.rs | tr -d '"' | awk '!/^[A-Z]/ || length($0) >= 8'
-  grep -o -E 'tengu_[a-z0-9_]+' README.md
+  echo "$flags"
 } | sort -u > "$work/names"
 
 # How many lines of the program's strings hold the name, and how many times it occurs in
