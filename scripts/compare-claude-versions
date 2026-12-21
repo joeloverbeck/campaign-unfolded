@@ -151,9 +151,15 @@ done
 
 # Environment variable names that one release has and the other not. The program stores
 # names back to back, so each is cut at the next known prefix, and a cut can keep a letter
-# or two of its neighbour. So a name still found anywhere in the other release's strings,
-# or one that differs only in its last three letters from a name on the other side, is a
-# cut, not a change.
+# or two of its neighbour. A name found anywhere in the other release's strings is left out:
+# it is there, or was cut short here. Every other name is listed. Two kinds may be a late cut
+# rather than a change, and are listed apart with the name they may come from:
+# - a whole known name with one to three letters after it, as `This` after
+#   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC gave ..._TRAFFICT;
+# - a new and a gone name that part inside a word, within the last three letters of the
+#   shorter, as CLAUDE_CODE_REPOSITORY_CHOSE_ROUTEPSM and ..._ROUTEPYTHONPATH do.
+# Names that part just after an underscore share only a prefix: CLAUDE_CODE_ENABLE_XAA once
+# hid CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR (#146).
 variables() {
   grep -o -E '[A-Z][A-Z0-9_]{6,}' "$1" \
     | perl -pe 's/(?<!_)(CLAUDE_|ANTHROPIC_|DISABLE_|ENABLE_|AWS_|OTEL_|MCP_|USE_|BASH_|MAX_|SETUP_|GIT_|VERTEX_|CLOUD_|IS_|FORCE_|SKIP_)/\n$1/g' \
@@ -165,27 +171,46 @@ variables "$work/strings-$new" > "$work/variables-$new"
 comm -13 "$work/variables-$old" "$work/variables-$new" > "$work/added"
 comm -23 "$work/variables-$old" "$work/variables-$new" > "$work/removed"
 perl -e '
-  my ($added, $removed, $old_strings, $new_strings, $new, $new_only) = @ARGV;
+  my ($added, $removed, $old_strings, $new_strings, $new, $new_only, @known) = @ARGV;
   sub lines { open my $f, "<", $_[0] or die "$_[0]: $!"; chomp(my @l = <$f>); @l }
   sub slurp { local $/; open my $f, "<", $_[0] or die "$_[0]: $!"; <$f> }
   sub common { my ($a, $b) = @_; my $n = 0; $n++ while $n < length($a) && $n < length($b) && substr($a, $n, 1) eq substr($b, $n, 1); $n }
   my @added = lines($added);
   my @removed = lines($removed);
   my ($in_old, $in_new) = (slurp($old_strings), slurp($new_strings));
-  my %cut;
-  for my $a (@added) {
-    for my $r (@removed) {
-      my $shorter = length($a) < length($r) ? length($a) : length($r);
-      if (common($a, $r) >= $shorter - 3) { $cut{$a} = $cut{$r} = 1 }
+  my %known = map { $_ => 1 } map { lines($_) } @known;
+  my @only_new = grep { index($in_old, $_) < 0 } @added;
+  my @only_old = grep { index($in_new, $_) < 0 } @removed;
+  my %maybe;
+  for my $name (@only_new, @only_old) {
+    for my $extra (1 .. 3) {
+      my $whole = substr($name, 0, -$extra);
+      next if substr($name, -$extra) =~ /_/ || !$known{$whole};
+      $maybe{$name} = "$whole and what follows it";
+      last;
     }
   }
-  my @only_new = grep { !$cut{$_} && index($in_old, $_) < 0 } @added;
-  my @only_old = grep { !$cut{$_} && index($in_new, $_) < 0 } @removed;
-  print "Environment variables only in $new: ", (@only_new ? join(" ", @only_new) : "none"), "\n";
-  print "Environment variables gone from $new: ", (@only_old ? join(" ", @only_old) : "none"), "\n";
+  for my $n (@only_new) {
+    for my $o (@only_old) {
+      my $same = common($n, $o);
+      my $shorter = length($n) < length($o) ? length($n) : length($o);
+      next if $same < $shorter - 3 || substr($n, $same - 1, 1) eq "_";
+      $maybe{$n} //= "one name with $o";
+      $maybe{$o} //= "one name with $n";
+    }
+  }
+  sub report {
+    my ($where, @names) = @_;
+    my @sure = grep { !$maybe{$_} } @names;
+    print "Environment variables $where: ", (@sure ? join(" ", @sure) : "none"), "\n";
+    print "  May be a cut, not a change: $_ ($maybe{$_})\n" for grep { $maybe{$_} } @names;
+  }
+  report("only in $new", @only_new);
+  report("gone from $new", @only_old);
   open my $out, ">", $new_only or die "$new_only: $!";
   print $out "$_\n" for @only_new;
-' "$work/added" "$work/removed" "$work/strings-$old" "$work/strings-$new" "$new" "$work/new-only"
+' "$work/added" "$work/removed" "$work/strings-$old" "$work/strings-$new" "$new" "$work/new-only" \
+  "$work/variables-$old" "$work/variables-$new"
 
 # The sources docs/agents/clients.md names, fetched now: the documentation pages, which are
 # not versioned, and the changelog at the commit read. What the script cannot fetch it says,
