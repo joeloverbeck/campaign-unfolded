@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 const DEV_TOOLS: &str =
     "`unfolded-dev-tools`' `window_capture`, `compare-captures`, `shared_pins` and `bevy_version`";
+const PLANTED_FAULT: &str =
+    "One command in `unfolded-dev-tools` that plants a fault, runs a check and restores the code";
 const PLAYERS: &str = "`unfolded-agent-players`' `seats` and `client`";
 const TRANSPORT: &str = "the agent transport once split out of Bevy";
 const RANDOM: &str = "`unfolded-random`'s fresh seed, generator and index";
@@ -19,6 +21,7 @@ const COVERED: &[(&str, &str)] = &[
     ("unfolded_agent_players::seats", PLAYERS),
     ("unfolded_agent_transport", TRANSPORT),
     ("unfolded_dev_tools::bevy_version", DEV_TOOLS),
+    ("unfolded_dev_tools::planted_fault", PLANTED_FAULT),
     ("unfolded_dev_tools::shared_pins", DEV_TOOLS),
     ("unfolded_dev_tools::window_capture", DEV_TOOLS),
     ("unfolded_random", RANDOM),

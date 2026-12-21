@@ -58,6 +58,20 @@ The owner extended the waiver of 2026-12-15 on 21 December 2026 under `ADOPT-2`,
 
 [Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7900235220)
 
+## EVID-6 waiver accepted 2026-12-21 for the planted fault
+
+The owner accepted a scoped waiver on 21 December 2026 under `ADOPT-2`, for [#154](https://github.com/joeloverbeck/campaign-unfolded/issues/154). It waives the same rule: `EVID-6`'s three materially different real cases and an independent holdout before cross-product adoption. It does not edit the constitution, and the waivers above stay as they are. Its authoritative text is the owner's decision on unfolded-tabletop #213, as the activation record of the same day widened its scope to Between Tides and replaced its appetite.
+
+- **Scope.** One command in `unfolded-dev-tools` that plants a fault, runs a check and restores the code, `unfolded_dev_tools::planted_fault` with its `plant-fault` tool, as Campaign Unfolded uses it in place of the probe `scripts/mutate` held, as Cuba Libre Unfolded uses it in place of its own, as Between Tides uses it, and as Poker Unfolded uses it for its probes.
+- **Reason.** Campaign and Cuba Libre wrote it separately within three days, each lacks what the other learned, and Poker may not write a third.
+- **Accepted risk.** Two designed cases may share an assumption, so a later game may force an interface change or a reversal.
+- **Appetite.** Two active hours for the command and the first comparison against both scripts and, if that comparison holds, up to six more for the four games' adoptions.
+- **Ends.** A ninth game, publication to crates.io or a promise of general reuse, loss of the second real consumer, or Campaign or Cuba Libre failing to adopt.
+
+This adoption follows step 4 above: unfolded-tabletop's pull request and Cuba Libre's merge, and their main branches pull and pass their checks, before Campaign pins the merged revision.
+
+[Owner's decision on unfolded-tabletop #213](https://github.com/joeloverbeck/unfolded-tabletop/issues/213#issuecomment-7913128947), and the [activation record](https://github.com/joeloverbeck/unfolded-tabletop/issues/213#issuecomment-7913264358)
+
 ## Visual direction before a spec
 
 First check whether an accepted direction already covers the proposed experience. If it does, cite the design in the spec. When a new visual direction is warranted, the owner chooses it **before anyone drafts the spec**.
