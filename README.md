@@ -270,7 +270,7 @@ A shorter passage, such as a heading, a label or a one-word reply, is too short 
 
 Use the [party archive inventory](docs/foundation/private-data.md#inspecting-a-private-party-archive) for a spoiler-free readback of an owner-supplied ZIP. Its regression tests run on invented documents with `cargo test --locked --manifest-path tools/party-readback/Cargo.toml`.
 
-Run `scripts/check-workspace` to check the docs and the Rust workspace. It runs `scripts/check-docs`, formatting, Clippy and the tests. It also confirms that every unfolded-tabletop package comes from one revision, that the lockfile holds the window's Bevy at one version and one wgpu with unfolded-tabletop's `wgpu-hal`, and that the table's package reaches no Bevy.
+Run `scripts/check-workspace` to check the docs and the Rust workspace. It needs ShellCheck on your path, and runs it on every file under `scripts/` and on the tests' stand-in seat, beside `scripts/check-docs`, formatting, Clippy and the tests. Its last line names the commit it began on and how many files were uncommitted. It also confirms that every unfolded-tabletop package comes from one revision, that the lockfile holds the window's Bevy at one version and one wgpu with unfolded-tabletop's `wgpu-hal`, and that the table's package reaches no Bevy.
 
 Run `scripts/real-window` to see, in the real window on an X11 display, that an idle window shows a new entry by itself. A scripted seat speaks at a running table while the window receives no input, and the window's pixels, read through unfolded-tabletop's window reader, must show the say within 10 seconds. Its control, the same run with the window's waker turned off, must not show the say in that time, and must show it once the window is exposed.
 
