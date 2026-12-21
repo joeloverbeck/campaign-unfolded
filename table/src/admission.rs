@@ -22,7 +22,9 @@
 //! with the `mcp__campaign-seat` rule, `--strict-mcp-config` and
 //! `--disable-slash-commands` remove none of the seat's tools. What the subscription route
 //! adds, `EndConversation`, the `advisor` and the account's email address, and why each
-//! session has a runtime folder of its own, are in the README's admission section.
+//! session has a runtime folder of its own, are in `docs/what-clients-do-at-a-seat.md`.
+//! That text stood in the README until 2026-12-21, so the records below that name the
+//! README mean that page.
 //!
 //! **What is checked before play.** That the client is installed; that its sign-in, as the
 //! session would see it, is the owner's subscription and nothing billed by use; that no
@@ -538,7 +540,7 @@ const NO_SESSION_BUS: &str = "no-session-bus";
 
 /// The longest messaging socket Claude Code 2.1.346 keeps in a session's runtime folder: a
 /// process number of up to seven digits. A runtime folder whose socket path would be this
-/// long or longer is not used; see the README's admission section.
+/// long or longer is not used; see `docs/what-clients-do-at-a-seat.md`.
 const MESSAGING_SOCKET: &str = "cc-socks/4194304.sock";
 const SOCKET_PATH_MAX: usize = 104;
 
@@ -734,7 +736,7 @@ impl Host {
     /// share the owner's one sign-in. The owner's decision of 2026-12-12 keeps the shared
     /// home as a known limitation, to revisit before #17's private rehearsal: a seat's
     /// client process can reach the other seats' transcripts there, and only its tool list
-    /// stops it. See the README's admission section.
+    /// stops it. See `docs/what-clients-do-at-a-seat.md`.
     pub fn seat_home(&self, client: Client, launch: &Path) -> PathBuf {
         match client {
             Client::ClaudeCode => self.home(client),
@@ -788,8 +790,8 @@ impl Host {
         if let Some(above) = own.parent() {
             env.push(("GIT_CEILING_DIRECTORIES".into(), above.into()));
         }
-        // Not the owner's runtime folder or session bus: see the README's admission
-        // section.
+        // Not the owner's runtime folder or session bus: see
+        // `docs/what-clients-do-at-a-seat.md`.
         env.push(("XDG_RUNTIME_DIR".into(), runtime.into()));
         env.push((
             "DBUS_SESSION_BUS_ADDRESS".into(),
@@ -804,8 +806,8 @@ impl Host {
                 ),
                 ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".into()),
                 // Not CLAUDE_CODE_SKIP_PROMPT_HISTORY: in 2.1.346 it also stops the
-                // session's transcript, which `--resume` needs. See the README's admission
-                // section on the prompt history the seats share.
+                // session's transcript, which `--resume` needs. See "One prompt history"
+                // in `docs/what-clients-do-at-a-seat.md`.
                 ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".into()),
                 ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
                 ("DISABLE_AUTOUPDATER", "1".into()),
@@ -814,12 +816,12 @@ impl Host {
                 // With tool search on, the client offers the model a placeholder tool of
                 // its own beside the seat's.
                 ("ENABLE_TOOL_SEARCH", "false".into()),
-                // The subscription route's `advisor` tool: see the README's admission
-                // section.
+                // The subscription route's `advisor` tool: see
+                // `docs/what-clients-do-at-a-seat.md`.
                 ("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1".into()),
                 // No prompt suggestions: each is a model call after the turn, which the
                 // table never sees. The variable outranks the `promptSuggestionEnabled`
-                // setting. See the README's admission section.
+                // setting. See `docs/what-clients-do-at-a-seat.md`.
                 ("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "false".into()),
                 // No plugin marketplace registers itself in the seats' home.
                 (
@@ -1132,8 +1134,9 @@ const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
 
 /// What the table writes into the seats' home's own `settings.json`, which every session
 /// loads: a Claude subscription's sign-in alone, messages from other Claude Code sessions
-/// refused, and transcripts kept for [`KEEP_TRANSCRIPTS_DAYS`]. See the README's admission
-/// section. Besides these it chooses only a colour theme, [`THEME`], unless the owner has.
+/// refused, and transcripts kept for [`KEEP_TRANSCRIPTS_DAYS`]. See
+/// `docs/what-clients-do-at-a-seat.md`. Besides these it chooses only a colour theme,
+/// [`THEME`], unless the owner has.
 fn seats_settings() -> Value {
     json!({
         "forceLoginMethod": "claudeai",
@@ -1805,9 +1808,9 @@ fn session(client: Client, seat: &Seat, host: &Host, start: Start) -> Result<Ses
 /// The runtime folder of the sessions `client` plays the seat whose folder is `seat` in: a
 /// folder in the machine's `/tmp` named for the seat's folder, that only the owner can
 /// open. For Claude Code it must be short enough that Claude Code keeps its messaging
-/// socket there: a seat's folder can be too deep for that socket's path, see the README's
-/// admission section. Codex keeps no such socket. A folder of that name that is not the
-/// owner's alone is refused, never used.
+/// socket there: a seat's folder can be too deep for that socket's path, see
+/// `docs/what-clients-do-at-a-seat.md`. Codex keeps no such socket. A folder of that name
+/// that is not the owner's alone is refused, never used.
 fn runtime_folder(client: Client, host: &Host, seat: &Path) -> Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -1904,8 +1907,8 @@ const ROLE_FILE: &str = "role.md";
 /// start it with nothing else on the pinned model and effort, before its first prompt.
 fn claude_profile(seat: &Seat, home: &Path, token: &str) -> Result<Vec<OsString>, String> {
     private::folder(&home.join("profiles"))?;
-    // Messages from other Claude Code sessions, and other sessions' transcripts: see the
-    // README's admission section.
+    // Messages from other Claude Code sessions, and other sessions' transcripts: see
+    // `docs/what-clients-do-at-a-seat.md`.
     settings_file(&home.join("settings.json"), &seats_settings())?;
     first_run_answered(home, seat.folder)?;
     let mcp = seat.folder.join(MCP_CONFIG_FILE);

@@ -330,9 +330,9 @@ fn a_claude_code_seat_is_offered_its_tools_without_tool_search() {
     );
 }
 
-/// The subscription route's `advisor`, which only the client's switch turns off; see the
-/// README's admission section. `EndConversation`, which nothing removes, is observed by
-/// the pinned check (`tests/pinned_claude.rs`).
+/// The subscription route's `advisor`, which only the client's switch turns off; see
+/// `docs/what-clients-do-at-a-seat.md`. `EndConversation`, which nothing removes, is
+/// observed by the pinned check (`tests/pinned_claude.rs`).
 #[test]
 fn a_claude_code_seat_switches_the_advisor_off() {
     let machine = Machine::new().confirmed();
@@ -351,8 +351,8 @@ fn a_claude_code_seat_switches_the_advisor_off() {
 }
 
 /// Claude Code's prompt suggestions, each a model call after the turn that the table never
-/// sees, are off in fresh and resumed sessions; see the README's admission section. The
-/// pinned check (`tests/pinned_claude.rs`) observes that no call is made.
+/// sees, are off in fresh and resumed sessions; see `docs/what-clients-do-at-a-seat.md`.
+/// The pinned check (`tests/pinned_claude.rs`) observes that no call is made.
 #[test]
 fn a_claude_code_seat_switches_prompt_suggestions_off() {
     let machine = Machine::new().confirmed();
@@ -370,8 +370,8 @@ fn a_claude_code_seat_switches_prompt_suggestions_off() {
     }
 }
 
-/// No session is given the owner's session bus, runtime folder or display; see the
-/// README's admission section.
+/// No session is given the owner's session bus, runtime folder or display; see
+/// `docs/what-clients-do-at-a-seat.md`.
 #[test]
 fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
     let mut machine = Machine::new().confirmed();
@@ -439,7 +439,7 @@ fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
 }
 
 /// A runtime folder of the seat's own, short enough to hold Claude Code's messaging socket,
-/// which a seat's folder can be too deep for; see the README's admission section.
+/// which a seat's folder can be too deep for; see `docs/what-clients-do-at-a-seat.md`.
 #[test]
 fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
     let machine = Machine::new().confirmed();
@@ -486,8 +486,8 @@ fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
 }
 
 /// Only Claude Code keeps a messaging socket in a session's runtime folder, so only a
-/// Claude Code seat is refused a runtime folder too deep to hold one; see the README's
-/// admission section.
+/// Claude Code seat is refused a runtime folder too deep to hold one; see
+/// `docs/what-clients-do-at-a-seat.md`.
 #[test]
 fn only_a_claude_code_seat_needs_a_runtime_folder_that_holds_its_messaging_socket() {
     let mut machine = Machine::new().confirmed();

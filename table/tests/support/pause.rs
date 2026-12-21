@@ -1,8 +1,9 @@
 //! What the live checks of the pinned clients share: a stand-in model server, a proxy
 //! that refuses every other connection and records what was asked of it, a TLS front for
 //! the stand-in, the client's terminal, the stand-in owner's machine, and the run that
-//! pauses a seat at a usage limit or a lost sign-in. See the README's section on usage
-//! limits.
+//! pauses a seat at a usage limit or a lost sign-in. See
+//! "At a usage limit or after a lost sign-in" in
+//! `docs/what-clients-do-at-a-seat.md`.
 //!
 //! The pause run is shared: [`pause`] drives it for a client and returns what it observed,
 //! [`Observed::problems`] judges what every client must show, and each client's check
@@ -1074,7 +1075,8 @@ impl Observed {
             .collect()
     }
 
-    /// What the run shows the owner, for the check's output and the README.
+    /// What the run shows the owner, for the check's output and
+    /// "What each client showed" in `docs/what-clients-do-at-a-seat.md`.
     pub fn report(&self) -> String {
         format!(
             "{title} at the {stop}, kept in {kept}:\n{title} showed:\n{shown}\n\
@@ -1097,8 +1099,8 @@ impl Observed {
         )
     }
 
-    /// What fails of what every client must show when paused; see the README's section on
-    /// usage limits.
+    /// What fails of what every client must show when paused; see
+    /// "How the checks show it" in `docs/what-clients-do-at-a-seat.md`.
     pub fn problems(&self) -> Vec<String> {
         let title = self.client.title();
         let mut problems = Vec::new();

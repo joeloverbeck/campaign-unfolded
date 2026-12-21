@@ -51,8 +51,9 @@
 //! It then pauses a PC seat at a running table, started by the launcher as the owner
 //! starts it and signed in with a stand-in ChatGPT sign-in: the stand-in answers the turn
 //! after get_context with a usage limit, and in a second run with a refused sign-in. That
-//! part needs `strace`, `socat`, `openssl` and tmux; see the README's section on usage
-//! limits.
+//! part needs `strace`, `socat`, `openssl` and tmux; see
+//! "At a usage limit or after a lost sign-in" in
+//! `docs/what-clients-do-at-a-seat.md`.
 //!
 //! What it does not check: the provider. The session is pointed at the stand-in model with
 //! `-c` overrides that replace only the provider, and its sign-in, which is the owner's

@@ -355,9 +355,9 @@ fn codex_profile(launch: &Path) -> (String, Vec<String>, Vec<(String, String)>) 
 
 /// A stand-in for the machine's root, `/`, as admission sees it: a folder of the test's own
 /// holding a `tmp` folder. Prefer the real `/tmp` so a seat's runtime folder is as short as
-/// a real one regardless of `TMPDIR` (see the README's admission section); fall back to
-/// `std::env::temp_dir()` when `/tmp` is read-only (for example in a sandboxed test runner).
-/// Dropping it removes the folder and every runtime folder in it.
+/// a real one regardless of `TMPDIR` (see `docs/what-clients-do-at-a-seat.md`); fall back
+/// to `std::env::temp_dir()` when `/tmp` is read-only (for example in a sandboxed test
+/// runner). Dropping it removes the folder and every runtime folder in it.
 pub fn stand_in_root() -> tempfile::TempDir {
     let root = tempfile::Builder::new()
         .prefix("cu-")
@@ -388,8 +388,8 @@ const RECORD_RUNTIME: &str = "if [ -n \"$XDG_RUNTIME_DIR\" ]; then \
 
 /// A test's scratch folder, whose stand-in clients are in its `bin`. The launcher gives a
 /// seat's sessions a runtime folder in the machine's real `/tmp`, `/tmp/seat-` and a short
-/// name (see the README's admission section); dropping the scratch folder removes those its
-/// stand-ins were given, then the folder itself.
+/// name (see `docs/what-clients-do-at-a-seat.md`); dropping the scratch folder removes
+/// those its stand-ins were given, then the folder itself.
 pub struct Scratch(tempfile::TempDir);
 
 impl Scratch {
