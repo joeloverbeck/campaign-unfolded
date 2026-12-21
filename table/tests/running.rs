@@ -546,20 +546,51 @@ fn a_client_that_quits_by_terminating_its_tool_server_tells_the_owner_its_sessio
     agent.calls("get_context", json!({}));
 
     // Codex 0.177.4 quits by sending its tool server SIGTERM, its input still open.
-    let terminated = Command::new("kill")
-        .args(["-TERM", &agent.bridge.id().to_string()])
-        .status()
-        .unwrap();
+    signal(&agent, "-TERM");
     let told = owner.sees("stay as they are.");
     let (after, refused) = Agent::launch(&seat).calls("get_context", json!({}));
 
-    assert!(terminated.success());
     assert!(
         told.contains("Only you see this: Garrow Teague's session has ended."),
         "{told}"
     );
     assert!(!refused, "The next session may claim the seat: {after}");
     owner.leaves();
+}
+
+#[test]
+fn a_client_that_ends_its_tool_servers_input_as_it_terminates_it_tells_the_owner_too() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--pc", "ilse", "--hand-over", "garrow"]);
+    let seat = owner.seat_file("Garrow Teague");
+    owner.sees("Needs your response (decision 1)");
+    let mut agent = Agent::launch(&seat);
+    agent.calls("get_context", json!({}));
+
+    // Codex 0.179.0 quits by closing its tool server's input as it sends it SIGTERM. The
+    // bridge is stopped meanwhile, so that it finds both at once.
+    signal(&agent, "-STOP");
+    agent.requests = None;
+    signal(&agent, "-TERM");
+    signal(&agent, "-CONT");
+    let told = owner.sees("stay as they are.");
+    let (after, refused) = Agent::launch(&seat).calls("get_context", json!({}));
+
+    assert!(
+        told.contains("Only you see this: Garrow Teague's session has ended."),
+        "{told}"
+    );
+    assert!(!refused, "The next session may claim the seat: {after}");
+    owner.leaves();
+}
+
+/// Send `agent`'s bridge the signal that `kill` calls `name`.
+fn signal(agent: &Agent, name: &str) {
+    let sent = Command::new("kill")
+        .args([name, &agent.bridge.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success(), "kill {name} failed: {sent}");
 }
 
 /// Claude Code's stand-in on the owner's PATH: it answers the version and sign-in status

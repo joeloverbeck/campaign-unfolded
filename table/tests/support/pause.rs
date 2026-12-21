@@ -562,13 +562,21 @@ impl Drop for Terminal {
     }
 }
 
-/// Wait until `done`, for at most `patience`.
-pub fn wait_for(patience: Duration, what: &str, mut done: impl FnMut() -> bool) {
+/// Wait until `done`, for at most `patience`: whether it was.
+pub fn within(patience: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < patience, "Timed out waiting for {what}");
+        if start.elapsed() >= patience {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
+    true
+}
+
+/// Wait until `done`, for at most `patience`, or fail naming `what` never came.
+pub fn wait_for(patience: Duration, what: &str, done: impl FnMut() -> bool) {
+    assert!(within(patience, done), "Timed out waiting for {what}");
 }
 
 /// The API keys the owner's shell holds, one for each provider, which would bill past

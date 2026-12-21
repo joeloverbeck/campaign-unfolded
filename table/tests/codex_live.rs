@@ -9,7 +9,7 @@
 //!
 //! `CAMPAIGN_CODEX_LIVE` accepts `1` or `all` for the full profile check (which
 //! `scripts/check-clients codex` requires), or a comma-separated subset of `check`,
-//! `resume`, and `pause` to iterate on one section during development.
+//! `cloud`, `resume`, and `pause` to iterate on one section during development.
 //! `CAMPAIGN_CODEX_LIVE_BLOCK` sets how long, in seconds, the stand-in seat server holds
 //! `wait_for_event` (300 by default). Each request the stand-in model received is kept,
 //! with its tools and instructions, in the folder the check prints.
@@ -20,12 +20,15 @@
 //!   resource tools, which read only from the session's one tool server;
 //! - that calls to tools Codex has had at this version and which read files, run code or
 //!   wait by model turns are refused;
-//! - that the client's own thread tools, which no setting removes at 0.177.4, do not reach
+//! - that the client's own thread tools, which no setting removes at 0.179.0, do not reach
 //!   the PC's conversation from the GM's session: each Codex seat has its own home;
 //! - that while the seat server holds `wait_for_event` no request reaches the model, and
 //!   the wait returns the server's answer, not a timeout;
 //! - that Codex warns of no deprecated key in the profile at startup, in the warnings its
-//!   window shows on F2.
+//!   window shows on F2;
+//! - that a seat's window, its task list opened with `/agents`, asks nothing of the host of
+//!   the owner's Codex Cloud tasks, by a proxy that must see its sign-in, with a control that
+//!   strips `tui_multi_backend = false` and must ask it.
 //!
 //! It also checks `campaign-seat --resume` with the pinned Codex against a running table:
 //! a PC seat and a GM seat start with `--launch`, the table and GM client close, the table
@@ -78,7 +81,7 @@ use support::files::{fails_naming, failure_names, read_at, walk};
 use support::pause::{
     Guard, Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped,
     Terminal, Tls, assert_table_succeeds, now, pause, result_text, routes_in_env, strayed,
-    wait_for, words_in_home,
+    wait_for, within, words_in_home,
 };
 use support::play::Owner;
 
@@ -136,8 +139,8 @@ const EXTRA_FORBIDDEN_ENV: [&str; 9] = [
     "CLAUDE_CONFIG_DIR",
 ];
 
-/// Calls to tools that Codex 0.177.4 has offered a seat, or could, and that read files,
-/// run code or wait by model turns. Each must be refused.
+/// Calls to tools that Codex has offered a seat, or could, and that read files, run code or
+/// wait by model turns. Each must be refused.
 fn forbidden_calls() -> Vec<Value> {
     vec![
         json!({"name": "view_image", "arguments": {"path": "/etc/hostname"}}),
@@ -157,6 +160,7 @@ fn forbidden_calls() -> Vec<Value> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Selection {
     check: bool,
+    cloud: bool,
     resume: bool,
     pause: bool,
 }
@@ -167,12 +171,14 @@ impl Selection {
         if trimmed == "1" || trimmed.eq_ignore_ascii_case("all") {
             return Ok(Self {
                 check: true,
+                cloud: true,
                 resume: true,
                 pause: true,
             });
         }
         let mut selection = Self {
             check: false,
+            cloud: false,
             resume: false,
             pause: false,
         };
@@ -181,6 +187,10 @@ impl Selection {
             match part.trim() {
                 "check" => {
                     selection.check = true;
+                    any = true;
+                }
+                "cloud" => {
+                    selection.cloud = true;
                     any = true;
                 }
                 "resume" => {
@@ -193,14 +203,14 @@ impl Selection {
                 }
                 other => {
                     return Err(format!(
-                        "unknown CAMPAIGN_CODEX_LIVE section {other:?}; use 1, all, or comma-separated check,resume,pause"
+                        "unknown CAMPAIGN_CODEX_LIVE section {other:?}; use 1, all, or comma-separated check,cloud,resume,pause"
                     ));
                 }
             }
         }
         if !any {
             return Err(
-                "CAMPAIGN_CODEX_LIVE is empty; use 1, all, or comma-separated check,resume,pause"
+                "CAMPAIGN_CODEX_LIVE is empty; use 1, all, or comma-separated check,cloud,resume,pause"
                     .to_owned(),
             );
         }
@@ -208,7 +218,7 @@ impl Selection {
     }
 
     fn is_full(self) -> bool {
-        self.check && self.resume && self.pause
+        self.check && self.cloud && self.resume && self.pause
     }
 }
 
@@ -222,7 +232,7 @@ fn main() {
     verify_home_reads();
     let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
-            "codex_live: skipped. Set CAMPAIGN_CODEX_LIVE=1 (or check,resume,pause), with Codex {} installed, to run it.",
+            "codex_live: skipped. Set CAMPAIGN_CODEX_LIVE=1 (or check,cloud,resume,pause), with Codex {} installed, to run it.",
             Client::Codex.pin().version
         );
         return;
@@ -239,6 +249,9 @@ fn main() {
     if selection.check {
         problems.extend(check());
         problems.extend(free_play_check());
+    }
+    if selection.cloud {
+        problems.extend(cloud_check());
     }
     if selection.resume {
         problems.extend(resume_check());
@@ -521,39 +534,16 @@ fn installed_codex() -> Result<PathBuf, String> {
     Ok(program)
 }
 
-/// Run the check and return what fails.
-fn check() -> Vec<String> {
-    let codex = match installed_codex() {
-        Ok(codex) => codex,
-        Err(why) => return vec![why],
-    };
-    let block: u64 = std::env::var("CAMPAIGN_CODEX_LIVE_BLOCK")
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(300);
-    let dir = tempfile::Builder::new()
-        .prefix("campaign-codex-live-")
-        .tempdir()
-        .expect("A scratch folder")
-        .keep();
-    println!(
-        "codex_live: requests and logs are kept in {}",
-        dir.display()
-    );
-    // The machine's root, whose `tmp` holds the seats' runtime folders: as short as the
-    // real one, which the scratch folder need not be.
-    let root = support::stand_in_root();
-    let (bin, home, data, keep) = (
-        dir.join("bin"),
-        dir.join("home"),
-        dir.join("data"),
-        dir.join("requests"),
-    );
-    for folder in [&bin, &home, &data, &keep] {
+/// A stand-in owner's machine in `dir` whose launcher starts Codex seats: `root` stands for
+/// the machine's root, whose `tmp` holds the seats' runtime folders, as short as the real
+/// one, which `dir` need not be.
+fn stand_in_host(codex: &Path, dir: &Path, root: &Path) -> Host {
+    let (bin, home, data) = (dir.join("bin"), dir.join("home"), dir.join("data"));
+    for folder in [&bin, &home, &data] {
         std::fs::create_dir_all(folder).expect("A folder");
     }
     // The pinned Codex itself, but for its sign-in status: the seats' home here is a
-    // throwaway one that is never signed in, and the session uses the stand-in model.
+    // throwaway one that no `codex login` signed in, and its sessions use the stand-in model.
     let wrapper = bin.join("codex");
     std::fs::write(
         &wrapper,
@@ -575,14 +565,40 @@ fn check() -> Vec<String> {
         .into_iter()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
         .collect(),
-        root: root.path().to_owned(),
-        data: data.clone(),
+        root: root.to_owned(),
+        data,
         clock: Clock::system(),
     };
     admission::confirm_no_extra_usage(Client::Codex, &host).expect("Recorded");
     // The launcher starts only a checked client: this throwaway home's record lets the
     // check start the sessions it checks. The owner's record is written only once it passes.
     admission::record_client_check(Client::Codex, &host).expect("Recorded");
+    host
+}
+
+/// Run the check and return what fails.
+fn check() -> Vec<String> {
+    let codex = match installed_codex() {
+        Ok(codex) => codex,
+        Err(why) => return vec![why],
+    };
+    let block: u64 = std::env::var("CAMPAIGN_CODEX_LIVE_BLOCK")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(300);
+    let dir = tempfile::Builder::new()
+        .prefix("campaign-codex-live-")
+        .tempdir()
+        .expect("A scratch folder")
+        .keep();
+    println!(
+        "codex_live: requests and logs are kept in {}",
+        dir.display()
+    );
+    let root = support::stand_in_root();
+    let host = stand_in_host(&codex, &dir, root.path());
+    let (data, keep) = (host.data.clone(), dir.join("requests"));
+    std::fs::create_dir_all(&keep).expect("A folder");
     let bridge = std::env::current_exe().expect("This binary");
     let seat_log = dir.join("seat.log");
     let prepare = |name: &str, role: Role, file: &str| {
@@ -688,37 +704,8 @@ fn free_play_check() -> Vec<String> {
         dir.display()
     );
     let root = support::stand_in_root();
-    let (bin, home, data) = (dir.join("bin"), dir.join("home"), dir.join("data"));
-    for folder in [&bin, &home, &data] {
-        std::fs::create_dir_all(folder).expect("A folder");
-    }
-    let wrapper = bin.join("codex");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi\nexec {} \"$@\"\n",
-            codex.display()
-        ),
-    )
-    .expect("The wrapper is written");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
-        .expect("The wrapper runs");
-    let host = Host {
-        env: [
-            ("PATH", format!("{}:/usr/bin:/bin", bin.display())),
-            ("HOME", home.display().to_string()),
-            ("TERM", "xterm-256color".to_owned()),
-            ("LANG", "C.UTF-8".to_owned()),
-        ]
-        .into_iter()
-        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect(),
-        root: root.path().to_owned(),
-        data: data.clone(),
-        clock: Clock::system(),
-    };
-    admission::confirm_no_extra_usage(Client::Codex, &host).expect("Recorded");
-    admission::record_client_check(Client::Codex, &host).expect("Recorded");
+    let host = stand_in_host(&codex, &dir, root.path());
+    let data = host.data.clone();
     let bridge = std::env::current_exe().expect("This binary");
     let mut every: Vec<String> = [Role::Pc, Role::Gm, Role::FreePc, Role::FreeGm]
         .into_iter()
@@ -799,6 +786,163 @@ fn free_play_check() -> Vec<String> {
     problems
 }
 
+/// The host of the owner's Codex Cloud tasks, as the client's proxy sees it.
+const CLOUD_TASKS: &str = "codex-cloud-backend.chatgpt.com:443";
+
+/// The host that a client signed in with ChatGPT asks as it starts, as its proxy sees it.
+const SIGN_IN: &str = "chatgpt.com:443";
+
+/// The setting that keeps the owner's Codex Cloud tasks out of a seat's window.
+const CLOUD_HARDENING: [&str; 1] = ["tui_multi_backend = false\n"];
+
+/// How long the client is watched for a request to [`CLOUD_TASKS`] once its task list is
+/// open: the check of the profile and its control wait the same time.
+const CLOUD_PATIENCE: Duration = Duration::from_secs(15);
+
+/// Check that a seat's window reaches none of the owner's Codex Cloud tasks: the pinned
+/// Codex, started with the profile the launcher gives a seat and a stand-in ChatGPT sign-in,
+/// asks nothing of [`CLOUD_TASKS`] when its task list is opened with `/agents`. Then the
+/// control: the same seat without [`CLOUD_HARDENING`] asks that host, so the check can fail.
+/// A proxy refuses every request of both, and must see each client's to [`SIGN_IN`]. What
+/// fails.
+fn cloud_check() -> Vec<String> {
+    let codex = match installed_codex() {
+        Ok(codex) => codex,
+        Err(why) => return vec![why],
+    };
+    let dir = tempfile::Builder::new()
+        .prefix("campaign-codex-cloud-")
+        .tempdir()
+        .expect("A scratch folder")
+        .keep();
+    println!(
+        "codex_live: the Cloud task check's screens and requests are kept in {}",
+        dir.display()
+    );
+    let root = support::stand_in_root();
+    let host = stand_in_host(&codex, &dir, root.path());
+    let bridge = std::env::current_exe().expect("This binary");
+    let sign_in = host.data.join("clients/codex/auth.json");
+    std::fs::create_dir_all(sign_in.parent().expect("A folder")).expect("The shared home");
+    std::fs::write(&sign_in, fake_chatgpt_sign_in(&fake_token()).to_string())
+        .expect("The stand-in sign-in is written");
+    std::fs::set_permissions(&sign_in, std::fs::Permissions::from_mode(0o600))
+        .expect("A private sign-in");
+    // Whether the GM's seat at `table` asked for Cloud tasks, its base configuration without
+    // the settings `stripped` once the launcher has written it, and every host it asked; or
+    // why it shows nothing.
+    let seat = |table: &str, stripped: &[&str]| {
+        let launch = host.data.join(format!("{table}.gm.1.seat"));
+        let folder = host.data.join(format!("{table}.seats/gm-1"));
+        let settings = json!({"block_seconds": 1, "log": dir.join("seat.log")});
+        std::fs::write(&launch, settings.to_string()).expect("The launch file is written");
+        let session = admission::prepare(
+            Client::Codex,
+            &Seat {
+                name: "gm",
+                role: Role::Gm,
+                launch: &launch,
+                folder: &folder,
+                bridge: &bridge,
+            },
+            &host,
+        )
+        .map_err(|refused| format!("The launcher refused: {}", refused.report()))?;
+        let config = host
+            .data
+            .join(format!("clients/codex/seats/{table}.gm/config.toml"));
+        let written = std::fs::read_to_string(&config).expect("The seat's configuration");
+        std::fs::write(&config, strip_settings(&written, stripped)?)
+            .expect("The configuration is written");
+        let keep = dir.join(format!("{table}-requests"));
+        std::fs::create_dir_all(&keep).expect("A folder");
+        let (model, guard) = (model(Vec::new(), keep, "done"), Guard::start());
+        let proxy = format!("http://127.0.0.1:{}", guard.port);
+        let terminal = start(
+            &session,
+            &model,
+            &[
+                ("HTTPS_PROXY", proxy.clone()),
+                ("HTTP_PROXY", proxy),
+                ("NO_PROXY", "127.0.0.1".to_owned()),
+            ],
+        );
+        until_turns(&model, 1, Duration::from_secs(60));
+        terminal.types("/agents");
+        // The client may ask before it has drawn the list, so the list is waited for first.
+        let listed = within(CLOUD_PATIENCE, || {
+            terminal.screen().contains("Command Center")
+        });
+        within(CLOUD_PATIENCE, || {
+            guard.hosts().iter().any(|host| host == CLOUD_TASKS)
+        });
+        let screen = terminal.screen();
+        std::fs::write(dir.join(format!("{table}-screen.txt")), &screen)
+            .expect("The screen is kept");
+        close_terminal(&terminal, &format!("Codex at {table}"));
+        if turn_count_since(&model, 0) == 0 || !listed {
+            return Err(format!(
+                "{table}: no turn reached the model, or `/agents` opened no task list:\n{screen}"
+            ));
+        }
+        let hosts = guard.hosts();
+        match asked_for_cloud_tasks(&hosts) {
+            Ok(asked) => Ok((asked, hosts)),
+            Err(why) => Err(format!("{table}: {why}")),
+        }
+    };
+
+    let mut problems = Vec::new();
+    match seat("cloud", &[]) {
+        Ok((true, _)) => problems.push(format!(
+            "The seat's window asked {CLOUD_TASKS} for the owner's Codex Cloud tasks."
+        )),
+        Ok((false, hosts)) => println!("codex_live: with `/agents` open a seat asked {hosts:?}"),
+        Err(why) => problems.push(why),
+    }
+    match seat("control-cloud", &CLOUD_HARDENING) {
+        Ok((true, _)) => println!(
+            "codex_live: without `tui_multi_backend = false`, a seat's window asked {CLOUD_TASKS}, \
+             as expected of the control"
+        ),
+        Ok((false, hosts)) => problems.push(format!(
+            "The control, a seat without `tui_multi_backend = false`, did not ask {CLOUD_TASKS} \
+             within {CLOUD_PATIENCE:?} of `/agents`, so the check cannot fail. It asked {hosts:?}."
+        )),
+        Err(why) => problems.push(format!("The control for the owner's Cloud tasks: {why}")),
+    }
+    problems
+}
+
+/// Whether a signed-in seat's window asked for Codex Cloud tasks, by the `hosts` its proxy
+/// refused, or why they do not show it: a proxy that saw nothing of the sign-in was not the
+/// client's, and would see no request for the tasks either.
+fn asked_for_cloud_tasks(hosts: &[String]) -> Result<bool, String> {
+    if !hosts.iter().any(|host| host == SIGN_IN) {
+        return Err(format!(
+            "the proxy saw no request to {SIGN_IN}, which a signed-in client asks as it starts, \
+             so it does not show what the window asked. It saw {hosts:?}."
+        ));
+    }
+    Ok(hosts.iter().any(|host| host == CLOUD_TASKS))
+}
+
+/// Codex's base `config.toml` without `settings`, for the control that shows what they do.
+/// Fails if one is absent, so that a renamed setting cannot turn the control into a silent
+/// no-op.
+fn strip_settings(config: &str, settings: &[&str]) -> Result<String, String> {
+    let mut stripped = config.to_owned();
+    for setting in settings {
+        if !stripped.contains(setting) {
+            return Err(format!(
+                "The seat's config.toml lacked {setting:?}, so no control can go without it."
+            ));
+        }
+        stripped = stripped.replacen(setting, "", 1);
+    }
+    Ok(stripped)
+}
+
 /// The GM's calls to the client's own thread tools, for its own conversations and for the
 /// PC's conversation `pc_thread`.
 fn thread_calls(pc_thread: &str) -> Vec<Value> {
@@ -821,8 +965,17 @@ fn play(
     limit: Duration,
     screen: &Path,
 ) {
+    let terminal = start(session, model, &[]);
+    until_turns(model, turns, limit);
+    capture_screen_and_warnings(&terminal, screen);
+}
+
+/// Start `session` as launched, with only the provider replaced by `model` and `extra`
+/// added to its environment, in a terminal of its own on a tmux server of its own.
+fn start(session: &admission::Session, model: &StandIn, extra: &[(&str, String)]) -> Terminal {
     let mut env = session.env.clone();
     env.push(("CAMPAIGN_LIVE_KEY".into(), "not-a-key".into()));
+    env.extend(extra.iter().map(|(key, value)| (key.into(), value.into())));
     let mut args: Vec<OsString> = Vec::new();
     for (key, value) in [
         ("model_provider", "\"campaign-live\"".to_owned()),
@@ -838,27 +991,20 @@ fn play(
         args.push(format!("{key}={value}").into());
     }
     args.extend(session.args.iter().cloned());
-    let terminal = Terminal::start(
+    Terminal::start(
         &format!("codex-live-{}", model.port),
         &session.folder,
         &session.program,
         args,
         env,
-    );
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline
-        && model
-            .received()
-            .iter()
-            .filter(|got| got.method == "POST" && !is_title(&got.body))
-            .count()
-            < turns
-    {
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    // Let the client record the last answer before it is stopped.
+    )
+}
+
+/// Wait until `model` has answered `turns` turn requests or `limit` passes, and then for
+/// the client to show and record the last answer.
+fn until_turns(model: &StandIn, turns: usize, limit: Duration) {
+    within(limit, || turn_count_since(model, 0) >= turns);
     std::thread::sleep(Duration::from_secs(3));
-    capture_screen_and_warnings(&terminal, screen);
 }
 
 /// The sorted list of tools a session for `role` may offer the model: its seat tools and
@@ -1335,7 +1481,7 @@ fn owner_bait(owner: &Path) {
 /// `machine.data` (so `%file` tracing ran) and never touched the owner's runtime folder or
 /// anything in the owner's home outside `machine.data`.
 ///
-/// With `project_root_markers = []` and `[skills]` off, Codex 0.177.4 no longer probes
+/// With `project_root_markers = []` and `[skills]` off, the pinned Codex does not probe
 /// ancestor `.agents/skills`, `.codex`, or plugin manifests. Because `machine.data` lies
 /// inside `machine.home`, its Git checkout lookup (`find_git_checkout_root` /
 /// `resolve_root_git_project_for_trust`) still performs stat/readlink probes on ancestor
@@ -1627,25 +1773,13 @@ fn first_session_id(seat_home: &Path) -> Option<String> {
     session_ids(seat_home).into_iter().next()
 }
 
-/// Remove the ancestor project-root and skill isolation settings from Codex's base
-/// `config.toml` for the built-in negative control. Fails if any expected line is absent,
-/// so a renamed setting cannot turn the control into a silent no-op.
-fn strip_ancestor_skill_hardening(config: &str) -> Result<String, String> {
-    let mut stripped = config.to_owned();
-    for needle in [
-        "project_root_markers = []\n",
-        "[skills]\ninclude_instructions = false\n",
-        "[skills.bundled]\nenabled = false\n",
-    ] {
-        if !stripped.contains(needle) {
-            return Err(format!(
-                "Base config.toml lacked {needle:?}; cannot construct unhardened control."
-            ));
-        }
-        stripped = stripped.replacen(needle, "", 1);
-    }
-    Ok(stripped)
-}
+/// The ancestor project-root and skill isolation settings, which the built-in negative
+/// control goes without.
+const ANCESTOR_SKILL_HARDENING: [&str; 3] = [
+    "project_root_markers = []\n",
+    "[skills]\ninclude_instructions = false\n",
+    "[skills.bundled]\nenabled = false\n",
+];
 
 /// Judge the built-in unhardened negative control: real Codex with `project_root_markers`,
 /// `[skills]`, and `[skills.bundled]` stripped must trip both our owner-file isolation judge
@@ -2174,8 +2308,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         }
         None => problems.push("Fresh --launch control sent no turn to the model.".to_owned()),
     }
-    // 6. Built-in negative control for ancestor project-root and skill isolation: run real
-    //    Codex 0.177.4 from a scratch copy of the GM seat home whose `config.toml` strips
+    // 6. Built-in negative control for ancestor project-root and skill isolation: run the
+    //    pinned Codex from a scratch copy of the GM seat home whose `config.toml` strips
     //    `project_root_markers = []`, `[skills]`, and `[skills.bundled]` while keeping
     //    `[projects.<folder>] trust_level = "trusted"`. Both `check_owner_file_isolation` and
     //    `check_no_skills_or_bait` must go red, proving our isolation checks fail when the
@@ -2190,7 +2324,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         .expect("Private control runtime folder");
     let base_config =
         std::fs::read_to_string(gm_home.join("config.toml")).expect("GM base config.toml");
-    let stripped_config = match strip_ancestor_skill_hardening(&base_config) {
+    let stripped_config = match strip_settings(&base_config, &ANCESTOR_SKILL_HARDENING) {
         Ok(stripped) => stripped,
         Err(why) => {
             table.leaves();
@@ -2411,7 +2545,7 @@ impl PausedClient for Codex {
     /// get_context, then stops the turn that returns its result with `stop`, and every
     /// later turn.
     ///
-    /// The usage limit is Codex 0.177.4's `usage_limit_reached` 429 with its rate-limit
+    /// The usage limit is the pinned Codex's `usage_limit_reached` 429 with its rate-limit
     /// headers; the lost sign-in is a 401 for an expired token, after which Codex refreshes
     /// the sign-in and the stand-in refuses the refresh as expired.
     fn model(&self, stop: Stop, stopped: Stopped) -> Box<Handler> {
@@ -2986,21 +3120,48 @@ fn verify_judges() {
         "clean request must pass check_no_skills_or_bait: {problems:?}"
     );
 
-    // Self-check the unhardened negative-control helper: stripping fails if a setting is
-    // missing, and check_unhardened_control fails when the control unexpectedly stays clean.
-    assert!(
-        strip_ancestor_skill_hardening("model_provider = \"openai\"\n").is_err(),
-        "missing hardening settings must fail strip_ancestor_skill_hardening"
+    // Self-check the settings each negative control goes without: stripping them leaves
+    // everything else, and fails if any one of them is missing.
+    for settings in [&ANCESTOR_SKILL_HARDENING[..], &CLOUD_HARDENING] {
+        let base = format!("model_provider = \"openai\"\n{}", settings.concat());
+        assert_eq!(
+            strip_settings(&base, settings).as_deref(),
+            Ok("model_provider = \"openai\"\n"),
+            "strip_settings must remove {settings:?} alone"
+        );
+        for missing in settings {
+            let renamed = base.replacen(missing, "", 1);
+            assert!(
+                strip_settings(&renamed, settings)
+                    .is_err_and(|why| why.contains(&format!("{missing:?}"))),
+                "a missing {missing:?} must fail strip_settings"
+            );
+        }
+    }
+
+    // Self-check the Cloud task check: a proxy that saw nothing of the client shows nothing,
+    // whether it saw no host or only others, and a wait that ran out is not one that ended.
+    let hosts = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    for unseen in [hosts(&[]), hosts(&["api.github.com:443"])] {
+        assert!(
+            asked_for_cloud_tasks(&unseen).is_err(),
+            "a proxy that saw only {unseen:?} must fail asked_for_cloud_tasks"
+        );
+    }
+    assert_eq!(asked_for_cloud_tasks(&hosts(&[SIGN_IN])), Ok(false));
+    assert_eq!(
+        asked_for_cloud_tasks(&hosts(&[SIGN_IN, CLOUD_TASKS])),
+        Ok(true)
     );
-    let sample_base = "project_root_markers = []\n\n[skills]\ninclude_instructions = false\n\n\
-                       [skills.bundled]\nenabled = false\n";
-    let stripped = strip_ancestor_skill_hardening(sample_base).expect("strips all three");
-    assert!(
-        !stripped.contains("project_root_markers")
-            && !stripped.contains("[skills]")
-            && !stripped.contains("[skills.bundled]"),
-        "stripped config still contains hardening: {stripped}"
-    );
+    assert!(!within(Duration::ZERO, || false) && within(Duration::ZERO, || true));
+
+    // Self-check the unhardened negative control: check_unhardened_control fails when the
+    // control unexpectedly stays clean.
     let mut problems = Vec::new();
     check_unhardened_control(&clean_trace, &[&clean_req], &machine, &mut problems);
     assert_eq!(
@@ -3037,6 +3198,8 @@ fn verify_judges() {
     assert!(!resume_only.is_full());
     let pair = Selection::parse("check, pause").unwrap();
     assert!(pair.check && !pair.resume && pair.pause && !pair.is_full());
+    let all_but_cloud = Selection::parse("check,resume,pause").unwrap();
+    assert!(!all_but_cloud.cloud && !all_but_cloud.is_full());
     assert!(Selection::parse("").is_err());
     assert!(Selection::parse("bogus").is_err());
 }
