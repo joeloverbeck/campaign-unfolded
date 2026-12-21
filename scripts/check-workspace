@@ -75,6 +75,7 @@ running_before=$(agent_seat_windows)
 # as a job of its own, with the pinned Lychee.
 if [[ -z ${CI:-} ]]; then
   scripts/check-docs
+  scripts/test-check-docs
 fi
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that

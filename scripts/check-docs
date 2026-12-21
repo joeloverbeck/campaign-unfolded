@@ -45,10 +45,61 @@ awk '
 ' GLOSSARY.md GLOSSARY.md
 
 # A study opens from any checkout. An editor's project file can save absolute paths, so this fails on
-# the path of a home directory in any file under art/. It reads each file's bytes and does not unpack
-# a packed file such as a .figcraft study. A path that follows a host or a folder name is left alone.
-if git grep --untracked -l -a -E '(^|[^A-Za-z0-9._-])/(home|Users)/[A-Za-z0-9._-]+/' -- art >&2; then
+# the path of a home directory in any file or symlink under art/. It reads each file's bytes up to
+# 32 MiB and does not unpack a packed file such as a .figcraft study. A path that follows a host or
+# a folder name is left alone.
+art_home_pattern='(^|[^A-Za-z0-9._-])/(home|Users)/[A-Za-z0-9._-]+/'
+art_max_bytes=$((32 * 1024 * 1024))
+mapfile -d '' -t art_files < <(git ls-files -z --cached --others --exclude-standard -- art)
+wait "$!"
+art_regular=()
+art_leaks=0
+art_errors=0
+for file in "${art_files[@]}"; do
+    if [[ -L $file ]]; then
+        if ! target=$(readlink -- "$file"); then
+            printf 'check-docs: cannot read symlink %s\n' "$file" >&2
+            art_errors=1
+            continue
+        fi
+        if [[ $target =~ $art_home_pattern ]]; then
+            printf '%s\n' "$file" >&2
+            art_leaks=1
+        fi
+        continue
+    fi
+    [[ -f $file ]] || continue
+    if [[ ! -r $file ]]; then
+        printf 'check-docs: cannot read %s\n' "$file" >&2
+        art_errors=1
+        continue
+    fi
+    if ! size=$(stat -c %s -- "$file"); then
+        printf 'check-docs: cannot stat %s\n' "$file" >&2
+        art_errors=1
+        continue
+    fi
+    if ((size > art_max_bytes)); then
+        printf 'check-docs: %s is %s bytes (exceeds 32 MiB scan limit)\n' "$file" "$size" >&2
+        art_errors=1
+        continue
+    fi
+    art_regular+=("$file")
+done
+for ((i = 0; i < ${#art_regular[@]}; i += 200)); do
+    rc=0
+    grep -alE -e "$art_home_pattern" -- "${art_regular[@]:i:200}" >&2 || rc=$?
+    if ((rc == 0)); then
+        art_leaks=1
+    elif ((rc > 1)); then
+        printf 'check-docs: personal-path scan failed (grep exited %s)\n' "$rc" >&2
+        art_errors=1
+    fi
+done
+if ((art_leaks)); then
     echo "check-docs: the files above name a home directory; write those paths relative to the file's folder" >&2
+fi
+if ((art_leaks || art_errors)); then
     exit 1
 fi
 
