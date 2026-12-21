@@ -117,8 +117,10 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
 
 /// Leave the seat before a signal ends this process. Codex 0.177.4 quits by sending its
 /// tool server `SIGTERM` with the server's input still open, so serving never reaches its
-/// own leave; without this the owner is never told the session ended, and the seat stays
-/// held. A signal this process inherited as ignored stays ignored.
+/// own leave; 0.179.0 closes the input as it sends the signal, which can end this process
+/// before serving has left (both measured on 2026-12-21). Without this the owner is never
+/// told the session ended, and the seat stays held. A signal this process inherited as
+/// ignored stays ignored.
 fn leave_on_signal(leaving: bridge::Leaving, socket: PathBuf) -> Result<(), String> {
     // SAFETY: each call gets initialised arguments, and the mask is set before this
     // process starts any thread, so every thread it starts blocks these signals and only
