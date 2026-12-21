@@ -44,3 +44,4 @@ jobs:
           tar -xzf "$archive" lychee-x86_64-unknown-linux-musl/lychee
           echo "$RUNNER_TEMP/lychee-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
       - run: scripts/check-docs
+      - run: scripts/test-check-docs

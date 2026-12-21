@@ -44,9 +44,9 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.353 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
+The table admits Claude Code 2.1.354 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile asks for `opus`, and the client's release settles which Opus that is: 2.1.353 asked the fake model server for Opus 5.5, and 2.1.354 for Opus 5.6, on 2026-12-21. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
 
-Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2.1.347 and 2.1.348 on 2026-12-15, on 2.1.349 on 2026-12-16, on 2.1.351 on 2026-12-17, and on 2.1.353 on 2026-12-21.
+Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2.1.347 and 2.1.348 on 2026-12-15, on 2.1.349 on 2026-12-16, on 2.1.351 on 2026-12-17, and on 2.1.353 and 2.1.354 on 2026-12-21.
 
 Each pin's next live run confirms its subscription route. The check and the launcher refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile.
 
@@ -88,11 +88,11 @@ Claude Code asks a model to name each session: a call beside the seat's turns, o
 
 Claude Code's documentation says that the variable skips this request, and names two other effects: the client no longer sets the terminal's title, nor reports its status there. The table uses neither.
 
-The fake-server check fails if a session, fresh or resumed, asks for a name; its control, the same session without the variable, must ask for one. On 2026-12-21, 2.1.353 asked for none with the variable, and the seat's turns were the same as without it.
+The fake-server check fails if a session, fresh or resumed, asks for a name; its control, the same session without the variable, must ask for one. On 2026-12-21, 2.1.353 and 2.1.354 asked for none with the variable, and on 2.1.353 the seat's turns were the same as without it.
 
 Without the variable, the call goes to the seat's own model at medium effort against the fake model server. On your subscription it very likely went to Haiku 5.5, not the seat's model: the documentation names a Haiku-class model, and in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) the client's own totals showed the same small Haiku amount in each of its two conversations. Nobody has seen that request itself. No live run has yet shown Haiku gone from the totals. [#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152) holds the evidence.
 
-Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server on 2026-12-21, 2.1.353 named Haiku 4.5 for it. The live run's totals name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
+Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server on 2026-12-21, 2.1.353 and 2.1.354 named Haiku 4.5 for it. The live run's totals name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
 
 The fake-server check fails on any request to the model but a seat's turn and this one, and shows it.
 

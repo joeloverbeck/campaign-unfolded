@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Offline regression suite for scripts/check-docs personal-path scanning (#172).
+# Exercises tracked/untracked files, raw non-UTF-8 binary bytes, boundary near-misses,
+# tracked/untracked/live symlinks, unreadable files and directories (chmod 000),
+# deleted tracked files, and the 32 MiB size bound in an isolated disposable Git checkout.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+if ((EUID == 0)); then
+    echo 'test-check-docs: must run as non-root (chmod 000 remains readable to uid 0)' >&2
+    exit 1
+fi
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+scratch=$(mktemp -d)
+cleanup() {
+    chmod -R u+rwx -- "$scratch" 2>/dev/null || true
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CEILING_DIRECTORIES=$scratch
+
+checkout=$scratch/checkout
+log=$scratch/check.log
+# Parameterized so scripts/check-docs's code-path scanner does not treat nonexistent
+# fixture paths in this script as broken repository references.
+art_dir=art
+docs_dir=docs
+
+mkdir -p "$checkout/$art_dir" "$checkout/$docs_dir/principles" "$checkout/scripts"
+cp -- "$script_dir/check-docs" "$checkout/scripts/check-docs"
+
+cat >"$checkout/GLOSSARY.md" <<'EOF'
+# Glossary
+
+**Table**
+The shared play space.
+EOF
+cat >"$checkout/README.md" <<EOF
+# Fixture
+
+See [$docs_dir/guide.md]($docs_dir/guide.md).
+EOF
+cat >"$checkout/$docs_dir/guide.md" <<'EOF'
+# Guide
+
+Clean guide text.
+EOF
+# Reference an existing path under the docs dir so check-docs's code-path check finds one.
+printf '# Reference: %s/guide.md\n' "$docs_dir" >"$checkout/scripts/ref.txt"
+printf 'clean art content\n' >"$checkout/$art_dir/clean.txt"
+
+git -C "$checkout" init -q
+git -C "$checkout" add .
+git -C "$checkout" -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
+
+failures=0
+# Usage: expect_check LABEL EXPECTED [NEEDLE | !FORBIDDEN ...]
+expect_check() {
+    local label=$1 expected=$2 status=0 failed=0 reason='' check
+    shift 2
+    (cd -- "$checkout" && bash "$checkout/scripts/check-docs") >"$log" 2>&1 || status=$?
+    if [[ $status != "$expected" ]]; then
+        failed=1
+        reason="expected exit $expected, got $status"
+    else
+        for check in "$@"; do
+            if [[ $check == !* ]]; then
+                local forbidden=${check#!}
+                if grep -Fq -- "$forbidden" "$log"; then
+                    failed=1
+                    reason="unexpectedly matched '$forbidden'"
+                    break
+                fi
+            elif ! grep -Fq -- "$check" "$log"; then
+                failed=1
+                reason="missing expected text '$check'"
+                break
+            fi
+        done
+    fi
+    if ((failed)); then
+        printf 'FAIL %s (%s)\n' "$label" "$reason" >&2
+        cat "$log" >&2
+        failures=$((failures + 1))
+    else
+        printf 'PASS %s\n' "$label"
+    fi
+}
+
+home_root=/home
+users_root=/Users
+
+# 1. Clean baseline passes.
+expect_check 'clean baseline' 0
+
+# 2. Boundary near-misses stay quiet (relative paths, host/folder prefixes, missing trailing slash).
+cat >"$checkout/$art_dir/near-misses.txt" <<EOF
+relative: ../other/table.png
+url: https://example.com$home_root/alice/table.png
+folder-prefix: prefix$home_root/alice/table.png
+dot-prefix: .$users_root/bob/table.png
+dash-prefix: my-$home_root/alice/table.png
+no-trailing-slash: $home_root/alice
+EOF
+expect_check 'boundary near-misses stay quiet' 0
+rm -- "$checkout/$art_dir/near-misses.txt"
+
+# 3. Tracked file leak (including spaces in filename) fails naming the offending path.
+printf '{"ref": "%s/alice/study.png"}\n' "$home_root" >"$checkout/$art_dir/tracked leak.json"
+git -C "$checkout" add "$art_dir/tracked leak.json"
+expect_check 'tracked file home leak' 1 "$art_dir/tracked leak.json" 'name a home directory'
+git -C "$checkout" rm -qf -- "$art_dir/tracked leak.json"
+
+# 4. Untracked binary file with raw non-UTF-8 byte immediately preceding path fails under C locale.
+printf '\000\377%s/bob/study.png\n' "$users_root" >"$checkout/$art_dir/untracked-leak.bin"
+expect_check 'untracked binary non-UTF-8 prefix Users leak' 1 \
+    "$art_dir/untracked-leak.bin" 'name a home directory'
+rm -- "$checkout/$art_dir/untracked-leak.bin"
+
+# 5. Safe live, dangling relative, and host-prefixed symlinks stay quiet.
+ln -s -- 'clean.txt' "$checkout/$art_dir/live-link.txt"
+ln -s -- '../relative/study.png' "$checkout/$art_dir/safe-link.png"
+ln -s -- "https://example.com$home_root/alice/study.png" "$checkout/$art_dir/safe-url-link.png"
+expect_check 'safe symlinks stay quiet' 0
+rm -- "$checkout/$art_dir/live-link.txt" "$checkout/$art_dir/safe-link.png" "$checkout/$art_dir/safe-url-link.png"
+
+# 6. Untracked symlink (with space in name) to home directory fails naming the symlink.
+ln -s -- "$home_root/alice/study.png" "$checkout/$art_dir/untracked link.png"
+expect_check 'untracked symlink to home directory' 1 "$art_dir/untracked link.png" 'name a home directory'
+rm -- "$checkout/$art_dir/untracked link.png"
+
+# 7. Tracked symlink to Users directory fails naming the symlink.
+ln -s -- "$users_root/bob/study.png" "$checkout/$art_dir/tracked-link.png"
+git -C "$checkout" add "$art_dir/tracked-link.png"
+expect_check 'tracked symlink to Users directory' 1 "$art_dir/tracked-link.png" 'name a home directory'
+git -C "$checkout" rm -qf -- "$art_dir/tracked-link.png"
+
+# 8. Unreadable untracked and tracked files (chmod 000) fail visibly naming the path.
+printf 'cannot read me\n' >"$checkout/$art_dir/unreadable.txt"
+chmod 000 "$checkout/$art_dir/unreadable.txt"
+expect_check 'unreadable untracked file refused' 1 'cannot read' "$art_dir/unreadable.txt"
+chmod 644 "$checkout/$art_dir/unreadable.txt"
+git -C "$checkout" add "$art_dir/unreadable.txt"
+chmod 000 "$checkout/$art_dir/unreadable.txt"
+expect_check 'unreadable tracked file refused' 1 'cannot read' "$art_dir/unreadable.txt"
+chmod 644 "$checkout/$art_dir/unreadable.txt"
+git -C "$checkout" rm -qf -- "$art_dir/unreadable.txt"
+
+# 9. Tracked file inside an unsearchable (chmod 000) directory fails visibly instead of skipping.
+mkdir -p "$checkout/$art_dir/locked-dir"
+printf 'inside locked dir\n' >"$checkout/$art_dir/locked-dir/hidden.txt"
+git -C "$checkout" add "$art_dir/locked-dir/hidden.txt"
+chmod 000 "$checkout/$art_dir/locked-dir"
+expect_check 'tracked file in unsearchable directory refused' 1 \
+    'cannot stat' "$art_dir/locked-dir/hidden.txt"
+chmod 755 "$checkout/$art_dir/locked-dir"
+git -C "$checkout" rm -qrf -- "$art_dir/locked-dir"
+
+# 10. Deleted tracked file in working tree is skipped cleanly (no false stat error).
+printf 'temporary tracked file\n' >"$checkout/$art_dir/temp.txt"
+git -C "$checkout" add "$art_dir/temp.txt"
+rm -- "$checkout/$art_dir/temp.txt"
+expect_check 'deleted tracked file skipped cleanly' 0
+git -C "$checkout" reset -q -- "$art_dir/temp.txt"
+
+# 11. Size bound: exact 32 MiB clean passes, exact 32 MiB with leak is caught,
+#     and 32 MiB + 1 byte with a leak at byte 0 is refused BEFORE grep scans it.
+truncate -s 32M "$checkout/$art_dir/exact-clean.bin"
+expect_check 'exact 32 MiB clean file stays allowed' 0
+rm -- "$checkout/$art_dir/exact-clean.bin"
+
+printf '%s/alice/at-limit.png\n' "$home_root" >"$checkout/$art_dir/exact-leak.bin"
+truncate -s 32M "$checkout/$art_dir/exact-leak.bin"
+expect_check 'exact 32 MiB file with leak is still scanned' 1 \
+    "$art_dir/exact-leak.bin" 'name a home directory'
+rm -- "$checkout/$art_dir/exact-leak.bin"
+
+printf '%s/alice/over-limit.png\n' "$home_root" >"$checkout/$art_dir/oversized.bin"
+truncate -s $((32 * 1024 * 1024 + 1)) "$checkout/$art_dir/oversized.bin"
+expect_check 'file 1 byte over 32 MiB refused before scanning' 1 \
+    '32 MiB' "$art_dir/oversized.bin" '!name a home directory'
+rm -- "$checkout/$art_dir/oversized.bin"
+
+# 12. Clean state still passes after all fixtures are removed.
+expect_check 'restored clean baseline' 0
+
+if ((failures)); then
+    exit 1
+fi
+echo 'test-check-docs: passed'
