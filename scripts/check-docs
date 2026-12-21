@@ -45,13 +45,21 @@ awk '
 ' GLOSSARY.md GLOSSARY.md
 
 # A study opens from any checkout. An editor's project file can save absolute paths, so this fails on
-# the path of a home directory in any file or symlink under art/. It reads each file's bytes up to
-# 32 MiB and does not unpack a packed file such as a .figcraft study. A path that follows a host or
-# a folder name is left alone.
+# the path of a home directory in any file or symlink under art/. It refuses unreadable files and
+# files over 32 MiB, and does not unpack a packed file such as a .figcraft study. A path that follows
+# a host or a folder name is left alone.
 art_home_pattern='(^|[^A-Za-z0-9._-])/(home|Users)/[A-Za-z0-9._-]+/'
 art_max_bytes=$((32 * 1024 * 1024))
-mapfile -d '' -t art_files < <(git ls-files -z --cached --others --exclude-standard -- art)
+matches_home_path() {
+    local LC_ALL=C
+    [[ $1 =~ $art_home_pattern ]]
+}
+mapfile -d '' -t art_files < <(git ls-files -z --deduplicate --cached --others --exclude-standard -- art)
 wait "$!"
+if ((${#art_files[@]} == 0)); then
+    echo "check-docs: found no files under art/; correct the pathspec" >&2
+    exit 1
+fi
 art_regular=()
 art_leaks=0
 art_errors=0
@@ -62,13 +70,21 @@ for file in "${art_files[@]}"; do
             art_errors=1
             continue
         fi
-        if [[ $target =~ $art_home_pattern ]]; then
+        if matches_home_path "$target"; then
             printf '%s\n' "$file" >&2
             art_leaks=1
         fi
         continue
     fi
-    [[ -f $file ]] || continue
+    if [[ ! -f $file ]]; then
+        if ! stat_err=$(LC_ALL=C stat -c %F -- "$file" 2>&1); then
+            if [[ $stat_err != *'No such file or directory'* ]]; then
+                printf 'check-docs: cannot stat %s (%s)\n' "$file" "$stat_err" >&2
+                art_errors=1
+            fi
+        fi
+        continue
+    fi
     if [[ ! -r $file ]]; then
         printf 'check-docs: cannot read %s\n' "$file" >&2
         art_errors=1
@@ -88,7 +104,7 @@ for file in "${art_files[@]}"; do
 done
 for ((i = 0; i < ${#art_regular[@]}; i += 200)); do
     rc=0
-    grep -alE -e "$art_home_pattern" -- "${art_regular[@]:i:200}" >&2 || rc=$?
+    LC_ALL=C grep -alE -e "$art_home_pattern" -- "${art_regular[@]:i:200}" >&2 || rc=$?
     if ((rc == 0)); then
         art_leaks=1
     elif ((rc > 1)); then
