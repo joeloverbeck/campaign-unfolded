@@ -55,6 +55,7 @@ fi
 # Git merges a line and a reviewer compares one, so a paragraph holds one subject and stays short
 # enough to read whole. The README's lines once ran to 2,676 characters, and #117's only merge
 # conflict fell inside one of them (#155).
+# shellcheck disable=SC2016
 if ! printf '%s\0' "${pages[@]}" | xargs -0 perl -CSD -ne '
     chomp;
     if (length($_) > 1000) { print STDERR "$ARGV:$.: ", length($_), " characters\n"; $long = 1 }

@@ -13,6 +13,10 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
+# What the last line reports, read before anything runs. A check once started on the commit
+# before the one meant, whose commit a hook had just refused (#146's session).
+head=$(git rev-parse HEAD)
+uncommitted=$(git status --porcelain | wc -l)
 packages=(--workspace)
 if [[ -n ${CI:-} ]]; then
   packages+=(--exclude campaign-window)
@@ -77,6 +81,9 @@ if [[ -z ${CI:-} ]]; then
   scripts/check-docs
 fi
 
+# Every file under scripts is a bash script or a part of one.
+git ls-files -z --cached --others --exclude-standard -- scripts | xargs -0 shellcheck -x
+
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
 scripts/check-tests
@@ -128,4 +135,4 @@ fi
 
 # A passing run otherwise ends on a test's output, which a capped read cannot tell from a
 # failure in a later step (#100's session).
-echo "check-workspace: passed"
+echo "check-workspace: passed on $head with $uncommitted uncommitted files"

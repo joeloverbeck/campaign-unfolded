@@ -18,8 +18,8 @@ Once done, correct the documents as step 6 of [`docs/agents/implementers.md`](..
 
 When a check outlasts a review, as the `recap` part of `table/tests/codex_live.rs` does, start the review while it runs and tell the reviewers which result is still to come. Then run the check once on the fixed commit.
 
-Then call the Skill tool with "code-review" to review the work, telling the Spec reviewer that `scripts/check-workspace` runs after the review. Before fixing a finding, read the repair rules the root instructions list and classify the finding as `OPS-3` says. Commit any fixes on top.
+Then call the Skill tool with "code-review" to review the work, telling the Spec reviewer that `scripts/check-workspace` runs after the review, and each gap you saw and left, with your reason. Before fixing a finding, read the repair rules the root instructions list and classify the finding as `OPS-3` says. Commit any fixes on top. When a fix adds behaviour that no reviewer has read, send its commit back to the Spec reviewer, with what you ran on it, before the workspace check.
 
-Run `scripts/check-workspace` once, on the head you will merge: after the review's fixes, or after the review when it finds none. Make no edits while it runs, so its result covers that head. A failure in a test the change cannot reach is handled as step 7 of [`docs/agents/implementers.md`](../../../docs/agents/implementers.md) says.
+Run `scripts/check-workspace` once, on the head you will merge: after the review's fixes, or after the review when it finds none. Make no edits while it runs, so its result covers that head, and check that its last line names it with 0 uncommitted files. A failure in a test the change cannot reach is handled as step 7 of [`docs/agents/implementers.md`](../../../docs/agents/implementers.md) says.
 
 Finally, open the pull request with the "pr" skill, closing the ticket, and merge it as [`docs/agents/merging.md`](../../../docs/agents/merging.md) says.
