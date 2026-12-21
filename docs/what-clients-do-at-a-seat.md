@@ -1,6 +1,6 @@
 # What each client does at a seat
 
-What Claude Code and Codex do at a usage limit, add to a session or call by themselves when they play a seat, and how the seats' homes are signed in. Each finding keeps the version and date it was measured with. To start a seat, see the README's [Play a seat with Claude Code or Codex](../README.md#play-a-seat-with-claude-code-or-codex).
+What Claude Code and Codex do at a usage limit, add to a session or call by themselves when they play a seat, and how the seats' homes are signed in. Findings keep the version and date they were recorded with. To start a seat, see the README's [Play a seat with Claude Code or Codex](../README.md#play-a-seat-with-claude-code-or-codex).
 
 ## At a usage limit or after a lost sign-in
 
@@ -32,11 +32,11 @@ What each client showed in those runs, on 2026-12-12:
 - Codex with a refused sign-in: `Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.` It sent the refused turn once more, 0.06 seconds after the first, before it asked for the refresh.
 - After the stop, while each client stayed open for 15 seconds, neither called the model again, apart from that one resend of Codex's, and `--waits` showed the paused seat no idle call. Claude Code's own retry at the limit's reset, an hour after the stop in these runs, lies beyond them.
 
-### The paid way on each client names
+### Each client's paid offer
 
 Each client names a paid way on, as `/usage-credits`, `/upgrade` or buying credits. Neither client took one in these runs.
 
-### What is still unverified
+### What is unverified about limits and sign-ins
 
 Still unverified: the real providers' limit and sign-in answers. The stand-ins follow the shapes each pinned client reads, but no live run has reached a limit or lost a sign-in, so the providers' wording and headers, and whether either client then shows something else, are unknown.
 
@@ -82,9 +82,11 @@ The fake-server check holds that flag in its seats' home and fails if a session,
 
 Only a live run in which a seat ends a turn and stays open can show that none comes on your subscription. In [that of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319), each seat's one finished turn ended about two seconds before its client was closed.
 
-### A name for each session
+### A name for each session, and a quota request
 
 Claude Code 2.1.353 also asks a model to name each session: a call beside the seat's turns, on your plan's quota, that offers no tools and never reaches the table. Against the fake model server it goes to the seat's own model. On the subscription it very likely goes to Haiku 5.5: in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319), the client's own totals showed the same small Haiku amount in each of its two conversations, but nobody has seen that request itself. [#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152) holds the evidence and is to settle the call.
+
+Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server on 2026-12-21, 2.1.353 named Haiku 4.5 for it. The live run's totals name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
 
 ### Your email address
 
@@ -130,7 +132,7 @@ The profile leaves it on: `auto_recap = false` under `[tui]` would stop it, but 
 
 ## What a Codex seat can use and reach
 
-### Its tools
+### A Codex seat's tools
 
 A Codex seat calls its tools directly, so a held wait costs no model turn and the profile's 24-hour tool timeout applies.
 
@@ -144,15 +146,15 @@ Each seat's profile marks its canonicalized table-created folder trusted so Code
 
 Machine-wide Codex requirements, which could name another catalog or switch tools back on, are refused.
 
-### Its thread tools and its own home
+### A Codex seat's thread tools and home
 
 The interactive client always gives the model its own thread tools, which no setting removes at 0.179.0. The profile narrows them to six hidden ones, among them `list_threads` and `read_thread`, which list and read every conversation in the session's Codex home. So each Codex seat plays from a home of its own, one per table and seat, under `clients/codex/seats/` beside the table, and no Codex seat reaches another seat's conversation.
 
-### The task list
+### Codex's task list
 
-Since 0.179.0 the task list that `/agents` opens in a Codex window also holds your account's Codex Cloud tasks unless a setting turns that off. No tool reaches them, but whoever sits at the window could open one there, so each home sets `tui_multi_backend = false`; the same check opens the list and fails if the window asks the Cloud's host, and its control, a seat without that setting, must ask it.
+Since 0.179.0 the task list that `/agents` opens in a Codex window also holds your account's Codex Cloud tasks unless a setting turns that off. No tool reaches them, but whoever sits at the window could open one there, so each home sets `tui_multi_backend = false`; `scripts/check-clients codex` opens the list and fails if the window asks the Cloud's host, and its control, a seat without that setting, must ask it.
 
-### Its home across hand-overs
+### A Codex seat's home across hand-overs
 
 A seat keeps its home across hand-overs, so that `codex resume --last` finds its conversation. A later Codex controller of the same seat can therefore read an earlier Codex controller's conversation of that seat: the same character's view, with what the earlier session said and was told. Nothing of another seat is there. Hand the seat to Claude Code or the stand-in in between and the next Codex controller still finds the last Codex conversation.
 

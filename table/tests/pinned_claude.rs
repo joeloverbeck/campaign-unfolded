@@ -20,7 +20,8 @@
 //!
 //! Two more checks pause a PC seat at a running table: the launcher starts the client as
 //! the owner does, and the fake server answers the turn after get_context with a usage
-//! limit, or with a refused sign-in. See `docs/what-clients-do-at-a-seat.md`.
+//! limit, or with a refused sign-in. See "At a usage limit or after a lost sign-in"
+//! in `docs/what-clients-do-at-a-seat.md`.
 
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};

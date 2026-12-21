@@ -112,12 +112,12 @@ The profile also sets the model and effort each session plays on, so no client d
 
 When a client stops at a usage limit or loses its sign-in, the table changes nothing: the seat's decision stays open, and no other session takes the seat. Once the limit resets, go on in the client if it is still open. If it has ended, continue its session with the `--resume` command the console shows. After a lost sign-in, close the client, then sign the seats' home in again and continue the session with the commands the console shows.
 
-At a limit, each client [names a paid way on](docs/what-clients-do-at-a-seat.md#the-paid-way-on-each-client-names), such as `/usage-credits`, `/upgrade` or buying credits. Do not take it. What each client shows then, and without its sign-in, is under [At a usage limit or after a lost sign-in](docs/what-clients-do-at-a-seat.md#at-a-usage-limit-or-after-a-lost-sign-in).
+At a limit, each client [offers a paid way on](docs/what-clients-do-at-a-seat.md#each-clients-paid-offer), such as `/usage-credits`, `/upgrade` or buying credits. Do not take it. What each client shows then, and without its sign-in, is under [At a usage limit or after a lost sign-in](docs/what-clients-do-at-a-seat.md#at-a-usage-limit-or-after-a-lost-sign-in).
 
 Know two more things before you play:
 
-- Claude Code tells its model [your account's email address](docs/what-clients-do-at-a-seat.md#your-email-address), and nothing the table can set removes it.
-- Both clients make some model calls of their own on your plan's quota, which the table never sees. Claude Code asks for [a name for each session](docs/what-clients-do-at-a-seat.md#a-name-for-each-session). Codex asks for [a title for each conversation](docs/what-clients-do-at-a-seat.md#a-title-for-each-conversation) and can ask for [a recap while you are away](docs/what-clients-do-at-a-seat.md#a-recap-while-you-are-away).
+- Claude Code tells its model [your account's email address](docs/what-clients-do-at-a-seat.md#your-email-address), and no flag, setting or environment variable of 2.1.346 removes it.
+- Both clients make some model calls of their own on your plan's quota, which the table never sees. Claude Code asks for [a name for each session](docs/what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). Codex asks for [a title for each conversation](docs/what-clients-do-at-a-seat.md#a-title-for-each-conversation) and can ask for [a recap while you are away](docs/what-clients-do-at-a-seat.md#a-recap-while-you-are-away).
 
 [What each client does at a seat](docs/what-clients-do-at-a-seat.md) records the rest: the tools and homes each client's seats get, how those homes are signed in, and what was measured when.
 

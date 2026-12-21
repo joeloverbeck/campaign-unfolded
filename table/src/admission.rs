@@ -22,8 +22,9 @@
 //! with the `mcp__campaign-seat` rule, `--strict-mcp-config` and
 //! `--disable-slash-commands` remove none of the seat's tools. What the subscription route
 //! adds, `EndConversation`, the `advisor` and the account's email address, and why each
-//! session has a runtime folder of its own, are in `docs/what-clients-do-at-a-seat.md`,
-//! called the client page below.
+//! session has a runtime folder of its own, are in `docs/what-clients-do-at-a-seat.md`.
+//! That text stood in the README until 2026-12-21, so the records below that name the
+//! README mean that page.
 //!
 //! **What is checked before play.** That the client is installed; that its sign-in, as the
 //! session would see it, is the owner's subscription and nothing billed by use; that no
@@ -67,7 +68,7 @@
 //!
 //! The Claude Code pin moved from 2.1.346 to 2.1.347 on 2026-12-15. Checked: `claude
 //! --help` prints the same text at both versions; each environment variable, settings
-//! key and feature flag the profile sets or the client page names occurs in the 2.1.347
+//! key and feature flag the profile sets or the README names occurs in the 2.1.347
 //! program as often as in 2.1.346's, and around the profile's environment variables the
 //! program's text differs only in the names stored next to them; Claude Code's changelog
 //! entry for 2.1.347 changes none of them. Its one breaking change near the profile, that
@@ -183,8 +184,8 @@
 //! before, names each Claude Code name the table relies on but these: Codex's `--last`; the
 //! fields of `claude auth status` the readiness check reads, `loggedIn`, `apiProvider`,
 //! `firstParty` and `subscriptionType`; `hasCompletedOnboarding`, which the table writes
-//! into the seats' configuration; and the two feature flags the client page names. It now
-//! names `ANTHROPIC_CONFIG_DIR`, which earlier moves found on none of those pages: its
+//! into the seats' configuration; and the two feature flags the README names. It now names
+//! `ANTHROPIC_CONFIG_DIR`, which earlier moves found on none of those pages: its
 //! environment-variable page says the variable overrides the folder that holds the
 //! Anthropic profiles the authentication page describes. That fits the profile's use of it.
 //! The profile points it at the seat's own empty `profiles` folder, so that no Anthropic
@@ -448,8 +449,8 @@
 //!   never attached to nor one detached from with `auto_recap = false` did in 32.
 //!
 //! `scripts/check-clients codex --no-record` passed on 0.179.0 on 2026-12-21, its paused
-//! runs showing the words the client page records for a usage limit and a refused sign-in.
-//! The next live run confirms the subscription route.
+//! runs showing the words the README records for a usage limit and a refused sign-in. The
+//! next live run confirms the subscription route.
 
 use crate::private;
 use serde::{Deserialize, Serialize};

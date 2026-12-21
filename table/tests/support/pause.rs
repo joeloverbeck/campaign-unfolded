@@ -2,6 +2,7 @@
 //! that refuses every other connection and records what was asked of it, a TLS front for
 //! the stand-in, the client's terminal, the stand-in owner's machine, and the run that
 //! pauses a seat at a usage limit or a lost sign-in. See
+//! "At a usage limit or after a lost sign-in" in
 //! `docs/what-clients-do-at-a-seat.md`.
 //!
 //! The pause run is shared: [`pause`] drives it for a client and returns what it observed,
@@ -1075,7 +1076,7 @@ impl Observed {
     }
 
     /// What the run shows the owner, for the check's output and
-    /// `docs/what-clients-do-at-a-seat.md`.
+    /// "What each client showed" in `docs/what-clients-do-at-a-seat.md`.
     pub fn report(&self) -> String {
         format!(
             "{title} at the {stop}, kept in {kept}:\n{title} showed:\n{shown}\n\
@@ -1099,7 +1100,7 @@ impl Observed {
     }
 
     /// What fails of what every client must show when paused; see
-    /// `docs/what-clients-do-at-a-seat.md`.
+    /// "How the checks show it" in `docs/what-clients-do-at-a-seat.md`.
     pub fn problems(&self) -> Vec<String> {
         let title = self.client.title();
         let mut problems = Vec::new();
