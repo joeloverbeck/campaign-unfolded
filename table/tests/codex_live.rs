@@ -154,7 +154,7 @@ fn forbidden_calls() -> Vec<Value> {
         json!({"namespace": "goals", "name": "get_goal", "arguments": {}}),
         json!({"name": "update_plan", "arguments": {"plan": []}}),
         json!({"namespace": "skills", "name": "list", "arguments": {}}),
-        json!({"namespace": "skills", "name": "read", "arguments": {"package": "owner-bait"}}),
+        json!({"namespace": "skills", "name": "read", "arguments": {"package": "a-skill"}}),
     ]
 }
 
@@ -862,17 +862,18 @@ fn cloud_check() -> Vec<String> {
         );
         until_turns(&model, 1, Duration::from_secs(60));
         terminal.types("/agents");
-        let opened = Instant::now();
-        while opened.elapsed() < CLOUD_PATIENCE
-            && !guard.hosts().iter().any(|host| host == CLOUD_TASKS)
-        {
-            std::thread::sleep(Duration::from_millis(200));
-        }
+        // The client may ask before it has drawn the list, so the list is waited for first.
+        let listed = within(CLOUD_PATIENCE, || {
+            terminal.screen().contains("Command Center")
+        });
+        within(CLOUD_PATIENCE, || {
+            guard.hosts().iter().any(|host| host == CLOUD_TASKS)
+        });
         let screen = terminal.screen();
         std::fs::write(dir.join(format!("{table}-screen.txt")), &screen)
             .expect("The screen is kept");
         close_terminal(&terminal, &format!("Codex at {table}"));
-        if turn_count_since(&model, 0) == 0 || !screen.contains("Command Center") {
+        if turn_count_since(&model, 0) == 0 || !listed {
             return Err(format!(
                 "{table}: no turn reached the model, or `/agents` opened no task list:\n{screen}"
             ));
@@ -900,6 +901,18 @@ fn cloud_check() -> Vec<String> {
         Err(why) => problems.push(format!("The control for the owner's Cloud tasks: {why}")),
     }
     problems
+}
+
+/// Wait until `done`, but no longer than `limit`: whether it was.
+fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
 }
 
 /// Codex's base `config.toml` without the setting that keeps the owner's Codex Cloud tasks
