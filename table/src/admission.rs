@@ -196,6 +196,77 @@
 //! control again listing folders of the owner's home. The next live run confirms the
 //! subscription route.
 //!
+//! The Claude Code pin moved from 2.1.351 to 2.1.353 on 2026-12-21, with no live run
+//! between; 2.1.352 was never pinned. Checked with `scripts/compare-claude-versions
+//! 2.1.351 2.1.353`: `claude --help` differs only in the wording of `--strict-mcp-config`,
+//! which now says that the client's built-in MCP servers stay beside those of
+//! `--mcp-config`, and no name the table relies on is gone from 2.1.353. Twenty of those
+//! names are on a different number of the lines that `strings -n 6` prints from the
+//! program, or occur a different number of times in them. The text around each was
+//! compared:
+//! - `--mcp-config` (41) and `subscriptionType` (3) occur as often in both. Beside the
+//!   first is the new wording of `--strict-mcp-config`.
+//! - `--profile` (25 to 22), `ANTHROPIC_API_KEY` (52 to 51), `ANTHROPIC_AUTH_TOKEN` (21 to
+//!   20) and `AWS_BEARER_TOKEN_BEDROCK` (4 to 3) lost sentences of advice on `ant auth
+//!   login`, on an exported key and on Terraform.
+//! - `--continue` (28 to 29), `--resume` (111 to 113), `--permission-mode` (14 to 15),
+//!   `--version` (30 to 31), `CLAUDE_CODE_OAUTH_TOKEN` (37 to 38), `mcpServers` (59 to 60),
+//!   `extraKnownMarketplaces` (33 to 34) and `enabledPlugins` (38 to 48) are in new
+//!   messages and descriptions: on `claude -p` results, a worktree's session, another
+//!   sign-in, workspace trust, Node's proxy, a sign-in without access, a runner's servers
+//!   and the managed setting `pluginRedirects`.
+//! - `CLAUDE_CONFIG_DIR` (32 to 36) is in new messages: that it needs a full path, which
+//!   the table gives it, on a runner's folder, and on the advisor's setting.
+//! - `HTTPS_PROXY` (54 to 61) and `HTTP_PROXY` (24 to 26) are in new advice and a new script
+//!   for programs run in the client's sandbox. `DBUS_SESSION_BUS_ADDRESS` (1 to 3) and
+//!   `XDG_RUNTIME_DIR` (7 to 8) are in new lists of variable names, and `LC_CTYPE` (3 to 5)
+//!   in the script that records a shell's settings for the Bash tool, which no seat has.
+//!
+//! The profile sets none of the new or gone environment variables the script lists, and a
+//! session inherits only `INHERITED`. One listed as new,
+//! `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFICT`, is a name both releases have, cut a letter
+//! late. The script left out one new name and one gone one, since it takes two names that
+//! differ only in the last three letters of the shorter for one name cut in two places:
+//! `CLAUDE_CODE_ENABLE_XAA` is gone, as the changelog says, and
+//! `CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR` is new. The environment-variable page says the
+//! second keeps the advisor tool after it turns off, which the advisor's page dates to
+//! January 2027. No session inherits it, and the page still says that
+//! `CLAUDE_CODE_DISABLE_ADVISOR_TOOL`, which the profile sets, turns the tool off.
+//!
+//! Claude Code's changelog, read at
+//! https://github.com/anthropics/claude-code/blob/1f121d9cf2ba4c044b5376c8e062e8bc9fa6ac74/CHANGELOG.md,
+//! has long entries for 2.1.352 and 2.1.353. None asks for a change to the profile. These
+//! come near a seat:
+//! - Skills from MCP servers are generally available. The seat's server offers tools alone,
+//!   and `--disable-slash-commands` turns every skill off.
+//! - With `--tools ""`, Claude no longer writes made-up tool calls when it has no tools. The
+//!   check's seat, which has its server's tools, got the same system prompt as on 2.1.351.
+//! - A conversation resumed with `CLAUDE_CODE_DISABLE_AUTO_MEMORY` set no longer saves
+//!   memories, and two ways to lose the sign-in while it is being renewed are fixed.
+//! - Desktop notifications show the start of Claude's reply on most claude.ai accounts. The
+//!   terminal page says none leaves tmux unless `allow-passthrough` is on, and the table's
+//!   own tmux server reads no configuration that turns it on. A seat started by hand in
+//!   Ghostty or Kitty may show one: `showNotificationPreviews`, which the profile does not
+//!   set, turns the preview off.
+//! - Some model requests of a subscription with certificate settings of its own go to paths
+//!   under `/v1/messages/`, and from January 2027 so will some behind a proxy. No session
+//!   inherits either, and the fake model server answers those paths.
+//!
+//! The documentation, read the same day and not versioned, at the same seven pages, leaves
+//! out the same names as at the move before, so none is newly documented. Its MCP page
+//! names built-in servers, such as `computer-use`, that `--strict-mcp-config` may now leave
+//! in. The check's seat was offered none of their tools; only a live run shows what the
+//! subscription route offers. The words "No conversation found to continue" are in both
+//! releases' programs, once each.
+//!
+//! The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.353 as
+//! `scripts/check-clients claude --no-record` on 2026-12-21, passed, its full-paths
+//! control again listing folders of the owner's home. Its requests were set beside those
+//! kept from 2.1.351's check of 2026-12-17. Apart from its version, the client changed two
+//! things: the one-token `quota` request before the first turn names Haiku 4.5 in place of
+//! the seat's model, and `EndConversation` is described as for a user who asks to end the
+//! conversation permanently. The next live run confirms the subscription route.
+//!
 //! The Codex pin moved from 0.177.0 to 0.177.3 on 2026-12-12, before a live run. Checked:
 //! `codex --help`, `codex resume --help` and `codex login --help` at 0.177.3 still offer
 //! `--version`, `--profile`, `-C/--cd`, `resume --last` and `login status`, as the
@@ -302,7 +373,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.351",
+        version: "2.1.353",
         model: "opus",
         effort: "high",
     },
