@@ -41,7 +41,7 @@
 //! variables, removes its `/tmp/seat-*` runtime folder on exit, touches no owner home bait
 //! outside the table's data folder (including a planted ancestor `.git/HEAD`,
 //! `.codex/config.toml`, and `.agents/skills/owner-bait/SKILL.md`), injects no
-//! `<skills_instructions>` or bait into model requests, and emits no deprecation warnings; a
+//! `<skills_instructions>` or bait into model requests, and shows no warning but the known one; a
 //! fresh `--launch` control afterwards confirms the prior conversation does not appear without
 //! `--resume`, and a built-in unhardened negative control (stripping `project_root_markers =
 //! []`, `[skills]`, and `[skills.bundled]` from a scratch copy of the seat home while keeping
@@ -1561,7 +1561,7 @@ fn check_warnings(screen: &Path, problems: &mut Vec<String>) {
     let views = warning_views(&warnings);
     if views.is_empty() {
         problems.push(format!(
-            "Codex's warnings view never opened, in {}",
+            "Codex showed no startup warning, or its warnings view never opened, in {}",
             warnings_path.display()
         ));
     }
@@ -2950,7 +2950,18 @@ fn verify_judges() {
         "F2 prompt without opened warnings view must fail check_warnings: {problems:?}"
     );
 
-    // The warnings as Codex 0.179.0 lays them out on F2, one view after another.
+    let unwarned = dir.path().join("unwarned.txt");
+    std::fs::write(&unwarned, "• done\n").unwrap();
+    std::fs::write(unwarned.with_extension("warnings"), "• done\n").unwrap();
+    let mut problems = Vec::new();
+    check_warnings(&unwarned, &mut problems);
+    assert!(
+        problems.iter().any(|p| p.contains("no startup warning")),
+        "a screen that names no warning must fail check_warnings: {problems:?}"
+    );
+
+    // One warning as Codex 0.179.0 lays it out on F2, one view after another. No run has
+    // shown two: their headings here are assumed from that one's.
     let warned = |views: &[(&str, &str)]| {
         let shown = dir.path().join("shown.txt");
         std::fs::write(&shown, "⚠ 1 warning · f2 to view\n").unwrap();
