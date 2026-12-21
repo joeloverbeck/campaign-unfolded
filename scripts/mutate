@@ -6,20 +6,28 @@
 #
 # usage: scripts/mutate FILE 'ORIGINAL LINE' 'MUTANT LINE' -- COMMAND [ARG...]
 #
+# The probe itself is unfolded-tabletop's `plant-fault`, which this repository pins and the
+# example `plant-fault` of `campaign-table` runs (`table/examples/plant-fault.rs`). This
+# script keeps the form above and the rule that a mutant is one whole line. For all the
+# command does and refuses:
+# `cargo run --locked -q -p campaign-table --example plant-fault -- --help`.
+#
 # ORIGINAL LINE is the whole line, indentation included, and must occur in FILE exactly once.
 # FILE gets its original bytes back however COMMAND ends, with a new modification time, so a
-# build that follows sees the change and does not reuse the mutant's.
+# build that follows sees the change and does not reuse the mutant's. A piped `sh -c` script
+# without `pipefail` is refused, since its status would be its last command's.
 #
-# Red means only that COMMAND failed on the mutant: read its output to see that the check
-# failed at the assertion of the property it claims, not in the build or the test's setup. A
-# mutant that breaks what the setup needs goes red before the property is reached.
+# It says "caught" for red and "missed" for green. Red means only that COMMAND failed on the
+# mutant: read its output to see that the check failed at the assertion of the property it
+# claims, not in the build or the test's setup. A mutant that breaks what the setup needs
+# goes red before the property is reached. Beside a caught mutant the command names the tests
+# the output marks as failed and the first panic, or says that it names neither.
 #
 # Exit 0: red on the mutant. Exit 1: green on it, so the check cannot see this change.
-# Exit 2: the check failed on the original, the mutant was not applied, or the file was not
-# restored.
+# Exit 2: the check failed on the original, the mutant was not applied, the file was not
+# restored, or the probe's tool did not build. Exit 130: interrupted, with the file restored.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
-export LC_ALL=C
 
 fail() {
   echo "mutate: $*" >&2
@@ -30,56 +38,14 @@ fail() {
   || fail "usage: scripts/mutate FILE 'ORIGINAL LINE' 'MUTANT LINE' -- COMMAND [ARG...]"
 file=$1 original=$2 mutant=$3
 shift 4
-[[ -f $file && -w $file ]] || fail "no writable file $file."
-[[ $original != *$'\n'* && $mutant != *$'\n'* ]] || fail "the original and the mutant are one line each."
-[[ $original != "$mutant" ]] || fail "the mutant is the original line."
-# A shell script's pipe ends with its last command's status, so a check capped with `| tail`
-# reads green on any mutant.
-pipe='(^|[^|])[|]([^|]|$)'
-if [[ $1 =~ ^(.*/)?(ba|da|z)?sh$ && ${2-} =~ ^-[a-z]*c[a-z]*$ && ${3-} =~ $pipe && ${3-} != *pipefail* ]]; then
-  fail "the command's script pipes without pipefail, so its status is the last command's: start it with set -o pipefail;"
-fi
+root=$(dirname -- "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")")
 
-count_of() { grep -cxF -- "$1" "$file" || true; }
-found=$(count_of "$original")
-[[ $found == 1 ]] || fail "the original line occurs $found times in $file, not once."
-
+# Cargo builds the tool before anything is mutated, then becomes it. The tool ends with 0,
+# 1, 2 or 130; any other status is Cargo's own, for a tool that did not build.
 status=0
-"$@" || status=$?
-((status == 0)) || fail "the check fails (exit $status) on the original $file, so its red would prove nothing."
-
-mutants_before=$(count_of "$mutant")
-backup=$(mktemp)
-cp -- "$file" "$backup"
-echo "mutate: the original of $file is kept in $backup until it is restored." >&2
-restore() {
-  cat -- "$backup" > "$file"
-  if cmp -s -- "$backup" "$file"; then
-    rm -f -- "$backup"
-  else
-    echo "mutate: $file was not restored; its original is in $backup." >&2
-    exit 2
-  fi
-}
-trap restore EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-ORIGINAL=$original MUTANT=$mutant awk '
-  $0 == ENVIRON["ORIGINAL"] { print ENVIRON["MUTANT"]; next }
-  { print }
-' "$backup" > "$file"
-[[ $(count_of "$original") == 0 && $(count_of "$mutant") == $((mutants_before + 1)) ]] \
-  || fail "the mutant did not land in $file."
-
-status=0
-"$@" || status=$?
-trap - EXIT
-restore
-if ((status != 0)); then
-  echo "mutate: red: the check failed (exit $status) on the mutant of $file; restored."
-else
-  echo "mutate: green: the check passed on the mutant of $file, so it cannot see the change; restored." >&2
-  exit 1
-fi
+cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p campaign-table --example plant-fault -- \
+  --edit-line "$file" "$original" "$mutant" -- "$@" || status=$?
+case $status in
+  0 | 1 | 2 | 130) exit "$status" ;;
+  *) fail "the probe's tool did not build or run (cargo exited $status), so nothing shows that the check can fail." ;;
+esac
