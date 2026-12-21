@@ -61,7 +61,7 @@ git -C "$checkout" -c user.name=Test -c user.email=test@example.invalid commit -
 failures=0
 # Usage: expect_check LABEL EXPECTED [NEEDLE | !FORBIDDEN ...]
 expect_check() {
-    local label=$1 expected=$2 status=0 failed=0 reason= check
+    local label=$1 expected=$2 status=0 failed=0 reason='' check
     shift 2
     (cd -- "$checkout" && bash "$checkout/scripts/check-docs") >"$log" 2>&1 || status=$?
     if [[ $status != "$expected" ]]; then
