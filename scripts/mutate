@@ -25,7 +25,8 @@
 #
 # Exit 0: red on the mutant. Exit 1: green on it, so the check cannot see this change.
 # Exit 2: the check failed on the original, the mutant was not applied, the file was not
-# restored, or the probe's tool did not build. Exit 130: interrupted, with the file restored.
+# restored, or the probe's tool did not build. Exit 130: interrupted, with the file restored;
+# an interrupt, a hang-up or a TERM that reaches this script alone goes on to the tool.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -42,10 +43,35 @@ root=$(dirname -- "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")")
 
 # Cargo builds the tool before anything is mutated, then becomes it. The tool ends with 0,
 # 1, 2 or 130; any other status is Cargo's own, for a tool that did not build.
-status=0
+#
+# A signal can reach this script alone, as from `kill` or a caller's timeout. It goes on as
+# a TERM, and the script waits: the tool restores the file and ends with 130, and a Cargo
+# that is still building ends with nothing mutated. A trap ends `wait` early with a status
+# that is not the tool's, so the wait is repeated until it gives the tool's own; 127 from a
+# repeated wait means that the wait before it had already collected the tool's status.
+tool=''
+signalled=''
+interrupted=''
+trap 'signalled=1; interrupted=1; [[ -z $tool ]] || kill -s TERM "$tool" 2> /dev/null || :' TERM HUP INT
 cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p campaign-table --example plant-fault -- \
-  --edit-line "$file" "$original" "$mutant" -- "$@" || status=$?
+  --edit-line "$file" "$original" "$mutant" -- "$@" &
+tool=$!
+[[ -z $signalled ]] || kill -s TERM "$tool" 2> /dev/null || :
+status=127
+while :; do
+  signalled=''
+  waited=0
+  wait "$tool" || waited=$?
+  [[ $waited -ne 127 ]] || break
+  status=$waited
+  [[ -n $signalled ]] || break
+done
+trap - TERM HUP INT
 case $status in
   0 | 1 | 2 | 130) exit "$status" ;;
-  *) fail "the probe's tool did not build or run (cargo exited $status), so nothing shows that the check can fail." ;;
 esac
+if [[ -n $interrupted ]]; then
+  echo "mutate: interrupted while the probe's tool was building; nothing was mutated." >&2
+  exit 130
+fi
+fail "the probe's tool did not build or run (cargo exited $status), so nothing shows that the check can fail."

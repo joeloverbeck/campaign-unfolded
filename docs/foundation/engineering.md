@@ -66,7 +66,7 @@ The owner accepted a scoped waiver on 21 December 2026 under `ADOPT-2`, for [#15
 - **Reason.** Campaign and Cuba Libre wrote it separately within three days, each lacks what the other learned, and Poker may not write a third.
 - **Accepted risk.** Two designed cases may share an assumption, so a later game may force an interface change or a reversal.
 - **Appetite.** Two active hours for the command and the first comparison against both scripts and, if that comparison holds, up to six more for the four games' adoptions.
-- **Ends.** A ninth game, publication to crates.io or a promise of general reuse, loss of the second real consumer, or either of the two games failing to adopt.
+- **Ends.** A ninth game, publication to crates.io or a promise of general reuse, loss of the second real consumer, or Campaign or Cuba Libre failing to adopt.
 
 This adoption follows step 4 above: unfolded-tabletop's pull request and Cuba Libre's merge, and their main branches pull and pass their checks, before Campaign pins the merged revision.
 
