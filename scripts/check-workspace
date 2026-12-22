@@ -154,7 +154,7 @@ cargo test --locked "${packages[@]}" --no-run
 # shellcheck source=SCRIPTDIR/lib/side-by-side.sh
 source scripts/lib/side-by-side.sh
 # Once a part has failed: the last line names it, after what the sweep says too.
-parts_failed() {
+exit_for_failed_parts() {
   end_left_windows || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
   exit 1
 }
@@ -166,7 +166,7 @@ if [[ " ${changed[*]} " == *" codex "* ]]; then
   step 'tests beside the Codex check'
   echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
-    scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || parts_failed
+    scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || exit_for_failed_parts
 elif [[ -z ${CI:-} ]]; then
   # The sitting's tests wait on one another, since each window renders on the GPU, and take
   # longer than all the others together. They run beside those: on 2026-12-22 the whole
@@ -177,7 +177,7 @@ elif [[ -z ${CI:-} ]]; then
   source scripts/lib/set-apart.sh
   set_apart sitting --locked "${packages[@]}"
   side_by_side target/tmp/check-workspace/sitting.log "the sitting's tests" "the other tests" \
-    "${apart[@]}" -- "${rest[@]}" || parts_failed
+    "${apart[@]}" -- "${rest[@]}" || exit_for_failed_parts
 else
   step tests
   cargo test --locked "${packages[@]}"

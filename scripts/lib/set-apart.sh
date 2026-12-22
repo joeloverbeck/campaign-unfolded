@@ -7,8 +7,8 @@
 # Leaves two commands: `apart` runs the test file NAME alone, and `rest` runs every other
 # test of `cargo test CARGO_TEST_ARGUMENTS`. The rest is the whole selection, with that one
 # program passed over by its path, and no list of the others: a list would leave out a test
-# file added later. Builds the program that is set apart. Fails when NAME is not the name of
-# exactly one test file of the selection.
+# file added later. Builds the program that is set apart. Fails when that does not give the
+# program of exactly one test file, as when two packages each have a file NAME.
 set_apart() {
   local name=$1 program runner
   shift
@@ -16,7 +16,7 @@ set_apart() {
   program=$("${apart[@]}" --no-run --message-format json-render-diagnostics \
     | grep -F '"kind":["test"]' | grep -o '"executable":"[^"]*"' | cut -d'"' -f4) || true
   if [[ ! -x $program ]]; then
-    echo "error: not one test file is called $name, so it cannot be set apart" >&2
+    echo "error: Cargo did not build exactly one test file called $name to set apart" >&2
     return 1
   fi
   # Cargo starts each program as `bash -c RUNNER THE_ONE_APART PROGRAM ARGUMENTS...`.

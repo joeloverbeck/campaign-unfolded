@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cases for scripts/lib/set-apart.sh, on a crate of its own that Cargo builds in about a
 # second: that its two commands run each test of the whole once between them, that a test
-# that fails fails the command that runs it and no other, and that a name which is not one
-# test file's is refused. scripts/check-workspace runs it.
+# that fails fails the command that runs it and no other, and that a name no test file has,
+# or two have, is refused. scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -19,16 +19,22 @@ wrong() {
   failed=true
 }
 
-# One test in each kind of program Cargo runs, and a program of the same name as the test
-# file that is set apart, whose own test belongs to the rest.
-mkdir -p "$work/src/bin" "$work/tests"
+# One test in each kind of program Cargo runs, a program of the same name as the test file
+# that is set apart, whose own test belongs to the rest, and a test file in each of two
+# packages under one name.
+mkdir -p "$work/src/bin" "$work/tests" "$work/other/src" "$work/other/tests"
 cat >"$work/Cargo.toml" <<'TOML'
 [package]
 name = "cases"
 edition = "2024"
 
 [workspace]
+members = ["other"]
 TOML
+printf '[package]\nname = "other"\nedition = "2024"\n' >"$work/other/Cargo.toml"
+touch "$work/other/src/lib.rs"
+printf '#[test]\nfn in_the_first() {}\n' >"$work/tests/twice.rs"
+printf '#[test]\nfn in_the_second() {}\n' >"$work/other/tests/twice.rs"
 cat >"$work/src/lib.rs" <<'RUST'
 //! ```
 //! // A documentation test.
@@ -61,19 +67,28 @@ case_of() {
     | diff -u --label expected --label run <(sort "$work/expected") - >&2 \
     || wrong "gave a command that runs other tests"
 }
-set_apart long --manifest-path "$work/Cargo.toml" 2>"$work/printed"
+selection=(--workspace --manifest-path "$work/Cargo.toml")
+set_apart long "${selection[@]}" 2>"$work/printed" || {
+  wrong "refused the test file long"
+  exit 1
+}
 echo in_long >"$work/expected"
 case_of '' 0 "${apart[@]}"
 case_of long 101 "${apart[@]}"
 case_of short 0 "${apart[@]}"
-printf '%s\n' in_short in_the_library in_the_program_long 'src/lib.rs - (line 1)' >"$work/expected"
+printf '%s\n' in_short in_the_first in_the_library in_the_program_long in_the_second \
+  'src/lib.rs - (line 1)' >"$work/expected"
 case_of '' 0 "${rest[@]}"
 case_of long 0 "${rest[@]}"
 case_of short 101 "${rest[@]}"
 
-if (set_apart longer --manifest-path "$work/Cargo.toml") >"$work/printed" 2>&1; then
-  wrong "took a name that no test file has"
-fi
+for name in longer twice; do
+  if (set_apart "$name" "${selection[@]}") >"$work/printed" 2>&1; then
+    wrong "took the name $name, which is not one test file's"
+  fi
+  tail -n 1 "$work/printed" | grep -qxF "error: Cargo did not build exactly one test file called $name to set apart" \
+    || wrong "did not say why it refused the name $name"
+done
 
 if $failed; then exit 1; fi
 echo "test-set-apart: passed"
