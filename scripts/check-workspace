@@ -13,6 +13,13 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
+# How long each step took, for the line before the last: #160 and #162 had to work theirs out
+# from the times of a log's file. `step NAME` ends the step before it.
+steps='' step_name='' step_start=0
+step() {
+  [[ -z $step_name ]] || steps+="${steps:+, }$step_name $((SECONDS - step_start)) s"
+  step_name=$1 step_start=$SECONDS
+}
 # What the last line reports, read before anything runs. A check once started on the previous
 # commit, because a hook had just refused the new one (#146's session).
 head=$(git rev-parse HEAD)
@@ -27,7 +34,8 @@ fi
 # tests, and Claude Code's after them. CI has neither client, so it skips this; the launcher
 # still refuses a profile whose check is not recorded. The bridge's role instructions and
 # tool names are written into each profile. A client past its pin would fail that check
-# after every test had run, so it is refused here, first.
+# after every test had run, so it is refused here, first. The scripts that run those checks
+# are among their sources: #162 changed how Codex's runs, and its merged head never ran it.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
@@ -37,8 +45,9 @@ support_sources=(table/tests/support)
 for module in "${unused_by_client_checks[@]}"; do
   support_sources+=(":(exclude)table/tests/support/$module.rs")
 done
-claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs "${support_sources[@]}")
-codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs "${support_sources[@]}")
+claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs "${support_sources[@]}" scripts/check-clients)
+codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs "${support_sources[@]}"
+  scripts/check-clients scripts/lib/side-by-side.sh)
 changed=()
 # A change to the window runs its real X11 route too. Its keyboard test had broken at #108,
 # when the journal took a Tab stop, and no check ran it until two merges later (#105's retro).
@@ -57,6 +66,12 @@ fi
 for client in "${changed[@]}"; do
   at_pin "$client"
 done
+extra=("${changed[@]/#/check-clients }")
+if $real_window; then extra+=(real-window); fi
+if ((${#extra[@]})); then
+  also=$(printf ', %s' "${extra[@]}")
+  echo "check-workspace: this change also runs: ${also:2}"
+fi
 
 # Each test ends the agent-seat windows it starts. One that leaks them leaves GPU memory held
 # in the session's memory scope, and they ignore SIGTERM (#105's review). The windows of this
@@ -95,10 +110,12 @@ end_left_windows() {
 # refuses would have passed here, and no agent page said to run it (#152). Hosted CI runs it
 # as a job of its own, with the pinned Lychee.
 if [[ -z ${CI:-} ]]; then
+  step docs
   scripts/check-docs
   scripts/test-check-docs
 fi
 
+step scripts
 # Every file under scripts is a bash script or a part of one, and so is the tests' stand-in seat.
 git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake-campaign-seat \
   | xargs -0 shellcheck -x
@@ -113,6 +130,7 @@ scripts/test-side-by-side
 # ignore their response, client checks that use a support module left out above.
 scripts/check-tests
 
+step 'rustfmt and Clippy'
 # rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
 # test's or a build's failure (#86's session): the last line names the step.
 cargo fmt --all --check -- --color never || {
@@ -120,6 +138,7 @@ cargo fmt --all --check -- --color never || {
   exit 1
 }
 cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
+step build
 # The window's tests start the table's programs from beside the window's, and read the
 # dep-info `cargo build` writes beside each to tell a stale one (`table/tests/support`).
 # `cargo test` builds them without it, so a target folder that never built them on their
@@ -129,9 +148,10 @@ cargo build --locked -p campaign-table
 # 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
 # (#162). Every test program is built first. Cargo lets another build start while tests
 # run, and one then would replace the table's programs under the tests that start them.
+cargo test --locked "${packages[@]}" --no-run
 if [[ " ${changed[*]} " == *" codex "* ]]; then
+  step 'tests beside the Codex check'
   echo "check-workspace: codex's launch profile or stand-in checks changed; running scripts/check-clients codex --no-record beside the tests"
-  cargo test --locked "${packages[@]}" --no-run
   # shellcheck source=SCRIPTDIR/lib/side-by-side.sh
   source scripts/lib/side-by-side.sh
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
@@ -141,8 +161,10 @@ if [[ " ${changed[*]} " == *" codex "* ]]; then
     exit 1
   }
 else
+  step tests
   cargo test --locked "${packages[@]}"
 fi
+step "the archive tool's tests and the tree"
 cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 
 tree=$(cargo tree --locked -p campaign-table --target all -e normal,build,dev --prefix none --format '{p}')
@@ -153,16 +175,20 @@ fi
 
 for client in "${changed[@]}"; do
   [[ $client != codex ]] || continue # It ran beside the tests.
+  step "the $client check"
   echo "check-workspace: $client's launch profile or stand-in checks changed; running scripts/check-clients $client --no-record"
   scripts/check-clients "$client" --no-record
 done
 if $real_window; then
+  step real-window
   echo "check-workspace: the window changed; running scripts/real-window"
   scripts/real-window
 fi
 
 end_left_windows || exit 1
+step ''
 
+echo "check-workspace: $steps"
 # A passing run otherwise ends on a test's output, which a capped read cannot tell from a
 # failure in a later step (#100's session).
 echo "check-workspace: passed on $head with $uncommitted uncommitted files"

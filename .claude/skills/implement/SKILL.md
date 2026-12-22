@@ -22,6 +22,8 @@ When a check outlasts a review, as the `recap` part of `table/tests/codex_live.r
 
 Then call the Skill tool with "code-review" to review the work, telling the Spec reviewer that `scripts/check-workspace` runs after the review, and each gap you saw and left, with your reason. Before fixing a finding, read the repair rules the root instructions list and classify the finding as `OPS-3` says. Commit any fixes on top. When a fix adds a rule, a case or an output that the findings did not spell out, send its commit back to the Spec reviewer, with what you ran on it, before the workspace check.
 
-Run `scripts/check-workspace` once, on the head you will merge: after the review's fixes, or after the review when it finds none. Make no edits while it runs, so its result covers that head. Read its last line, and handle a failure in a test the change cannot reach, as step 7 of [`docs/agents/implementers.md`](../../../docs/agents/implementers.md) says.
+Run `scripts/check-workspace` once, on the head you will merge and once `scripts/check-pr-base` passes there: after the review's fixes, or after the review when it finds none. Make no edits while it runs, so its result covers that head. Read its last line, and handle a failure in a test the change cannot reach, as step 7 of [`docs/agents/implementers.md`](../../../docs/agents/implementers.md) says.
 
-Finally, open the pull request with the "pr" skill, closing the ticket, and merge it as [`docs/agents/merging.md`](../../../docs/agents/merging.md) says.
+While it runs, push that head and open a draft pull request with the "pr" skill, closing the ticket, so that the hosted checks run beside it. Once it passes, put its last line in the body and merge as [`docs/agents/merging.md`](../../../docs/agents/merging.md) says.
+
+When you end a turn to wait, say what is running, when it began and when it should end, by its last run's time.
