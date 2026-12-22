@@ -2243,6 +2243,8 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
             "Opening the journal moved the {what}"
         );
     }
+    // The words kept last have landed.
+    seat.advances(45);
     journal_open_in_both_themes(&seat, &pictures, "journal-folded-open");
     let shut_again = seat.keys("Escape");
     assert_eq!(journal_layout(&shut_again)["open"], false);
@@ -4390,7 +4392,7 @@ fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_
 
     // The owner adds to a kept note: its text is theirs to change, and its label and its
     // source stay as they were.
-    let added = " and why";
+    let added = " (so she says)";
     seat.presses_in_composer("journal:note:2");
     let changed = seat.types("journal:note:2", added);
     // The press puts the caret among the note's words.
