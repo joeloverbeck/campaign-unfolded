@@ -4632,6 +4632,17 @@ fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation
         &[[136.0, 1540.0]],
         |window| window.points("journal:note:11"),
     );
+    // While Ilse's say was owed her card stood out in the rail, in the colour of what asks
+    // for the owner. Now nothing does.
+    let asks = |board: &str| {
+        let picture = pictures(&machine).join(format!("{board}-3072x1728-light.png"));
+        let picture = image::open(picture).unwrap().to_rgb8();
+        let rail = picture.enumerate_pixels().filter(|(_, y, _)| *y < 112);
+        rail.filter(|(_, _, pixel)| pixel.0 == [160, 74, 23])
+            .count()
+    };
+    assert!(asks("f-notebook-and-sitting-everyone") > 0);
+    assert_eq!(asks("f-notebook-and-sitting-ended"), 0);
     sitting.sees("Every seat's client is closed.");
     assert_eq!(window.presses("close-window")["status"], "exited");
     all_closed(&machine, &mut sitting);
