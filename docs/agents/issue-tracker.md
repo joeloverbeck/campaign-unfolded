@@ -24,24 +24,26 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 A session sees only its own issue, so it counts the finished ones here (`WORK-3`). Thirteen were closed after #117's live sitting before a session counted.
 
-1. **Find the last real use** the owner accepted: the newest closed ticket for a live run, or for a sitting of their own. Take its `closedAt`.
-2. **Count what was completed since:** `gh issue list --state closed --limit 100 --search "closed:><closedAt> reason:completed" --json number,title --jq 'length, (.[] | "#\(.number) \(.title)")'`.
-3. **Find the owner's latest decision** on where work goes: the newest activation or pause in the comments of the spec in progress, read whole. #105 holds both kinds.
+1. **Find the last real use** the owner accepted of what the spec in progress is after: the newest closed ticket for a live run, or for a sitting of their own. Take its `closedAt`.
+2. **Count the issues completed since:** `gh issue list --state closed --limit 100 --search "closed:><closedAt> reason:completed" --json number,title --jq 'length, (.[] | "#\(.number) \(.title)")'`. This is the least it can be, since pull requests that close no issue are not in it.
+3. **Find the owner's newest decision on where work goes**, in the comments of the spec in progress, read whole: an activation, a pause, or an answer to step 5. When it allows a number of issues, count those completed since its own date too.
 4. **Say both** to the owner: the count, and the decision with its date and how far it reaches.
+5. **At three or more, start only under a decision that covers the issue** and says why this direction, its scope and appetite, and the number of issues or the event at which you ask again. Without one, ask before starting, with a recommendation: continue, reprioritize, reframe or park. Comment the answer on the spec, where the next session finds it.
+6. **Fill in the issue's work selection lines** when it lacks those that the next section asks for.
 
-At three or more, an issue starts only under a decision that covers it and says how far it reaches: a scope, and the number of issues or the event at which you ask again. Without one, ask before starting, with a recommendation: continue, reprioritize, reframe or park. Comment the answer on the spec, so that the next session finds it in step 3. Labelling an issue `ready-for-agent` does not start it.
+Labelling an issue `ready-for-agent` does not start it.
 
 ## Writing an issue
 
-End an issue that is not a ticket of a spec with **Work selection (`WORK-1`)**, a line for each:
+End an issue for enabling, research, upkeep or adjacent work with **Work selection (`WORK-1`)**, a line for each:
 
 - the bottleneck it removes;
 - what follows for the outcome the spec in progress is after;
-- who needs it today;
+- who needs it today, or which decision of the owner's waits for it;
 - the direct work it displaces;
 - when to stop.
 
-Of the 16 issues opened on 2026-12-21 and 2026-12-22 and made ready, only #144, #145 and #166 had these. An issue whose lines cannot be filled in keeps `needs-triage`.
+An issue whose lines cannot be filled in keeps `needs-triage`.
 
 Check what the body says about the code against today's code: grep where each named function or helper is used, and see that each rule the issue sets for the work can be followed at every site it covers. #90 called a helper single-use when a second file used it, and told a helper to stay a free function where it read a private field.
 

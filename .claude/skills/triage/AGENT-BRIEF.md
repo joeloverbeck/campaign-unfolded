@@ -12,11 +12,9 @@ The issue may sit in `ready-for-agent` for days or weeks. The codebase will chan
 
 - **Do** describe interfaces, types, and behavioral contracts
 - **Do** name specific types, function signatures, or config shapes that the agent should look for or modify
-- **Don't** reference file paths: they go stale
+- **Don't** reference file paths, which go stale, except where the tracker's rules for [writing an issue](../../../docs/agents/issue-tracker.md#writing-an-issue) name a file
 - **Don't** reference line numbers
 - **Don't** assume the current implementation structure will remain the same
-
-The tracker's rules for [writing an issue](../../../docs/agents/issue-tracker.md#writing-an-issue) win where they differ: a test, script or document that a criterion rests on is named by its file.
 
 ### Behavioral, not procedural
 
@@ -69,8 +67,8 @@ Be specific about edge cases and error conditions.
 - Adjacent feature that might seem related but is separate
 
 **Work selection (`WORK-1`):**
-The lines that "Writing an issue" in docs/agents/issue-tracker.md lists,
-when the issue's body does not hold them and it is not a ticket of a spec.
+The lines that "Writing an issue" in docs/agents/issue-tracker.md asks for,
+unless the issue's body holds them.
 ```
 
 ## Examples
