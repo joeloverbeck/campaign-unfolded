@@ -153,7 +153,7 @@ fn the_owner_at_a_pc_sees_and_may_choose_what_a_session_at_that_pc_is_told() {
     assert_eq!(owner_chose.trim_end(), session_chose);
     assert!(
         diagnostics.contains(
-            "Garrow Teague: handed over to Claude Code on opus at high effort, held by a session"
+            "Garrow Teague: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session"
         ),
         "{diagnostics}"
     );

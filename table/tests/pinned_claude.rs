@@ -65,10 +65,13 @@ const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 /// The variable that turns off the client's request for a name for each session, which the
 /// control leaves out.
 const TITLE: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
-/// What a seat's turns ask for. The profile names a model by an alias, `opus`, whose model
-/// each release settles: 2.1.354 moved it from Opus 5.5 to Opus 5.6. When a pin move turns
-/// this red, record the new model and tell the owner, then change it here.
+/// What a seat's turns ask for: the model the profile names in full, at its effort. When a
+/// pin move turns this red, the release no longer takes the name or the effort as it stands:
+/// record what it asked for and tell the owner, who chooses the seats' model and effort,
+/// before changing it here.
 const PLAYS_ON: &str = "claude-opus-5-6 at high effort";
+/// Another Opus, which the control names in place of the profile's.
+const ANOTHER_MODEL: &str = "claude-opus-5-5";
 /// How long the check watches a session after its turn for a model call nobody asked for.
 /// Against the fake server, 2.1.346 asked for a suggestion 0.05 seconds after the turn.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -416,20 +419,18 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     // turn or the quota request.
     accounted("The seat's client", &model.received(), &SEATS_KINDS);
 
-    // The same session without the variable `variable` of its profile, with its screen and
-    // its trace kept under `name`, apart from the seat's: its requests, and those after its
-    // turn.
-    let without = |variable: &str, name: &str| -> (Vec<Request>, Vec<Value>) {
-        let env: Vec<(OsString, OsString)> = session
-            .env
-            .iter()
-            .filter(|(key, _)| key != variable)
-            .cloned()
-            .collect();
+    // A control: the same session started by the command line `line` with the environment
+    // `env`, one of them changed, with its screen and its trace kept under `name`, apart from
+    // the seat's: its requests, and those after its turn.
+    let line = command_line(&session);
+    let control = |line: &[OsString],
+                   env: &[(OsString, OsString)],
+                   name: &str|
+     -> (Vec<Request>, Vec<Value>) {
         let earlier = model.received().len();
         let idle = one_turn(
-            &command_line(&session),
-            &env,
+            line,
+            env,
             &session.folder,
             typed,
             &kept.join(format!("screen-{name}.txt")),
@@ -439,6 +440,16 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         std::fs::rename(&trace, kept.join(format!("strace-{name}.log"))).unwrap();
         std::fs::write(&trace, &seat_trace).unwrap();
         (model.received().split_off(earlier), idle)
+    };
+    // The control without the variable `variable` of the profile.
+    let without = |variable: &str, name: &str| {
+        let env: Vec<(OsString, OsString)> = session
+            .env
+            .iter()
+            .filter(|(key, _)| key != variable)
+            .cloned()
+            .collect();
+        control(&line, &env, name)
     };
 
     // The control: without CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false the session asks the
@@ -467,7 +478,6 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     // home among them, so the checks of what the session reads there can fail. Claude Code
     // 2.1.347 listed them in this check on 2026-12-15; 2.1.346 did not. Its trace is kept
     // apart from the seat's.
-    let line = command_line(&session);
     let full_paths_line: Vec<OsString> = line
         .iter()
         .map(|arg| match arg.to_str() {
@@ -483,19 +493,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         2,
         "The profile no longer names mcp.json and role.md from the seat's folder: {line:?}"
     );
-    let earlier = model.received().len();
-    one_turn(
-        &full_paths_line,
-        &session.env,
-        &session.folder,
-        typed,
-        &kept.join("screen-full-paths-control.txt"),
-        &model,
-        &record,
-    );
+    let (received, _) = control(&full_paths_line, &session.env, "full-paths-control");
     let full_paths_trace = kept.join("strace-full-paths-control.log");
-    std::fs::rename(&trace, &full_paths_trace).unwrap();
-    std::fs::write(&trace, &seat_trace).unwrap();
     let listed: Vec<String> = crate::traced(&full_paths_trace, owner, owner_run, data)
         .touched
         .into_iter()
@@ -514,9 +513,32 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
 
     accounted(
         "With its files named by their full paths, the client",
-        &model.received()[earlier..],
+        &received,
         &SEATS_KINDS,
     );
+
+    // The control: the same session with another Opus named in full asks for that one, so
+    // the checks of the model above can fail, and the name in the profile chooses it.
+    let another_line: Vec<OsString> = line
+        .iter()
+        .map(|arg| match arg.to_str() {
+            Some(model) if model == Client::ClaudeCode.pin().model => ANOTHER_MODEL.into(),
+            _ => arg.clone(),
+        })
+        .collect();
+    let (received, _) = control(&another_line, &session.env, "model-control");
+    accounted("With another model, the client", &received, &SEATS_KINDS);
+    let bodies: Vec<Value> = received.into_iter().map(|request| request.body).collect();
+    let asked_for: Vec<String> = main_turns(&bodies).iter().map(model_and_effort).collect();
+    assert!(
+        !asked_for.is_empty()
+            && asked_for
+                .iter()
+                .all(|asked| *asked == format!("{ANOTHER_MODEL} at high effort")),
+        "With {ANOTHER_MODEL} in the profile the session asked for {asked_for:?}, so the check \
+         cannot tell whether the profile's name chooses the model"
+    );
+    println!("With {ANOTHER_MODEL} in the profile, the client asked for {asked_for:?}");
 
     // The control: without CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 the session asks the model
     // for a title, so the checks of what else it asks can fail.

@@ -2230,6 +2230,703 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
     assert_eq!(journal_layout(&shut_again)["page"], Value::Null);
 }
 
+/// The top and the bottom of the journal's list of notes, as a response's layout gives them.
+fn list_edges(response: &Value) -> (f64, f64) {
+    let [_, top, _, height] = rect(&journal_layout(response)["list"]);
+    (top, top + height)
+}
+
+/// The top and the bottom of the line with the caret in the note being written.
+fn caret_line(response: &Value) -> (f64, f64) {
+    let caret = &journal_layout(response)["caret"];
+    let side = |side: &str| {
+        caret[side]
+            .as_f64()
+            .unwrap_or_else(|| panic!("A note is being written: {caret:#}"))
+    };
+    (side("top"), side("bottom"))
+}
+
+/// Whether the line with the caret is wholly in sight: inside the list, with half a pixel for
+/// rounding.
+fn caret_shows(response: &Value) -> bool {
+    let ((top, bottom), (from, to)) = (caret_line(response), list_edges(response));
+    top >= from - 0.5 && bottom <= to + 0.5
+}
+
+/// How far down the notes are scrolled: how far the first one stands above the list's top.
+fn notes_scrolled(response: &Value) -> f64 {
+    let first = journal_layout(response)["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|note| note["name"] == "journal:note:0")
+        .expect("The first note is drawn");
+    list_edges(response).0 - rect(&first["at"])[1]
+}
+
+/// The owner wrote, or moved the caret, between `before` and `after`: its line is wholly in
+/// sight, the notes moved no further than that took, and the conversation did not move. How
+/// far the notes moved.
+fn caret_kept_in_sight(before: &Value, after: &Value, doing: &str) -> f64 {
+    let (line, list) = (caret_line(after), list_edges(after));
+    assert!(
+        caret_shows(after),
+        "{doing}: the caret's line {line:?} is out of the list {list:?}"
+    );
+    let moved = notes_scrolled(after) - notes_scrolled(before);
+    // Moved only as far as the edge the line was past, on whole pixels.
+    if moved > 0.5 {
+        assert!(
+            list.1 - line.1 < 1.5,
+            "{doing}: the notes moved {moved} down, past the line {line:?} in {list:?}"
+        );
+    } else if moved < -0.5 {
+        assert!(
+            line.0 - list.0 < 1.5,
+            "{doing}: the notes moved {moved} up, past the line {line:?} in {list:?}"
+        );
+    }
+    for what in ["stream", "view", "top", "in_view"] {
+        assert_eq!(
+            after["table"][what], before["table"][what],
+            "{doing} moved the conversation's {what}"
+        );
+    }
+    moved
+}
+
+impl Seat {
+    /// Keep entries of the conversation until the notes are taller than the journal's list.
+    fn fills_the_journal(&self) -> Value {
+        let first = self.settled();
+        let shown = by_entry(&first["observation"]);
+        let (top, bottom) = in_view(&first);
+        let index = (top as usize + 1..bottom as usize)
+            .rev()
+            .find(|index| {
+                shown[*index]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.len() > 40)
+            })
+            .expect("An entry in view with some words");
+        for _ in 0..40 {
+            let kept = self.keeps(index);
+            let (from, to) = list_edges(&kept);
+            if notes_scrolled(&kept) > to - from {
+                return kept;
+            }
+        }
+        panic!("Forty notes did not fill the journal");
+    }
+
+    /// Turn the wheel by `lines` over the component `name` of the journal, upward when
+    /// positive: the window's response once it has settled.
+    fn scrolls_notes(&self, name: &str, lines: f32) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let response = self.ask(&json!({"op": "scroll", "revision": revision,
+                                         "component": name, "y": lines}));
+        assert_eq!(response["status"], "scrolled", "{response:#}");
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+}
+
+/// The name of a note that stands wholly in the list, the last of them.
+fn note_in_sight(response: &Value) -> String {
+    let (from, to) = list_edges(response);
+    journal_layout(response)["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|note| {
+            let [_, top, _, height] = rect(&note["at"]);
+            top >= from && top + height <= to
+        })
+        .expect("A note wholly in sight")["name"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn the_line_being_written_in_a_full_journal_stays_in_sight_and_nothing_else_moves_the_notes() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The smallest window.
+    let moment = Moment::rebuilt("1280x720");
+    let seat = &moment.seat;
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
+    });
+    let full = seat.fills_the_journal();
+    let count = notes(&full).len();
+
+    // A note at the end of the full journal grows line by line, until it is taller than the
+    // list, and the line being written is in sight after each.
+    let mut before = seat.presses_in_composer("journal:write");
+    let last = format!("journal:note:{count}");
+    assert_eq!(before["observation"]["composer"]["focus"], last.as_str());
+    assert!(caret_shows(&before), "{:#}", journal_layout(&before));
+    seat.types(&last, "She lied");
+    let (from, to) = list_edges(&before);
+    let line = caret_line(&before).1 - caret_line(&before).0;
+    let lines = ((to - from) / line) as usize + 3;
+    let mut moved = 0.0;
+    for written in 1..=lines {
+        let after = seat.types(&last, &format!("\nline {written}"));
+        moved += caret_kept_in_sight(&before, &after, "Writing at the end");
+        before = after;
+        if written == 3 {
+            seat.captures(&moment.picture("journal-writing-at-the-end-1280x720.png"));
+        }
+    }
+    let tall = rect(&journal_layout(&before)["notes"][count]["at"])[3];
+    assert!(tall > to - from, "The note is taller than the list");
+    assert!(moved > line * (lines - 2) as f64, "The notes moved {moved}");
+
+    // The caret goes up to the note's first line, down to its last and up again, by keys.
+    for (key, sign) in [("ArrowUp", -1.0), ("ArrowDown", 1.0), ("ArrowUp", -1.0)] {
+        let mut moved = 0.0;
+        for _ in 0..lines {
+            let after = seat.keys(key);
+            moved += caret_kept_in_sight(&before, &after, key);
+            before = after;
+        }
+        assert!(moved * sign > line, "{key} moved the notes {moved}");
+    }
+
+    // The caret took the notes up from their end, so the owner's place is there: leaving the
+    // note does not take them back to it.
+    let left = seat.presses_in_composer(WORDS);
+    assert_eq!(notes_scrolled(&left), notes_scrolled(&before));
+    let again = seat.presses_in_composer(&last);
+    assert_eq!(again["observation"]["composer"]["focus"], last.as_str());
+    assert_eq!(notes_scrolled(&again), notes_scrolled(&before));
+
+    // The wheel scrolls the notes freely, and neither time nor a note kept from the
+    // conversation brings them back; the next letter does.
+    let away = seat.scrolls_notes(&last, 30.0);
+    assert!(!caret_shows(&away), "{:#}", journal_layout(&away));
+    assert_eq!(away["observation"]["composer"]["focus"], last.as_str());
+    seat.advances(30);
+    let still = seat.settled();
+    assert_eq!(notes_scrolled(&still), notes_scrolled(&away));
+    // Nor does drawing the notes again, as when another of them moves.
+    let place = note_in_sight(&still).rsplit(':').next().unwrap().parse();
+    let shifted = seat.presses_on_note(place.unwrap(), "up");
+    assert_eq!(shifted["observation"]["composer"]["focus"], last.as_str());
+    assert_eq!(
+        notes_scrolled(&shifted),
+        notes_scrolled(&away),
+        "Moving another note brought the notes back"
+    );
+    let (top, bottom) = in_view(&still);
+    let shown = by_entry(&still["observation"]);
+    let another = (top as usize + 1..bottom as usize)
+        .rev()
+        .find(|index| shown[*index]["rule"].is_null())
+        .expect("An entry in view");
+    let kept = seat.keeps(another);
+    assert_eq!(notes(&kept).len(), count + 2);
+    assert_eq!(kept["observation"]["composer"]["focus"], last.as_str());
+    assert_eq!(
+        notes_scrolled(&kept),
+        notes_scrolled(&away),
+        "Keeping an entry moved the notes"
+    );
+    let wrote = seat.types(&last, "s");
+    assert!(caret_kept_in_sight(&kept, &wrote, "Writing on") > line);
+    // Scrolled away again, moving the caret brings them back too.
+    let away = seat.scrolls_notes(&last, 30.0);
+    assert!(!caret_shows(&away), "{:#}", journal_layout(&away));
+    let back = seat.keys("ArrowUp");
+    assert!(caret_kept_in_sight(&away, &back, "Moving the caret") > line);
+
+    // Drawn again, as when another note moves, the notes stay scrolled as far as they were,
+    // and the caret, now in a line clear of both edges, stays in its place.
+    seat.keys("ArrowUp");
+    let clear = seat.keys("ArrowUp");
+    let ((top, bottom), (from, to)) = (caret_line(&clear), list_edges(&clear));
+    assert!(top > from + line && bottom < to - line);
+    assert!(notes_scrolled(&clear) > line);
+    let place = note_in_sight(&clear).rsplit(':').next().unwrap().parse();
+    let shifted = seat.presses_on_note(place.unwrap(), "up");
+    assert_eq!(shifted["observation"]["composer"]["focus"], last.as_str());
+    assert_eq!(notes_scrolled(&shifted), notes_scrolled(&clear));
+    assert_eq!(caret_line(&shifted), caret_line(&clear));
+
+    // A note in the middle grows past the list's bottom edge, with others below it.
+    let middle = note_in_sight(&shifted);
+    assert_ne!(middle, last);
+    let mut middle = middle;
+    let mut before = seat.presses_in_composer(&middle);
+    assert_eq!(before["observation"]["composer"]["focus"], middle.as_str());
+    let mut moved = 0.0;
+    for written in 1..=lines {
+        let after = seat.types(&middle, &format!("\nline {written}"));
+        moved += caret_kept_in_sight(&before, &after, "Writing in the middle");
+        before = after;
+        // Moved down with its caret's line at the list's bottom edge, the note takes the
+        // line past it, and the line is brought back in.
+        if written == 6 {
+            let at: usize = middle.rsplit(':').next().unwrap().parse().unwrap();
+            let after = seat.presses_on_note(at, "down");
+            middle = format!("journal:note:{}", at + 1);
+            assert_eq!(after["observation"]["composer"]["focus"], middle.as_str());
+            assert!(caret_kept_in_sight(&before, &after, "Moving the note") > line);
+            before = after;
+        }
+    }
+    assert!(moved > line, "The notes moved {moved}");
+    in_both_themes(seat, &moment.pictures, "journal-writing-in-the-middle");
+}
+
+impl Seat {
+    /// Drag over the first three words of the entry at `index`: the window's response once it
+    /// has settled, with them selected.
+    fn selects_words(&self, index: usize) -> Value {
+        let end = words_at(&self.settled(), index)[2];
+        let selected = self.drags(index, 0, (end[0] + end[2] - 1.0, end[1] + end[3] / 2.0));
+        assert!(selection(&selected)["words"].is_string(), "{selected:#}");
+        selected
+    }
+}
+
+#[test]
+fn selecting_words_while_a_note_is_written_leaves_the_notes_where_they_were_scrolled_to() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::rebuilt("1280x720");
+    let seat = &moment.seat;
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
+    });
+    let full = seat.fills_the_journal();
+    let shown = by_entry(&full["observation"]);
+    let (top, bottom) = in_view(&full);
+    let index = (top as usize + 1..bottom as usize)
+        .rev()
+        .find(|index| {
+            let text = shown[*index]["text"].as_str().unwrap_or_default();
+            text.split_whitespace().count() > 5
+        })
+        .expect("An entry in view with some words");
+    let stay = |response: &Value, at: f64, doing: &str| {
+        assert_eq!(notes_scrolled(response), at, "{doing} moved the notes");
+    };
+
+    // Writing in a note above the end, the owner keeps an entry: the notes stand where they
+    // stood, no longer at their end, and selecting words does not take them there.
+    let above = note_in_sight(&full);
+    seat.presses_in_composer(&above);
+    let held = notes_scrolled(&seat.keeps(index));
+    stay(&seat.selects_words(index), held, "Selecting");
+    let kept = seat.presses_in_composer("selection:keep");
+    stay(&kept, held, "Keeping");
+    let count = notes(&kept).len();
+    // The wheel takes them there, and up again.
+    let end = seat.scrolls_notes(&above, -30.0);
+    assert_eq!(journal_layout(&end)["end_shows"], true, "{end:#}");
+
+    // Scrolled away from the note being written, they stay there as words are selected,
+    // kept, copied and let go, and as the notes are drawn again under a selection.
+    seat.presses_in_composer("journal:write");
+    let last = format!("journal:note:{count}");
+    seat.types(&last, "She lied");
+    // The caret stands before the words, where a note drawn again does not begin it.
+    seat.keys("Home");
+    let away = seat.scrolls_notes(&last, 30.0);
+    assert!(!caret_shows(&away), "{:#}", journal_layout(&away));
+    let at = notes_scrolled(&away);
+    let ends: [(&str, &dyn Fn() -> Value); 4] = [
+        ("Keeping the words", &|| {
+            seat.presses_in_composer("selection:keep")
+        }),
+        ("Copying the words", &|| {
+            seat.presses_in_composer("selection:copy");
+            seat.keys("Escape")
+        }),
+        ("Escape", &|| seat.keys("Escape")),
+        ("Another theme", &|| {
+            seat.looks("theme-light");
+            seat.keys("Escape")
+        }),
+    ];
+    for (doing, ends) in ends {
+        stay(&seat.selects_words(index), at, "Selecting");
+        let ended = ends();
+        assert!(selection(&ended)["entry"].is_null(), "{doing}: {ended:#}");
+        assert_eq!(ended["observation"]["composer"]["focus"], last.as_str());
+        stay(&ended, at, doing);
+        seat.advances(30);
+        stay(&seat.settled(), at, doing);
+    }
+
+    // The next letter brings the line being written back.
+    let before = seat.settled();
+    let wrote = seat.types(&last, "s");
+    assert!(caret_kept_in_sight(&before, &wrote, "Writing on") > 0.0);
+}
+
+#[test]
+fn words_dragged_over_in_a_note_stay_under_the_pointer_until_it_lets_go() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::rebuilt("1280x720");
+    let seat = &moment.seat;
+    let begun = seat.presses_in_composer("journal:write");
+    let (from, to) = list_edges(&begun);
+    let line = caret_line(&begun).1 - caret_line(&begun).0;
+    // So many that the note's middle stands just above the list's bottom edge while its top
+    // is in sight, and an odd count, so the middle is the middle of a line.
+    let count = (2 * ((to - from) / line) as usize - 5) | 1;
+    let lines: Vec<String> = (1..=count).map(|at| format!("line {at}")).collect();
+    seat.types("journal:note:0", &lines.join("\n"));
+    seat.keys("ArrowUp");
+    let before = seat.scrolls_notes("journal:note:0", 30.0);
+    assert!(notes_scrolled(&before) < 0.0, "The note's top is in sight");
+    let [_, top, _, height] = rect(&journal_layout(&before)["notes"][0]["at"]);
+    assert!(
+        top + height > to + 4.0 * line,
+        "{:#}",
+        journal_layout(&before)
+    );
+
+    // From the note's middle to the middle of a line that the list's bottom edge hides, two
+    // lines past the first of them, so most of the way is past the edge.
+    let y = top + height / 2.0;
+    assert!(
+        y < to,
+        "The note's middle is in sight: {:#}",
+        journal_layout(&before)
+    );
+    let end = top + (((to - top) / line).floor() + 2.5) * line;
+    let dragged = seat.ask(&json!({"op": "drag", "revision": before["revision"],
+                                   "component": "journal:note:0", "button": "left",
+                                   "x": 0.0, "y": end - y}));
+    assert_eq!(dragged["status"], "dragged", "{dragged:#}");
+    let after = seat.settled();
+    assert_eq!(after["settled"], true, "{after:#}");
+    let at_line = |y: f64| ((y - top) / line) as usize;
+    let selected = at_line(end) - at_line(y);
+    assert!(selected > 2, "{selected} lines from {y} to {end}");
+    // Let go, the pointer leaves the caret in a line out of sight, which is brought in.
+    assert!(caret_kept_in_sight(&before, &after, "Dragging") > line);
+    // A letter takes the place of the words selected: those between the line the drag began
+    // on and the line that stood under the pointer where it ended.
+    let typed = seat.types("journal:note:0", "x");
+    let text = notes(&typed)[0]["text"].as_str().unwrap().to_owned();
+    assert_eq!(text.lines().count(), count - selected, "{text}");
+}
+
+#[test]
+fn the_line_being_written_stays_in_sight_at_every_text_size_in_the_smallest_window_and_the_studies()
+{
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for size in ["1280x720", "3072x1728"] {
+        let moment = Moment::rebuilt(size);
+        let seat = &moment.seat;
+        seat.until("Maren's say in beat 4", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
+                == Some("Maren Esk (triangle): attempt")
+        });
+        seat.fills_the_journal();
+        seat.looks("text-smaller");
+        for step in [0.875, 1.0, 1.125, 1.25, 1.375, 1.5] {
+            if step > 0.875 {
+                seat.looks("text-larger");
+            }
+            // Escape shuts the folded panel that changes the size; the ribbon opens the
+            // folded journal.
+            let shut = seat.keys("Escape");
+            assert_eq!(look_of(&shut).1, step, "{size}");
+            if journal_layout(&shut)["folded"] == true {
+                seat.presses_in_composer("journal:ribbon");
+            }
+            let mut before = seat.presses_in_composer("journal:write");
+            let doing = format!("At {size} and step {step}");
+            assert!(
+                caret_shows(&before),
+                "{doing}: {:#}",
+                journal_layout(&before)
+            );
+            let note = before["observation"]["composer"]["focus"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let mut moved = 0.0;
+            for text in ["She lied", "\nabout", "\nthe wheel", "\nand"] {
+                let after = seat.types(&note, text);
+                moved += caret_kept_in_sight(&before, &after, &doing);
+                before = after;
+            }
+            assert!(moved > 0.0, "{doing} the note grew within the list");
+            // Up to the first line, scrolled away, and down again.
+            seat.scrolls_notes(&note, -30.0);
+            for key in ["ArrowUp"; 4].into_iter().chain(["ArrowDown"; 5]) {
+                let before = seat.settled();
+                caret_kept_in_sight(&before, &seat.keys(key), &doing);
+            }
+        }
+    }
+}
+
+impl Seat {
+    /// Type `text` key by key to whatever has focus, as an owner types on while the window
+    /// changes: a key the window was too busy for, or that met it as it changed, is pressed
+    /// again until it is taken.
+    fn types_on(&self, text: &str) {
+        for typed in text.chars() {
+            let key = if typed == ' ' {
+                "Space".to_owned()
+            } else {
+                typed.to_string()
+            };
+            let started = Instant::now();
+            loop {
+                let answer = self.keys_now(&key);
+                if answer["status"] == "pressed" {
+                    break;
+                }
+                assert!(started.elapsed() < PATIENCE, "{key:?}: {answer:#}");
+                self.advances(1);
+            }
+        }
+    }
+
+    /// Give the note at `place`, of one line, focus with the caret before its words.
+    fn takes_up_note(&self, place: usize) {
+        self.presses_in_composer(&format!("journal:note:{place}"));
+        self.keys("Home");
+    }
+
+    /// The note at `place` once the window has settled, which must be `text` and have focus,
+    /// with nothing drafted in the composer.
+    fn writes_on_in_the_note(&self, place: usize, text: &str, across: &str) {
+        let response = self.settled();
+        assert_eq!(note_texts(&response)[place], text, "Across {across}");
+        let composer = &response["observation"]["composer"];
+        assert!(
+            composer["words"].as_str().is_none_or(str::is_empty),
+            "Across {across}, a key reached the composer: {composer:#}"
+        );
+        // The caret shows in the note that has focus alone.
+        let note = format!("journal:note:{place}");
+        let caret = &journal_layout(&response)["caret"];
+        assert_eq!(caret["note"], note.as_str(), "Across {across}");
+    }
+}
+
+/// Wait until the window's composer has the form `form`, or "none".
+fn composer_has(seat: &Seat, form: &str) {
+    seat.until(&format!("the composer's form {form:?}"), |response| {
+        let shows = &response["observation"]["composer"]["form"];
+        shows.as_str().unwrap_or("none") == form
+    });
+}
+
+#[test]
+fn a_note_being_written_keeps_every_key_typed_while_the_table_plays_on() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        mut gm,
+        mut garrow,
+        mut maren,
+        seat,
+        _folder,
+        ..
+    } = Moment::opening("1920x1080");
+    composer_has(&seat, "say");
+    seat.presses_in_composer(PASS);
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:0", "wheel");
+    seat.takes_up_note(0);
+    let mut text = String::new();
+    // Each change comes with a word typed while it does, and one once it is there.
+    let mut writes = |across: &str, form: &str, change: &mut (dyn FnMut() + Send)| {
+        std::thread::scope(|threads| {
+            let changing = threads.spawn(change);
+            seat.types_on("lied ");
+            changing.join().unwrap();
+        });
+        composer_has(&seat, form);
+        seat.types_on("now ");
+        text.push_str("lied now ");
+        seat.writes_on_in_the_note(0, &format!("{text}wheel"), across);
+    };
+
+    // The owner has had their say, and the next beat opens while they write.
+    seat.activates(SEND);
+    writes("the say had", "had", &mut || {});
+    writes("the next beat's opening", "say", &mut || {
+        says(&mut garrow, 1, json!({"pass": true}));
+        says(&mut maren, 1, json!({"pass": true}));
+        opens(&mut gm, 2, "The wheel stops.");
+    });
+
+    // The GM asks about their attempt, and hears the answer.
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Climbs to the loft");
+    seat.takes_up_note(0);
+    seat.activates(SEND);
+    writes("the attempt had", "had", &mut || {});
+    writes("the GM's question", "clarification", &mut || {
+        says(&mut garrow, 2, json!({"pass": true}));
+        says(&mut maren, 2, json!({"pass": true}));
+        acts(
+            &mut gm,
+            "ask_about_attempt",
+            json!({"beat": 2, "pc": "Ilse Varrow", "words": "Quietly?"}),
+        );
+    });
+    seat.presses_in_composer(ANSWER);
+    seat.types(ANSWER, "Quietly");
+    seat.takes_up_note(0);
+    seat.activates(SEND);
+    writes("the answer", "had", &mut || {});
+
+    // A check waits for their roll, and the scene ends.
+    writes("a check", "check", &mut || {
+        acts(
+            &mut gm,
+            "call_check",
+            json!({"beat": 2, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+        );
+    });
+    writes("the scene's end", "none", &mut || {
+        owner.types("/stop");
+        owner.sees("The party stops here.");
+    });
+}
+
+#[test]
+fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_change() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // In the smallest window, which F11 leaves its size, a larger text folds the journal: it
+    // then stands open over the conversation with the note being written.
+    let looks = ["theme-light", "text-larger", "theme-dark", "text-smaller"];
+    let screens = ["F11", "F11"];
+    for (size, changes) in [
+        ("1280x720", looks.to_vec()),
+        ("1920x1080", [&screens[..], &looks].concat()),
+    ] {
+        let moment = Moment::opening(size);
+        let seat = &moment.seat;
+        composer_has(seat, "say");
+        seat.presses_in_composer("journal:write");
+        seat.types("journal:note:0", "wheel");
+        seat.takes_up_note(0);
+        let mut text = String::new();
+        let mut folds = 0;
+        for change in changes {
+            let before = seat.settled();
+            let changed = if change == "F11" {
+                seat.keys(change)
+            } else {
+                seat.looks(change)
+            };
+            let shows = |response: &Value| {
+                let viewport = response["table"]["viewport"].clone();
+                (look_of(response), viewport)
+            };
+            assert_ne!(shows(&before), shows(&changed), "{change}");
+            // The folded panel is shut again, to be opened for the next change.
+            if journal_layout(&changed)["folded"] == true {
+                folds += 1;
+                seat.presses("sitting");
+            }
+            seat.types_on("lied ");
+            text.push_str("lied ");
+            seat.writes_on_in_the_note(0, &format!("{text}wheel"), &format!("{change} at {size}"));
+        }
+        // Deleted, the note leaves the focus to its line's "Undo", which keeps it too.
+        seat.presses_on_note(0, "delete");
+        assert!(note_texts(&seat.looks("text-larger")).is_empty());
+        let undone = seat.keys("Enter");
+        assert_eq!(note_texts(&undone), [format!("{text}wheel")], "{size}");
+        // So does the line that starts a note, pressed and let go elsewhere, so that it has
+        // the focus and starts none.
+        let pressed = seat.ask(&json!({"op": "drag", "revision": undone["revision"],
+                                       "component": "journal:write", "button": "left",
+                                       "x": 0.0, "y": -100.0}));
+        assert_eq!(pressed["status"], "dragged", "{pressed:#}");
+        for response in [seat.settled(), seat.looks("text-smaller")] {
+            let focus = &response["observation"]["composer"]["focus"];
+            assert_eq!(focus, "journal:write", "{size}");
+            assert_eq!(notes(&response).len(), 1, "{size}");
+        }
+        let begun = seat.keys("Enter");
+        assert_eq!(note_texts(&begun)[1..], [""], "{size}");
+        assert_eq!(folds, if size == "1280x720" { 2 } else { 0 }, "{size}");
+    }
+}
+
+#[test]
+fn a_selection_made_from_a_note_gives_it_back_the_keys_after_the_next_beat_opens() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::opening("1920x1080");
+    let seat = &moment.seat;
+    composer_has(seat, "say");
+    seat.presses_in_composer(PASS);
+    seat.presses_in_composer(SEND);
+    composer_has(seat, "had");
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:0", "wheel");
+    seat.takes_up_note(0);
+    let selected = seat.settled();
+    let words = words_at(&selected, 1);
+    let end = words[2];
+    let selected = seat.drags(1, 0, (end[0] + end[2] - 1.0, end[1] + end[3] / 2.0));
+    let held = selection(&selected)["words"].clone();
+    assert!(held.is_string(), "{selected:#}");
+
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    opens(&mut moment.gm, 2, "The wheel stops.");
+    composer_has(seat, "say");
+    seat.types_on("x");
+    let opened = seat.settled();
+    assert_eq!(selection(&opened)["words"], held, "The selection stands");
+    assert_eq!(note_texts(&opened), ["wheel"]);
+    seat.keys("Escape");
+    seat.types_on("lied ");
+    seat.writes_on_in_the_note(0, "lied wheel", "a beat opening under a selection");
+
+    // The note deleted, its line's "Undo" keeps the focus as the GM's question comes.
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Climbs to the loft");
+    seat.presses_in_composer("journal:note:0");
+    seat.presses_on_note(0, "delete");
+    seat.presses_in_composer(SEND);
+    composer_has(seat, "had");
+    says(&mut moment.garrow, 2, json!({"pass": true}));
+    says(&mut moment.maren, 2, json!({"pass": true}));
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 2, "pc": "Ilse Varrow", "words": "Quietly?"}),
+    );
+    composer_has(seat, "clarification");
+    let undone = seat.keys("Enter");
+    assert_eq!(note_texts(&undone), ["lied wheel"]);
+}
+
 /// Take the window's picture as `name` with the folded journal open over the conversation,
 /// in the dark theme and in the light, and leave it dark and open. Escape shuts the panel
 /// that changes the theme, and the journal with it, so the ribbon opens it again.
@@ -3160,6 +3857,10 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
             rect(&drawn["at"])[3]
         };
         let note_at_one = note(&noted);
+        // A press elsewhere lets the note go: a journal that folds with a note being written in
+        // it stands open over the conversation, which its own test covers.
+        seat.presses("end-scene");
+        seat.presses("go-on-playing");
         let mut notes_measured = 0;
         let width = rect(&first["table"]["rail"])[2];
         let mut response = seat.looks("text-smaller");

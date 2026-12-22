@@ -119,7 +119,7 @@ The first window draws its text smaller than the selected studies do. The owner'
 - A− and A+ adjust from there, to larger sizes than today's largest.
 - The choice is remembered for every table, wherever its store is.
 
-When the sides are too narrow for the journal and the panel, as in a small window with large text, both fold away: the journal to a ribbon at the left edge, and the panel to one button that is marked when a seat is missing. Either opens over the conversation without moving it and closes with Escape. Words can be kept while the journal is folded.
+When the sides are too narrow for the journal and the panel, as in a small window with large text, both fold away: the journal to a ribbon at the left edge, or open while the owner is in it, and the panel to one button that is marked when a seat is missing. Either opens over the conversation without moving it and closes with Escape. Words can be kept while the journal is folded.
 
 #### Proof
 

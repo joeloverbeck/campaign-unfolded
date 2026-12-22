@@ -62,7 +62,8 @@
 //! config-reference (`model`; `model_reasoning_effort`, one of the levels the model
 //! advertises) and openai/codex at rust-v0.177.3 (`ConfigToml.model` and
 //! `.model_reasoning_effort`; models.json lists `gpt-6.2-sol` with `high` among its
-//! levels and `low` as its default).
+//! levels and `low` as its default). The model configuration page, read again on 2026-12-22
+//! for 2.1.355, says to use a model's full name to pin its version.
 //!
 //! What each move of a pin rested on, and what was read in each client's sources for it, is
 //! in `docs/agents/pin-moves.md`.
@@ -85,7 +86,9 @@ pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
         version: "2.1.356",
-        model: "opus",
+        // The full name: on 2026-12-22 the alias `opus` gave two seats started by one
+        // profile different versions (`docs/what-clients-do-at-a-seat.md`).
+        model: "claude-opus-5-6",
         effort: "high",
     },
     Pin {

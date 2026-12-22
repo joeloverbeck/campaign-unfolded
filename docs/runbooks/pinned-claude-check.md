@@ -17,6 +17,7 @@ cargo test --locked -p campaign-table --test pinned_claude -- --ignored --nocapt
 It passes when:
 
 - every turn of the seat's session offers the model the seat's four tools and nothing else but the client's own `EndConversation`, which [nothing removes](../what-clients-do-at-a-seat.md#endconversation);
+- every turn asks for the model the profile names, at its effort. The control, the same session with another Opus named in full, must ask for that one, so this part of the check can fail; its `strace` log is kept apart, as `strace-model-control.log`;
 - the system prompt holds the seat's part, and nothing from a file in the owner's home;
 - the model's call to `get_context` reaches the seat server, so the permission profile lets the seat's tools run without asking;
 - once its turn has ended, the session calls the model no more in the 3 seconds before the check closes it, nor as it closes. The seats' home holds the cached feature flag that turns on Claude Code's prompt suggestions, so a suggestion would show here as a model call with the session's conversation. The control, the same session run again without `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`, must ask the model for a suggestion after its turn, so this part of the check can fail. It runs after the resumed session, since `--continue` would find its transcript, and prints what the client asked; its `strace` log is kept apart, as `strace-suggestion-control.log`;

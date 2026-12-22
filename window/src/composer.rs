@@ -16,7 +16,8 @@
 //! entries, turning to the other form, closing the window and opening it again leave each
 //! as it was. Only what the composer asks for is drawn again: arriving entries redraw the
 //! stream, never the fields typed into. Keys typed in the frame it is drawn again are typed
-//! into the field that has focus once it is: after Ctrl+G, the form it turned to. What is
+//! into the field that has focus once it is: after Ctrl+G, the form it turned to. A note
+//! being written in the journal keeps its focus and its keys while it is drawn again. What is
 //! typed after a question while it is on its way starts the next question once the table
 //! accepts it. Once an answer or a withdrawal is sent, the answer's field takes no keys
 //! until the table refuses it or the view moves the form on.
@@ -33,7 +34,7 @@ use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AcquireFocus, FocusCause, InputFocus};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextReadWriteMode};
+use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextEdit, TextReadWriteMode};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button as Pressable, TextInput};
 use bevy::window::RequestRedraw;
@@ -369,7 +370,7 @@ pub struct Composer {
     refusal: Option<(Act, String)>,
     /// Why the drafts could not be read or kept.
     trouble: Option<String>,
-    /// The control to give focus once the composer is drawn again.
+    /// The control to give focus in the next frame, whether that draws the composer again or not.
     focus_next: Option<String>,
     /// How many drafts the table has taken, so a form that stays is drawn again empty.
     spent: u64,
@@ -1115,7 +1116,7 @@ fn after(typed: &str, sent: &str) -> String {
 /// how many drafts the table has taken, and the window's look. The text typed does not: it
 /// stays in its fields, and a form drawn again takes it from the drafts.
 #[derive(PartialEq)]
-struct Shape {
+pub struct Shape {
     form: Form,
     private: bool,
     to: Option<String>,
@@ -1126,9 +1127,12 @@ struct Shape {
 }
 
 /// Draw the composer again when its form, its shape or the window's look changes, keeping
-/// focus on the control that had it.
+/// focus on the control that had it. Focus in the journal stays there, with the keys that wait
+/// in its field, unless the owner asked for the composer: what the table does never takes a
+/// note from the owner's hand. The control they asked for has focus in the same frame, whether
+/// the composer is drawn again or not, so what they asked for never takes it later.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
-fn compose(
+pub fn compose(
     mut commands: Commands,
     shown: Res<Shown>,
     look: Res<Look>,
@@ -1136,8 +1140,9 @@ fn compose(
     marks: Res<Marks>,
     faces: Res<Faces>,
     dock: Single<(Entity, &mut Node), With<Dock>>,
-    named: Query<&Named>,
+    named: Query<(Entity, &Named)>,
     mut typed: Query<&mut EditableText, With<Named>>,
+    in_page: crate::journal::InPage,
     mut focus: ResMut<InputFocus>,
     mut drawn: Local<Option<Shape>>,
 ) {
@@ -1152,7 +1157,22 @@ fn compose(
         spent: composer.spent,
         look: *look,
     };
+    let asked = composer.focus_next.take();
+    // The keys of this frame wait in the field with focus until the frame ends: they are
+    // typed into the field that has focus once the composer is drawn.
+    let mut waiting = |focus: &InputFocus| {
+        focus
+            .get()
+            .and_then(|entity| typed.get_mut(entity).ok())
+            .map(|mut text| std::mem::take(&mut text.pending_edits))
+            .unwrap_or_default()
+    };
     if drawn.as_ref() == Some(&now) {
+        let stands = asked.and_then(|name| named.iter().find(|(_, named)| named.0 == name));
+        if let Some((entity, _)) = stands {
+            let waiting = waiting(&focus);
+            give_focus(entity, waiting, &mut focus, &mut commands);
+        }
         return;
     }
     *drawn = Some(now);
@@ -1173,19 +1193,13 @@ fn compose(
         node.display = display;
         node.padding = padding;
     }
-    let focused = composer.focus_next.take().or_else(|| {
+    let journal_keeps_focus = asked.is_none() && in_page.holds(&focus);
+    let focused = asked.or_else(|| {
         focus
             .get()
             .and_then(|entity| named.get(entity).ok())
-            .map(|named| named.0.clone())
+            .map(|(_, named)| named.0.clone())
     });
-    // The keys of this frame wait in the field with focus until the frame ends: they are
-    // typed into the field that has focus once the composer is drawn again.
-    let waiting = focus
-        .get()
-        .and_then(|entity| typed.get_mut(entity).ok())
-        .map(|mut text| std::mem::take(&mut text.pending_edits))
-        .unwrap_or_default();
     commands.entity(dock).despawn_related::<Children>();
     let mut controls = Vec::new();
     let drawing = Drawing {
@@ -1207,6 +1221,10 @@ fn compose(
         }
         Form::Asked(asked) => drawing.asked(dock, asked),
     });
+    if journal_keeps_focus {
+        return;
+    }
+    let waiting = waiting(&focus);
     // A form's field has focus when it is drawn, unless a control of it had focus.
     let field = match form {
         Form::Say(_) => Some(WORDS),
@@ -1221,21 +1239,30 @@ fn compose(
         .iter()
         .find(|(name, _)| Some(name) == wanted.as_ref())
     {
-        Some((_, entity)) => {
-            focus.set(*entity, FocusCause::Navigated);
-            if !waiting.is_empty() {
-                commands
-                    .entity(*entity)
-                    .queue(move |mut field: EntityWorldMut| {
-                        if let Some(mut text) = field.get_mut::<EditableText>() {
-                            text.pending_edits.extend(waiting);
-                        }
-                    });
-            }
-        }
+        Some((_, entity)) => give_focus(*entity, waiting, &mut focus, &mut commands),
         // What had focus is drawn no more.
         None => focus.clear(),
     }
+}
+
+/// Give focus to the control `entity`, with the keys `waiting` for it when it is a field.
+fn give_focus(
+    entity: Entity,
+    waiting: Vec<TextEdit>,
+    focus: &mut InputFocus,
+    commands: &mut Commands,
+) {
+    focus.set(entity, FocusCause::Navigated);
+    if waiting.is_empty() {
+        return;
+    }
+    commands
+        .entity(entity)
+        .queue(move |mut field: EntityWorldMut| {
+            if let Some(mut text) = field.get_mut::<EditableText>() {
+                text.pending_edits.extend(waiting);
+            }
+        });
 }
 
 /// The words of the composer marked `Of`, and their colour, which it changes in place.
@@ -2863,6 +2890,133 @@ mod tests {
             app.world_mut().write_message(key);
         }
         app.update();
+    }
+
+    /// A note's field in the journal's page in the keyboard's app, with focus and "she "
+    /// typed in it.
+    fn noting(app: &mut App) -> Entity {
+        let world = app.world_mut();
+        let page = world.spawn((crate::journal::Page, Node::default())).id();
+        let note = world
+            .spawn((
+                Named("journal:note:0".to_owned()),
+                TextInput,
+                EditableText::default(),
+                ChildOf(page),
+            ))
+            .id();
+        world
+            .resource_mut::<InputFocus>()
+            .set(note, FocusCause::Navigated);
+        frame(app, keys_typing("she "));
+        note
+    }
+
+    #[test]
+    fn keys_typed_in_a_note_in_the_frame_the_composer_is_drawn_again_stay_in_the_note() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        let note = noting(&mut app);
+        let written = |app: &App| {
+            let text = app.world().get::<EditableText>(note).unwrap();
+            text.value().to_string()
+        };
+        let said = ["Garrow Teague", "Ilse Varrow", "Maren Esk"];
+        let attempt = json!([{"by": "Ilse Varrow", "attempt": "Reads the ferryman.",
+                              "resolved": false, "check": {"difficulty": "uncertain",
+                              "needs": 8, "risk": "He sees you."}}]);
+        let mut next = view("open", &[], &["Ilse Varrow"], json!([]), true);
+        next["beat"]["number"] = json!(5);
+        let mut ended = view("resolving", &said, &[], json!([]), false);
+        ended["ended"] = json!(true);
+        let mut text = "she ".to_owned();
+        let changes = [
+            ("the say had", shown("open", &said, &[], json!([]), false)),
+            ("the next beat's opening", shown_of(next)),
+            ("the GM's question", clarified_shown(None)),
+            ("its answer", clarified_shown(Some("Whether he lies."))),
+            ("a check", shown("resolving", &said, &[], attempt, true)),
+            ("the scene's end", shown_of(ended)),
+        ];
+        let mut before = std::mem::discriminant(&shown_form(&app));
+        for (across, shown) in changes {
+            app.insert_resource(shown);
+            let form = std::mem::discriminant(&shown_form(&app));
+            assert_ne!(form, before, "{across} changes the form");
+            before = form;
+            frame(&mut app, keys_typing("lied "));
+            frame(&mut app, keys_typing("now "));
+            text.push_str("lied now ");
+            assert_eq!(written(&app), text, "Across {across}");
+        }
+        app.insert_resource(asking_shown(0));
+        for control in [crate::look::Control::Larger, crate::look::Control::Light] {
+            let look = app.world().resource::<Look>().pressed(control);
+            app.insert_resource(look);
+            frame(&mut app, keys_typing("lied "));
+            text.push_str("lied ");
+            assert_eq!(written(&app), text, "Across {control:?}");
+        }
+        let composer = app.world().resource::<Composer>();
+        assert_eq!(composer.draft, Say::default(), "None reached the composer");
+
+        // What the owner asks for takes the focus, and the keys that follow it.
+        frame(&mut app, ctrl_g());
+        frame(&mut app, keys_typing("Who?"));
+        assert_eq!(written(&app), text);
+        let composer = app.world().resource::<Composer>();
+        assert_eq!(composer.question.words, "Who?");
+    }
+
+    /// The name of the control or field that has focus.
+    fn focus_name(app: &App) -> Option<&str> {
+        let focused = app.world().resource::<InputFocus>().get()?;
+        Some(app.world().get::<Named>(focused)?.0.as_str())
+    }
+
+    #[test]
+    fn asking_for_a_field_gives_it_focus_though_nothing_is_drawn_again_and_never_later() {
+        let said = ["Garrow Teague", "Ilse Varrow", "Maren Esk"];
+        for (control, field) in [
+            (ATTEMPT, ATTEMPT_WORDS),
+            (EVERYONE, QUESTION),
+            (ALONE, QUESTION),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut app = keyboard(folder.path());
+            if field == QUESTION {
+                frame(&mut app, ctrl_g());
+                frame(&mut app, Vec::new());
+            }
+            press(&mut app, control);
+            let note = noting(&mut app);
+            // What it chooses is chosen: the composer is not drawn again.
+            press(&mut app, control);
+            assert_eq!(focus_name(&app), Some(field), "{control} again");
+            frame(&mut app, keys_typing("Who"));
+            assert_eq!(field_text(&mut app, field), "Who", "{control} again");
+
+            // The owner goes to their note, and the table draws the composer again.
+            app.world_mut()
+                .resource_mut::<InputFocus>()
+                .set(note, FocusCause::Navigated);
+            app.insert_resource(shown("open", &said, &[], json!([]), false));
+            frame(&mut app, keys_typing("lied "));
+            frame(&mut app, keys_typing("now "));
+            let written = app.world().get::<EditableText>(note).unwrap().value();
+            assert_eq!(written.to_string(), "she lied now ", "After {control}");
+        }
+
+        // Turned to a question and back within one frame, the say stands as it was drawn.
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        let note = noting(&mut app);
+        frame(&mut app, [ctrl_g(), ctrl_g()].concat());
+        frame(&mut app, keys_typing("Who"));
+        assert_eq!(focus_name(&app), Some(WORDS));
+        assert_eq!(field_text(&mut app, WORDS), "Who", "The key of that frame");
+        let written = app.world().get::<EditableText>(note).unwrap().value();
+        assert_eq!(written.to_string(), "she ");
     }
 
     #[test]

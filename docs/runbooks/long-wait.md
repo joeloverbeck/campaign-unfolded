@@ -43,7 +43,7 @@ If a wait breaks, the console says so and shows the words or command that resume
 
 After the run, `target/debug/campaign-table --store ~/.local/share/campaign-unfolded/ac08-CLIENT.sqlite --waits` reports every wait and call by client and seat. For each seat it gives the waits held, how many were woken after 30 minutes or more, and the calls made with nothing to act on. Post these on #15, one comment per client:
 
-- Client version, model and effort from `--readiness`, and the model and effort the client showed. Each launch profile pins them: Opus at high effort for Claude Code, `gpt-6.2-sol` at high reasoning effort for Codex.
+- Client version, model and effort from `--readiness`, and the model and effort the client showed. Each launch profile pins them: `claude-opus-5-6` at high effort for Claude Code, `gpt-6.2-sol` at high reasoning effort for Codex.
 - For each cycle and seat: when the wait started and ended, its length and what woke it, from the report.
 - The report's line `Idle calls besides held waits` for each seat. The expected value is `none`.
 - The report's line `Calls after the scene ended` for each seat. The expected value is `none` or one call, the one that reads the ending: when the GM narrates the end, the table tells every seat that there is nothing more to wait for, in the GM's answer and in what each other seat's wait returns. More calls than that, which the report flags as `more than the one call that reads the ending`, are a client that kept calling with nothing to act on. They count against spending no idle model call, and they stop that client's run, as under **Stop** above.

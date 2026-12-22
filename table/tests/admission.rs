@@ -704,7 +704,7 @@ fn the_check_names_every_key_the_table_writes_into_the_seats_settings() {
 }
 
 #[test]
-fn a_claude_code_seat_plays_on_opus_at_high_effort_whether_fresh_or_resumed() {
+fn a_claude_code_seat_plays_on_opus_5_6_by_its_full_name_at_high_effort_whether_fresh_or_resumed() {
     let machine = Machine::new().confirmed();
     let (launch, folder) = (machine.launch_file(), machine.folder());
     let seat = seat(&machine, &launch, &folder);
@@ -718,7 +718,8 @@ fn a_claude_code_seat_plays_on_opus_at_high_effort_whether_fresh_or_resumed() {
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        for wanted in [["--model", "opus"], ["--effort", "high"]] {
+        // The full name: an alias, such as `opus`, does not hold a seat to one version.
+        for wanted in [["--model", "claude-opus-5-6"], ["--effort", "high"]] {
             assert!(
                 args.windows(2).any(|pair| pair == wanted),
                 "{wanted:?} in {args:?}"
@@ -777,7 +778,7 @@ fn the_readiness_check_tells_the_owner_the_model_and_effort_each_clients_seats_p
     for (ready, line) in [
         (
             &claude,
-            "Every seat's session plays on opus at high effort.",
+            "Every seat's session plays on claude-opus-5-6 at high effort.",
         ),
         (
             &codex,

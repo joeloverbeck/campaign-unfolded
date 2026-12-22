@@ -281,8 +281,9 @@ impl Selection {
         };
     }
 
-    /// Whether what had focus when the selection began is a note of the journal.
-    fn began_in_journal(&self, notes: &Query<(), With<NoteField>>) -> bool {
+    /// Whether what had focus when the selection began is a note of the journal: false once
+    /// the selection has ended.
+    pub fn began_in_journal(&self, notes: &Query<(), With<NoteField>>) -> bool {
         self.returns.as_ref().is_some_and(|(entity, name)| {
             notes.contains(*entity)
                 || name
