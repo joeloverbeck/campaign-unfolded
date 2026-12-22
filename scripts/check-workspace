@@ -24,9 +24,8 @@ fi
 
 # A change to the seats' launch profile sources or stand-in checks runs each affected
 # client's check against stand-in models, where that client is installed: Codex's beside the
-# tests, and Claude Code's after them.
-# CI has neither client, so it skips this; the launcher still refuses a profile whose check
-# is not recorded. The bridge's role instructions and tool names are written into each
+# tests, and Claude Code's after them. CI has neither client, so it skips this; the launcher
+# still refuses a profile whose check is not recorded. The bridge's role instructions and tool names are written into each
 # profile. A client past its pin would fail that check after every test had run, so it is
 # refused here, first.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
@@ -127,9 +126,9 @@ cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
 # own failed every test of the sitting (#105's review).
 cargo build --locked -p campaign-table
 # The Codex check holds one wait for five minutes, so it runs beside the tests: on
-# 2026-12-22 that took 7 minutes 54 seconds where one after the other took 14 minutes 5
-# seconds (#162). Every test program is built first. Cargo lets another build start while
-# tests run, and one then would replace the table's programs under the tests that start them.
+# 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
+# (#162). Every test program is built first. Cargo lets another build start while tests
+# run, and one then would replace the table's programs under the tests that start them.
 if [[ " ${changed[*]} " == *" codex "* ]]; then
   echo "check-workspace: codex's launch profile or stand-in checks changed; running scripts/check-clients codex --no-record beside the tests"
   cargo test --locked "${packages[@]}" --no-run
@@ -137,7 +136,8 @@ if [[ " ${changed[*]} " == *" codex "* ]]; then
   source scripts/lib/side-by-side.sh
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
     scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || {
-    end_left_windows || true
+    # The last line names the failed part, after what the sweep says too.
+    end_left_windows || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
     exit 1
   }
 else

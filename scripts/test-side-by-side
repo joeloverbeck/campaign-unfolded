@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cases for scripts/lib/side-by-side.sh, on stand-in commands: that a fault in either part,
 # or in both, fails the whole and is named last, that each part's output is kept apart, that
-# both parts run at once, and that an interrupt leaves nothing running. It takes a few
-# seconds and builds nothing; scripts/check-workspace runs it.
+# both parts run at once, and that a signal to the script ends all that runs below it. It
+# takes a few seconds and builds nothing; scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
