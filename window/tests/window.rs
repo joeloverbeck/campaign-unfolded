@@ -2858,6 +2858,19 @@ fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_chan
         assert!(note_texts(&seat.looks("text-larger")).is_empty());
         let undone = seat.keys("Enter");
         assert_eq!(note_texts(&undone), [format!("{text}wheel")], "{size}");
+        // So does the line that starts a note, pressed and let go elsewhere, so that it has
+        // the focus and starts none.
+        let pressed = seat.ask(&json!({"op": "drag", "revision": undone["revision"],
+                                       "component": "journal:write", "button": "left",
+                                       "x": 0.0, "y": -100.0}));
+        assert_eq!(pressed["status"], "dragged", "{pressed:#}");
+        for response in [seat.settled(), seat.looks("text-smaller")] {
+            let focus = &response["observation"]["composer"]["focus"];
+            assert_eq!(focus, "journal:write", "{size}");
+            assert_eq!(notes(&response).len(), 1, "{size}");
+        }
+        let begun = seat.keys("Enter");
+        assert_eq!(note_texts(&begun)[1..], [""], "{size}");
         assert_eq!(folds, if size == "1280x720" { 2 } else { 0 }, "{size}");
     }
 }
