@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Cases for scripts/lib/set-apart.sh, on a crate of its own that Cargo builds in about a
+# second: that its two commands run each test of the whole once between them, that a test
+# that fails fails the command that runs it and no other, and that a name which is not one
+# test file's is refused. scripts/check-workspace runs it.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=SCRIPTDIR/lib/set-apart.sh
+source scripts/lib/set-apart.sh
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+export CARGO_TARGET_DIR=$work/target
+failed=false
+wrong() {
+  echo "error: set_apart $1; it printed:" >&2
+  cat "$work/printed" >&2
+  failed=true
+}
+
+# One test in each kind of program Cargo runs, and a program of the same name as the test
+# file that is set apart, whose own test belongs to the rest.
+mkdir -p "$work/src/bin" "$work/tests"
+cat >"$work/Cargo.toml" <<'TOML'
+[package]
+name = "cases"
+edition = "2024"
+
+[workspace]
+TOML
+cat >"$work/src/lib.rs" <<'RUST'
+//! ```
+//! // A documentation test.
+//! ```
+#[test]
+fn in_the_library() {}
+RUST
+cat >"$work/src/bin/long.rs" <<'RUST'
+fn main() {}
+#[test]
+fn in_the_program_long() {}
+RUST
+for name in long short; do
+  cat >"$work/tests/$name.rs" <<RUST
+#[test]
+fn in_$name() {
+    assert!(std::env::var_os("FAIL").is_none_or(|name| name != "$name"));
+}
+RUST
+done
+
+# Run the command $3... with the test of the file $1 failing, and expect the exit status $2,
+# and that it ran the tests that $work/expected names.
+case_of() {
+  local fail=$1 expected=$2 status=0
+  shift 2
+  FAIL=$fail "$@" --no-fail-fast >"$work/printed" 2>&1 || status=$?
+  [[ $status -eq $expected ]] || wrong "gave a command that exited $status, not $expected, with a failing test in '$fail'"
+  sed -nE 's/^test (.*) \.\.\. .*/\1/p' "$work/printed" | sort \
+    | diff -u --label expected --label run <(sort "$work/expected") - >&2 \
+    || wrong "gave a command that runs other tests"
+}
+set_apart long --manifest-path "$work/Cargo.toml" 2>"$work/printed"
+echo in_long >"$work/expected"
+case_of '' 0 "${apart[@]}"
+case_of long 101 "${apart[@]}"
+case_of short 0 "${apart[@]}"
+printf '%s\n' in_short in_the_library in_the_program_long 'src/lib.rs - (line 1)' >"$work/expected"
+case_of '' 0 "${rest[@]}"
+case_of long 0 "${rest[@]}"
+case_of short 101 "${rest[@]}"
+
+if (set_apart longer --manifest-path "$work/Cargo.toml") >"$work/printed" 2>&1; then
+  wrong "took a name that no test file has"
+fi
+
+if $failed; then exit 1; fi
+echo "test-set-apart: passed"
