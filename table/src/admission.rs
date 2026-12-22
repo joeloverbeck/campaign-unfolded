@@ -84,7 +84,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.354",
+        version: "2.1.355",
         model: "opus",
         effort: "high",
     },
