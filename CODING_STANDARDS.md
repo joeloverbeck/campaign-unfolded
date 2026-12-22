@@ -37,6 +37,14 @@ A test that puts a program in place and then runs it has another process write t
 
 Flag a test that writes a program with `std::fs::write` or `std::fs::copy` and runs it. A file that nothing runs may be written directly, and so may a program of `table/tests/codex_live.rs`, which runs its checks one after another.
 
+## What must survive play is tried against all of play
+
+A test that something of the owner's survives while the table plays, such as the focus, a caret, typed keys, a selection or a place in a list, goes through each event that draws the composer or the page again: a beat opening, the owner's say being had, a question and its answer, a check, the scene's end, and a change of theme, text size or window size. An arriving entry alone draws neither again. A test of a list that scrolls starts with the list full.
+
+Spec #105 asked that typing in a note while entries arrive lose no key. Its test had another seat pass, and passed, while an opening beat took the caret and the keys (0b8d535). No test wrote in a full journal, and the owner met the line being written going out of sight (ef8acac). `a_note_being_written_keeps_every_key_typed_while_the_table_plays_on` in `window/tests/window.rs` goes through the table's events.
+
+Flag a test of such a claim that tries one event, and a test of a scrolling list that never fills it.
+
 ## A picture that stands beside a study is taken at the study's size
 
 A picture offered as evidence that the window matches an approved study is taken at the study's own size, and the reviewer compares their proportions: how much of the window the conversation and each panel take, and the size of the text. Spec #40's window was accepted on 27 pictures at 1280×720 and 1920×1080 (#56), beside studies drawn at 3072×1728. Nobody noticed that on the owner's display the conversation took about half the approved width at the starting text size, and 78% of it at the largest.

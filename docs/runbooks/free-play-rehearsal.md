@@ -1,21 +1,21 @@
 # Live run: a private sitting at the window
 
-This is the procedure for [ticket #118](https://github.com/joeloverbeck/campaign-unfolded/issues/118), step 2 of the proof of [a sitting at the window from start to stop](https://github.com/joeloverbeck/campaign-unfolded/issues/105): the owner plays one of their four PCs in a new private situation, started with [the one command](../../README.md#sit-at-the-window-with-one-command), and agent seats play the GM and the other three. The owner plays, and an agent does the rest. Run it only under the owner's activation of that step, since every seat's turn spends the owner's subscription.
+This is the procedure for a private sitting: the owner plays one of their four PCs in a new private situation, started with [the one command](../../README.md#sit-at-the-window-with-one-command), and agent seats play the GM and the other three. The owner plays, and an agent does the rest. Run it only under the owner's activation of the ticket that asks for it, since every seat's turn spends the owner's subscription.
 
-It was written for [#56](https://github.com/joeloverbeck/campaign-unfolded/issues/56), whose rehearsal of 2026-12-16 was played with a console beside the window. The tests still play that way, and only a rehearsal that uses it needs [its section](#the-older-route-from-the-console).
+[#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118) was played by it on 2026-12-22, as [its report](https://github.com/joeloverbeck/campaign-unfolded/issues/118#issuecomment-7960061257) says. It was written for [#56](https://github.com/joeloverbeck/campaign-unfolded/issues/56), whose rehearsal of 2026-12-16 was played with a console beside the window. The tests still play that way, and only a rehearsal that uses it needs [its section](#the-older-route-from-the-console).
 
 | | |
 | --- | --- |
-| **Decision** | Whether this is how the owner wants to sit down, keep track, leave and return. Closing #118 is the owner's acceptance. |
+| **Decision** | What the ticket asks the owner to judge. #118 asked whether this is how they want to sit down, keep track, leave and return. |
 | **Why live** | The tests play the public sample with stand-in clients, and [#117's run](window-sitting.md) showed that both real clients start, continue and close this way. Only the owner, playing an adventurer they wrote, can judge it. |
-| **Burden** | The owner's ceiling: about 90 minutes at the window, both parts of the sitting together. A rerun after a repair is a new activation. |
+| **Burden** | The owner's ceiling, which the ticket names. #118's was about 90 minutes at the window, both parts of the sitting together. A rerun after a repair is a new activation. |
 | **Stop** | The first of [what stops the run](#what-stops-the-run). |
 
-The table is `sitting-118`. Its store is the one that name gives, `~/.local/share/campaign-unfolded/sitting-118.sqlite`, with the journal, the drafts and the seats' records beside it. It has a history of its own: the expedition's authored opening stays unused, and no event reaches campaign history. The archive, the situation file, the store and every record stay outside the checkout, and the table refuses an archive, a situation or a store inside it.
+Each sitting has a table of its own, named for its ticket, such as `sitting-118`. Its store is the one that name gives, `~/.local/share/campaign-unfolded/sitting-118.sqlite` for that one, with the journal, the drafts and the seats' records beside it. It has a history of its own: the expedition's authored opening stays unused, and no event reaches campaign history. The archive, the situation file, the store and every record stay outside the checkout, and the table refuses an archive, a situation or a store inside it.
 
 ## The owner's steps
 
-The agent hands over each step on its own, when it is due, with the capitals filled in: `CHECKOUT` and `SITUATION` by their full paths, `MINE` by the seat of the owner's character, and each `OTHER` and `CLIENT` by another character's seat and `claude` or `codex`. In #56 one long hand-over buried how to stop, and four sessions stayed open.
+The agent hands over each step on its own, when it is due, with the capitals filled in: `CHECKOUT` and `SITUATION` by their full paths, `TABLE` by the table's name, `QUESTION` by what the ticket asks them to judge, `MINE` by the seat of the owner's character, and each `OTHER` and `CLIENT` by another character's seat and `claude` or `codex`. In #56 one long hand-over buried how to stop, and four sessions stayed open.
 
 ### 1. Agree, and check the accounts
 
@@ -47,7 +47,7 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 >
 > ```sh
 > cd CHECKOUT
-> target/debug/campaign --set-up sitting-118 --rehearsal SITUATION --play MINE \
+> target/debug/campaign --set-up TABLE --rehearsal SITUATION --play MINE \
 >   --hand-over gm=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT
 > ```
 >
@@ -86,7 +86,7 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 
 *After the sitting.*
 
-> Is this how you want to sit down, keep track, leave and return? Write your judgement down privately, and tell me only what you want on the ticket. Closing #118 is your acceptance.
+> QUESTION Write your judgement down privately, and tell me only what you want on the ticket. Closing it is your acceptance.
 
 ### If something goes wrong
 
@@ -102,6 +102,7 @@ Stop at the first of these, at any point. Record privately what happened and how
 
 - **A refused preparation.** `--prepare-rehearsal` refuses a situation it cannot play, and `campaign` refuses a missing archive, or an archive or situation changed since preparation. A refusal names positions, counts and paths, never the party's words. Fix what the situation file can fix and prepare again. A refusal you cannot fix there stops the run.
 - **A client that is not ready.** `--readiness`, `campaign` or the launcher reports it, or a client asks to sign in or to update during the run, which [the watch](#watch-the-clients-windows) shows.
+- **A seat on another model or effort** than `readiness.txt` gives it, which [Which models answered](#which-models-answered) shows within minutes of the start. Ask the owner to press **Leave for now**.
 - **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context.** Each seat is inspected once its session has first called the table. In a sitting, a failed inspection closes every client and the window says that the sitting has stopped. With `scripts/seat-windows`, `open` prints that the inspection failed, and you stop the run yourself. Inspect each seat again [after the run](#after-the-run). An inspection finds only passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when someone reads one.
 - **The expedition's opening anywhere:** in the situation file, at the window or in the record. No seat is given the archive's `gm` folder, or any shared document `common` does not name. The inspection finds a passage of the `gm` folder, but not one of the `shared` folder, and only the owner can recognise the opening retold.
 - **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. An offer is not a stop while extra usage is off: nobody takes it, and you record which seat had one and when, and go on.
@@ -109,10 +110,10 @@ Stop at the first of these, at any point. Record privately what happened and how
 
 ## Before the sitting
 
-These are the agent's, from the checkout, on merged `main`. #118's review is merged and the owner has seen the pictures of the running window. Begin each command with these, since an agent's shell can forget them:
+These are the agent's, from the checkout, on merged `main`, once the ticket's own work is merged. Begin each command and script below with these, since an agent's shell can forget them, with the ticket's number for `NUMBER`:
 
 ```sh
-data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
+table=sitting-NUMBER data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-$table
 ```
 
 ### Make both clients ready
@@ -135,7 +136,7 @@ data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
 ### Prepare privately
 
 1. Run the [party archive inventory](../foundation/private-data.md#inspecting-a-private-party-archive) on the archive the owner designates. It must pass.
-2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), for example `~/.local/share/campaign-unfolded/rehearsal/sitting-118.json`. Choose a new situation, neither #56's nor one the speech samples answer. The owner sees its framing and nothing else of it. Its shape, with placeholders:
+2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), at `$data/rehearsal/$table.json`. Choose a new situation, neither an earlier sitting's nor one the speech samples answer. The owner sees its framing and nothing else of it. Its shape, with placeholders:
 
    ```json
    {
@@ -175,11 +176,11 @@ data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
 3. Prepare it at the store that the table's name gives:
 
    ```sh
-   SITUATION=~/.local/share/campaign-unfolded/rehearsal/sitting-118.json
-   target/debug/campaign-table --prepare-rehearsal "$SITUATION" --store "$data/sitting-118.sqlite"
+   SITUATION=$data/rehearsal/$table.json
+   target/debug/campaign-table --prepare-rehearsal "$SITUATION" --store "$data/$table.sqlite"
    ```
 
-   It says `The rehearsal is prepared for free play:` with counts, and shows no title, heading or passage. It records the SHA-256 of the archive and of the situation in `sitting-118.prepared.json`, beside the store. After a change to either file, prepare again. Once the table has been played, a changed preparation needs a table of another name.
+   It says `The rehearsal is prepared for free play:` with counts, and shows no title, heading or passage. It records the SHA-256 of the archive and of the situation in `$table.prepared.json`, beside the store. After a change to either file, prepare again. Once the table has been played, a changed preparation needs a table of another name.
 
 ### Set the table up
 
@@ -187,7 +188,7 @@ data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
 2. `--set-up` also starts the sitting, so the owner runs it, as [step 3](#3-start). Fill in the line and try it without a display first:
 
    ```sh
-   env -u DISPLAY target/debug/campaign --set-up sitting-118 --rehearsal "$SITUATION" --play MINE \
+   env -u DISPLAY target/debug/campaign --set-up "$table" --rehearsal "$SITUATION" --play MINE \
      --hand-over gm=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT
    ```
 
@@ -198,17 +199,18 @@ data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
 
 - Until the scene has ended, build nothing, pull nothing and run no other agent. The sitting runs the checkout's programs, and agents spend the same weekly limit.
 - Before you hand over step 3, and again before step 6, start [the watch on the clients' windows](#watch-the-clients-windows). Otherwise leave those windows alone: attach to none, type in none and print none.
+- Within five minutes of each start, run [Which models answered](#which-models-answered). Every handed-over seat must have a line with replies, all by its own model. In #118 the GM asked for the wrong Opus from its first reply, and played an hour on it before anyone looked.
 - Leave the journal and the drafts alone. The journal is the owner's, and no agent opens it.
 - Note when the owner starts, leaves, returns and ends, in UTC.
 - When the owner has left, run [Nothing left running](#nothing-left-running) and [Each seat's inspection](#each-seats-inspection). Then hand over step 6, and step 7 as a message of its own.
 
 ### Watch the clients' windows
 
-The clients run where nobody sees them, and a client that stops at a prompt of its own only looks slow at the table. This loop reads each client's window about once a minute, touches nothing and calls no model. It prints the time, the seat and the kind of prompt, and none of the window's words, which would spoil the scene for an owner who reads your output. Run it in Bash as a background task that wakes you at each line, such as Claude Code's Monitor:
+The clients run where nobody sees them, and a client that stops at a prompt of its own only looks slow at the table. This loop reads each client's window about once a minute, touches nothing and calls no model. It prints the time, the seat and the kind of prompt, and none of the window's words, which would spoil the scene for an owner who reads your output. Run it in Bash as a background task that wakes you at each line, such as Claude Code's Monitor, which ends after 30 minutes at most, so start it again each time it does:
 
 ```sh
 looks() {
-  for server in "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"/seats-sitting-118-*; do
+  for server in "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"/seats-"$table"-*; do
     on=(tmux -L "${server##*/}")
     "${on[@]}" list-windows -a -F '#{window_id} #{window_name}' 2>/dev/null |
       while read -r window seat; do
@@ -252,11 +254,11 @@ Run these once the owner has closed the window. Each writes what it finds to `$R
 
 ```sh
 for p in /proc/[0-9]*; do
-  { tr '\0' '\n' < "$p/environ" | grep -qE '^HOME=.*/sitting-118[.]seats/' &&
+  { tr '\0' '\n' < "$p/environ" | grep -qE "^HOME=.*/${table}[.]seats/" &&
       echo "still runs: ${p#/proc/} $(cat "$p/comm")"; } 2>/dev/null
 done
 pgrep -x -a 'campaign|campaign-seat|campaign-window'
-for server in /tmp/tmux-"$(id -u)"/seats-sitting-118-*; do
+for server in "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"/seats-"$table"-*; do
   tmux -L "${server##*/}" list-windows -a 2>/dev/null
 done
 ```
@@ -266,7 +268,7 @@ It must print nothing. The first loop finds the seats' clients and their tool se
 ### Each seat's inspection
 
 ```sh
-for file in "$data"/sitting-118.*.seat; do
+for file in "$data/$table".*.seat; do
   seat=$(basename "$file" .seat)
   if target/debug/campaign-seat --inspect "$file" > "$RECORD/inspect-$seat.txt" 2>&1
   then echo "$seat: passed"; else echo "$seat: FAILED"; fi
@@ -278,7 +280,7 @@ Every seat must pass, and there must be a line for each of the four. A report qu
 ### What woke each seat
 
 ```sh
-target/debug/campaign-table --waits --store "$data/sitting-118.sqlite" > "$RECORD/waits.txt"
+target/debug/campaign-table --waits --store "$data/$table.sqlite" > "$RECORD/waits.txt"
 ```
 
 Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat. `--beats` reports the public scene alone, so a private sitting has no report by beats.
@@ -287,45 +289,54 @@ Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat
 
 ```sh
 jq -r '"\(.archive_sha256)  \(.archive)\n\(.situation_sha256)  \(.situation)"' \
-  "$data/sitting-118.prepared.json" | sha256sum --check --quiet && echo "archive and situation unchanged"
+  "$data/$table.prepared.json" | sha256sum --check --quiet && echo "archive and situation unchanged"
 command claude --version; command codex --version
-find "$data" -maxdepth 1 -name '*.sqlite' -newer "$RECORD/before" ! -name sitting-118.sqlite
+find "$data" -maxdepth 1 -name '*.sqlite' -newer "$RECORD/before" ! -name "$table.sqlite"
 ```
 
 The versions must be those in `readiness.txt`: a client can update itself during a run without asking. The last command must name no store: no other table's history changed.
 
 ### Which models answered
 
+Run it during the run too, as [During the sitting](#during-the-sitting) says. It prints one line for each conversation of each seat, and none of its words.
+
 ```sh
-for talk in "$data"/clients/claude/projects/*-sitting-118-seats-*/*.jsonl; do
-  seat=$(basename "$(dirname "$talk")")
-  jq -rs --arg seat "${seat##*-seats-}" '
-    (map(select(.type == "assistant" and .message.model != "<synthetic>"))
+for talk in "$data"/clients/claude/projects/*-"$table"-seats-*/*.jsonl; do
+  seat=${talk%/*}
+  jq -nrR --arg seat "${seat##*-seats-}" '[inputs | fromjson?] as $rows
+    | ($rows | map(select(.type == "assistant" and .message.model != "<synthetic>"))
       | unique_by(.message.id) | group_by([.message.model, .effort])
       | map("\(.[0].message.model) at \(.[0].effort) (\(length))") | join(", ")) as $replies
-    | (map(select(.type == "cost-state") | .modelUsage | keys[]) | unique | join(", ")) as $totals
-    | "\($seat): replies by \($replies); totals name \(if $totals == "" then "none kept" else $totals end)"
+    | ($rows | map(select(.type == "cost-state") | .modelUsage | keys[]) | unique | join(", ")) as $totals
+    | "Claude Code, \($seat): replies by \($replies); \($rows | map(select(.type == "ai-title")) | length) titles; totals name \(if $totals == "" then "none kept" else $totals end)"
   ' "$talk"
 done
+find "$data/clients/codex/seats" -path "*/$table.*/sessions/*" -name 'rollout-*.jsonl' |
+  while read -r talk; do
+    seat=${talk#*/codex/seats/"$table".}
+    jq -nrR --arg seat "${seat%%/*}" '[inputs | fromjson? | select(.type == "token_usage_record") | .payload]
+      | unique_by(.response_id) | group_by(.model) | map("\(.[0].model) (\(length))") | join(", ")
+      | "Codex, \($seat): replies by \(.)"' "$talk"
+  done
 ```
 
-It prints one line for each conversation of each Claude Code seat, and none of its words. A seat with one conversation went on with its own session when the owner came back. Confirm two things on the subscription ([what the pin moves rested on](../agents/pin-moves.md)):
+Every handed-over seat must have a line with replies. A seat with one conversation went on with its own session when the owner came back. Claude Code records the model that answered, and Codex the one it asked.
 
-- **Opus 5.6 at high effort.** Every reply must be by `claude-opus-5-6 at high`. Anything else is a finding. In the sitting of 2026-12-22 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](../what-clients-do-at-a-seat.md#the-versions-the-table-admits) until the break. The profile has named the model in full since, which no live run has yet shown to hold.
-- **No Haiku.** The totals must name `claude-opus-5-6` alone, as those of that sitting named no Haiku model: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). `none kept` leaves it unknown.
+- **The seat's own model.** Every reply must be by the model that `readiness.txt` gives the seat, and at its effort on Claude Code. Anything else [stops the run](#what-stops-the-run). In #118 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](../what-clients-do-at-a-seat.md#the-versions-the-table-admits) until the break. It has named the model in full since, which no live run has yet shown to hold.
+- **No call beside the turns.** A Claude Code seat must have 0 titles, and its totals must name its own model alone: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). The totals alone do not show it, since a call to the seat's own model would not stand out there. They are kept as the client ends, so `none kept` is expected while it runs.
 
-Then bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with both answers.
+After the run, bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with both answers.
 
 ## What to record
 
 **Privately**, in `$RECORD`: the date, the table's commit (`git rev-parse HEAD`), the four outputs above, anything that stopped the run, and the owner's judgement if they want it kept there.
 
-**On #118**, naming no character, situation or passage:
+**On the ticket**, naming no character, situation or passage:
 
 - each client's version, model and effort, before and after, and that the owner checked each account, with the date;
 - when the owner started, left, returned and ended;
 - the inspections, the processes left running, any wake outside the listed events, and whether the archive's digest and the other tables stayed as they were;
-- the models that answered in each Claude Code seat's conversations and the models in their totals;
+- the models that answered at each seat, and the titles and totals of each Claude Code seat's conversations;
 - any warning, update, offer or stop, with its reason;
 - what the owner chooses to report of their judgement.
 
