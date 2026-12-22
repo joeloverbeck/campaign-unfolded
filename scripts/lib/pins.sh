@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The table's pin of a client, as `PINNED` in table/src/admission.rs gives it. Sourced by
-# scripts/check-clients, scripts/check-workspace and scripts/compare-claude-versions from
-# the checkout's root.
+# scripts/check-clients, scripts/check-pins, scripts/check-workspace and
+# scripts/compare-claude-versions from the checkout's root.
 
 # Print the version pinned for client $1, claude or codex.
 pin_of() {

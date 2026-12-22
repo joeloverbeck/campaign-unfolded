@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Cases for scripts/lib/compare-variables, on made-up strings: each fault that #146 dealt
+# with, and the words for a release with no plain change (#151's retro). It needs no
+# network and no client; scripts/check-workspace runs it.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+failed=false
+
+# Compare the strings $3 of release $1 with the strings $4 of release $2, each word a line
+# of its own, and expect the output on standard input.
+case_of() {
+  tr ' ' '\n' <<< "$3" > "$work/old"
+  tr ' ' '\n' <<< "$4" > "$work/new"
+  cat > "$work/expected"
+  scripts/lib/compare-variables "$1" "$2" "$work/old" "$work/new" "$work/new-only" > "$work/printed"
+  if ! diff -u --label expected --label printed "$work/expected" "$work/printed"; then
+    echo "error: compare-variables says something else from $1 to $2" >&2
+    failed=true
+  fi
+}
+
+# Two names that share a prefix are no cut of one name, and a name is not left out because
+# the other release holds it inside a longer one.
+case_of 1.0.1 1.0.2 \
+  "aCLAUDE_CODE_KEPT_NAMEzz bCLAUDE_CODE_ENABLE_XAAz cCLAUDE_CODE_ROUTEPSModule dCLAUDE_CODE_TIMED_MODELz eCLAUDE_CODE_BOTHz" \
+  "aCLAUDE_CODE_KEPT_NAMEThis CLAUDE_CODE_KEPT_NAME. bCLAUDE_CODE_ENABLE_DEPRECATED_ADVISORz cCLAUDE_CODE_ROUTEPYTHONPATHz dCLAUDE_CODE_TIMED_MODELz CLAUDE_CODE_TIMED_MODEL_V2z eCLAUDE_CODE_BOTHz" \
+  << 'OUT'
+Environment variables only in 1.0.2: CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR CLAUDE_CODE_TIMED_MODEL_V2
+  May be a cut, not a change: CLAUDE_CODE_KEPT_NAMET (CLAUDE_CODE_KEPT_NAME and what follows it)
+  May be a cut, not a change: CLAUDE_CODE_ROUTEPYTHONPATH (one name with CLAUDE_CODE_ROUTEPSM)
+Environment variables gone from 1.0.2: CLAUDE_CODE_ENABLE_XAA
+  May be a cut, not a change: CLAUDE_CODE_ROUTEPSM (one name with CLAUDE_CODE_ROUTEPYTHONPATH)
+OUT
+
+# A name that one release holds only inside a longer name, either way round. With no plain
+# change beside it, the line says that there are names below: a bare "none" was copied into
+# a pin move's record as "None is gone".
+case_of 1.0.3 1.0.4 \
+  "aCLAUDE_CODE_OLD_NAMEz bCLAUDE_CODE_NEW_NAME_MSz cCLAUDE_CODE_USE_z dCLAUDE_CODE_CUTSz eCLAUDE_CODE_SHORTz" \
+  "aCLAUDE_CODE_OLD_NAME_V2z bCLAUDE_CODE_NEW_NAME_MSz CLAUDE_CODE_NEW_NAMEz cCLAUDE_CODE_USE_z CLAUDE_CODE_USE_FOOz dCLAUDE_CODE_CUTSThis eCLAUDE_CODE_SHORTz" \
+  << 'OUT'
+Environment variables only in 1.0.4: CLAUDE_CODE_OLD_NAME_V2 CLAUDE_CODE_USE_FOO
+  May be a cut, not a change: CLAUDE_CODE_CUTST (CLAUDE_CODE_CUTS and what follows it)
+  In 1.0.3 only inside a longer name: CLAUDE_CODE_NEW_NAME (CLAUDE_CODE_NEW_NAME_MS)
+Environment variables gone from 1.0.4: none for certain; look these up:
+  In 1.0.4 only inside a longer name: CLAUDE_CODE_OLD_NAME (CLAUDE_CODE_OLD_NAME_V2)
+OUT
+
+# A name listed apart already is no half of a pair of cuts.
+case_of 1.0.6 1.0.7 \
+  "aCLAUDE_CODE_END_z bCLAUDE_CODE_SOMEz" \
+  "aCLAUDE_CODE_END_CMD64_z bCLAUDE_CODE_SOMEz cCLAUDE_CODE_ENABLE_DEPRECATED_ADVISORz" \
+  << 'OUT'
+Environment variables only in 1.0.7: CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR CLAUDE_CODE_END_CMD64_
+Environment variables gone from 1.0.7: none for certain; look these up:
+  In 1.0.7 only inside a longer name: CLAUDE_CODE_END_ (CLAUDE_CODE_END_CMD64_)
+OUT
+
+# Nothing changed: a bare "none", both ways.
+case_of 1.0.8 1.0.9 "aCLAUDE_CODE_BOTHz" "bCLAUDE_CODE_BOTHz" << 'OUT'
+Environment variables only in 1.0.9: none
+Environment variables gone from 1.0.9: none
+OUT
+
+if $failed; then exit 1; fi
+echo "test-compare-variables: passed"

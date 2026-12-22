@@ -65,6 +65,10 @@ const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 /// The variable that turns off the client's request for a name for each session, which the
 /// control leaves out.
 const TITLE: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
+/// What a seat's turns ask for. The profile names a model by an alias, `opus`, whose model
+/// each release settles: 2.1.354 moved it from Opus 5.5 to Opus 5.6. When a pin move turns
+/// this red, record the new model and tell the owner, then change it here.
+const PLAYS_ON: &str = "claude-opus-5-6 at high effort";
 /// How long the check watches a session after its turn for a model call nobody asked for.
 /// Against the fake server, 2.1.346 asked for a suggestion 0.05 seconds after the turn.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -210,6 +214,13 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     .unwrap();
     let turns = main_turns(&requests);
     let first = turns.first().expect("A turn reached the model");
+    for turn in &turns {
+        assert_eq!(
+            model_and_effort(turn),
+            PLAYS_ON,
+            "The seat's turn asks for another model or effort: see PLAYS_ON"
+        );
+    }
     let seats: Vec<String> = tool_names(Role::Pc)
         .iter()
         .map(|name| format!("mcp__campaign-seat__{name}"))
@@ -366,6 +377,11 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         .into_iter()
         .next()
         .expect("The resumed session reached the model");
+    assert_eq!(
+        model_and_effort(&back),
+        PLAYS_ON,
+        "The resumed seat's turn asks for another model or effort: see PLAYS_ON"
+    );
     let conversation = back["messages"].to_string();
     assert!(
         conversation.contains(OPENING) && conversation.contains(RESUMING),
@@ -527,6 +543,17 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
          whether the profile turns it off"
     );
     println!("Without {TITLE}=1, the client asked for a title: {titles:?}");
+
+    // The run passed: its requests are this release's, which the next pin move sets beside
+    // the next one's with `scripts/compare-claude-requests`. They are apart from the run's
+    // folder, which each run clears, so a run that fails leaves them as they were.
+    let release = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("pinned-claude-requests")
+        .join(Client::ClaudeCode.pin().version);
+    std::fs::create_dir_all(&release).unwrap();
+    for file in ["requests.json", "requests-title-control.json"] {
+        std::fs::copy(kept.join(file), release.join(file)).unwrap();
+    }
 }
 
 /// What each of `requests` last asked the model, shortened.

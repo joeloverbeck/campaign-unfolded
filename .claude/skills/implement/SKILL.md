@@ -10,6 +10,8 @@ If the user passes a ticket reference, fetch it (and its spec, if any) from the 
 
 Before any other step, read the rules the root instructions list for accepting or activating work.
 
+Run `scripts/check-pins`. When it names a client past its pin and the ticket may change a launch profile source, [move that pin](../../../docs/agents/clients.md#moving-a-pin) first.
+
 Call the Skill tool with "tdd" where possible, at pre-agreed seams. Show each new check red as step 2 of [`docs/agents/implementers.md`](../../../docs/agents/implementers.md) says.
 
 Run typechecking regularly and single test files regularly.
