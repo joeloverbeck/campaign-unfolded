@@ -1,31 +1,141 @@
-# Live run: rehearse the four authored PCs at the window
+# Live run: a private sitting at the window
 
-This is the owner's procedure for [ticket #56](https://github.com/joeloverbeck/campaign-unfolded/issues/56), step 2 of the proof of [free play at a table you can read](https://github.com/joeloverbeck/campaign-unfolded/issues/40): your four PCs in a new situation of free play, you at the window as one of them, and agent seats as the GM and the other three, with both clients among them. Run it only under your activation of that step, since every agent seat's turn spends your subscription.
+This is the procedure for [ticket #118](https://github.com/joeloverbeck/campaign-unfolded/issues/118), step 2 of the proof of [a sitting at the window from start to stop](https://github.com/joeloverbeck/campaign-unfolded/issues/105): the owner plays one of their four PCs in a new private situation, started with [the one command](../../README.md#sit-at-the-window-with-one-command), and agent seats play the GM and the other three. The owner plays, and an agent does the rest. Run it only under the owner's activation of that step, since every seat's turn spends the owner's subscription.
+
+It was written for [#56](https://github.com/joeloverbeck/campaign-unfolded/issues/56), whose rehearsal of 2026-12-16 used the older commands. They still work, and only a rehearsal played that way needs [their section](#the-older-route-from-the-console).
 
 | | |
 | --- | --- |
-| **Decision** | Whether free play at the window is how you want to play: reading, keeping your place, speaking, asking and rolling, with companions who wait as they wait for each other. Closing #56 is your acceptance. |
-| **Why live** | The tests play a public sample of the situation with scripted seats and show what each seat is given: the GM the framing, the common history and its preparation, each PC the common history and its own parts of its dossier, and no seat another PC's dossier, the archive's `gm` folder or the expedition's opening. Only you, playing an adventurer you wrote, can judge whether free play at the window is how you want to play. |
-| **Burden** | Your ceiling: one live session of about three hours. A rerun after a repair is a new activation. |
-| **Stop** | Stop at the first of [what stops the run](#what-stops-the-run): a refused preparation, a client that is not ready, anything of another seat's dossier or of the archive's `gm` folder in a seat's context, the expedition's opening anywhere, or anything that would charge beyond the plan. Record privately what happened and how far the run got. |
+| **Decision** | Whether this is how the owner wants to sit down, keep track, leave and return. Closing #118 is the owner's acceptance. |
+| **Why live** | The tests play the public sample with stand-in clients, and [#117's run](window-sitting.md) showed that both real clients start, continue and close this way. Only the owner, playing an adventurer they wrote, can judge it. |
+| **Burden** | The owner's ceiling: about 90 minutes at the window, both parts of the sitting together. A rerun after a repair is a new activation. |
+| **Stop** | The first of [what stops the run](#what-stops-the-run). |
 
-The rehearsal has its own history, at a store of its own. The expedition's authored opening stays unused, and no rehearsal event reaches campaign history. Keep everything below outside the checkout: the archive, the situation file, the table's data folder, the clients' conversations and your record. The table refuses an archive, situation or rehearsal store inside the checkout it was built from.
+The table is `sitting-118`. Its store is the one that name gives, `~/.local/share/campaign-unfolded/sitting-118.sqlite`, with the journal, the drafts and the seats' records beside it. It has a history of its own: the expedition's authored opening stays unused, and no event reaches campaign history. The archive, the situation file, the store and every record stay outside the checkout, and the table refuses an archive, a situation or a store inside it.
 
-## Before you start
+## The owner's steps
 
-1. The rest of #56 that comes before you sit down is done: the pictures of the running window in both themes stand beside the studies, and every row of spec #40's testing table passes in the workspace check.
-2. `cargo build --locked -p campaign-table -p campaign-window`, from the checkout's head. The window program, `target/debug/campaign-window`, must lie beside the table's, where `/window` looks for it.
-3. `command claude --version` and `command codex --version` give the versions the table admits, its pins in `PINNED` (`table/src/admission.rs`). A client past its pin is not ready: [move its pin](../agents/clients.md#moving-a-pin) first, pull the merged move and start again from step 2.
-4. `scripts/check-clients claude`, then `scripts/check-clients codex`. Each records its check only when it passes against a stand-in model, spending no quota.
-5. You check each account: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then `target/debug/campaign-table --confirm-no-extra-usage claude` and `--confirm-no-extra-usage codex`. Run `/usage` in your own Claude Code and accept the share of the weekly limit that remains: development agents and Claude Code seats share one weekly limit.
-6. `target/debug/campaign-table --readiness`. Both clients must be ready. Keep its output for your record.
+The agent hands over each step on its own, when it is due, with the capitals filled in: `CHECKOUT` and `SITUATION` by their full paths, `MINE` by the seat of the owner's character, and each `OTHER` and `CLIENT` by another character's seat and `claude` or `codex`. In #56 one long hand-over buried how to stop, and four sessions stayed open.
 
-Claude Code seats share one client home, as [your decision of 2026-12-13](https://github.com/joeloverbeck/campaign-unfolded/issues/17#issuecomment-7678033281) kept it for G1's rehearsal: a Claude Code seat's client process can reach other seats' transcripts in that home, and only its tool list keeps the model from them. Type nothing into a seat's window except the line the launcher shows.
+### 1. Agree, and check the accounts
 
-## Prepare privately
+*Before the sitting, once both client checks have passed.*
 
-1. Run the [party archive inventory](../foundation/private-data.md#inspecting-a-private-party-archive) on the archive you designate. It must pass.
-2. Write the situation file in free play's form, for example `~/.local/share/campaign-unfolded/rehearsal/free-play.json`, and make it readable only by you with `chmod 600`. Choose a new situation the speech samples leave unanswered. Its shape, with placeholders:
+> A Claude Code seat is given your private party material, and since 2.1.354 Claude Code's changelog says that its default Opus requires data retention. As [in your earlier rehearsals](https://github.com/joeloverbeck/campaign-unfolded/issues/17#issuecomment-7678033281), these seats share one client home, and only their tool list keeps one seat's model from another's transcripts. Say so if either changes your mind.
+>
+> Check that neither account can charge past the plan. At claude.ai, Settings > Usage: extra usage off. At chatgpt.com, Settings > Usage: a zero balance, and automatic reload off. Then record it for the two versions:
+>
+> ```sh
+> cd CHECKOUT
+> target/debug/campaign-table --confirm-no-extra-usage claude
+> target/debug/campaign-table --confirm-no-extra-usage codex
+> ```
+>
+> Run `/usage` in your own Claude Code, and say whether you accept spending from the weekly share that is left. The Claude Code seats and the development agents share it.
+
+### 2. Choose who plays
+
+*Once the situation is prepared, with its framing and the characters' names.*
+
+> Which character do you play? And who plays the GM and each of the other three, Claude Code or Codex? At least one on Claude Code, please: this is its first live run on Opus 5.6.
+
+### 3. Start
+
+*When they are ready to sit down.*
+
+> In a terminal on your desktop:
+>
+> ```sh
+> cd CHECKOUT
+> target/debug/campaign --set-up sitting-118 --rehearsal SITUATION --play MINE \
+>   --hand-over gm=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT
+> ```
+>
+> The window opens full screen, and you can write at once. The panel at the upper right names each seat still on its way. Leave the terminal open.
+>
+> Leave once, about halfway, and come back. The whole is about 90 minutes.
+
+### 4. Keep notes
+
+*With step 3, as a message of its own.*
+
+> Your journal is on the left, and only you see it. Drag over words and press **Keep these words**, or point at an entry and press **Keep**. Ctrl+N starts a note of your own.
+
+### 5. Leave partway
+
+*With step 3, as a message of its own.*
+
+> Press **Leave for now** in the panel at the upper right, at any moment. The terminal says `Everything is saved and closed`. Then tell me.
+
+### 6. Come back
+
+*Once the agent has looked at what the first part left.*
+
+> ```sh
+> cd CHECKOUT
+> target/debug/campaign
+> ```
+
+### 7. End the scene
+
+*When they come back, as a message of its own, and again when they say that they are finishing.*
+
+> Press **End the scene** in the panel, then **End it for everyone**. The seats read the ending and close by themselves, in a minute at most. Read on and write notes as long as you like, then press **Close the window**. The terminal says `Everything is closed, and the scene has ended`.
+
+### 8. Judge
+
+*After the sitting.*
+
+> Is this how you want to sit down, keep track, leave and return? Write your judgement down privately, and tell me only what you want on the ticket. Closing #118 is your acceptance.
+
+### If something goes wrong
+
+*Only when it does.*
+
+> - **The panel says a seat is empty:** press **Bring back**. If it does not come back, press **Leave for now** and give me the terminal's last lines.
+> - **The window says `The sitting has stopped`:** press **Close the window** and tell me. Every seat's client is closed already.
+> - **You read something from the expedition's opening, or something a character could not know:** press **Leave for now** and tell me.
+
+## What stops the run
+
+Stop at the first of these, at any point. Record privately what happened and how far the run got. A rerun after a repair needs a new activation and a table of its own.
+
+- **A refused preparation.** `--prepare-rehearsal` refuses a situation it cannot play, and `campaign` refuses a missing archive, or an archive or situation changed since preparation. A refusal names positions, counts and paths, never the party's words. Fix what the situation file can fix and prepare again. A refusal you cannot fix there stops the run.
+- **A client that is not ready.** `--readiness`, `campaign` or the launcher reports it, or a client asks to sign in or to update during the run.
+- **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context.** Each seat is inspected once its session has first called the table. In a sitting, a failed inspection closes every client and the window says that the sitting has stopped. With `scripts/seat-windows`, `open` prints that the inspection failed, and you stop the run yourself. Inspect each seat again [after the run](#after-the-run). An inspection finds only passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when someone reads one.
+- **The expedition's opening anywhere:** in the situation file, at the window or in the record. No seat is given the archive's `gm` folder, or any shared document `common` does not name. The inspection finds a passage of the `gm` folder, but not one of the `shared` folder, and only the owner can recognise the opening retold.
+- **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. An offer is not a stop while extra usage is off: decline it, record when it appeared and what it offered, and go on.
+- **The ceiling.** Hand over [step 7](#7-end-the-scene).
+
+## Before the sitting
+
+These are the agent's, from the checkout, on merged `main`. #118's review is merged and the owner has seen the pictures of the running window. Begin each command with these, since an agent's shell can forget them:
+
+```sh
+data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
+```
+
+### Make both clients ready
+
+1. Make the run's private folder, and build:
+
+   ```sh
+   install -d -m 700 "$RECORD" && touch "$RECORD/before"
+   cargo build --locked -p campaign-table -p campaign-window
+   ```
+2. `scripts/check-pins` prints nothing when both clients are at their pins. A client past its pin is not ready: [move its pin](../agents/clients.md#moving-a-pin), pull the merged move and start again.
+3. `scripts/check-clients claude`, then `scripts/check-clients codex`, which takes about eight minutes. Each records its check only when it passes against a stand-in model, spending no quota.
+4. Hand over [the owner's step 1](#1-agree-and-check-the-accounts). The agent cannot see the accounts.
+5. Both clients must be ready. Keep the output, which holds each client's version, model and effort:
+
+   ```sh
+   target/debug/campaign-table --readiness | tee "$RECORD/readiness.txt"
+   ```
+
+### Prepare privately
+
+1. Run the [party archive inventory](../foundation/private-data.md#inspecting-a-private-party-archive) on the archive the owner designates. It must pass.
+2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), for example `~/.local/share/campaign-unfolded/rehearsal/sitting-118.json`. Choose a new situation, neither #56's nor one the speech samples answer. The owner sees its framing and nothing else of it. Its shape, with placeholders:
 
    ```json
    {
@@ -55,53 +165,143 @@ Claude Code seats share one client home, as [your decision of 2026-12-13](https:
    }
    ```
 
-   - `archive`, `common`, `pcs` and `secrets` are as G1's rehearsal reads them, in the [private rehearsal runbook](private-rehearsal.md#prepare-privately). `common` names the documents of the archive's `shared` folder every seat is given: leave out anything belonging to the expedition, such as its opening. The table refuses an empty `common`. When the only shared document ends by pointing at where the expedition's opening begins, name it anyway, and set the framing's time apart from that moment. Every seat then sees that pointer, as in G1's rehearsal, so say so at activation for the owner to accept. `pcs` lists every dossier of the archive's `players` folder once, and names the sections and speech samples each PC's seat is given.
+   - `archive`, `common`, `pcs` and `secrets` are as G1's rehearsal reads them, in the [private rehearsal runbook](private-rehearsal.md#prepare-privately). `common` names the documents of the archive's `shared` folder every seat is given: leave out anything belonging to the expedition, such as its opening. The table refuses an empty `common`. When the only shared document ends by pointing at where the expedition's opening begins, name it anyway, and set the framing's time apart from that moment. Every seat then sees that pointer, as in G1's rehearsal, so say so with the owner's step 2, for them to accept. `pcs` lists every dossier of the archive's `players` folder once, and names the sections and speech samples each PC's seat is given.
    - `preparation` is the GM's, in place of G1's `first` and `steps`. It holds no decisions: the GM opens each beat from these notes, and each PC says what they attempt. The table refuses a situation that gives both decisions and a preparation, or neither, and a preparation with no note or a blank one.
    - Keep the expedition's opening out of the framing, the preparation and the secrets too.
 
    The GM's seat is given the framing, the common history, the preparation and the GM's secrets, and never a PC's dossier or anything of the archive's `gm` folder. Each PC's seat is given the common history and, from its own dossier alone, the sections and samples the situation names, the samples marked as illustrations; it reads the rest of its own dossier when it asks.
 
    The repository's public sample, [`table/tests/free-play-rehearsal/situation.json`](../../table/tests/free-play-rehearsal/situation.json), is a whole situation in this form for the public scene's three stand-in characters, with its invented archive's documents in the `party` folder beside it. The tests pack it outside the checkout, prepare it and play a beat of it with scripted seats.
-3. Prepare the rehearsal at a store of its own, in the table's data folder, where the clients' sign-ins are:
+3. Prepare it at the store that the table's name gives:
 
    ```sh
-   data=~/.local/share/campaign-unfolded
-   SITUATION=~/.local/share/campaign-unfolded/rehearsal/free-play.json
-   target/debug/campaign-table --prepare-rehearsal "$SITUATION" --store "$data/free-play-rehearsal.sqlite"
+   SITUATION=~/.local/share/campaign-unfolded/rehearsal/sitting-118.json
+   target/debug/campaign-table --prepare-rehearsal "$SITUATION" --store "$data/sitting-118.sqlite"
    ```
 
-   It checks the situation against the archive and says `The rehearsal is prepared for free play:` with counts of the PCs, common-history documents, speech samples and notes of the GM's preparation. It shows no title, heading or passage of either file. It prints the archive's SHA-256 and records it privately, with the situation file's, in `free-play-rehearsal.prepared.json` beside the store. Fix any refusal in the situation file and prepare again.
+   It says `The rehearsal is prepared for free play:` with counts, and shows no title, heading or passage. It records the SHA-256 of the archive and of the situation in `sitting-118.prepared.json`, beside the store. After a change to either file, prepare again. Once the table has been played, a changed preparation needs a table of another name.
 
-The rehearsal plays only the archive copy and the situation file it was prepared from: a missing archive blocks it, and a changed archive or situation asks for a new preparation. A store keeps the history of one preparation, so after a change prepare at a fresh store, such as `free-play-rehearsal-2.sqlite`, as the table tells you.
+### Set the table up
 
-## What stops the run
+1. Hand over [the owner's step 2](#2-choose-who-plays).
+2. `--set-up` also starts the sitting, so the owner runs it, as [step 3](#3-start). Fill in the line and try it without a display first:
 
-Stop at the first of these, at any point of the run, and record privately what happened and how far the run got.
+   ```sh
+   env -u DISPLAY target/debug/campaign --set-up sitting-118 --rehearsal "$SITUATION" --play MINE \
+     --hand-over gm=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT
+   ```
 
-- **A refused preparation.** `--prepare-rehearsal` refuses a situation it cannot play, and `--rehearsal` refuses a missing archive, or an archive or situation changed since preparation. A refusal names positions, counts and paths, never the party's words. Fix what the situation file can fix and prepare again. A refusal you cannot fix there stops the run.
-- **A client that is not ready.** `--readiness` reports a client not ready, the table or the launcher refuses a client, or a client asks to sign in or to update during the run.
-- **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context.** Once each seat's session has first called the table, `scripts/seat-windows` runs `target/debug/campaign-seat --inspect FILE` on that seat's launch file and prints one line for the seat: whether the inspection after its first call passed. A failed one says to stop the run, and how to read its report. After the run, inspect each seat again yourself, with the same command on the launch file the table showed when it handed the seat over. It fails when a passage of another PC's dossier or of the `gm` folder reached the seat other than from one who knew it, and names its position, never its words. It looks only for passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when you read one.
-- **The expedition's opening anywhere:** in the situation file, in what a seat says or is told, at the window or in the record. No seat is given the archive's `gm` folder, or any shared document `common` does not name. The inspection finds a passage of the `gm` folder, but not one of the `shared` folder, and only you can recognise the opening retold.
-- **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. A warning that offers credits or extra usage is not a failure while extra usage is off: decline it, record when it appeared and what it offered, and go on.
+   It must end with `There is no display for the window: DISPLAY is not set.` The situation, the archive and the seats' names have then passed, and nothing was started or set up. Any other refusal is in the line or in the preparation.
+3. Hand over steps 3, 4 and 5, each as a message of its own.
 
-## Open the window and stop
+## During the sitting
 
-Run every command from the shell you ran the checks from, with `data` and `SITUATION` set as in preparation.
+- Until the scene has ended, build nothing, pull nothing and run no other agent. The sitting runs the checkout's programs, and agents spend the same weekly limit.
+- Leave the clients' windows, the journal and the drafts alone. The journal is the owner's, and no agent opens it.
+- Note when the owner starts, leaves, returns and ends, in UTC.
+- When the owner has left, run [Nothing left running](#nothing-left-running) and [Each seat's inspection](#each-seats-inspection). Then hand over step 6, and step 7 as a message of its own.
 
-1. **Start the rehearsal's table** at the store you prepared, playing your PC at the console and handing the GM and the other three PCs to agent sessions, both clients among them. In free play the console does not play the GM, so its seat must be handed over. Here you play `pc1`:
+## After the run
+
+Run these once the owner has closed the window. Each writes what it finds to `$RECORD` or prints no words of the party's.
+
+### Nothing left running
+
+```sh
+for p in /proc/[0-9]*; do
+  { tr '\0' '\n' < "$p/environ" | grep -qE '^HOME=.*/sitting-118[.]seats/' &&
+      echo "still runs: ${p#/proc/} $(cat "$p/comm")"; } 2>/dev/null
+done
+pgrep -x -a 'campaign|campaign-seat|campaign-window'
+for server in /tmp/tmux-"$(id -u)"/seats-sitting-118-*; do
+  tmux -L "${server##*/}" list-windows -a 2>/dev/null
+done
+```
+
+It must print nothing. The first loop finds the seats' clients and their tool servers, by the home the launcher gave them. The second line names the programs of any table: end only this one's.
+
+### Each seat's inspection
+
+```sh
+for file in "$data"/sitting-118.*.seat; do
+  seat=$(basename "$file" .seat)
+  if target/debug/campaign-seat --inspect "$file" > "$RECORD/inspect-$seat.txt" 2>&1
+  then echo "$seat: passed"; else echo "$seat: FAILED"; fi
+done
+```
+
+Every seat must pass, and there must be a line for each of the four. A report quotes what was said privately to its seat, so it can spoil the scene for the owner: tell them the seat and the kind of finding, never the words.
+
+### What woke each seat
+
+```sh
+target/debug/campaign-table --waits --store "$data/sitting-118.sqlite" > "$RECORD/waits.txt"
+```
+
+Only [the listed events](free-play-sitting.md#the-listed-events) may wake a seat. `--beats` reports the public scene alone, so a private sitting has no report by beats.
+
+### The archive, the versions and the other tables
+
+```sh
+jq -r '"\(.archive_sha256)  \(.archive)\n\(.situation_sha256)  \(.situation)"' \
+  "$data/sitting-118.prepared.json" | sha256sum --check --quiet && echo "archive and situation unchanged"
+command claude --version; command codex --version
+find "$data" -maxdepth 1 -name '*.sqlite' -newer "$RECORD/before" ! -name sitting-118.sqlite
+```
+
+The versions must be those in `readiness.txt`: a client can update itself during a run without asking. The last command must name no store: no other table's history changed.
+
+### Which models answered
+
+```sh
+for talk in "$data"/clients/claude/projects/*-sitting-118-seats-*/*.jsonl; do
+  seat=$(basename "$(dirname "$talk")")
+  jq -rs --arg seat "${seat##*-seats-}" '
+    (map(select(.type == "assistant" and .message.model != "<synthetic>"))
+      | unique_by(.message.id) | group_by([.message.model, .effort])
+      | map("\(.[0].message.model) at \(.[0].effort) (\(length))") | join(", ")) as $replies
+    | (map(select(.type == "cost-state") | .modelUsage | keys[]) | unique | join(", ")) as $totals
+    | "\($seat): replies by \($replies); totals name \(if $totals == "" then "none kept" else $totals end)"
+  ' "$talk"
+done
+```
+
+It prints one line for each conversation of each Claude Code seat, and none of its words. A seat with one conversation went on with its own session when the owner came back. Two things are left for this run to confirm on the subscription ([what the pin moves rested on](../agents/pin-moves.md)):
+
+- **Opus 5.6 at high effort.** Every reply must be by `claude-opus-5-6 at high`. Anything else is a finding.
+- **Haiku gone.** The totals must name `claude-opus-5-6` alone, now that the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). `none kept` leaves it unknown.
+
+Then bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with both answers.
+
+## What to record
+
+**Privately**, in `$RECORD`: the date, the table's commit (`git rev-parse HEAD`), the four outputs above, anything that stopped the run, and the owner's judgement if they want it kept there.
+
+**On #118**, naming no character, situation or passage:
+
+- each client's version, model and effort, before and after, and that the owner checked each account, with the date;
+- when the owner started, left, returned and ended;
+- the inspections, the processes left running, any wake outside the listed events, and whether the archive's digest and the other tables stayed as they were;
+- the models that answered in each Claude Code seat's conversations and the models in their totals;
+- any warning, update, offer or stop, with its reason;
+- what the owner chooses to report of their judgement.
+
+## The older route, from the console
+
+`campaign-table`, `scripts/seat-windows` and `/window` still play a prepared situation as #56's rehearsal did, with a console open beside the window. Prepare as above, at a store of its own.
+
+1. **Start the table,** playing a PC at the console. In free play the console does not play the GM, so its seat must be handed over:
 
    ```sh
    S="$data/free-play-rehearsal.sqlite"
    target/debug/campaign-table --rehearsal "$SITUATION" --store "$S" --seat pc1 \
      --hand-over gm=claude --hand-over pc2=codex --hand-over pc3=claude --hand-over pc4=codex
    ```
+2. **Start the sessions,** in another terminal: `scripts/seat-windows open --store "$S"`. It types each Claude Code seat's opening line and prints whether each seat's inspection passed. Type nothing else into a seat's window.
+3. **Open the window** once the console shows `Beat 1 opens.`: type `/window`. The console says `You play NAME in the window now. Close the window to play here.` From then on it refuses a say, a question, an answer, a roll, a withdrawal and `/dossier`. `/seats`, `/hand-over`, `/take-back`, `/stop` and `/quit` still work there. If the window program is not built, the console says how to build it.
+4. **Stop** in this order: `/stop` at the console, which ends the scene and tells every seat; a minute for each session to read it; `scripts/seat-windows close --store "$S"`; close the window; `/quit`. While a seat is handed over and the scene is open, the first `/quit` leaves nothing and says that `/stop` ends the scene for the party. A second `/quit` in a row leaves the scene where it is and the seats' sessions open.
 
-2. **Start the sessions.** In another terminal, `scripts/seat-windows open --store "$S"`. It starts each seat's session in a tmux window and types each Claude Code seat's opening line once the seat is ready. Type nothing else into a seat's window. Once each session has first called the table, it inspects the seat and prints whether the inspection passed, as [what stops the run](#what-stops-the-run) says. Stop the run at a failed one.
-3. **Open the window.** When the console shows `Beat 1 opens.`, type `/window`. The console writes a launch file beside the store, `free-play-rehearsal.window`, readable only by you. It says where the table listens, which seat the window plays, the credential the window joins with, where the table's data folder is, your drafts (`free-play-rehearsal.drafts`) and your reading position (`free-play-rehearsal.reading`). The console then starts `target/debug/campaign-window --launch` with that file, and keeps what the window prints in `free-play-rehearsal.window.log`. If the window program is not built, the console says how to build it and shows the command that opens the window by hand.
-4. **The window holds your PC once it joins.** The console says `You play NAME in the window now. Close the window to play here.` From then on it refuses a say, a question, an answer, a roll, a withdrawal and `/dossier`, so read your dossier before you open the window, or close the window to read it. Until the window joins, the console still plays your PC. Launching seats, handing them over and taking them back stay at the console while the window plays: `/seats`, `/hand-over`, `/take-back`, `/stop` and `/quit` all work there, and some of them end the hold, as the table below says.
-5. **Play in the window.** It opens full screen, and F11 changes it to a maximized window and back. Your reading position and drafts are kept beside the store. Your theme, text size and full screen are kept once for every table, in Campaign's private data folder (`campaign-unfolded` under `$XDG_DATA_HOME`, or `~/.local/share`), so closing the window loses nothing.
-
-**What ends the hold.** Each of these ends it. A window left open then says why the hold ended, and the table refuses whatever it sends.
+The window's hold on the PC ends in these ways. A window left open says why, and the table refuses whatever it sends.
 
 | You | The window says | Then |
 | --- | --- | --- |
@@ -111,19 +311,4 @@ Run every command from the shell you ran the checks from, with `data` and `SITUA
 | Hand your PC's seat over | `NAME's seat was handed over: this window no longer plays it.` | The new controller plays it. |
 | `/quit` at the console, typed twice in a row while seats are handed over and the scene is open | `The table has closed.` | Nothing more happens at the table. |
 
-A launch file joins only while its offer stands. After the window closes or another is opened, the old launch file joins nothing, so type `/window` again. Opening the same launch file a second time while its window holds your PC joins again, and the earlier window no longer plays the seat.
-
-**Stop.** Type `/stop` at the console at your ceiling of about three hours, or at the first of [what stops the run](#what-stops-the-run), even in the middle of a beat. Only you end the scene. The table tells every seat that the scene has ended, and the window says `The scene has ended.` Give each session a minute to read it. Then run `scripts/seat-windows close --store "$S"`, close the window, and `/quit` the table. Inspect each seat's launch file again.
-
-Once the scene has ended, or while no seat is handed over, `/quit` leaves at once. Before `/stop`, while any seat is handed over, the first `/quit` leaves nothing. The console says that quitting leaves the scene where it is and the seats' sessions open, waiting for the table, as #56's rehearsal of 2026-12-16 left four open. It says that `/stop` ends the scene for the party, and that `/quit` again leaves now. Only a second `/quit` in a row leaves; any other line between them means the next `/quit` says this again. A table run again on the same store finds the scene where it was.
-
-**Record privately.** Keep your record outside the checkout, readable only by you, for example `~/.local/share/campaign-unfolded/free-play-rehearsal-record.md`. It holds:
-
-- the date and the table's commit (`git rev-parse HEAD`);
-- each client's version, model and effort from `--readiness`, and the archive's SHA-256 from the preparation;
-- each client's version again after the run (`command claude --version`, `command codex --version`): a client can update itself during the run without asking;
-- each seat's inspection results;
-- anything that stopped the run;
-- your judgement.
-
-`target/debug/campaign-table --waits --store "$S"` shows what woke each seat. After the run, check that `sha256sum` of the archive still gives the prepared digest. Closing #56 is your acceptance.
+A launch file joins only while its offer stands: after the window closes or another is opened, type `/window` again. The console keeps what the window prints in `free-play-rehearsal.window.log`, beside the store.
