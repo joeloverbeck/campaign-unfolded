@@ -19,7 +19,8 @@ mod agent_seat;
 use agent_seat::{AgentSeat, acts_of, panel_texts};
 use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
-use campaign_window::composer::WORDS;
+use campaign_window::composer::{ASK, ATTEMPT, ATTEMPT_WORDS, BACK, PASS, QUESTION, SEND, WORDS};
+use campaign_window::tray::ROLL;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -450,8 +451,30 @@ CAMPAIGN_STAND_IN="$here" CAMPAIGN_STAND_IN_CLIENT=codex CAMPAIGN_STAND_IN_ARGS=
                 test = test.display()
             ),
         );
+        machine.window_at(size);
+        for client in ["claude", "codex"] {
+            for flag in ["--confirm-no-extra-usage", "--record-client-check"] {
+                let out = Command::new(support::program("campaign-table"))
+                    .args([flag, client])
+                    .env_clear()
+                    .envs(machine.env())
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{flag} {client}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+        machine
+    }
+
+    /// Have the next window the sitting opens sit its agent seat at `size`, as `WIDTHxHEIGHT`.
+    fn window_at(&self, size: &str) {
         support::install_script(
-            &machine.path("bin/window"),
+            &self.path("bin/window"),
             &format!(
                 r#"#!/usr/bin/env bash
 # The window, sitting an agent seat in place of a display. The command an agent runs
@@ -494,29 +517,12 @@ while kill -0 "$seat" 2>/dev/null; do
 done
 "#,
                 window = env!("CARGO_BIN_EXE_campaign-window"),
-                hold = machine.path("hold-window").display(),
-                socket = machine.window_socket().display(),
+                hold = self.path("hold-window").display(),
+                socket = self.window_socket().display(),
                 size = size,
-                pid = machine.path("window.pid").display()
+                pid = self.path("window.pid").display()
             ),
         );
-        for client in ["claude", "codex"] {
-            for flag in ["--confirm-no-extra-usage", "--record-client-check"] {
-                let out = Command::new(support::program("campaign-table"))
-                    .args([flag, client])
-                    .env_clear()
-                    .envs(machine.env())
-                    .stdin(Stdio::null())
-                    .output()
-                    .unwrap();
-                assert!(
-                    out.status.success(),
-                    "{flag} {client}: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-        }
-        machine
     }
 
     /// Put the stand-in `claude` on the owner's PATH: signed in to the subscription, or
@@ -1167,6 +1173,16 @@ impl Window {
         self.settled()
     }
 
+    /// Turn the wheel over the conversation by `lines`, upward when positive: the window's
+    /// response once settled.
+    fn scrolls(&self, lines: f32) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let answer = self.ask(&json!({"op": "scroll", "revision": revision,
+                                       "component": "stream", "y": lines}));
+        assert_eq!(answer["status"], "scrolled", "{answer:#}");
+        self.settled()
+    }
+
     /// Press the panel's or the rail's control `choice`: the seat's answer.
     fn presses(&self, choice: &str) -> Value {
         let revision = self.settled()["revision"].clone();
@@ -1233,6 +1249,49 @@ struct MidBeat {
     /// How many lines each seat's record held, in the order of `NAMES`, before the
     /// sitting was left.
     told: [usize; 3],
+    /// Where the owner stopped reading, once the beat is open: up the conversation, with the
+    /// says that came since below the mark. How many entries of it are read.
+    read: Option<usize>,
+}
+
+/// More of the GM's opening of the first beat, which fills the window's view, so that the
+/// owner can read further up than the newest entry.
+const MORE: [&str; 5] = [
+    "The wheel turns though the sluice should be shut, and every turn shakes dust from the \
+     boards of the loft above you. Nobody has greased it this year, by the sound.",
+    "Across the yard the miller's house shows one lit window. Someone moves behind the \
+     shutter, stops, and does not come to the door.",
+    "Three sacks stand under the eaves with their mouths tied in red cord, the way the \
+     Marlow carters tie them, and the rain has not wet them through yet.",
+    "The barge that brought you has cast off already. Its lamp is a small thing on the \
+     water, and then it is behind the willows and gone.",
+    "A dog should have barked by now. There is a chain by the trough, and a bowl, and no \
+     dog.",
+];
+
+/// What the owner writes in the journal in the middle of the beat.
+const NOTED: &str = "Red cord on the sacks";
+
+/// How many entries stand above the mark where the unread ones begin, in a window's response.
+fn read_to(response: &Value) -> Option<usize> {
+    response["observation"]["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|item| item["mark"] == "New since you last read")
+}
+
+/// The journal's own file as the owner's window keeps it, and the texts of Ilse's notes in it.
+fn ilses_notes(machine: &Machine) -> Vec<String> {
+    let kept = std::fs::read_to_string(machine.store().with_extension("journal")).unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    let scenes = kept["Ilse Varrow"].as_object().unwrap();
+    assert_eq!(scenes.len(), 1, "{kept:#}");
+    let notes = scenes.values().next().unwrap().as_array().unwrap();
+    notes
+        .iter()
+        .map(|note| note["text"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 impl MidBeat {
@@ -1255,8 +1314,19 @@ impl MidBeat {
             machine.plays(
                 "gm",
                 "open_beat",
-                json!({"beat": 1, "parts": [{"words": MILL}]}),
+                json!({"beat": 1, "parts": std::iter::once(MILL).chain(MORE)
+                    .map(|words| json!({"words": words})).collect::<Vec<_>>()}),
             );
+            // The owner writes a note and reads up the conversation, so the says below arrive
+            // unread.
+            window.until("the open beat", |response| {
+                response["observation"]["composer"]["form"] == "say"
+            });
+            assert_eq!(window.activates("journal:write")["status"], "activated");
+            window.settled();
+            window.types("journal:note:0", NOTED);
+            let up = window.scrolls(4.0);
+            assert_eq!(up["table"]["follows_newest"], false, "{:#}", up["table"]);
         }
         if matches!(stage, Stage::EverySayHad | Stage::SayOwed) {
             machine.plays(
@@ -1299,9 +1369,15 @@ impl MidBeat {
                 response["observation"].to_string().contains(shown)
             });
             let draft = "I keep my hood up".to_owned();
+            assert_eq!(window.activates(WORDS)["status"], "activated");
             let drafted = window.types(WORDS, &draft);
             assert_eq!(drafted["observation"]["composer"]["words"], draft.as_str());
             draft
+        });
+        let read = draft.is_some().then(|| {
+            let drafted = window.settled();
+            read_to(&drafted)
+                .unwrap_or_else(|| panic!("Nothing is unread: {:#}", drafted["observation"]))
         });
         // Each wait reaches the table and is held.
         std::thread::sleep(Duration::from_secs(1));
@@ -1315,7 +1391,44 @@ impl MidBeat {
             arrived,
             waiting,
             in_flight: None,
+            read,
         }
+    }
+
+    /// The bare command, after the sitting was left, opens the table where the owner was: the
+    /// same beat and says, the draft, the journal and the place where they stopped reading.
+    fn comes_back(mut self) {
+        self.machine.starts_afresh();
+        let mut sitting = self.machine.starts(&[]);
+        sitting.sees("The window opens for Ilse Varrow");
+        let window = Window::opened(&self.machine);
+        let draft = self.draft.take().expect("The owner drafted");
+        let back = window.until("the beat as it was left", |response| {
+            response["observation"]["composer"]["words"] == draft.as_str()
+                && response["observation"]["stream"]
+                    .to_string()
+                    .contains("I watch the wheel.")
+        });
+        let stream = back["observation"]["stream"].to_string();
+        for said in [MILL, MORE[4], "I take the yard."] {
+            assert!(stream.contains(said), "{said:?} is not shown: {stream}");
+        }
+        assert_eq!(back["observation"]["composer"]["form"], "say");
+        assert_eq!(back["observation"]["composer"]["beat"], 1);
+        assert_eq!(
+            back["observation"]["journal"]["notes"][0]["text"], NOTED,
+            "The journal is as it was left"
+        );
+        assert_eq!(
+            read_to(&back),
+            self.read,
+            "The mark stands where the owner stopped reading"
+        );
+        sitting.shows_all(
+            &NAMES.map(|name| format!("{name}'s inspection after its first call passed.")),
+        );
+        assert_eq!(window.presses("leave-for-now")["status"], "exited");
+        all_closed(&self.machine, &mut sitting);
     }
 
     /// The sitting was left: nothing of it runs, and what it kept is as it was left.
@@ -1362,6 +1475,10 @@ impl MidBeat {
             reading.to_string().contains("Ilse Varrow"),
             "The reading position is not kept: {reading}"
         );
+        if let Some(read) = self.read {
+            assert_eq!(reading["Ilse Varrow"]["read"], read, "{reading}");
+            assert!(ilses_notes(&self.machine).contains(&NOTED.to_owned()));
+        }
         // No seat was told that the owner left: since the sitting was left, a seat was told
         // nothing but what any table tells a wait it holds as it closes, and each seat's
         // held wait was answered so. A seat that held no wait was told nothing, but the
@@ -1444,6 +1561,7 @@ fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_mid
     // The window closes at once.
     assert_eq!(left["status"], "exited", "{left:#}");
     mid.left(&scene);
+    mid.comes_back();
 }
 
 #[test]
@@ -1456,8 +1574,8 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     let pressed = mid.window.activates("journal:write");
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
     mid.window.settled();
-    let noted = mid.window.types("journal:note:0", PLANTED);
-    assert_eq!(noted["observation"]["journal"]["notes"][0]["text"], PLANTED);
+    let noted = mid.window.types("journal:note:1", PLANTED);
+    assert_eq!(noted["observation"]["journal"]["notes"][1]["text"], PLANTED);
     let closed = mid.window.ask(&json!({"op": "quit"}));
     assert_eq!(closed["status"], "bye", "{closed:#}");
     mid.left(&scene);
@@ -1482,9 +1600,16 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         "The reopened table shows the same beat"
     );
     assert_eq!(
-        reopened["observation"]["journal"]["notes"][0]["text"], PLANTED,
+        reopened["observation"]["journal"]["notes"][1]["text"], PLANTED,
         "The journal is kept across leaving and coming back"
     );
+    assert_eq!(
+        read_to(&reopened),
+        mid.read,
+        "The mark stands where the owner stopped reading"
+    );
+    // The window has shown the owner what was unread.
+    mid.read = None;
     let kept = format!("{kept} and wait");
     mid.draft = Some(kept.clone());
     let drafted = mid.window.types(WORDS, " and wait");
@@ -1503,6 +1628,11 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.told = ["gm", "garrow", "maren"].map(|seat| mid.machine.record(seat).lines().count());
     mid.sitting.signals_group("-INT");
     mid.left(&scene);
+
+    // The owner's report of the table holds what the seats said, and not the note.
+    let report = mid.machine.scene();
+    assert!(report.contains("I watch the wheel."), "{report}");
+    assert!(!report.contains(PLANTED), "{report}");
 
     // What the owner wrote in the journal reached no client, no log and not the terminal:
     // the journal's own file alone holds it. The window here is an agent seat, whose
@@ -1525,6 +1655,12 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         "The seat's report shows the journal"
     );
     std::fs::write(&decoy, format!("{report}\n")).unwrap();
+    // And the note alone in a client's own folder, where the launcher wrote its profile.
+    let folders_of_clients = ["gm-1", "garrow-1", "maren-1"]
+        .map(|client| mid.machine.data().join("mill.seats").join(client));
+    let decoy_of_a_client = folders_of_clients[0].join("decoy");
+    std::fs::write(&decoy_of_a_client, PLANTED).unwrap();
+    let mut searched = Vec::new();
     let mut holding = Vec::new();
     let mut folders = vec![mid.machine.path("")];
     while let Some(folder) = folders.pop() {
@@ -1539,6 +1675,7 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
                 continue;
             }
             let bytes = std::fs::read(found.path()).unwrap();
+            searched.push(found.path());
             let text = String::from_utf8_lossy(&bytes);
             let mut lines: Vec<&str> = text.lines().collect();
             // The one report the agent seat writes, in the window's log alone.
@@ -1564,7 +1701,20 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
         holding.iter().any(|(file, _)| *file == decoy),
         "The search missed a report like the seat's outside the window's log"
     );
-    holding.retain(|(file, _)| *file != journal && *file != decoy);
+    assert!(
+        holding.iter().any(|(file, _)| *file == decoy_of_a_client),
+        "The search missed the note in a client's folder"
+    );
+    for folder in &folders_of_clients {
+        assert!(
+            searched
+                .iter()
+                .any(|file| file.starts_with(folder) && *file != decoy_of_a_client),
+            "The search read nothing of a client's in {}",
+            folder.display()
+        );
+    }
+    holding.retain(|(file, _)| ![&journal, &decoy, &decoy_of_a_client].contains(&file));
     assert!(
         holding.is_empty(),
         "Only the journal holds the owner's note: {holding:#?}"
@@ -1583,6 +1733,7 @@ fn an_interrupt_at_the_terminal_leaves_in_the_middle_of_a_beat() {
     // Ctrl-C reaches the terminal's foreground process group.
     mid.sitting.signals_group("-INT");
     mid.left(&scene);
+    mid.comes_back();
 }
 
 #[test]
@@ -1685,6 +1836,7 @@ fn a_window_that_fails_leaves_in_the_middle_of_a_beat() {
         .unwrap();
     assert!(killed.success());
     mid.left(&scene);
+    mid.comes_back();
 }
 
 /// What the table tells a seat when the scene has ended.
@@ -3325,8 +3477,13 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     assert_eq!(rail_status(&back, "Garrow Teague"), "say owed");
 
     // Maren has had her say, and her session stops waiting: one press types the returning
-    // line into her client again.
-    machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
+    // line into her client again. While she is away the others have their says, and the GM
+    // asks her about her attempt, which her seat then owes an answer.
+    machine.plays(
+        "maren",
+        "say",
+        json!({"beat": 1, "attempt": "Climbs to the loft."}),
+    );
     machine.stops_waiting("maren");
     sitting.sees("Only you see this: Maren Esk's session stopped waiting.");
     window.until("Maren's seat empty", |response| {
@@ -3334,6 +3491,16 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
             .to_string()
             .contains("seat is empty")
     });
+    machine.plays("garrow", "say", json!({"beat": 1, "pass": true}));
+    window.until("Garrow's say had", |response| {
+        rail_status(response, "Garrow Teague") == "has had their say"
+    });
+    window.passes();
+    machine.plays(
+        "gm",
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Maren Esk", "words": "By the ladder, or by the chain?"}),
+    );
     let pressed = window.presses("bring-back");
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
     sitting.sees("Bringing Maren Esk back: its client is still open");
@@ -3377,7 +3544,11 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
         "{}",
         sessions[0]
     );
-    assert!(maren.contains("Maren Esk"), "{maren}");
+    assert!(machine.log("maren-2").is_empty(), "No new controller epoch");
+    assert!(
+        maren.contains("Needs your response: Answer the GM about your attempt in beat 1"),
+        "{maren}"
+    );
     assert!(!names_a_seat(&back), "{:#}", back["table"]["sitting"]);
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
 }
@@ -3915,5 +4086,553 @@ fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_c
     });
     assert_eq!(ilse["observation"]["state"], "playing");
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+}
+
+/// What a study of direction F gives the journal, the conversation and the sitting panel of
+/// its window, each as its left edge and its width, in the study's own pixels. Read from the studies' build source, `board_merge` and `f_state` in
+/// `art/rounds/02-journal/build/journal.py`, and not from the window's code.
+struct Study {
+    window: [f64; 2],
+    journal: [f64; 2],
+    conversation: [f64; 2],
+    panel: [f64; 2],
+}
+
+/// The studies at the size of the owner's display.
+const STUDY: Study = Study {
+    window: [3072.0, 1728.0],
+    journal: [64.0, 718.0],
+    conversation: [846.0, 1380.0],
+    panel: [2290.0, 718.0],
+};
+
+/// The study of the smallest window, 1280×720, drawn at the boards' scale.
+const SMALLEST_STUDY: Study = Study {
+    window: [2454.0, 1380.0],
+    journal: [20.0, 497.0],
+    conversation: [537.0, 1380.0],
+    panel: [1937.0, 497.0],
+};
+
+impl Study {
+    /// The window `response` lays out gives the journal, the conversation and the panel the
+    /// shares of it that the study does, within two of its pixels.
+    fn is_matched_by(&self, response: &Value) {
+        let table = &response["table"];
+        let number = |at: &Value| at.as_f64().unwrap_or_else(|| panic!("{at} in {table:#}"));
+        let window = [number(&table["viewport"][0]), number(&table["viewport"][1])];
+        let across = |at: &Value| [number(&at[0]), number(&at[2])];
+        let stream = [
+            number(&table["stream"]["left"]),
+            number(&table["stream"]["width"]),
+        ];
+        for (what, study, found) in [
+            (
+                "journal",
+                self.journal,
+                across(&table["journal"]["page"]["at"]),
+            ),
+            ("conversation", self.conversation, stream),
+            (
+                "sitting panel",
+                self.panel,
+                across(&table["sitting"]["panel"]["at"]),
+            ),
+        ] {
+            println!(
+                "{}x{}: the {what} takes {:.2}% of the width from {:.2}%, and the study's {:.2}% from {:.2}%",
+                window[0],
+                window[1],
+                100.0 * found[1] / window[0],
+                100.0 * found[0] / window[0],
+                100.0 * study[1] / self.window[0],
+                100.0 * study[0] / self.window[0]
+            );
+            for (found_at, study_at) in found.iter().zip(study) {
+                let share = found_at / window[0] - study_at / self.window[0];
+                assert!(
+                    share.abs() * window[0] <= 2.0,
+                    "The {what} stands at {found:?} of {window:?}, and in the study at {study:?} \
+                     of {:?}",
+                    self.window
+                );
+            }
+        }
+    }
+}
+
+impl Window {
+    /// The place in the conversation of the last entry of `kind` that `speaker` said, which
+    /// a response's report holds.
+    fn entry_of(&self, speaker: &str, kind: &str) -> usize {
+        let response = self.settled();
+        response["observation"]["stream"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["mark"].is_null())
+            .enumerate()
+            .filter(|(_, item)| item["speaker"] == speaker && item["kind"] == kind)
+            .last()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{speaker} said no {kind}: {:#}",
+                    response["observation"]["stream"]
+                )
+            })
+            .0
+    }
+
+    /// Keep whole the last entry of `kind` that `speaker` said: how many notes there are.
+    fn keeps(&self, speaker: &str, kind: &str) -> u64 {
+        let index = self.entry_of(speaker, kind);
+        self.points(&format!("entry:{index}"));
+        self.activated(&format!("journal:keep:{index}"));
+        self.settled()["observation"]["journal"]["count"]
+            .as_u64()
+            .unwrap()
+    }
+
+    /// Write `words` as a note of the owner's own.
+    fn notes(&self, words: &str) {
+        let count = &self.settled()["observation"]["journal"]["count"];
+        let field = format!("journal:note:{count}");
+        self.activated("journal:write");
+        self.types(&field, words);
+    }
+
+    /// Rest the pointer on the component `name`.
+    fn points(&self, name: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let pointed = self.ask(&json!({"op": "point", "revision": revision, "component": name}));
+        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
+        self.settled()
+    }
+
+    /// Press the composer's or the journal's control `name`, which must be pressed.
+    fn activated(&self, name: &str) -> Value {
+        self.settled();
+        let pressed = self.activates(name);
+        assert_eq!(pressed["status"], "activated", "{pressed:#}");
+        self.settled()
+    }
+
+    /// Drag over the words of the entry at `index` up to its `last`th word.
+    fn selects_to(&self, index: usize, last: usize) -> Value {
+        let settled = self.settled();
+        let words = settled["table"]["selection"]["words"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|shown| shown["entry"] == index)
+            .unwrap_or_else(|| panic!("The entry {index} is not in view"))["words"]
+            .clone();
+        let number = |word: usize, side: usize| words[word][side].as_f64().unwrap();
+        let (x, y) = (number(0, 0) + 1.0, number(0, 1) + number(0, 3) / 2.0);
+        let (to_x, to_y) = (
+            number(last, 0) + number(last, 2) - 1.0,
+            number(last, 1) + number(last, 3) / 2.0,
+        );
+        let dragged = self.ask(&json!({"op": "drag", "revision": settled["revision"],
+            "component": format!("word:{index}:0"), "button": "left",
+            "x": to_x - x, "y": to_y - y}));
+        assert_eq!(dragged["status"], "dragged", "{dragged:#}");
+        self.settled()
+    }
+
+    /// Ilse passes in the open beat.
+    fn passes(&self) {
+        self.until("Ilse's say owed", |response| {
+            response["observation"]["composer"]["form"] == "say"
+        });
+        self.activated(PASS);
+        self.activated(SEND);
+        self.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    }
+
+    /// Pictures of a studies' moment in both themes, the light theme's last, each once
+    /// `poised` has put the pointer or the focus where the study has it. The window's shares
+    /// match `study`'s, and at each of `grounds`, a place in the window, the window has the
+    /// very colour that `board`, the study's picture, has there.
+    fn stands_beside(
+        &self,
+        machine: &Machine,
+        study: &Study,
+        board: &str,
+        grounds: &[[f64; 2]],
+        poised: impl Fn(&Self) -> Value,
+    ) {
+        let [width, height] =
+            [0, 1].map(|side| self.settled()["table"]["viewport"][side].as_f64().unwrap());
+        let name = format!("{board}-{width}x{height}");
+        let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../art/rounds/02-journal");
+        let at = |picture: &Path, [x, y]: [f64; 2]| {
+            let picture = image::open(picture).unwrap().to_rgb8();
+            picture.get_pixel(x.round() as u32, y.round() as u32).0
+        };
+        let pictures = pictures(machine);
+        let mut taken = Vec::new();
+        for theme in ["dark", "light"] {
+            let pressed = self.presses(&format!("theme-{theme}"));
+            assert_eq!(pressed["status"], "activated", "{pressed:#}");
+            let settled = poised(self);
+            assert_eq!(settled["observation"]["theme"], theme);
+            study.is_matched_by(&settled);
+            let path = pictures.join(format!("{name}-{theme}.png"));
+            let captured = self.ask(&json!({"op": "capture", "path": path}));
+            assert_eq!(captured["status"], "captured", "{captured:#}");
+            let board = boards.join(format!("{board}-{theme}.png"));
+            for place in grounds {
+                let scale = study.window[0] / width;
+                assert_eq!(
+                    at(&path, *place),
+                    at(&board, place.map(|side| side * scale)),
+                    "{name}, {theme}: the ground at {place:?} is the study's"
+                );
+            }
+            taken.push(std::fs::read(path).unwrap());
+        }
+        assert!(taken[0] != taken[1], "{name}: the themes' pictures differ");
+    }
+}
+
+/// The studies' moment, rebuilt in the public scene: beat 4 is open, Maren has had her say,
+/// and Ilse's and Garrow's are owed. Ilse asked the GM a question in beat 3, Garrow told her
+/// something alone, and she rolled at a check. Her journal holds eleven notes, some with
+/// words of the owner's own, and her say is drafted.
+fn the_studies_moment(machine: &Machine, window: &Window) {
+    let opens = |beat: u64, parts: Value| {
+        machine.plays("gm", "open_beat", json!({"beat": beat, "parts": parts}));
+    };
+    let says = |seat: &str, say: Value| {
+        machine.plays(seat, "say", say);
+    };
+    let shows = |speaker: &str, kind: &str| {
+        window.until(&format!("{speaker}'s {kind}"), |response| {
+            let last = response["observation"]["stream"].as_array().unwrap().last();
+            last.is_some_and(|item| item["speaker"] == speaker && item["kind"] == kind)
+        });
+    };
+    let follows = |pc: &str, parts: Value| {
+        machine.plays(
+            "gm",
+            "narrate_outcome",
+            json!({"beat": 3, "pc": pc, "parts": parts}),
+        );
+    };
+    opens(
+        1,
+        json!([{"words": "Rain drums on the yard of Sallow Mill. The wheel is turning, and no \
+                          lamp is lit but one."}]),
+    );
+    says(
+        "garrow",
+        json!({"beat": 1, "words": "Somebody left it open.", "pass": true}),
+    );
+    says(
+        "maren",
+        json!({"beat": 1, "words": "We sleep dry tonight, or we do not sleep.", "pass": true}),
+    );
+    shows("Maren Esk", "pass");
+    window.keeps("The GM", "narration");
+    window.notes("The carter wants us gone by morning. He would not say why.");
+    // The press on a line this short puts the caret after it.
+    let kept = format!(
+        "journal:note:{}",
+        window.keeps("Garrow Teague", "words") - 1
+    );
+    window.activated(&kept);
+    let field = json!({"op": "key", "key": "Enter", "revision": window.settled()["revision"],
+                       "focused": kept});
+    assert_eq!(window.ask(&field)["status"], "pressed");
+    window.types(&kept, "Who? He never said.");
+    window.keeps("Maren Esk", "words");
+    window.passes();
+
+    opens(
+        2,
+        json!([
+            {"words": "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; \
+                       her sleeve is wet to the elbow."},
+            {"words": "Whatever you want, it can wait for daylight.", "speaker": "Odile Fenn"},
+        ]),
+    );
+    says("garrow", json!({"beat": 2, "pass": true}));
+    says(
+        "maren",
+        json!({"beat": 2, "words": "She is alone. No boy, no dog.", "pass": true}),
+    );
+    shows("Maren Esk", "pass");
+    window.keeps("The GM", "narration");
+    window.keeps("Odile Fenn", "speech");
+    window.keeps("Maren Esk", "words");
+    window.passes();
+
+    opens(
+        3,
+        json!([
+            {"words": "Behind her the millstones grind on nothing, and the draught from the race \
+                       lifts the flour off the floor."},
+            {"words": "One night, in the barn, and silver first. I will not have three of you \
+                       under this roof.", "speaker": "Odile Fenn"},
+        ]),
+    );
+    says(
+        "maren",
+        json!({"beat": 3, "words": "We only want the dry of your barn, mistress.", "pass": true}),
+    );
+    says(
+        "garrow",
+        json!({"beat": 3, "words": "She has been at the wheel tonight. Watch her hands.",
+               "to": "Ilse Varrow",
+               "attempt": "Steps past the lamp to see into the mill behind her."}),
+    );
+    shows("Garrow Teague", "attempt");
+    window.keeps("Odile Fenn", "speech");
+    window.keeps("Garrow Teague", "words");
+    window.notes("Garrow told only me. Maren should hear it before anyone sleeps in that barn.");
+    window.activated(ASK);
+    window.types(
+        QUESTION,
+        "Is her sleeve wet from the rain, or from the race?",
+    );
+    window.activated(SEND);
+    shows("Ilse Varrow", "question");
+    machine.plays(
+        "gm",
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell",
+               "words": "From the race: there is flour paste on it."}),
+    );
+    shows("The GM", "answer");
+    window.activated(BACK);
+    window.types(WORDS, "Mistress Fenn, who else is awake under this roof?");
+    window.activated(ATTEMPT);
+    window.types(
+        ATTEMPT_WORDS,
+        "Watches her face while she answers, looking for the lie.",
+    );
+    window.activated(SEND);
+    shows("Ilse Varrow", "attempt");
+    follows(
+        "Garrow Teague",
+        json!([{"words": "Behind her, the great wheel turns though the sluice should be shut."}]),
+    );
+    machine.plays(
+        "gm",
+        "call_check",
+        json!({"beat": 3, "pc": "Ilse Varrow", "difficulty": "uncertain",
+               "risk": "Odile sees you weighing her, and shuts the door."}),
+    );
+    shows("The GM", "check");
+    window.activated(ROLL);
+    shows("Ilse Varrow", "roll");
+    follows(
+        "Ilse Varrow",
+        json!([{"words": "She answers too quickly, and her eyes go to the wheel and back."}]),
+    );
+    shows("The GM", "narration");
+    assert_eq!(window.keeps("The GM", "narration"), 11);
+
+    opens(
+        4,
+        json!([{"words": "From the loft above, a board creaks. The lamp goes out in \
+                          Odile\u{2019}s hand, and nobody has breathed on it. What do you do?"}]),
+    );
+    says(
+        "maren",
+        json!({"beat": 4, "words": "Then nobody sleeps in this mill tonight.",
+               "attempt": "Puts herself between Odile and the stair to the loft."}),
+    );
+    shows("Maren Esk", "attempt");
+    window.until("Ilse's say in beat 4", |response| {
+        response["observation"]["composer"]["form"] == "say"
+    });
+    window.activated(WORDS);
+    window.types(WORDS, "Whose weight is that, mistress?");
+    window.activated(ATTEMPT);
+    window.types(
+        ATTEMPT_WORDS,
+        "Take the lamp from her hand and light it again.",
+    );
+}
+
+/// The note of Garrow's private words in the studies' journal, on which the studies rest the
+/// pointer.
+const PRIVATE_NOTE: &str = "journal:note:8";
+
+/// Where that note's ground shows beside its words, in the studies' pixels.
+const IN_HAND: [f64; 2] = [136.0, 1225.0];
+
+/// Just outside the round corner of the journal's page, by its spine.
+const CORNER: [f64; 2] = [65.0, 137.0];
+
+/// Where the ground of the sitting panel's first block shows beside its mark: the block that
+/// names a seat which is not at the table.
+const FIRST_BLOCK: [f64; 2] = [2318.0, 250.0];
+
+#[test]
+fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation_and_the_panel_the_studies_shares_in_both_themes()
+ {
+    let _place = Place::taken();
+    let mut machine = Machine::at("3072x1728");
+    machine.ending_limit = Some(5);
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    the_studies_moment(&machine, &window);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+
+    // The smallest window, with everyone at the table and a note being changed.
+    machine.starts_afresh();
+    machine.window_at("1280x720");
+    let mut sitting = machine.starts(&[]);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.until("everyone at the table", |response| !names_a_seat(response));
+    let own = "journal:note:9";
+    window.activated(own);
+    // The press puts the caret in the middle of the note, after "sleeps in".
+    let changed = window.types(own, " the loft of");
+    let notes = changed["observation"]["journal"]["notes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(notes.len(), 11);
+    assert_eq!(
+        notes[9]["text"],
+        "Garrow told only me. Maren should hear it before anyone sleeps in the loft of that barn."
+    );
+    // The label of the private note, which leaves its controls no room beside it here, takes
+    // one line, as the label of the note after it does.
+    let above = |note: usize| {
+        let edge = |note: usize, side: usize| {
+            let drawn = changed["table"]["journal"]["notes"].as_array().unwrap();
+            let name = format!("journal:note:{note}");
+            let drawn = drawn.iter().find(|drawn| drawn["name"] == name.as_str());
+            let at = &drawn.unwrap_or_else(|| panic!("{name} is not in view"))["at"];
+            at[side].as_f64().unwrap()
+        };
+        edge(note, 1) - edge(note - 1, 1) - edge(note - 1, 3)
+    };
+    assert!(
+        (above(8) - above(9)).abs() <= 1.0,
+        "The private note's label takes {} and the next one's {}",
+        above(8),
+        above(9)
+    );
+    window.stands_beside(
+        &machine,
+        &SMALLEST_STUDY,
+        "f-notebook-and-sitting-smallest",
+        &[[22.0, 540.0]],
+        |window| window.activated(own),
+    );
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+
+    // The owner comes back at the size of their display: Garrow is still taking his seat.
+    machine.starts_afresh();
+    machine.window_at("3072x1728");
+    machine.holds_seat("garrow", true);
+    let mut sitting = machine.starts(&[]);
+    sitting.shows_all(&["The GM", "Maren Esk"].map(|name| format!("{name}'s client is up.")));
+    for seat in ["gm", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    let window = Window::opened(&machine);
+    let arriving = window.until("Garrow alone taking his seat", |response| {
+        panel_texts(response)
+            .iter()
+            .filter(|text| text.ends_with(" is taking their seat"))
+            .eq(["Garrow Teague is taking their seat"])
+    });
+    assert_eq!(rail_status(&arriving, "Garrow Teague"), "taking their seat");
+    let hovered = |window: &Window| window.points(PRIVATE_NOTE);
+    window.stands_beside(
+        &machine,
+        &STUDY,
+        "f-notebook-and-sitting-arriving",
+        &[IN_HAND, FIRST_BLOCK],
+        hovered,
+    );
+
+    // Everyone is at the table.
+    machine.holds_seat("garrow", false);
+    machine.plays("garrow", "get_context", json!({}));
+    window.until("everyone at the table", |response| !names_a_seat(response));
+    window.stands_beside(
+        &machine,
+        &STUDY,
+        "f-notebook-and-sitting-everyone",
+        &[IN_HAND, CORNER],
+        hovered,
+    );
+
+    // Words of the GM's are selected, and Garrow's seat goes empty.
+    let narration = window.entry_of("The GM", "narration");
+    let selected = window.selects_to(narration, 6);
+    let words = "From the loft above, a board creaks.";
+    assert_eq!(selected["observation"]["selection"]["words"], words);
+    machine.drops("garrow");
+    let empty = window.until("Garrow's seat empty", |response| {
+        rail_status(response, "Garrow Teague") == "seat is empty"
+    });
+    assert_eq!(
+        empty["observation"]["selection"]["words"], words,
+        "The selection outlives a seat going empty"
+    );
+    window.stands_beside(
+        &machine,
+        &STUDY,
+        "f-notebook-and-sitting",
+        &[IN_HAND, FIRST_BLOCK],
+        hovered,
+    );
+    assert_eq!(window.presses("bring-back")["status"], "activated");
+    sitting.sees("Bringing Garrow Teague back: continuing its session.");
+    sitting.sees("Garrow Teague's client is up.");
+    machine.plays("garrow", "get_context", json!({}));
+    window.until("everyone at the table", |response| !names_a_seat(response));
+
+    // The scene's end is asked once more.
+    window.activated(WORDS);
+    window.presses("end-scene");
+    assert_eq!(
+        acts_of(&window.settled()),
+        ["leave-for-now", "go-on-playing", "end-it-for-everyone"]
+    );
+    window.stands_beside(
+        &machine,
+        &STUDY,
+        "f-notebook-and-sitting-asked",
+        &[IN_HAND],
+        hovered,
+    );
+
+    // The scene has ended, and the owner keeps words from it all the same.
+    window.presses("end-it-for-everyone");
+    window.until("the end", |response| {
+        response["observation"]["notice"]["title"] == "The scene has ended"
+    });
+    window.selects_to(narration, 6);
+    let kept = window.activated("selection:keep");
+    let note = &kept["observation"]["journal"]["notes"][11];
+    assert_eq!(note["text"], words, "{note:#}");
+    assert_eq!(note["label"], "The GM \u{b7} beat 4", "{note:#}");
+    assert!(ilses_notes(&machine).contains(&words.to_owned()));
+    window.ask(&json!({"op": "advance", "steps": 60}));
+    window.stands_beside(
+        &machine,
+        &STUDY,
+        "f-notebook-and-sitting-ended",
+        &[[136.0, 1540.0]],
+        |window| window.points("journal:note:11"),
+    );
+    sitting.sees("Every seat's client is closed.");
+    assert_eq!(window.presses("close-window")["status"], "exited");
     all_closed(&machine, &mut sitting);
 }
