@@ -92,9 +92,9 @@ group=/sys/fs/cgroup${scope#0::}
     $4 > processes { processes = $4 }
     $5 > load { load = $5 }
     END {
-      print "GPU memory in use on the whole machine: " start " MiB at the start, " used " MiB at most"
-      print "GPU memory of the run itself: " mine " MiB at most, in at most " processes " processes at once"
-      print "GPU busy: " busy "% at most; load average: " load " at most; " NR " samples"
+      print "GPU memory in use on the whole machine: " start + 0 " MiB at the start, " used + 0 " MiB at most"
+      print "GPU memory of the run itself: " mine + 0 " MiB at most, in at most " processes + 0 " processes at once"
+      print "GPU busy: " busy + 0 "% at most; load average: " load + 0 " at most; " NR " samples"
     }' "$out/$name.samples"
   awk '/^test result:/ { p += $4; f += $6; i += $8 } END { print "tests: " p + 0 " passed, " f + 0 " failed, " i + 0 " ignored" }' \
     "$out/$name.log"
