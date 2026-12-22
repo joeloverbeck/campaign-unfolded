@@ -5,6 +5,7 @@
 //! are these.
 
 use crate::clients::{Heard, PATIENCE, Start, Terminals};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -306,13 +307,13 @@ impl Table {
                 }
                 Heard::Inspected(false) => {
                     well = false;
-                    eprintln!(
+                    complain(&format!(
                         "seat-windows: {seat}'s inspection after its first call failed: stop the \
                          run, as \"What stops the run\" in docs/runbooks/free-play-rehearsal.md \
                          says. Read its report with: {} --inspect {}",
                         self.inspector.display(),
                         quoted(&arriving.file)
-                    );
+                    ));
                 }
                 Heard::Up(Some(line)) => println!("seat-windows: {seat} is up; typed: {line}"),
                 Heard::Up(None) => {
@@ -320,25 +321,22 @@ impl Table {
                 }
                 Heard::EndedBeforeCalling => {
                     well = false;
-                    eprintln!(
-                        "seat-windows: {seat}'s launcher ended before its session was ready. Run \
-                         it by hand to see why:"
-                    );
                     let newest = self.newest(seat).map(|(_, file)| file).unwrap_or_default();
-                    eprintln!(
-                        "  {} {} {}",
+                    complain(&format!(
+                        "seat-windows: {seat}'s launcher ended before its session was ready. Run \
+                         it by hand to see why:\n  {} {} {}",
                         self.launcher.display(),
                         self.start.flag(),
                         quoted(&newest)
-                    );
+                    ));
                 }
                 Heard::NotReady(missing) => {
                     well = false;
-                    eprintln!(
+                    complain(&format!(
                         "seat-windows: {seat} was not ready after {} seconds: {missing}. Its \
                          window stays open.",
                         PATIENCE.as_secs()
-                    );
+                    ));
                 }
                 // Told only by `Terminals::first_call`, which seat-windows does not wait for.
                 Heard::Called | Heard::Silent => {}
@@ -367,6 +365,13 @@ impl Table {
         }
         self.open(&[seat.to_owned()])
     }
+}
+
+/// Print `text` and a line's end on the error stream in one write. The seats are waited for
+/// side by side, and `eprintln!` writes a line in pieces, between which what another seat's
+/// wait prints can land.
+fn complain(text: &str) {
+    let _ = std::io::stderr().write_all(format!("{text}\n").as_bytes());
 }
 
 /// `path` as one word for the shell, always quoted, as the script printed it.

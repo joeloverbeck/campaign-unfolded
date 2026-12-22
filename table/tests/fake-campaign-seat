@@ -27,9 +27,11 @@ prompt_after=$(fake prompt_after_ms)
 busy=$(fake busy)
 prompt=$(fake prompt)
 
-now() {
+# Set `now` to the time in milliseconds. It starts no subshell: a Ctrl-C that landed in one
+# ended this script under `set -e` with nothing in its log.
+tick() {
   local micros=${EPOCHREALTIME//[.,]/}
-  echo $((micros / 1000))
+  now=$((micros / 1000))
 }
 
 printf 'pid %s\n' "$$" >>"$log"
@@ -41,21 +43,23 @@ interrupted() {
     echo "turn interrupted" >>"$log"
     return
   fi
-  local at
-  at=$(now)
-  if ((at - last_interrupt < 1000)); then
+  tick
+  if ((now - last_interrupt < 1000)); then
     echo "closed by Ctrl-C" >>"$log"
     exit 0
   fi
-  last_interrupt=$at
+  last_interrupt=$now
 }
 trap interrupted INT
 
-start=$(now)
+tick
+start=$now
 listed=0
 shown=0
+part=''
 while :; do
-  elapsed=$(($(now) - start))
+  tick
+  elapsed=$((now - start))
   if ((!listed && elapsed >= listed_after)); then
     # As `boundary::recording` writes it: the session's start, then what it received.
     printf '{"session":%s}\n' "$((start / 1000))" >>"$record"
@@ -66,7 +70,13 @@ while :; do
     printf '%s ' "$prompt"
     shown=1
   fi
-  if IFS= read -r -t 0.1 typed; then
+  # A read that times out within a line has taken its start: the next read adds the rest.
+  typed=''
+  if ! IFS= read -r -t 0.1 typed; then
+    part+=$typed
+  else
+    typed=$part$typed
+    part=''
     if ((!listed)); then
       phase="before tools/list"
     elif ((!shown)); then
