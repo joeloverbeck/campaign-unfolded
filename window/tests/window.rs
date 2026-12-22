@@ -2207,6 +2207,8 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
             <= stream["left"].as_f64().unwrap(),
         "The ribbon stands at the left edge, beside the conversation"
     );
+    // The words kept last have landed before the pictures.
+    seat.advances(45);
     in_both_themes(&seat, &pictures, "journal-folded");
 
     // An entry is kept while it is folded, and the ribbon counts it.

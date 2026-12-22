@@ -4530,8 +4530,9 @@ fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation
         "f-notebook-and-sitting-smallest",
         &[[22.0, 540.0]],
         |window| {
-            // Long enough after the press before that the two are not a double click.
-            window.ask(&json!({"op": "advance", "steps": 60}));
+            // Long enough after the press before that the two are not a double click, which
+            // the text field counts on the clock and not in the window's frames.
+            std::thread::sleep(Duration::from_secs(1));
             window.activated(own)
         },
     );
