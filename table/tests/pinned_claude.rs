@@ -544,10 +544,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     let received = model.received().split_off(earlier);
     accounted("With another model, the client", &received, &SEATS_KINDS);
     let bodies: Vec<Value> = received.into_iter().map(|request| request.body).collect();
-    let asked_for: Vec<String> = main_turns(&bodies)
-        .iter()
-        .map(|turn| model_and_effort(turn))
-        .collect();
+    let asked_for: Vec<String> = main_turns(&bodies).iter().map(model_and_effort).collect();
     assert!(
         !asked_for.is_empty()
             && asked_for
