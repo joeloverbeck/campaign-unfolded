@@ -463,7 +463,10 @@ impl Drop for Tls {
 /// The client's terminal: a window on a tmux server of the check's own, never the
 /// owner's.
 pub struct Terminal {
+    /// The server's name, as `tmux -L` takes it.
     socket: String,
+    /// Where the server listens, as tmux said when it started.
+    socket_file: PathBuf,
 }
 
 impl Terminal {
@@ -491,6 +494,8 @@ impl Terminal {
         }));
         words.push(program.into());
         words.extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
+        // tmux says where the server listens as it starts it: once the program has ended, so
+        // has the server, and it could not be asked.
         let started = Command::new("tmux")
             .args([
                 "-L",
@@ -499,6 +504,9 @@ impl Terminal {
                 "/dev/null",
                 "new-session",
                 "-d",
+                "-P",
+                "-F",
+                "#{socket_path}",
                 "-x",
                 "200",
                 "-y",
@@ -508,13 +516,20 @@ impl Terminal {
             .arg(folder)
             .arg("--")
             .args(&words)
-            .status();
-        assert!(
-            started.is_ok_and(|status| status.success()),
-            "tmux could not start {}",
-            program.display()
-        );
-        Self { socket }
+            .stderr(std::process::Stdio::inherit())
+            .output();
+        let Some(started) = started.ok().filter(|out| out.status.success()) else {
+            panic!("tmux could not start {}", program.display());
+        };
+        Self {
+            socket,
+            socket_file: String::from_utf8_lossy(&started.stdout).trim_end().into(),
+        }
+    }
+
+    /// The file of the server's socket.
+    pub fn socket_file(&self) -> &Path {
+        &self.socket_file
     }
 
     fn tmux(&self, args: &[&str]) -> Option<String> {
@@ -600,6 +615,8 @@ impl Drop for Terminal {
             .args(["-L", &self.socket, "kill-server"])
             .stderr(std::process::Stdio::null())
             .status();
+        // tmux 3.6 leaves the socket file of a server that has ended.
+        let _ = std::fs::remove_file(&self.socket_file);
     }
 }
 

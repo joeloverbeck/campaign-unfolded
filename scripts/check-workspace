@@ -151,6 +151,11 @@ cargo build --locked -p campaign-table
 # while tests run, and one then would replace the table's programs under the tests that
 # start them (#162).
 cargo test --locked "${packages[@]}" --no-run
+# The live checks' terminal needs tmux, which hosted CI does not promise.
+if [[ -z ${CI:-} ]]; then
+  step "the live checks' terminal"
+  cargo test --locked "${packages[@]}" --test terminal -- --ignored
+fi
 # The cases of the probe that shows other checks red (#166). They run Cargo, so they come
 # after the build, which has built the probe's tool, and not beside the tests.
 step "scripts/mutate's cases"

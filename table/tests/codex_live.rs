@@ -13,7 +13,8 @@
 //! `recap` runs only when it is named, as moving Codex's pin does: it takes 33 minutes.
 //! `CAMPAIGN_CODEX_LIVE_BLOCK` sets how long, in seconds, the stand-in seat server holds
 //! `wait_for_event` (300 by default). Each request the stand-in model received is kept,
-//! with its tools and instructions, in the folder the check prints.
+//! with its tools and instructions, in the folder the check prints. Each run removes all but
+//! the five newest folders of each check it makes.
 //!
 //! What is checked, for the profile as the launcher writes it:
 //!
@@ -245,6 +246,7 @@ fn main() {
         return;
     }
     verify_judges();
+    verify_kept_folders();
     verify_home_reads();
     let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
@@ -608,27 +610,76 @@ fn stand_in_host(codex: &Path, dir: &Path, root: &Path) -> Host {
     host
 }
 
+/// What a check starts from.
+struct Opened {
+    /// The folder that keeps the check's requests and screens.
+    dir: PathBuf,
+    /// The machine the check's seats are launched on.
+    host: Host,
+    /// The root of `host`, which goes when this is dropped.
+    _root: tempfile::TempDir,
+}
+
+/// Open the check `name` with the pinned Codex, in a [`kept_folder`] of its own; or why it
+/// cannot run.
+fn open(name: &str) -> Result<Opened, String> {
+    let codex = installed_codex()?;
+    let dir = kept_folder(&std::env::temp_dir(), name);
+    println!(
+        "codex_live: the {name} check's requests and screens are kept in {}",
+        dir.display()
+    );
+    let root = support::stand_in_root();
+    Ok(Opened {
+        host: stand_in_host(&codex, &dir, root.path()),
+        dir,
+        _root: root,
+    })
+}
+
+/// How many of a check's folders stay, the new one included: a pin move's record is written
+/// from the newest, and runs of one check can go side by side.
+const KEPT_FOLDERS: usize = 5;
+
+/// A new folder in `parent` that keeps what the check `name` saw. Of the folders that
+/// earlier runs of that check kept, all but the newest go, so that [`KEPT_FOLDERS`] stay.
+fn kept_folder(parent: &Path, name: &str) -> PathBuf {
+    let prefix = format!("campaign-codex-{name}-");
+    // Best effort: a run beside this one may remove the same folders.
+    let mut earlier: Vec<(SystemTime, PathBuf)> = read_at(parent, std::fs::read_dir(parent))
+        .flatten()
+        .filter(|found| found.file_name().to_string_lossy().starts_with(&prefix))
+        .filter_map(|found| {
+            let about = found.metadata().ok().filter(|about| about.is_dir())?;
+            Some((about.modified().ok()?, found.path()))
+        })
+        .collect();
+    earlier.sort_unstable();
+    let extra = (earlier.len() + 1).saturating_sub(KEPT_FOLDERS);
+    for (_, old) in &earlier[..extra] {
+        if let Err(why) = std::fs::remove_dir_all(old)
+            && why.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("codex_live: {} was not removed: {why}", old.display());
+        }
+    }
+    tempfile::Builder::new()
+        .prefix(&prefix)
+        .tempdir_in(parent)
+        .expect("A scratch folder")
+        .keep()
+}
+
 /// Run the check and return what fails.
 fn check() -> Vec<String> {
-    let codex = match installed_codex() {
-        Ok(codex) => codex,
+    let Opened { dir, host, _root } = match open("live") {
+        Ok(opened) => opened,
         Err(why) => return vec![why],
     };
     let block: u64 = std::env::var("CAMPAIGN_CODEX_LIVE_BLOCK")
         .ok()
         .and_then(|text| text.parse().ok())
         .unwrap_or(300);
-    let dir = tempfile::Builder::new()
-        .prefix("campaign-codex-live-")
-        .tempdir()
-        .expect("A scratch folder")
-        .keep();
-    println!(
-        "codex_live: requests and logs are kept in {}",
-        dir.display()
-    );
-    let root = support::stand_in_root();
-    let host = stand_in_host(&codex, &dir, root.path());
     let (data, keep) = (host.data.clone(), dir.join("requests"));
     std::fs::create_dir_all(&keep).expect("A folder");
     let bridge = std::env::current_exe().expect("This binary");
@@ -722,21 +773,10 @@ fn check() -> Vec<String> {
 /// the control: a seat launched with the profile a GM had before free play fails the free
 /// GM's check, so the check can fail. What fails.
 fn free_play_check() -> Vec<String> {
-    let codex = match installed_codex() {
-        Ok(codex) => codex,
+    let Opened { dir, host, _root } = match open("free-play") {
+        Ok(opened) => opened,
         Err(why) => return vec![why],
     };
-    let dir = tempfile::Builder::new()
-        .prefix("campaign-codex-free-play-")
-        .tempdir()
-        .expect("A scratch folder")
-        .keep();
-    println!(
-        "codex_live: free play's requests and logs are kept in {}",
-        dir.display()
-    );
-    let root = support::stand_in_root();
-    let host = stand_in_host(&codex, &dir, root.path());
     let data = host.data.clone();
     let bridge = std::env::current_exe().expect("This binary");
     let mut every: Vec<String> = [Role::Pc, Role::Gm, Role::FreePc, Role::FreeGm]
@@ -838,21 +878,10 @@ const CLOUD_PATIENCE: Duration = Duration::from_secs(15);
 /// A proxy refuses every request of both, and must see each client's to [`SIGN_IN`]. What
 /// fails.
 fn cloud_check() -> Vec<String> {
-    let codex = match installed_codex() {
-        Ok(codex) => codex,
+    let Opened { dir, host, _root } = match open("cloud") {
+        Ok(opened) => opened,
         Err(why) => return vec![why],
     };
-    let dir = tempfile::Builder::new()
-        .prefix("campaign-codex-cloud-")
-        .tempdir()
-        .expect("A scratch folder")
-        .keep();
-    println!(
-        "codex_live: the Cloud task check's screens and requests are kept in {}",
-        dir.display()
-    );
-    let root = support::stand_in_root();
-    let host = stand_in_host(&codex, &dir, root.path());
     let sign_in = host.data.join("clients/codex/auth.json");
     std::fs::create_dir_all(sign_in.parent().expect("A folder")).expect("The shared home");
     std::fs::write(&sign_in, fake_chatgpt_sign_in(&fake_token()).to_string())
@@ -986,24 +1015,13 @@ impl LeftSeat {
 /// runs the control, the same seat without [`RECAP_HARDENING`], which must ask, so the check
 /// can fail. It takes that long, so it runs only when it is named. What fails.
 fn recap_check() -> Vec<String> {
-    let codex = match installed_codex() {
-        Ok(codex) => codex,
-        Err(why) => return vec![why],
-    };
     if let Some(missing) = missing_tool(&["tmux", "script"]) {
         return vec![missing];
     }
-    let dir = tempfile::Builder::new()
-        .prefix("campaign-codex-recap-")
-        .tempdir()
-        .expect("A scratch folder")
-        .keep();
-    println!(
-        "codex_live: the recap check's screens and requests are kept in {}",
-        dir.display()
-    );
-    let root = support::stand_in_root();
-    let host = stand_in_host(&codex, &dir, root.path());
+    let Opened { dir, host, _root } = match open("recap") {
+        Ok(opened) => opened,
+        Err(why) => return vec![why],
+    };
     // The GM's seat at `table`, its base configuration without the settings `stripped`, once
     // it has had its turns and its window was left; or why it shows nothing.
     let leave = |table: &str, stripped: &[&str]| {
@@ -3461,6 +3479,55 @@ fn verify_judges() {
     assert!(recap_only.recap && !recap_only.check && !recap_only.is_full());
     assert!(Selection::parse("").is_err());
     assert!(Selection::parse("bogus").is_err());
+}
+
+/// A check's new folder leaves the five newest of that check, itself among them, and every
+/// folder of another check.
+fn verify_kept_folders() {
+    let dir = tempfile::tempdir().expect("A scratch folder");
+    let made = |name: &str, hours_ago: u64| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(folder.join("requests")).unwrap();
+        std::fs::write(folder.join("requests/1.json"), "{}\n").unwrap();
+        let at = SystemTime::now() - Duration::from_secs(hours_ago * 60 * 60);
+        std::fs::File::open(folder)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    };
+    // Their names are in another order than their ages.
+    for (last, hours_ago) in [("a", 3), ("b", 7), ("c", 1), ("d", 6), ("e", 2), ("f", 4)] {
+        made(&format!("campaign-codex-live-{last}"), hours_ago);
+        made(&format!("campaign-codex-free-play-{last}"), hours_ago + 24);
+    }
+    std::fs::write(dir.path().join("campaign-codex-live-notes"), "a file").unwrap();
+
+    let new = kept_folder(dir.path(), "live");
+    let mut left: Vec<String> = read_at(dir.path(), std::fs::read_dir(dir.path()))
+        .map(|found| read_at(dir.path(), found).path())
+        .filter(|path| *path != new)
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    left.sort_unstable();
+    assert!(new.is_dir(), "The new folder is there");
+    assert_eq!(
+        left,
+        [
+            "campaign-codex-free-play-a",
+            "campaign-codex-free-play-b",
+            "campaign-codex-free-play-c",
+            "campaign-codex-free-play-d",
+            "campaign-codex-free-play-e",
+            "campaign-codex-free-play-f",
+            "campaign-codex-live-a",
+            "campaign-codex-live-c",
+            "campaign-codex-live-e",
+            "campaign-codex-live-f",
+            "campaign-codex-live-notes",
+        ],
+        "The four newest of the check's earlier folders stay beside the new one, and nothing \
+         else goes"
+    );
 }
 
 /// The reads of a Codex seat's home fail naming what they cannot list or read, where
