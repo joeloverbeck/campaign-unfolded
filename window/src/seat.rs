@@ -14,13 +14,14 @@
 //! dice tray stand, and whether the sitting panel is folded, open over the conversation,
 //! and where it stands with its acts. The report says which note's moment the reader is at
 //! and which entry is marked; the layout gives the way back, the note controls that show,
-//! and a deleted note's line.
+//! and a deleted note's line. The arrows move the caret in a note, and the layout says where
+//! the line with the caret stands.
 
 use crate::composer::{Composer, Dock, Named};
 use crate::draw::{MEASURE, Rail, SMALLEST, Stream, Viewport};
 use crate::faces::Faces;
 use crate::journal::{
-    self, DeletedLine, Journal, KeepControl, NoteControl, NotesList, Page, Ribbon,
+    self, DeletedLine, Journal, KeepControl, NoteControl, NoteField, NotesList, Page, Ribbon,
 };
 use crate::look::{Control, Look};
 use crate::reading::{self, Back, Entry, Marked, NewBelow, Reading, Unread};
@@ -33,6 +34,7 @@ use bevy::input::keyboard::Key;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::render::render_resource::Extent3d;
+use bevy::text::{EditableText, TextLayoutInfo};
 use bevy::ui::CalculatedClip;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -49,7 +51,8 @@ pub struct Seated;
 
 /// The keys an agent presses in the window: the shared printable keys, which type their
 /// text into the focused field, Space, Enter and Backspace, and Page Up and Page Down, which
-/// move the stream's view a page and never type, and F11, which types nothing either. None
+/// move the stream's view a page and never type, the arrows, Home and End, which move the
+/// caret of the focused field, and F11, which types nothing either. None
 /// commits: Enter makes a new line, and
 /// only Ctrl+Enter, which the seat cannot press, or the send control sends.
 static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
@@ -68,6 +71,10 @@ static KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
             named("Backspace", KeyCode::Backspace, Key::Backspace),
             named("PageUp", KeyCode::PageUp, Key::PageUp),
             named("PageDown", KeyCode::PageDown, Key::PageDown),
+            named("ArrowUp", KeyCode::ArrowUp, Key::ArrowUp),
+            named("ArrowDown", KeyCode::ArrowDown, Key::ArrowDown),
+            named("Home", KeyCode::Home, Key::Home),
+            named("End", KeyCode::End, Key::End),
             named("F11", KeyCode::F11, Key::F11),
             named("Escape", KeyCode::Escape, Key::Escape),
         ])
@@ -357,6 +364,9 @@ impl Game for Seated {
         if world.resource::<Journal>().fitting() {
             unsettled.push(FITTING.to_owned());
         }
+        if world.resource::<Journal>().bringing() {
+            unsettled.push(BRINGING.to_owned());
+        }
         if world.resource::<Selection>().placing() {
             unsettled.push("The choices over the selection are not placed yet.".to_owned());
         }
@@ -404,14 +414,16 @@ impl Game for Seated {
     fn interrupts(&self, world: &mut World, input: Interrupt<'_>) -> bool {
         match input {
             Interrupt::Key("Space") if world.resource::<Rolling>().moving() => true,
-            // The owner types on while a note grows to the lines its words take, and writes
-            // on in the journal while entries arrive in the stream beside it.
+            // The owner types on while a note grows to the lines its words take and the notes
+            // move to the line being written, and writes on in the journal while entries
+            // arrive in the stream beside it.
             Interrupt::Key(_) => {
                 let writing =
                     focused(world).is_some_and(|name| name.starts_with(crate::journal::NOTE));
-                self.unsettled(world)
-                    .iter()
-                    .all(|pending| pending == FITTING || (writing && pending == UNTAKEN))
+                self.unsettled(world).iter().all(|pending| {
+                    [FITTING, BRINGING].contains(&pending.as_str())
+                        || (writing && pending == UNTAKEN)
+                })
             }
             _ => false,
         }
@@ -423,6 +435,9 @@ const UNTAKEN: &str = "The table told the window something it has not drawn yet.
 
 /// What the window says while the journal fits its notes to their lines.
 const FITTING: &str = "The journal is still fitting its notes to their lines.";
+
+/// What the window says while the journal's notes move to the line with the caret.
+const BRINGING: &str = "The journal is still bringing the line being written into sight.";
 
 /// The name of the composer's control or field that has focus.
 fn focused(world: &World) -> Option<String> {
@@ -738,8 +753,9 @@ fn gaps(world: &mut World, viewport: Entity) -> Vec<Vec2> {
 }
 
 /// Where the journal stands: whether it is folded with the panel and open over the
-/// conversation, its page and the notes in it, whether its last note shows, the ribbon it
-/// folds to, and the control that keeps the entry the pointer rests on.
+/// conversation, its page and the notes in it, whether its last note shows, the line with the
+/// caret in the note being written, the ribbon it folds to, and the control that keeps the
+/// entry the pointer rests on.
 fn journal_layout(world: &mut World, folded: bool, bounds: Rect) -> Value {
     let corners = |at: Rect| [at.min.x, at.min.y, at.width(), at.height()];
     let shown = |world: &mut World, entity: Entity| {
@@ -785,6 +801,23 @@ fn journal_layout(world: &mut World, folded: bool, bounds: Rect) -> Value {
         .iter()
         .map(|(name, at)| json!({"name": name, "at": corners(*at)}))
         .collect();
+    // The line with the caret in the note whose field has focus, wherever it stands.
+    let caret = world
+        .resource::<InputFocus>()
+        .get()
+        .filter(|entity| world.get::<NoteField>(*entity).is_some())
+        .and_then(|entity| {
+            let node = world.get::<ComputedNode>(entity)?;
+            let (top, bottom) = journal::caret_line(
+                world.get::<EditableText>(entity)?,
+                world.get::<TextLayoutInfo>(entity)?,
+                node,
+                world.get::<UiGlobalTransform>(entity)?,
+            )?;
+            let inverse = node.inverse_scale_factor();
+            Some(json!({"note": focused(world), "top": top * inverse,
+                        "bottom": bottom * inverse}))
+        });
     let ribbon = world
         .query_filtered::<Entity, With<Ribbon>>()
         .iter(world)
@@ -836,5 +869,5 @@ fn journal_layout(world: &mut World, folded: bool, bounds: Rect) -> Value {
     let open = world.resource::<Journal>().open();
     json!({"folded": folded, "open": open, "page": page, "list": list.map(corners),
            "notes": notes, "controls": controls, "deleted": deleted, "end_shows": end_shows,
-           "ribbon": ribbon, "keep": keep})
+           "caret": caret, "ribbon": ribbon, "keep": keep})
 }

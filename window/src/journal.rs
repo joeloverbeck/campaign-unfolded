@@ -6,7 +6,8 @@
 //! owner is writing in it. Nothing else moves: the draft, the focus and the stream's place stay
 //! as they were. The owner changes a note's text as they like, and writes notes of their own
 //! with Ctrl+N or the line at the journal's foot, each labelled with the beat it was begun in;
-//! one left blank is not kept. The notes scroll on their own, never the conversation.
+//! one left blank is not kept. The notes scroll on their own, never the conversation: while the
+//! owner writes, no further than keeps the line with the caret in sight.
 //!
 //! A kept note's label, or its arrow, goes to its moment in the conversation, and one press
 //! returns the reader to where they were (`reading`). A note moves one place up or down, and
@@ -45,9 +46,9 @@ use bevy::input_focus::{AcquireFocus, FocusCause, InputFocus};
 use bevy::picking::Pickable;
 use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::hover::HoverMap;
-use bevy::picking::pointer::{PointerButton, PointerId};
+use bevy::picking::pointer::{PointerButton, PointerId, PointerPressState};
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineHeight, TextCursorStyle};
+use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextLayoutInfo};
 use bevy::ui_widgets::{Activate, Button as Pressable, TextInput};
 use bevy::window::{PrimaryWindow, RequestRedraw};
 use serde::{Deserialize, Serialize};
@@ -246,6 +247,9 @@ pub struct Journal {
     reveal: bool,
     /// Whether a note's field is still being fitted to its lines.
     fitting: bool,
+    /// Whether the owner wrote or moved the caret, and its line is yet to be brought into
+    /// sight.
+    bringing: bool,
     /// The note deleted last, whose line stands in its place with "Undo" until another is
     /// deleted or the window closes.
     deleted: Option<Deleted>,
@@ -277,6 +281,7 @@ impl Journal {
             follows: true,
             reveal: false,
             fitting: false,
+            bringing: false,
             deleted: None,
             focus_undo: false,
         }
@@ -292,6 +297,7 @@ impl Journal {
                     .after(crate::draw::draw)
                     .after(crate::look::fit),
             )
+            .add_systems(PostUpdate, bring.after(bevy::ui::UiSystems::PostLayout))
             .add_systems(Last, collect);
     }
 
@@ -330,6 +336,11 @@ impl Journal {
     /// Whether a note is still being fitted to its lines.
     pub fn fitting(&self) -> bool {
         self.fitting
+    }
+
+    /// Whether the line with the caret is still being brought into sight.
+    pub fn bringing(&self) -> bool {
+        self.bringing
     }
 
     fn push(&mut self, note: Note) -> u64 {
@@ -975,7 +986,7 @@ fn page(
     shown: Res<Shown>,
     windows: Query<&Window, With<PrimaryWindow>>,
     page: Single<Entity, With<Page>>,
-    lists: Query<Entity, With<NotesList>>,
+    lists: Query<(Entity, &ComputedNode), With<NotesList>>,
     mut fields: Query<(Entity, &NoteField, &mut EditableText)>,
     mut focus: ResMut<InputFocus>,
     mut drawn: Local<Option<Shape>>,
@@ -998,7 +1009,7 @@ fn page(
     if drawn.as_ref() == Some(&now) {
         // Only notes were added: they take their place at the end.
         let added = std::mem::take(&mut journal.added);
-        let Some(list) = lists.iter().next().filter(|_| shows) else {
+        let Some((list, _)) = lists.iter().next().filter(|_| shows) else {
             return;
         };
         let first = journal.notes.len() - added.len();
@@ -1016,13 +1027,21 @@ fn page(
         give_focus(&mut journal, &mut focus, &spawned, None, &mut commands);
         return;
     }
+    // The notes stay scrolled as far as they were, at the scale they are drawn at now.
+    let scrolled = drawn.as_ref().map_or(0.0, |before| {
+        lists.iter().next().map_or(0.0, |(_, node)| {
+            node.scroll_position.y * node.inverse_scale_factor() * look.scale()
+                / before.look.scale()
+        })
+    });
     *drawn = Some(now);
     journal.added.clear();
-    // The note with focus keeps it, with the keys of this frame that wait in its field.
+    // The note with focus keeps it, with its caret where it was and the keys of this frame
+    // that wait in its field.
     let focused = focus
         .get()
         .and_then(|entity| fields.get_mut(entity).ok())
-        .map(|(_, field, mut text)| (field.0, std::mem::take(&mut text.pending_edits)));
+        .map(|(_, field, mut text)| (field.0, std::mem::take(&mut *text)));
     commands.entity(*page).despawn_related::<Children>();
     let Some(sides) = sides.filter(|_| shows) else {
         commands.entity(*page).insert(Node {
@@ -1081,7 +1100,7 @@ fn page(
                 Pickable::IGNORE,
             ));
         }
-        (spawned, undo) = draw.journal(page, journal_now, &shown, spined);
+        (spawned, undo) = draw.journal(page, journal_now, &shown, spined, scrolled);
     });
     give_focus(&mut journal, &mut focus, &spawned, focused, &mut commands);
     // The note deleted from the keyboard leaves the focus to its line's "Undo".
@@ -1093,12 +1112,12 @@ fn page(
 }
 
 /// Give focus to the note that is to have it, among those just drawn, or back to the one
-/// that had it, with the keys that waited in its field.
+/// that had it, whose field was `focused`, with its caret and the keys that waited in it.
 fn give_focus(
     journal: &mut Journal,
     focus: &mut InputFocus,
     spawned: &[(u64, Entity)],
-    focused: Option<(u64, Vec<bevy::text::TextEdit>)>,
+    focused: Option<(u64, EditableText)>,
     commands: &mut Commands,
 ) {
     if let Some(id) = journal.focus_next
@@ -1108,21 +1127,21 @@ fn give_focus(
         journal.focus_next = None;
         return;
     }
-    let Some((id, waiting)) = focused else {
+    let Some((id, was)) = focused else {
         return;
     };
     match spawned.iter().find(|(drawn, _)| *drawn == id) {
         Some((_, entity)) => {
             focus.set(*entity, FocusCause::Navigated);
-            if !waiting.is_empty() {
-                commands
-                    .entity(*entity)
-                    .queue(move |mut field: EntityWorldMut| {
-                        if let Some(mut text) = field.get_mut::<EditableText>() {
-                            text.pending_edits.extend(waiting);
-                        }
-                    });
-            }
+            commands
+                .entity(*entity)
+                .queue(move |mut field: EntityWorldMut| {
+                    if let Some(mut text) = field.get_mut::<EditableText>() {
+                        text.editor = was.editor;
+                        text.pending_edits = was.pending_edits;
+                        text.pending_paste = was.pending_paste;
+                    }
+                });
         }
         None => focus.clear(),
     }
@@ -1194,19 +1213,21 @@ fn ribbon(
     });
 }
 
+/// How many lines a note's text takes, once it is laid out as it stands.
+fn lines(text: &EditableText) -> Option<f32> {
+    let layout = text.editor.try_layout()?;
+    Some(layout.len().max(1) as f32)
+}
+
 /// Fit each note's field to the lines its text takes, so every note shows whole.
 fn fit(mut fields: Query<&mut EditableText, With<NoteField>>, mut journal: ResMut<Journal>) {
     let mut fitting = false;
     for mut text in &mut fields {
         // A text laid out again since it changed: until then its lines are not known.
-        let Some(layout) = text.editor.try_layout() else {
-            fitting = true;
-            continue;
-        };
-        let lines = layout.len().max(1) as f32;
-        if text.visible_lines != Some(lines) {
-            text.visible_lines = Some(lines);
-            fitting = true;
+        let lines = lines(&text);
+        fitting |= lines.is_none() || text.visible_lines != lines;
+        if lines.is_some() && text.visible_lines != lines {
+            text.visible_lines = lines;
         }
     }
     if journal.fitting != fitting {
@@ -1216,7 +1237,7 @@ fn fit(mut fields: Query<&mut EditableText, With<NoteField>>, mut journal: ResMu
 
 /// While the journal follows its end, and the owner is not writing in it, its notes show
 /// their end. While the owner writes they stay where they are, but for a note just begun at
-/// the end, which they show.
+/// the end, which they show, and for the line with the caret (`bring`).
 fn follow(
     mut journal: ResMut<Journal>,
     focus: Res<InputFocus>,
@@ -1237,6 +1258,102 @@ fn follow(
             position.y = f32::MAX;
         }
     }
+}
+
+/// Where the line with the caret stands in the field of a note, drawn or scrolled out of
+/// sight: its top and its bottom, in the window's physical pixels.
+pub fn caret_line(
+    text: &EditableText,
+    laid: &TextLayoutInfo,
+    node: &ComputedNode,
+    transform: &UiGlobalTransform,
+) -> Option<(f32, f32)> {
+    let (_, caret) = laid.cursor?;
+    let top = transform.translation.y + node.content_box().min.y - text.viewport.offset.y;
+    Some((top + caret.min.y, top + caret.max.y))
+}
+
+/// Once the notes are laid out: when the owner has written in a note, moved its caret or gone
+/// to it, scroll the notes as far as brings the line with the caret wholly into sight, and no
+/// further. Until the owner does so again they are the wheel's, wherever the caret is.
+///
+/// A field grows to its new lines a frame after they are written, and the notes scroll a frame
+/// after they are told to, so this draws on until the line is there. It waits while the
+/// pointer is pressed, so the words do not move from under it.
+#[allow(clippy::type_complexity)] // A Bevy query: its type is what it reads.
+fn bring(
+    mut journal: ResMut<Journal>,
+    focus: Res<InputFocus>,
+    fields: Query<
+        (
+            &EditableText,
+            &TextLayoutInfo,
+            &ComputedNode,
+            &UiGlobalTransform,
+        ),
+        With<NoteField>,
+    >,
+    mut lists: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<NotesList>>,
+    pointers: Query<&PointerPressState>,
+    mut seen: Local<Option<(Entity, parley::Generation)>>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let written = focus
+        .get()
+        .and_then(|entity| Some((entity, fields.get(entity).ok()?)));
+    // The editor's generation changes with its text, its caret and its layout.
+    let now = written.map(|(entity, (text, ..))| (entity, text.editor.generation()));
+    if *seen != now {
+        *seen = now;
+        journal.bringing = now.is_some();
+    }
+    let (Some((_, (text, laid, node, transform))), true) = (written, journal.bringing) else {
+        return;
+    };
+    if pointers.iter().any(PointerPressState::is_primary_pressed) {
+        return;
+    }
+    let fitted =
+        |text: &EditableText| lines(text).is_some_and(|now| text.visible_lines == Some(now));
+    if !fields.iter().all(|(text, ..)| fitted(text)) {
+        redraw.write(RequestRedraw);
+        return;
+    }
+    let (Some((top, bottom)), Some((list, at, mut position))) = (
+        caret_line(text, laid, node, transform),
+        lists.iter_mut().next(),
+    ) else {
+        journal.bringing = false;
+        return;
+    };
+    let from = at.translation.y - list.size().y / 2.0;
+    let to = from + list.size().y;
+    let scroll = list.scroll_position.y;
+    let end = (list.content_size.y - list.size().y).max(0.0);
+    // Half a pixel is rounding. The layout scrolls by whole pixels, so the line is brought in
+    // by the whole pixels that hold it.
+    let wanted = if top < from - 0.5 {
+        (scroll + top - from).floor()
+    } else if bottom > to + 0.5 {
+        // Of a line taller than the list, its top.
+        (scroll + bottom - to)
+            .ceil()
+            .min((scroll + top - from).floor())
+    } else {
+        scroll
+    }
+    .clamp(0.0, end);
+    if (wanted - scroll).abs() < 1.0 {
+        journal.bringing = false;
+        return;
+    }
+    // Taken up from their end, they no longer follow it, as when the wheel takes them up.
+    if wanted < scroll {
+        journal.follows = false;
+    }
+    // The layout rounds down to a whole pixel.
+    position.y = (wanted + 0.5) * list.inverse_scale_factor();
+    redraw.write(RequestRedraw);
 }
 
 /// The text in each note's field, as the owner wrote it, into the journal, which is kept. A
@@ -1281,15 +1398,16 @@ const KEEP: Set = Set::new(TABLE, board(19.0), 700);
 const COUNT: Set = Set::new(TABLE, board(22.0), 700);
 
 impl Drawing<'_> {
-    /// The page's heading, its notes, the line of a deleted note in its place and the line
-    /// at its foot: the notes' fields, by the window's names for them, and the deleted
-    /// note's "Undo".
+    /// The page's heading, its notes, `scrolled` that far down, the line of a deleted note in
+    /// its place and the line at its foot: the notes' fields, by the window's names for them,
+    /// and the deleted note's "Undo".
     fn journal(
         &self,
         page: &mut ChildSpawnerCommands,
         journal: &Journal,
         shown: &Shown,
         spined: bool,
+        scrolled: f32,
     ) -> (Vec<(u64, Entity)>, Option<Entity>) {
         let palette = self.palette;
         let padding = if spined {
@@ -1366,7 +1484,7 @@ impl Drawing<'_> {
                         overflow: Overflow::scroll_y(),
                         ..default()
                     },
-                    ScrollPosition::default(),
+                    ScrollPosition(Vec2::new(0.0, scrolled)),
                 ))
                 .observe(wheel)
                 .with_children(|list| {

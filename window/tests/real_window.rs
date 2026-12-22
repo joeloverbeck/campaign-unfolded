@@ -1013,3 +1013,94 @@ fn words_dragged_with_the_pointer_or_selected_with_shift_and_the_arrows_are_kept
         "The pointer dragged over four words and Ctrl+J kept exactly them; Alt+Up marked the opening, Shift and Ctrl with the arrows selected within it, and Ctrl+J kept exactly what they selected; Ctrl+C copied words that another program read from the display's clipboard, Ctrl+V pasted them into the composer, Ctrl+A and Ctrl+X cut the field to the same clipboard, and the say was sent as pasted."
     );
 }
+
+/// The caret in `frame`: the top and the bottom of the widest solid bar of the caret's colour
+/// in the window's left quarter, which the journal fills. The outline of the note being
+/// written has the same colour, and its sides are longer than a line.
+fn caret_in(frame: &RgbImage) -> Option<(u32, u32)> {
+    let colour = Theme::Dark.palette().open;
+    let mut bars: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for x in 0..frame.width() / 4 {
+        let mut y = 0;
+        while y < frame.height() {
+            let top = y;
+            while y < frame.height() && is(frame.get_pixel(x, y).0, colour) {
+                y += 1;
+            }
+            if y - top >= 8 {
+                match bars
+                    .iter_mut()
+                    .find(|bar| bar.1 + 1 == x && (bar.2, bar.3) == (top, y))
+                {
+                    Some(bar) => bar.1 = x,
+                    None => bars.push((x, x, top, y)),
+                }
+            }
+            y += 1;
+        }
+    }
+    bars.into_iter()
+        .filter(|(from, to, top, bottom)| to > from && bottom - top <= 40)
+        .max_by_key(|(from, to, ..)| to - from)
+        .map(|(_, _, top, bottom)| (top, bottom))
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn lines_pasted_into_a_note_past_the_journal_s_end_leave_the_caret_s_line_in_sight() {
+    let display = Display::connect();
+    let _grants = FullScreenGrants::start();
+    let run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    let idle = run.drawn();
+    let writing = Instant::now();
+    run.keyboard(&[
+        &["key", "--delay", "200", "ctrl+n"],
+        &["type", "--delay", "30", "line"],
+    ]);
+    let one = run.after(&idle, writing, "a note being written");
+    let (top, bottom) = caret_in(&one).expect("The caret shows in a note of one line");
+    let line = bottom - top;
+
+    // More lines than the journal can show, copied, and pasted at the note's end at once.
+    let lines = one.height() / line + 5;
+    let mut typed = vec!["key", "--delay", "12"];
+    for _ in 1..lines {
+        typed.extend(["Return", "x"]);
+    }
+    run.keyboard(&[&typed, &["key", "--delay", "120", "ctrl+a", "ctrl+c"]]);
+    until("the note's lines on the clipboard", || {
+        display
+            .clipboard()
+            .filter(|text| text.lines().count() == lines as usize)
+    });
+    run.keyboard(&[&["key", "--delay", "120", "ctrl+a", "BackSpace"]]);
+    until("the note empty", || run.notes().is_empty().then_some(()));
+    let emptied = run.still(run.frame());
+    assert!(caret_in(&emptied).is_some_and(|(_, bottom)| bottom < one.height() / 2));
+    let pasting = Instant::now();
+    run.keyboard(&[&["key", "ctrl+v"]]);
+    let pasted = run.after(&emptied, pasting, "the lines pasted");
+    keep(&pasted, "note-pasted.png");
+    assert_eq!(run.notes()[0].lines().count(), lines as usize);
+    let (top, bottom) = caret_in(&pasted).expect("The caret shows once the lines are pasted");
+    // Drawn on without any more input until the note had grown to its lines.
+    assert!(
+        bottom > one.height() / 2,
+        "The caret is in the note's last line"
+    );
+    assert_eq!(bottom - top, line, "The caret's line is whole");
+
+    // From there it goes up to the note's first line, and the notes with it.
+    let going = Instant::now();
+    run.keyboard(&[&["key", "ctrl+Home"]]);
+    let first = run.after(&pasted, going, "the note's first line");
+    keep(&first, "note-pasted-first-line.png");
+    let (top, bottom) = caret_in(&first).expect("The caret shows in the note's first line");
+    assert_eq!(bottom - top, line, "The caret's line is whole");
+    run.closes();
+    println!(
+        "{lines} lines pasted into a note with Ctrl+V, more than the journal shows, left the \
+         caret's line whole in sight, and Ctrl+Home brought the note's first line in."
+    );
+}

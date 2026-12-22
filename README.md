@@ -283,7 +283,7 @@ Run `scripts/check-workspace` to check the docs and the Rust workspace. It needs
 
 Run `scripts/real-window` to see, in the real window on an X11 display, that an idle window shows a new entry by itself. A scripted seat speaks at a running table while the window receives no input, and the window's pixels, read through unfolded-tabletop's window reader, must show the say within 10 seconds. Its control, the same run with the window's waker turned off, must not show the say in that time, and must show it once the window is exposed.
 
-It then types into the window with real keys, which xdotool sends through the X server: a pass chosen with Tab and Space, then two lines of words with Enter between them, which must send nothing though the say is ready, and Ctrl+Enter, after which Garrow's seat must hear the say as it was typed.
+It then types into the window with real keys, which xdotool sends through the X server: a pass chosen with Tab and Space, then two lines of words with Enter between them, which must send nothing though the say is ready, and Ctrl+Enter, after which Garrow's seat must hear the say as it was typed. It also pastes more lines into a note than the journal can show, and the line with the caret must be whole in sight.
 
 It runs the window as an X11 client on an isolated display that Xvfb serves, so no window opens on your screen, and says so in plain words when no X11 display is available or xdotool is not installed.
 
