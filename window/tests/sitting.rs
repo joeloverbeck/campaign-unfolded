@@ -31,7 +31,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use support::files::{Held, fails_naming, read_at, walk};
 
-/// How many sittings run at once: each window renders on the GPU.
+/// How many sittings run at once: each window renders on the GPU. On 2026-12-22 the tests
+/// here took about 2 minutes so, and about 4 one at a time. More were not tried: the tests
+/// that `scripts/check-workspace` runs beside these take longer than 2 minutes (#186).
 const AT_ONCE: usize = 2;
 
 /// How many sittings run now, and the word to the tests that wait that one has ended.

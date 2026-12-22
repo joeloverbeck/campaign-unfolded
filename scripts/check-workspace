@@ -178,9 +178,9 @@ if [[ " ${changed[*]} " == *" codex "* ]]; then
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
     scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || exit_for_failed_parts
 elif [[ -z ${CI:-} ]]; then
-  # The sitting's tests wait on one another, since each window renders on the GPU, and take
-  # longer than all the others together. They run beside those: on 2026-12-22 the whole
-  # check took about 4 minutes so, and about 6 and a half one after the other (#183). CI
+  # The sitting's tests are the longest program, though two of them run at once (`AT_ONCE`
+  # in window/tests/sitting.rs), so they run beside the others (#183). On 2026-12-22 the
+  # whole check took about 3 minutes so, and about 4 with one sitting at a time (#186). CI
   # has no window.
   step "the sitting's tests beside the others"
   # shellcheck source=SCRIPTDIR/lib/set-apart.sh
