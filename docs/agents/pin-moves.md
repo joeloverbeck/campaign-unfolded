@@ -168,6 +168,8 @@ No environment variable is new or gone, and none is listed apart. Claude Code's 
 
 The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.356 as `scripts/check-clients claude --no-record` on 2026-12-22, with the profile still asking for `opus`, passed, its full-paths control again listing folders of the owner's home. Its requests were set beside those kept from 2.1.355's check of the same day, and those of the session that still asks for a title too: they are the same but for identifiers, scratch folders and the client's version. So a seat's turns ask for `claude-opus-5-6` at high effort, the one-token `quota` request still names Haiku 4.5, with no effort, and the control asked twice for a title, of `claude-opus-5-6` at medium effort. The next live run confirms the subscription route.
 
+The same check, run the same day on 2.1.356 with the model's full name, passed too, and the control that names `claude-opus-5-5` got turns that ask for that one. `scripts/compare-claude-requests 2.1.355 2.1.356` found no difference from the requests kept from 2.1.355 with the full name, nor in those of the session that still asks for a title.
+
 ## Codex
 
 ### 0.177.0 to 0.177.3, 2026-12-12
