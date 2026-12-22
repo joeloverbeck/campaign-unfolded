@@ -927,7 +927,7 @@ fn every_other_seat_observes_the_same_with_and_without_a_seat_arriving_dropping_
 }
 
 #[test]
-fn a_session_that_asks_to_bring_a_seat_back_or_to_learn_where_seats_stand_is_refused_in_words_that_name_no_controller()
+fn a_session_that_asks_to_bring_a_seat_back_or_to_learn_where_seats_stand_is_refused_in_words_that_name_no_controller_and_leaves_for_itself_alone()
  {
     let data = tempfile::tempdir().unwrap();
     let mut owner = window::launch(data.path(), SEATED);
@@ -956,6 +956,12 @@ fn a_session_that_asks_to_bring_a_seat_back_or_to_learn_where_seats_stand_is_ref
     let window = Window::joins(&file);
     owner.sees("You play Ilse Varrow in the window now.");
     let asked = window.asks(json!({"op": "bring_back", "seat": "Maren Esk"}));
+    // The one request to leave that a session can make ends its own session: the table and
+    // the window's hold of Ilse's seat go on.
+    let left = as_a_session(json!({"op": "leave"}));
+    let gone = as_a_session(json!({"op": "context"}));
+    let plays_on = window.context();
+    let seats = owner.seats();
     owner.leaves();
 
     refused_in_seat_terms(&brought);
@@ -970,4 +976,8 @@ fn a_session_that_asks_to_bring_a_seat_back_or_to_learn_where_seats_stand_is_ref
     );
     assert_eq!(asked["status"], "refused", "{asked}");
     assert_eq!(asked["reason"], "Maren Esk is not missing.");
+    assert_eq!(left["status"], "left", "{left}");
+    assert_eq!(gone["status"], "unseated", "{gone}");
+    assert_eq!(plays_on["view"]["ended"], false, "{plays_on}");
+    assert!(!seats.contains("The scene has ended."), "{seats}");
 }

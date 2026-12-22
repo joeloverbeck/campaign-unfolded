@@ -1,5 +1,6 @@
 //! What the window's tests share of the window at its agent seat: asking it, letting it
-//! settle, pressing its controls, and reading its sitting panel from a response. The tests
+//! settle, pressing its controls, pointing, scrolling and dragging in it, and reading its
+//! sitting panel and where its words stand from a response. The tests
 //! beside a running table (`window.rs`) and the tests of a sitting started with one command
 //! (`sitting.rs`) each hold one of these in the type that opens their window.
 
@@ -72,6 +73,72 @@ impl AgentSeat {
         let revision = self.revision();
         self.ask(&json!({"op": "activate", "revision": revision, "component": name}))
     }
+
+    /// Let the window settle, which it must: its seat's response.
+    fn settles(&self) -> Value {
+        let settled = self.settled();
+        assert_eq!(settled["settled"], true, "{settled:#}");
+        settled
+    }
+
+    /// Rest the pointer on the component `name`: the window's response once it has settled.
+    pub fn points(&self, name: &str) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let pointed = self.ask(&json!({"op": "point", "revision": revision, "component": name}));
+        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
+        self.settles()
+    }
+
+    /// Turn the wheel over the stream by `lines`, upward when positive, at the window's
+    /// revision: the window's response once it has settled.
+    pub fn scrolls(&self, lines: f32) -> Value {
+        let revision = self.settled()["revision"].clone();
+        let response = self.ask(&json!({"op": "scroll", "revision": revision,
+                                         "component": "stream", "y": lines}));
+        assert_eq!(response["status"], "scrolled", "{response:#}");
+        self.settles()
+    }
+
+    /// Press on the `word`th word of the entry at `index` and drag the pointer to `to`, in
+    /// logical pixels, before letting go: the window's response once it has settled.
+    pub fn drags(&self, index: usize, word: usize, to: (f64, f64)) -> Value {
+        let settled = self.settled();
+        let from = words_at(&settled, index)[word];
+        let (x, y) = (from[0] + 1.0, from[1] + from[3] / 2.0);
+        let response = self.ask(&json!({"op": "drag", "revision": settled["revision"],
+                                         "component": format!("word:{index}:{word}"),
+                                         "button": "left", "x": to.0 - x, "y": to.1 - y}));
+        assert_eq!(response["status"], "dragged", "{response:#}");
+        self.settles()
+    }
+}
+
+/// A rectangle a response's layout gives, in logical pixels: its left, top, width and height.
+pub fn rect(at: &Value) -> [f64; 4] {
+    let at: Vec<f64> = at
+        .as_array()
+        .unwrap_or_else(|| panic!("{at} is no rectangle"))
+        .iter()
+        .map(|side| side.as_f64().unwrap())
+        .collect();
+    [at[0], at[1], at[2], at[3]]
+}
+
+/// Where the words of the entry at `index` stand, as a response's layout gives them: one
+/// rectangle a word, on its first line.
+pub fn words_at(response: &Value, index: usize) -> Vec<[f64; 4]> {
+    let selection = &response["table"]["selection"];
+    selection["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|shown| shown["entry"] == index)
+        .unwrap_or_else(|| panic!("The entry {index} shows its words: {selection:#}"))["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(rect)
+        .collect()
 }
 
 /// End every window whose seat was started to listen on `socket`: those that have not ended

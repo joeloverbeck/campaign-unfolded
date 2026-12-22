@@ -799,7 +799,8 @@ fn undo_pressed(_: On<Activate>, mut journal: ResMut<Journal>) {
 }
 
 /// Show the controls of the note the pointer rests on and of the note whose field has
-/// focus, each on the ground of a card, as the studies draw the note in hand.
+/// focus, and set each apart from the page as the studies draw the note in hand: the one
+/// under the pointer on a strip, and the one being written on a field's ground, outlined.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn controls(
     hover: Option<Res<HoverMap>>,
@@ -808,15 +809,14 @@ fn controls(
     focus: Res<InputFocus>,
     fields: Query<&NoteField>,
     look: Res<Look>,
-    mut shown: Query<(&NoteControls, &mut Visibility)>,
-    mut grounds: Query<(&NoteBody, &mut BackgroundColor)>,
+    mut shown: Query<(&NoteControls, &mut Visibility, &mut BackgroundColor)>,
+    mut grounds: Query<(&NoteBody, &mut BackgroundColor, &mut Outline), Without<NoteControls>>,
 ) {
-    let mut lit: Vec<u64> = focus
+    let written = focus
         .get()
         .and_then(|entity| fields.get(entity).ok())
-        .map(|field| field.0)
-        .into_iter()
-        .collect();
+        .map(|field| field.0);
+    let mut lit: Vec<u64> = written.into_iter().collect();
     let hits = hover
         .as_ref()
         .and_then(|hover| hover.get(&PointerId::Mouse))
@@ -832,7 +832,17 @@ fn controls(
             at = parents.get(entity).ok().map(ChildOf::parent);
         }
     }
-    for (controls, mut visibility) in &mut shown {
+    let palette = look.theme.palette();
+    let ground_of = |id: u64| {
+        if written == Some(id) {
+            palette.field
+        } else if lit.contains(&id) {
+            palette.strip
+        } else {
+            Color::NONE
+        }
+    };
+    for (controls, mut visibility, mut ground) in &mut shown {
         let wanted = if lit.contains(&controls.0) {
             Visibility::Inherited
         } else {
@@ -841,16 +851,23 @@ fn controls(
         if *visibility != wanted {
             *visibility = wanted;
         }
+        let wanted = ground_of(controls.0);
+        if ground.0 != wanted {
+            ground.0 = wanted;
+        }
     }
-    let card = look.theme.palette().card;
-    for (body, mut ground) in &mut grounds {
-        let wanted = if lit.contains(&body.0) {
-            card
+    for (body, mut ground, mut outline) in &mut grounds {
+        let wanted = ground_of(body.0);
+        if ground.0 != wanted {
+            ground.0 = wanted;
+        }
+        let edge = if written == Some(body.0) {
+            palette.open
         } else {
             Color::NONE
         };
-        if ground.0 != wanted {
-            ground.0 = wanted;
+        if outline.color != edge {
+            outline.color = edge;
         }
     }
 }
@@ -1057,6 +1074,8 @@ fn page(
                     top: px(0),
                     bottom: px(0),
                     width: draw.px(board(44.0)),
+                    // As round as the page's own corners, which it would stand out of.
+                    border_radius: BorderRadius::left(draw.px(board(14.0))),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -1435,21 +1454,21 @@ impl Drawing<'_> {
     /// or its field has focus, and take their room whether they show or not, so the label
     /// never moves.
     fn note_controls(&self, label: &mut ChildSpawnerCommands, place: usize, id: u64, kept: bool) {
-        label.spawn((
-            Node {
-                flex_grow: 1.0,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
         label
             .spawn((
                 NoteControls(id),
                 Node {
+                    // At the right of the label's first line and over it, so that a note
+                    // keeps its height whether its controls show or not, and a label they do
+                    // not fit beside leaves no empty line for them.
+                    position_type: PositionType::Absolute,
+                    right: px(0),
+                    top: self.px(board(-4.0)),
                     align_items: AlignItems::Center,
                     column_gap: self.px(board(4.0)),
                     ..default()
                 },
+                BackgroundColor(Color::NONE),
                 Visibility::Hidden,
             ))
             .with_children(|controls| {
@@ -1490,8 +1509,8 @@ impl Drawing<'_> {
             });
     }
 
-    /// One note: a rule over it when `ruled`, its label with its controls, and its text: the
-    /// field it returns. A kept note's label goes to its moment.
+    /// One note, with a rule over it when `ruled`: the field of its text. The rule stands
+    /// clear of the note, whose own ground has round corners.
     fn note(
         &self,
         list: &mut ChildSpawnerCommands,
@@ -1501,108 +1520,134 @@ impl Drawing<'_> {
         ruled: bool,
         shown: &Shown,
     ) -> Entity {
-        let palette = self.palette;
         let mut field = Entity::PLACEHOLDER;
         list.spawn((
-            NoteBody(id),
             Node {
                 flex_direction: FlexDirection::Column,
-                row_gap: self.px(board(4.0)),
-                padding: UiRect::new(
-                    self.px(board(12.0)),
-                    self.px(board(12.0)),
-                    self.px(board(12.0)),
-                    self.px(board(14.0)),
-                ),
+                padding: UiRect::vertical(self.px(board(2.0))),
                 border: UiRect::top(px(if ruled { 1 } else { 0 })),
                 flex_shrink: 0.0,
                 ..default()
             },
-            BackgroundColor(Color::NONE),
+            BorderColor::all(self.palette.line),
         ))
-        .insert(BorderColor::all(palette.line))
-        .with_children(|body| {
-            let mut label = body.spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: self.px(board(10.0)),
-                flex_wrap: FlexWrap::Wrap,
-                row_gap: self.px(board(4.0)),
-                ..default()
-            });
-            if note.kept.is_some() {
-                label
-                    .insert((NoteLabel(id), Named(self::label(place))))
-                    .observe(label_pressed)
-                    .observe(keeps_focus);
-            }
-            label.with_children(|label| {
-                let mark = match &note.kept {
-                    Some(source) => self.marks.token(whom(source, shown)),
-                    None => self.marks.note.clone(),
-                };
-                self.image(label, mark, board(26.0));
-                self.text_with(
-                    label,
-                    LABEL,
-                    palette.soft,
-                    &note.label(),
-                    Justify::Left,
-                    1.3,
-                );
-                if let Some(privately) = note.privately() {
+        .with_children(|ruled| field = self.note_body(ruled, place, id, note, shown));
+        field
+    }
+
+    /// A note's label with its controls, and its text: the field it returns. A kept note's
+    /// label goes to its moment.
+    fn note_body(
+        &self,
+        ruled: &mut ChildSpawnerCommands,
+        place: usize,
+        id: u64,
+        note: &Note,
+        shown: &Shown,
+    ) -> Entity {
+        let palette = self.palette;
+        let mut field = Entity::PLACEHOLDER;
+        ruled
+            .spawn((
+                NoteBody(id),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: self.px(board(4.0)),
+                    padding: UiRect::new(
+                        self.px(board(12.0)),
+                        self.px(board(12.0)),
+                        self.px(board(10.0)),
+                        self.px(board(12.0)),
+                    ),
+                    border_radius: BorderRadius::all(self.px(board(10.0))),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                // Drawn inside the note's edge, where the list does not clip it.
+                Outline::new(px(1.5), px(-1.5), Color::NONE),
+            ))
+            .with_children(|body| {
+                let mut label = body.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: self.px(board(10.0)),
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: self.px(board(4.0)),
+                    ..default()
+                });
+                if note.kept.is_some() {
                     label
-                        .spawn(Node {
-                            align_items: AlignItems::Center,
-                            column_gap: self.px(board(6.0)),
-                            ..default()
-                        })
-                        .with_children(|private| {
-                            self.image(private, self.marks.private.clone(), board(20.0));
-                            self.text_with(
-                                private,
-                                LABEL.weighing(400),
-                                palette.soft,
-                                &privately,
-                                Justify::Left,
-                                1.3,
-                            );
-                        });
+                        .insert((NoteLabel(id), Named(self::label(place))))
+                        .observe(label_pressed)
+                        .observe(keeps_focus);
                 }
-                self.note_controls(label, place, id, note.kept.is_some());
+                label.with_children(|label| {
+                    let mark = match &note.kept {
+                        Some(source) => self.marks.token(whom(source, shown)),
+                        None => self.marks.note.clone(),
+                    };
+                    self.image(label, mark, board(26.0));
+                    self.text_with(
+                        label,
+                        LABEL,
+                        palette.soft,
+                        &note.label(),
+                        Justify::Left,
+                        1.3,
+                    );
+                    if let Some(privately) = note.privately() {
+                        label
+                            .spawn(Node {
+                                align_items: AlignItems::Center,
+                                column_gap: self.px(board(6.0)),
+                                ..default()
+                            })
+                            .with_children(|private| {
+                                self.image(private, self.marks.private.clone(), board(20.0));
+                                self.text_with(
+                                    private,
+                                    LABEL.weighing(400),
+                                    palette.soft,
+                                    &privately,
+                                    Justify::Left,
+                                    1.3,
+                                );
+                            });
+                    }
+                    self.note_controls(label, place, id, note.kept.is_some());
+                });
+                let (set, ink) = if note.kept.is_some() {
+                    (WRITTEN, palette.ink)
+                } else {
+                    (WRITTEN.italic(), palette.own)
+                };
+                field = body
+                    .spawn((
+                        Named(self::note(place)),
+                        NoteField(id),
+                        TextInput,
+                        TabIndex(place as i32),
+                        EditableText {
+                            allow_newlines: true,
+                            visible_lines: Some(1.0),
+                            // The window sleeps between events: the caret stays lit.
+                            cursor_blink_period: Duration::MAX,
+                            ..EditableText::new(&note.text)
+                        },
+                        set.scaled(self.scale).font(),
+                        TextColor(ink),
+                        TextCursorStyle {
+                            color: palette.open,
+                            selection_color: palette.line,
+                            ..default()
+                        },
+                        LineHeight::RelativeToFont(1.44),
+                        Node {
+                            width: percent(100),
+                            ..default()
+                        },
+                    ))
+                    .id();
             });
-            let (set, ink) = if note.kept.is_some() {
-                (WRITTEN, palette.ink)
-            } else {
-                (WRITTEN.italic(), palette.own)
-            };
-            field = body
-                .spawn((
-                    Named(self::note(place)),
-                    NoteField(id),
-                    TextInput,
-                    TabIndex(place as i32),
-                    EditableText {
-                        allow_newlines: true,
-                        visible_lines: Some(1.0),
-                        // The window sleeps between events: the caret stays lit.
-                        cursor_blink_period: Duration::MAX,
-                        ..EditableText::new(&note.text)
-                    },
-                    set.scaled(self.scale).font(),
-                    TextColor(ink),
-                    TextCursorStyle {
-                        color: palette.open,
-                        selection_color: palette.line,
-                        ..default()
-                    },
-                    LineHeight::RelativeToFont(1.44),
-                    Node {
-                        width: percent(100),
-                        ..default()
-                    },
-                ))
-                .id();
-        });
         field
     }
 

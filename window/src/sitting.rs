@@ -511,11 +511,6 @@ impl Drawing<'_> {
         }
         .to_owned();
         let empty = away.missing();
-        let (fill, edge) = if empty {
-            (Color::NONE, Color::NONE)
-        } else {
-            (palette.card, palette.line)
-        };
         panel
             .spawn((
                 Node {
@@ -527,12 +522,12 @@ impl Drawing<'_> {
                         self.px(board(14.0)),
                         self.px(board(16.0)),
                     ),
-                    border: UiRect::all(px(if empty { 0.0 } else { 1.0 })),
                     border_radius: BorderRadius::all(self.px(board(12.0))),
                     ..default()
                 },
-                BackgroundColor(fill),
-                BorderColor::all(edge),
+                // The studies' ground for what the owner should notice, apart from the cards
+                // of what they may do.
+                BackgroundColor(palette.strip),
             ))
             .with_children(|notice| {
                 if empty {

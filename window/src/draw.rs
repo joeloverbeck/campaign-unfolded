@@ -21,7 +21,7 @@ use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
 use crate::reading::{self, Back, Entry, NewBelow, Reading, Unread};
-use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
+use crate::shown::{Card, Item, Line, Mark, Notice, Shown, State, Who};
 use crate::sitting::{Act, Panel, Sides, Sitting};
 use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
@@ -668,8 +668,10 @@ impl Drawing<'_> {
             ..default()
         })
         .with_children(|cards| {
+            // The owner's own card stands out until the scene has ended and asks nothing more.
+            let over = shown.state() == State::Ended;
             for card in shown.rail() {
-                self.card(cards, &card);
+                self.card(cards, &card, card.you && !over);
             }
         });
         rail.spawn(Node {
@@ -826,9 +828,10 @@ impl Drawing<'_> {
             .insert(Pickable::IGNORE);
     }
 
-    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card) {
+    /// The card of a seat in the rail, which stands out as `yours`.
+    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, yours: bool) {
         let palette = self.palette;
-        let edge = if card.you { palette.open } else { palette.line };
+        let edge = if yours { palette.open } else { palette.line };
         // An empty seat's card turns to a dashed outline in the seat's colour, with the
         // mark of a vacant seat in place of its token.
         let empty = card.away.is_some_and(Presence::missing);
@@ -836,7 +839,7 @@ impl Drawing<'_> {
         let (fill, edge, width) = if empty {
             (Color::NONE, Color::NONE, 0.0)
         } else {
-            (palette.card, edge, if card.you { 1.5 } else { 1.0 })
+            (palette.card, edge, if yours { 1.5 } else { 1.0 })
         };
         cards
             .spawn((
@@ -887,7 +890,7 @@ impl Drawing<'_> {
                                 }
                                 let tone = if empty {
                                     colour
-                                } else if card.you {
+                                } else if yours {
                                     palette.open
                                 } else {
                                     palette.soft
