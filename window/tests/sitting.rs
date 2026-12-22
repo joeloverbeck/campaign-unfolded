@@ -3702,7 +3702,7 @@ fn observed_beside_maren(comes_and_goes: bool) -> [Vec<Value>; 2] {
         assert!(since.is_empty(), "{waiter}'s wait was woken: {since:#?}");
     };
     // Maren's client ends and the owner brings her back, with `look` done in each state.
-    let mut goes = |look: &dyn Fn()| {
+    let goes = |look: &dyn Fn()| {
         if comes_and_goes {
             machine.holds_seat("maren", true);
             machine.drops("maren");
