@@ -2415,6 +2415,15 @@ fn the_line_being_written_in_a_full_journal_stays_in_sight_and_nothing_else_move
     seat.advances(30);
     let still = seat.settled();
     assert_eq!(notes_scrolled(&still), notes_scrolled(&away));
+    // Nor does drawing the notes again, as when another of them moves.
+    let place = note_in_sight(&still).rsplit(':').next().unwrap().parse();
+    let shifted = seat.presses_on_note(place.unwrap(), "up");
+    assert_eq!(shifted["observation"]["composer"]["focus"], last.as_str());
+    assert_eq!(
+        notes_scrolled(&shifted),
+        notes_scrolled(&away),
+        "Moving another note brought the notes back"
+    );
     let (top, bottom) = in_view(&still);
     let shown = by_entry(&still["observation"]);
     let another = (top as usize + 1..bottom as usize)
@@ -2453,6 +2462,7 @@ fn the_line_being_written_in_a_full_journal_stays_in_sight_and_nothing_else_move
     // A note in the middle grows past the list's bottom edge, with others below it.
     let middle = note_in_sight(&shifted);
     assert_ne!(middle, last);
+    let mut middle = middle;
     let mut before = seat.presses_in_composer(&middle);
     assert_eq!(before["observation"]["composer"]["focus"], middle.as_str());
     let mut moved = 0.0;
@@ -2460,6 +2470,16 @@ fn the_line_being_written_in_a_full_journal_stays_in_sight_and_nothing_else_move
         let after = seat.types(&middle, &format!("\nline {written}"));
         moved += caret_kept_in_sight(&before, &after, "Writing in the middle");
         before = after;
+        // Moved down with its caret's line at the list's bottom edge, the note takes the
+        // line past it, and the line is brought back in.
+        if written == 6 {
+            let at: usize = middle.rsplit(':').next().unwrap().parse().unwrap();
+            let after = seat.presses_on_note(at, "down");
+            middle = format!("journal:note:{}", at + 1);
+            assert_eq!(after["observation"]["composer"]["focus"], middle.as_str());
+            assert!(caret_kept_in_sight(&before, &after, "Moving the note") > line);
+            before = after;
+        }
     }
     assert!(moved > line, "The notes moved {moved}");
     in_both_themes(seat, &moment.pictures, "journal-writing-in-the-middle");
@@ -2563,7 +2583,7 @@ fn the_line_being_written_stays_in_sight_at_every_text_size_in_the_smallest_wind
             assert!(moved > 0.0, "{doing} the note grew within the list");
             // Up to the first line, scrolled away, and down again.
             seat.scrolls_notes(&note, -30.0);
-            for key in ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown"] {
+            for key in ["ArrowUp"; 4].into_iter().chain(["ArrowDown"; 5]) {
                 let before = seat.settled();
                 caret_kept_in_sight(&before, &seat.keys(key), &doing);
             }

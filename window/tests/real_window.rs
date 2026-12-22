@@ -1098,6 +1098,14 @@ fn lines_pasted_into_a_note_past_the_journal_s_end_leave_the_caret_s_line_in_sig
     keep(&first, "note-pasted-first-line.png");
     let (top, bottom) = caret_in(&first).expect("The caret shows in the note's first line");
     assert_eq!(bottom - top, line, "The caret's line is whole");
+
+    // Drawn larger, the note grows to its lines by itself: exposing the window, which draws
+    // it again, changes nothing.
+    let growing = Instant::now();
+    run.keyboard(&[&["key", "ctrl+equal"]]);
+    let larger = run.after(&first, growing, "larger text");
+    keep(&larger, "note-pasted-larger.png");
+    assert!(run.drawn() == larger, "The larger note was not drawn whole");
     run.closes();
     println!(
         "{lines} lines pasted into a note with Ctrl+V, more than the journal shows, left the \
