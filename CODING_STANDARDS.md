@@ -39,11 +39,11 @@ Flag a test that writes a program with `std::fs::write` or `std::fs::copy` and r
 
 ## What must survive play is tried against all of play
 
-A test that something of the owner's survives while the table plays, such as the focus, a caret, typed keys, a selection or a place in a list, goes through each event that draws the composer or the page again: a beat opening, the owner's say being had, a question and its answer, a check, the scene's end, and a change of theme, text size or window size. An arriving entry alone draws neither again. A test of a list that scrolls starts with the list full.
+A claim that something of the owner's survives while the table plays, such as the focus, a caret, typed keys, a selection or a place in a list, is tested through each event that draws the composer or the journal's page again: the owner's say being had, another's say after it, a beat opening, a question and its answer, a check, the scene's end, and a change of theme, text size or window size. One arriving entry is not enough: until the owner's say is had, another's say draws neither again. A claim about a list that scrolls is tested with the list full, by what is in sight.
 
-Spec #105 asked that typing in a note while entries arrive lose no key. Its test had another seat pass, and passed, while an opening beat took the caret and the keys (0b8d535). No test wrote in a full journal, and the owner met the line being written going out of sight (ef8acac). `a_note_being_written_keeps_every_key_typed_while_the_table_plays_on` in `window/tests/window.rs` goes through the table's events.
+Spec #105 asked that typing in a note while entries arrive lose no key. Its test had another seat pass before the owner's say, and passed, while an opening beat took the caret and the keys (0b8d535). The same test filled the journal and wrote a note at its end, and never looked whether the line being written was in sight: in the sitting the owner found that it was not (ef8acac). In `window/tests/window.rs`, `a_note_being_written_keeps_every_key_typed_while_the_table_plays_on` goes through the table's events, and `a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_change` through the window's.
 
-Flag a test of such a claim that tries one event, and a test of a scrolling list that never fills it.
+Flag a claim of this kind whose tests try one event, and a test of a scrolling list that does not check what is in sight.
 
 ## A picture that stands beside a study is taken at the study's size
 

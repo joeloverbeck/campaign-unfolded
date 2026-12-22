@@ -15,7 +15,7 @@ Each sitting has a table of its own, named for its ticket, such as `sitting-118`
 
 ## The owner's steps
 
-The agent hands over each step on its own, when it is due, with the capitals filled in: `CHECKOUT` and `SITUATION` by their full paths, `TABLE` by the table's name, `QUESTION` by what the ticket asks them to judge, `MINE` by the seat of the owner's character, and each `OTHER` and `CLIENT` by another character's seat and `claude` or `codex`. In #56 one long hand-over buried how to stop, and four sessions stayed open.
+The agent hands over each step on its own, when it is due, with the capitals filled in: `CHECKOUT` and `SITUATION` by their full paths, `TABLE` by the table's name, `QUESTION` by what the ticket asks them to judge, `CEILING` by the time it allows, `MINE` by the seat of the owner's character, and each `OTHER` and `CLIENT` by another character's seat and `claude` or `codex`. In #56 one long hand-over buried how to stop, and four sessions stayed open.
 
 ### 1. Agree, and check the accounts
 
@@ -35,9 +35,9 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 
 ### 2. Choose who plays
 
-*Once the situation is prepared, with its framing and the characters' names.*
+*Once the situation is prepared, with its framing and the characters' names. Until a live run has shown a Claude Code seat play on the model its profile names in full, ask for at least one on Claude Code.*
 
-> Which character do you play? And who plays the GM and each of the other three, Claude Code or Codex? At least one on Claude Code, please: this is the first live run since its profile names Opus 5.6 in full.
+> Which character do you play? And who plays the GM and each of the other three, Claude Code or Codex?
 
 ### 3. Start
 
@@ -53,7 +53,7 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 >
 > The window opens full screen, and you can write at once. The panel at the upper right names each seat still on its way. Leave the terminal open.
 >
-> Leave once, about halfway, and come back. The whole is about 90 minutes.
+> Leave once, about halfway, and come back. The whole is about CEILING.
 
 ### 4. Keep notes
 
@@ -102,7 +102,7 @@ Stop at the first of these, at any point. Record privately what happened and how
 
 - **A refused preparation.** `--prepare-rehearsal` refuses a situation it cannot play, and `campaign` refuses a missing archive, or an archive or situation changed since preparation. A refusal names positions, counts and paths, never the party's words. Fix what the situation file can fix and prepare again. A refusal you cannot fix there stops the run.
 - **A client that is not ready.** `--readiness`, `campaign` or the launcher reports it, or a client asks to sign in or to update during the run, which [the watch](#watch-the-clients-windows) shows.
-- **A seat on another model or effort** than `readiness.txt` gives it, which [Which models answered](#which-models-answered) shows within minutes of the start. Ask the owner to press **Leave for now**.
+- **A seat on another model** than `readiness.txt` gives it, or a Claude Code seat at another effort, which [Which models answered](#which-models-answered) shows within minutes of the start. It cannot show a Codex seat's effort. Ask the owner to press **Leave for now**.
 - **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context.** Each seat is inspected once its session has first called the table. In a sitting, a failed inspection closes every client and the window says that the sitting has stopped. With `scripts/seat-windows`, `open` prints that the inspection failed, and you stop the run yourself. Inspect each seat again [after the run](#after-the-run). An inspection finds only passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when someone reads one.
 - **The expedition's opening anywhere:** in the situation file, at the window or in the record. No seat is given the archive's `gm` folder, or any shared document `common` does not name. The inspection finds a passage of the `gm` folder, but not one of the `shared` folder, and only the owner can recognise the opening retold.
 - **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. An offer is not a stop while extra usage is off: nobody takes it, and you record which seat had one and when, and go on.
@@ -110,10 +110,11 @@ Stop at the first of these, at any point. Record privately what happened and how
 
 ## Before the sitting
 
-These are the agent's, from the checkout, on merged `main`, once the ticket's own work is merged. Begin each command and script below with these, since an agent's shell can forget them, with the ticket's number for `NUMBER`:
+These are the agent's, from the checkout, on merged `main`, once the ticket's own work is merged. Begin each command and script below with these, since an agent's shell can forget them, with the ticket's number for `NUMBER`. A rerun adds a letter, as in `sitting-118b`, for a table of its own:
 
 ```sh
 table=sitting-NUMBER data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-$table
+SITUATION=$data/rehearsal/$table.json
 ```
 
 ### Make both clients ready
@@ -136,7 +137,7 @@ table=sitting-NUMBER data=~/.local/share/campaign-unfolded; RECORD=~/.local/shar
 ### Prepare privately
 
 1. Run the [party archive inventory](../foundation/private-data.md#inspecting-a-private-party-archive) on the archive the owner designates. It must pass.
-2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), at `$data/rehearsal/$table.json`. Choose a new situation, neither an earlier sitting's nor one the speech samples answer. The owner sees its framing and nothing else of it. Its shape, with placeholders:
+2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), at `$SITUATION`. Choose a new situation, neither an earlier sitting's nor one the speech samples answer. The owner sees its framing and nothing else of it. Its shape, with placeholders:
 
    ```json
    {
@@ -176,7 +177,6 @@ table=sitting-NUMBER data=~/.local/share/campaign-unfolded; RECORD=~/.local/shar
 3. Prepare it at the store that the table's name gives:
 
    ```sh
-   SITUATION=$data/rehearsal/$table.json
    target/debug/campaign-table --prepare-rehearsal "$SITUATION" --store "$data/$table.sqlite"
    ```
 
@@ -199,7 +199,7 @@ table=sitting-NUMBER data=~/.local/share/campaign-unfolded; RECORD=~/.local/shar
 
 - Until the scene has ended, build nothing, pull nothing and run no other agent. The sitting runs the checkout's programs, and agents spend the same weekly limit.
 - Before you hand over step 3, and again before step 6, start [the watch on the clients' windows](#watch-the-clients-windows). Otherwise leave those windows alone: attach to none, type in none and print none.
-- Within five minutes of each start, run [Which models answered](#which-models-answered). Every handed-over seat must have a line with replies, all by its own model. In #118 the GM asked for the wrong Opus from its first reply, and played an hour on it before anyone looked.
+- Within five minutes of each start, run [Which models answered](#which-models-answered) with `since` set to that start. Every handed-over seat must have a line with replies, all by its own model. In #118 the GM asked for the wrong Opus from its first reply, and played an hour on it before anyone looked.
 - Leave the journal and the drafts alone. The journal is the owner's, and no agent opens it.
 - Note when the owner starts, leaves, returns and ends, in UTC.
 - When the owner has left, run [Nothing left running](#nothing-left-running) and [Each seat's inspection](#each-seats-inspection). Then hand over step 6, and step 7 as a message of its own.
@@ -302,8 +302,10 @@ Run it during the run too, as [During the sitting](#during-the-sitting) says. It
 
 ```sh
 for talk in "$data"/clients/claude/projects/*-"$table"-seats-*/*.jsonl; do
+  [ -e "$talk" ] || continue
   seat=${talk%/*}
-  jq -nrR --arg seat "${seat##*-seats-}" '[inputs | fromjson?] as $rows
+  jq -nrR --arg seat "${seat##*-seats-}" --arg since "${since:-}" '
+    [inputs | fromjson? | select((.timestamp // "none") >= $since)] as $rows
     | ($rows | map(select(.type == "assistant" and .message.model != "<synthetic>"))
       | unique_by(.message.id) | group_by([.message.model, .effort])
       | map("\(.[0].message.model) at \(.[0].effort) (\(length))") | join(", ")) as $replies
@@ -314,13 +316,14 @@ done
 find "$data/clients/codex/seats" -path "*/$table.*/sessions/*" -name 'rollout-*.jsonl' |
   while read -r talk; do
     seat=${talk#*/codex/seats/"$table".}
-    jq -nrR --arg seat "${seat%%/*}" '[inputs | fromjson? | select(.type == "token_usage_record") | .payload]
+    jq -nrR --arg seat "${seat%%/*}" --arg since "${since:-}" '
+      [inputs | fromjson? | select(.type == "token_usage_record" and .timestamp >= $since) | .payload]
       | unique_by(.response_id) | group_by(.model) | map("\(.[0].model) (\(length))") | join(", ")
       | "Codex, \($seat): replies by \(.)"' "$talk"
   done
 ```
 
-Every handed-over seat must have a line with replies. A seat with one conversation went on with its own session when the owner came back. Claude Code records the model that answered, and Codex the one it asked.
+Every handed-over seat must have a line with replies. During the run, put the UTC time of the owner's last start before it, such as `since=2026-12-22T16:59`: a seat goes on with its own conversation when the owner comes back, and its earlier replies would pass for new ones. After the run leave `since` out, for the whole sitting. Claude Code records the model that answered, and Codex the one it asked.
 
 - **The seat's own model.** Every reply must be by the model that `readiness.txt` gives the seat, and at its effort on Claude Code. Anything else [stops the run](#what-stops-the-run). In #118 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](../what-clients-do-at-a-seat.md#the-versions-the-table-admits) until the break. It has named the model in full since, which no live run has yet shown to hold.
 - **No call beside the turns.** A Claude Code seat must have 0 titles, and its totals must name its own model alone: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). The totals alone do not show it, since a call to the seat's own model would not stand out there. They are kept as the client ends, so `none kept` is expected while it runs.

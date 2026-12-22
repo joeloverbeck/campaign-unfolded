@@ -32,7 +32,7 @@ An implementer builds one ticket in a worktree of its own, on its own branch, fr
 
 The report goes on the ticket as you write it, in a public repository, for the owner to read. Keep it under 30 lines, in this order:
 - the branch, its head SHA from `git rev-parse`, and the `scripts/check-workspace` result with the head it ran at;
-- **Acceptance criteria**: each one, with the test that shows it and how that test was shown red. For a criterion that rests on a spec's testing table, quote each clause of its evidence word for word beside its test, and leave a clause that no test shows without one. This table does not count towards the 30 lines. #118's report put the rows in its own words and left out "Typing in a note while entries arrive loses no key". Nobody noticed, and the owner's sitting was played with that fault in the window;
+- **Acceptance criteria**: each one, with the test that shows it and how that test was shown red. For a criterion that rests on a spec's testing table, quote each clause of the evidence it asks for word for word, with its test beside it, or "no test". These quotations do not count towards the 30 lines. #118's report put the rows in its own words and left out "Typing in a note while entries arrive loses no key". Nobody noticed, and the owner's sitting was played with that fault in the window;
 - **Discrepancies resolved**;
 - **Left open**;
 - a last line, `Private:`, with any path outside the checkout, such as notes or pictures. The coordinator drops it before posting.
