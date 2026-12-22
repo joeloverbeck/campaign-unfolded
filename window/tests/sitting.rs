@@ -4529,7 +4529,11 @@ fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation
         &SMALLEST_STUDY,
         "f-notebook-and-sitting-smallest",
         &[[22.0, 540.0]],
-        |window| window.activated(own),
+        |window| {
+            // Long enough after the press before that the two are not a double click.
+            window.ask(&json!({"op": "advance", "steps": 60}));
+            window.activated(own)
+        },
     );
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
     all_closed(&machine, &mut sitting);
