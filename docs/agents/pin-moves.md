@@ -134,6 +134,14 @@ The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.354
 
 The next live run confirms the subscription route, and that a seat plays on Opus 5.6 there.
 
+### 2.1.354 to 2.1.355, 2026-12-22
+
+The Claude Code pin moved from 2.1.354 to 2.1.355 on 2026-12-22, with no live run between. Checked with `scripts/compare-claude-versions 2.1.354 2.1.355`: `claude --help` prints the same text, and none of the 72 names the table relies on is gone. Two are on a different number of the lines that `strings -n 6` prints from the program, and occur as often in both: `--resume` (113) and `mcpServers` (60). The text around each differs only in the program's own names and in what stands next to them.
+
+No environment variable is new or gone. The one name listed apart, `ANTHROPIC_WORK_SECRETI`, is a cut: both programs hold `ANTHROPIC_WORK_SECRET` once. Claude Code's changelog, read at https://github.com/anthropics/claude-code/blob/50820811acfa1bac3853e9931903fe4904eba719/CHANGELOG.md, says only "Bug fixes and reliability improvements" for 2.1.355. The documentation, read the same day and not versioned, at the same seven pages, leaves out the same names as at the move before, so none is newly documented. The words "No conversation found to continue" are in both releases' programs, once each.
+
+The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.355 as `scripts/check-clients claude --no-record` on 2026-12-22, passed, its full-paths control again listing folders of the owner's home. Its requests were set beside those kept from 2.1.354's check of 2026-12-21, and those of the session that still asks for a title too: they are the same but for identifiers, scratch folders, the date and the client's version. So a seat's turns ask for `claude-opus-5-6` at high effort, the one-token `quota` request still names Haiku 4.5, and the control asked twice for a title, of `claude-opus-5-6` at medium effort. The next live run confirms the subscription route.
+
 ## Codex
 
 ### 0.177.0 to 0.177.3, 2026-12-12
