@@ -85,7 +85,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.355",
+        version: "2.1.356",
         // The full name: on 2026-12-22 the alias `opus` gave two seats started by one
         // profile different versions (`docs/what-clients-do-at-a-seat.md`).
         model: "claude-opus-5-6",

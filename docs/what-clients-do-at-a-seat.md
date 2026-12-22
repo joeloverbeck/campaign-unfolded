@@ -44,18 +44,18 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.355 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
+The table admits Claude Code 2.1.356 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
 
 Until that day the profile asked for the alias `opus`, which does not hold a seat to one Opus:
 
-- *Between releases.* 2.1.353 asked the fake model server for Opus 5.5 and 2.1.354 for Opus 5.6, on 2026-12-21, and 2.1.355 for Opus 5.6 on 2026-12-22.
+- *Between releases.* 2.1.353 asked the fake model server for Opus 5.5 and 2.1.354 for Opus 5.6, on 2026-12-21, and 2.1.355 and 2.1.356 for Opus 5.6 on 2026-12-22.
 - *Within one release, on the subscription.* In the sitting of [#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118) on 2026-12-22, two seats on 2.1.355 started about a second apart by the same profile. One played on Opus 5.6. The other asked for `claude-opus-5-5` and got it for all of its 27 replies before the break. The cause inside the client is not known: the [model configuration page](https://code.claude.com/docs/en/model-config) gives cases in which an alias means an earlier version, and none of them fits.
 
 That page says to use the full name to pin a version. No live run has yet played on the full name.
 
 A resumed Claude Code seat plays on the model its start asks for, not on the one its conversation was saved with: 2.1.355, resumed with `--model claude-opus-5-5` after a session on Opus 5.6, asked the fake model server for Opus 5.5 on 2026-12-22. The sitting of that day showed the same on the subscription: when the owner came back and both seats were started again, both asked for `claude-opus-5-6`, the one that had begun on Opus 5.5 among them. The fake-server check fails if a seat, fresh or resumed, asks for another model or effort than the check names.
 
-Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2.1.347 and 2.1.348 on 2026-12-15, on 2.1.349 on 2026-12-16, on 2.1.351 on 2026-12-17, on 2.1.353 and 2.1.354 on 2026-12-21, and on 2.1.355 on 2026-12-22.
+Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2.1.347 and 2.1.348 on 2026-12-15, on 2.1.349 on 2026-12-16, on 2.1.351 on 2026-12-17, on 2.1.353 and 2.1.354 on 2026-12-21, and on 2.1.355 and 2.1.356 on 2026-12-22.
 
 Each pin's next live run confirms its subscription route. The check and the launcher refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile.
 
@@ -97,13 +97,13 @@ Claude Code asks a model to name each session: a call beside the seat's turns, o
 
 Claude Code's documentation says that the variable skips this request, and names two other effects: the client no longer sets the terminal's title, nor reports its status there. The table uses neither.
 
-The fake-server check fails if a session, fresh or resumed, asks for a name; its control, the same session without the variable, must ask for one. On 2026-12-21, 2.1.353 and 2.1.354 asked for none with the variable, as 2.1.355 did on 2026-12-22, and on 2.1.353 the seat's turns were the same as without it.
+The fake-server check fails if a session, fresh or resumed, asks for a name; its control, the same session without the variable, must ask for one. On 2026-12-21, 2.1.353 and 2.1.354 asked for none with the variable, as 2.1.355 and 2.1.356 did on 2026-12-22, and on 2.1.353 the seat's turns were the same as without it.
 
 Without the variable, the call goes to the seat's own model at medium effort against the fake model server. On your subscription it very likely went to Haiku 5.5, not the seat's model: the documentation names a Haiku-class model, and in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) the client's own totals showed the same small Haiku amount in each of its two conversations. Nobody has seen that request itself. [#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152) holds the evidence.
 
 The sitting of 2026-12-22 ([#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118)), on 2.1.355, was the first live run with the variable. The client's own records of it show no name asked for: neither of its two Claude Code conversations kept an `ai-title` row, and neither's totals name a Haiku model. The seven earlier seat conversations kept on the subscription, of 2.1.346 to 2.1.353, each have such rows, and Haiku 5.5 in their totals. No request was watched on its way out.
 
-Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server, 2.1.353 and 2.1.354 on 2026-12-21, and 2.1.355 on 2026-12-22, named Haiku 4.5 for it. The totals of the live runs of 2026-12-21 and 2026-12-22 name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
+Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server, 2.1.353 and 2.1.354 on 2026-12-21, and 2.1.355 and 2.1.356 on 2026-12-22, named Haiku 4.5 for it. The totals of the live runs of 2026-12-21 and 2026-12-22 name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
 
 The fake-server check fails on any request to the model but a seat's turn and this one, and shows it.
 

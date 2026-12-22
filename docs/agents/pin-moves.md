@@ -160,6 +160,14 @@ The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.355
 
 The next live run confirms the subscription route, and shows whether every seat plays on the model the profile names.
 
+### 2.1.355 to 2.1.356, 2026-12-22
+
+The Claude Code pin moved from 2.1.355 to 2.1.356 on 2026-12-22, after that day's sitting of [#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118), which ran on 2.1.355. Checked with `scripts/compare-claude-versions 2.1.355 2.1.356`: `claude --help` prints the same text, and none of the 72 names the table relies on is gone. Four are on a different number of the lines that `strings -n 6` prints from the program, and occur as often in both: `DISABLE_AUTOUPDATER` (4), `HTTP_PROXY` (26), `forceLoginOrgUUID` (43) and `mcpServers` (60). The text around the third is the same, and around the others it differs only in what stands next to them.
+
+No environment variable is new or gone, and none is listed apart. Claude Code's changelog, read at https://github.com/anthropics/claude-code/blob/7403d88521ec124142433e7f689de77cc2bc86f1/CHANGELOG.md, says only "Bug fixes and reliability improvements" for 2.1.356. Since that says nothing of a seat, the plain sentences in the two programs' strings were compared as well: none differs by more than a word, or by which strings stand side by side. What changed in the program's code is not known. The documentation, read the same day and not versioned, at the same seven pages, leaves out the same names as at the move before, so none is newly documented. The words "No conversation found to continue" are in both releases' programs, once each.
+
+The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.356 as `scripts/check-clients claude --no-record` on 2026-12-22, with the profile still asking for `opus`, passed, its full-paths control again listing folders of the owner's home. Its requests were set beside those kept from 2.1.355's check of the same day, and those of the session that still asks for a title too: they are the same but for identifiers, scratch folders and the client's version. So a seat's turns ask for `claude-opus-5-6` at high effort, the one-token `quota` request still names Haiku 4.5, with no effort, and the control asked twice for a title, of `claude-opus-5-6` at medium effort. The next live run confirms the subscription route.
+
 ## Codex
 
 ### 0.177.0 to 0.177.3, 2026-12-12

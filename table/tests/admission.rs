@@ -107,7 +107,7 @@ impl Machine {
             bin,
             home,
         };
-        machine.set("claude-version", "2.1.355 (Claude Code)");
+        machine.set("claude-version", "2.1.356 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
         machine.set("codex-version", "codex-cli 0.179.0");
@@ -180,7 +180,7 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 
     let home = machine.host.data.join("clients/claude");
     assert!(ready.ready, "{}", ready.report());
-    assert_eq!(ready.version.as_deref(), Some("2.1.355"));
+    assert_eq!(ready.version.as_deref(), Some("2.1.356"));
     let args: Vec<String> = session
         .args
         .iter()
@@ -1670,7 +1670,7 @@ fn a_client_whose_check_matches_its_version_and_launch_profile_plays() {
         &machine.host,
     );
 
-    assert!(said.contains("Claude Code 2.1.355"), "{said}");
+    assert!(said.contains("Claude Code 2.1.356"), "{said}");
     assert!(claude.ready, "{}", claude.report());
     assert!(
         claude
@@ -1751,7 +1751,7 @@ fn a_check_recorded_for_another_version_of_the_client_is_refused() {
             .refused
             .iter()
             .any(|why| why.contains("scripts/check-clients")
-                && why.contains("2.1.355")
+                && why.contains("2.1.356")
                 && why.contains("2.2.0 is installed")),
         "{}",
         claude.report()
