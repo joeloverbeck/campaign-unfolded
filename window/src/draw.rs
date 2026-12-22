@@ -828,7 +828,9 @@ impl Drawing<'_> {
 
     fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card) {
         let palette = self.palette;
-        let edge = if card.you { palette.open } else { palette.line };
+        // The owner's own card stands out until the scene has ended and asks nothing more.
+        let yours = card.you && !card.over;
+        let edge = if yours { palette.open } else { palette.line };
         // An empty seat's card turns to a dashed outline in the seat's colour, with the
         // mark of a vacant seat in place of its token.
         let empty = card.away.is_some_and(Presence::missing);
@@ -836,7 +838,7 @@ impl Drawing<'_> {
         let (fill, edge, width) = if empty {
             (Color::NONE, Color::NONE, 0.0)
         } else {
-            (palette.card, edge, if card.you { 1.5 } else { 1.0 })
+            (palette.card, edge, if yours { 1.5 } else { 1.0 })
         };
         cards
             .spawn((
@@ -887,7 +889,7 @@ impl Drawing<'_> {
                                 }
                                 let tone = if empty {
                                     colour
-                                } else if card.you {
+                                } else if yours {
                                     palette.open
                                 } else {
                                     palette.soft

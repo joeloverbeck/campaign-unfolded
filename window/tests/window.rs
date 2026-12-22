@@ -23,9 +23,12 @@ use campaign_window::theme::Theme;
 use campaign_window::tray::ROLL;
 use image::RgbImage;
 use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::free::{MILL, SEATED, acts, args, opens};
 use support::holds;
@@ -1182,6 +1185,12 @@ fn the_owner_ends_the_scene_from_the_sitting_panel_once_it_has_asked_again_and_t
         "{:#?}",
         entries(report)
     );
+    // The rail says so of every seat, and of nobody what they still owed or had said.
+    let rail = report["rail"].as_array().unwrap();
+    assert_eq!(rail.len(), 4);
+    for card in rail {
+        assert_eq!(card["status"], "scene ended", "{card:#}");
+    }
     assert_eq!(acts_of(&ended), ["close-window"]);
     assert!(
         panel_texts(&ended).starts_with(&[
@@ -2049,7 +2058,8 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
     // focus and the stream's place as they were, and the journal shows its new end.
     seat.scrolls(6.0);
     let drafted = seat.types(WORDS, "Who keeps the wheel");
-    let before = seat.settled();
+    let before = seat.points(WORDS);
+    let pictured = seat.pictured(&pictures.join("before-keeping-3072x1728.png"));
     let (top, bottom) = in_view(&before);
     let shown = by_entry(&before["observation"]);
     let index = (top + 1..bottom)
@@ -2070,6 +2080,28 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
     }
     assert_eq!(journal_layout(&kept)["end_shows"], true);
     assert_eq!(notes(&kept).last().unwrap()["kept"]["entry"], index);
+    // Once the kept words have crossed to the journal and the pointer rests where it did,
+    // the stream's picture is the same too, while the journal's differs.
+    let landed = seat.points(WORDS);
+    seat.advances(45);
+    let after = seat.pictured(&pictures.join("after-keeping-3072x1728.png"));
+    let column = |picture: &RgbImage, response: &Value| {
+        let [_, top, _, height] = rect(&response["table"]["view"]);
+        let across = |side: &str| response["table"]["stream"][side].as_f64().unwrap();
+        let place = [across("left"), top, across("width"), height];
+        crop(picture, response, place)
+    };
+    assert!(
+        column(&after, &landed) == column(&pictured, &before),
+        "Keeping changed the stream's picture"
+    );
+    let list = |picture: &RgbImage, response: &Value| {
+        crop(picture, response, rect(&journal_layout(response)["list"]))
+    };
+    assert!(
+        list(&after, &landed) != list(&pictured, &before),
+        "The journal's picture shows the kept entry"
+    );
     in_both_themes(&seat, &pictures, "journal-open");
 
     // The line at the journal's foot starts a note of the owner's own, labelled with the
@@ -2175,6 +2207,8 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
             <= stream["left"].as_f64().unwrap(),
         "The ribbon stands at the left edge, beside the conversation"
     );
+    // The words kept last have landed before the pictures.
+    seat.advances(45);
     in_both_themes(&seat, &pictures, "journal-folded");
 
     // An entry is kept while it is folded, and the ribbon counts it.
@@ -2211,6 +2245,8 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
             "Opening the journal moved the {what}"
         );
     }
+    // The words kept last have landed.
+    seat.advances(45);
     journal_open_in_both_themes(&seat, &pictures, "journal-folded-open");
     let shut_again = seat.keys("Escape");
     assert_eq!(journal_layout(&shut_again)["open"], false);
@@ -2235,6 +2271,60 @@ fn journal_open_in_both_themes(seat: &Seat, pictures: &Path, name: &str) {
     reopen();
 }
 
+/// Put a tap between the window and the table: a program for the console to open in place of
+/// the one it opened before, which gives the window its launch file with the tap's socket for
+/// the table's. The tap passes on everything each way, but not that a waiting window has
+/// gone, so a tapped window is not one to close. What the window has sent through it.
+fn tapped(data: &Path, socket: &Path) -> Arc<Mutex<Vec<u8>>> {
+    let tap = data.join("tap.sock");
+    let table = data.join("campaign-unfolded/free-play.sock");
+    support::install_script(
+        &data.join("window-program"),
+        &format!(
+            "#!/usr/bin/env bash\nset -e\nsed 's#{}#{}#' \"$2\" > '{launch}'\n\
+             exec env -u DISPLAY -u WAYLAND_DISPLAY '{}' --launch '{launch}' \
+             --agent-seat --seat-size 1280x720 --socket '{}'\n",
+            table.display(),
+            tap.display(),
+            env!("CARGO_BIN_EXE_campaign-window"),
+            socket.display(),
+            launch = data.join("tapped.window").display(),
+        ),
+    );
+    let listener = UnixListener::bind(&tap).unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let kept = sent.clone();
+    std::thread::spawn(move || {
+        for window in listener.incoming() {
+            let (Ok(mut window), Ok(mut table)) = (window, UnixStream::connect(&table)) else {
+                return;
+            };
+            let (mut answers, mut answered) =
+                (table.try_clone().unwrap(), window.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut answers, &mut answered);
+                let _ = answered.shutdown(Shutdown::Write);
+            });
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let mut chunk = [0; 4096];
+                while let Ok(read) = window.read(&mut chunk) {
+                    if read == 0 {
+                        break;
+                    }
+                    kept.lock().unwrap().extend_from_slice(&chunk[..read]);
+                    if table.write_all(&chunk[..read]).is_err() {
+                        break;
+                    }
+                }
+                // The window ends its side once it has asked, and still reads the answer.
+                let _ = table.shutdown(Shutdown::Write);
+            });
+        }
+    });
+    sent
+}
+
 #[test]
 fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
     let _one = ONE_WINDOW
@@ -2252,6 +2342,11 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         _folder,
         ..
     } = Moment::rebuilt("1280x720");
+    // The window opens again with a tap on what it asks the table.
+    seat.closes(&mut owner);
+    let untapped = std::fs::read_to_string(data.join("window-program")).unwrap();
+    let sent = tapped(&data, &socket);
+    let seat = Seat::opened(&mut owner, &data, &socket);
     let first = seat.until("Maren's say in beat 4", |response| {
         entries(&response["observation"]).last().map(String::as_str)
             == Some("Maren Esk (triangle): attempt")
@@ -2268,6 +2363,16 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         .rposition(|item| item["speaker"] == "Maren Esk" && item["kind"] == "words")
         .unwrap();
     seat.keeps(marens);
+    // The owner has Ilse's say from the window, which follows the table meanwhile.
+    let ilses = "Then I sit up by the door.";
+    seat.presses_in_composer(WORDS);
+    seat.types(WORDS, ilses);
+    seat.presses_in_composer(PASS);
+    seat.activates(SEND);
+    seat.until("Ilse's say", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): pass")
+    });
     // Words a seat said, which the store holds: the search that finds nothing of the
     // planted phrase finds these.
     let said = "Then we sleep in the barn, and no one crosses that yard tonight.";
@@ -2285,6 +2390,33 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         assert!(
             !holds(&context, planted),
             "{who} holds the note:\n{context}"
+        );
+    }
+    // No request the window made holds it, though the tap heard the window join, follow the
+    // table and send Ilse's say.
+    let requests = String::from_utf8(sent.lock().unwrap().clone()).unwrap();
+    let asked: Vec<Value> = requests
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for op in ["join", "context", "follow", "say"] {
+        assert!(
+            asked.iter().any(|request| request["op"] == op),
+            "The tap heard no {op}:\n{requests}"
+        );
+    }
+    assert!(holds(&requests, ilses), "{requests}");
+    assert!(
+        !holds(&requests, planted),
+        "A request holds the note:\n{requests}"
+    );
+    // Nor do the owner's reports of the table, which hold what the seats said.
+    let beats = support::free::reports(&data, "--beats");
+    assert!(holds(&beats, ilses), "{beats}");
+    for report in [beats, support::free::reports(&data, "--waits")] {
+        assert!(
+            !holds(&report, planted),
+            "A report holds the note:\n{report}"
         );
     }
     let journal_path = journal_file(&data);
@@ -2335,6 +2467,7 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         response["observation"]["state"] == "not yours"
     });
     seat.quits();
+    support::install_script(&data.join("window-program"), &untapped);
     let seat = Seat::opened_as(&mut owner, &data, &socket, "Garrow Teague");
     let his = seat.until("Garrow's journal", |response| {
         response["observation"]["journal"]["plays"] == "Garrow Teague"
@@ -3031,12 +3164,25 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
             "At {size} the rail is {rail} tall"
         );
         seat.captures(&moment.picture(&format!("the-check-at-step-1-{size}.png")));
+        if size == "3072x1728" {
+            in_both_themes(seat, &moment.pictures, "the-tray-between-the-panels");
+        }
 
         // Each step multiplies every length by the same factor, from the smallest to the
         // largest. Hairlines stay one pixel wide at every scale, and each line of text is
         // laid on whole pixels, so a length may stand two pixels, or 1.5% of a longer
         // one, from its exact share.
         let base = scaled_lengths(&first);
+        // So does the journal's text: a note of one line stands as tall as its line.
+        seat.presses_in_composer("journal:write");
+        let noted = seat.types("journal:note:0", "Odile lies");
+        let note = |response: &Value| {
+            let drawn = &journal_layout(response)["notes"][0];
+            assert_eq!(drawn["name"], "journal:note:0", "{drawn:#}");
+            rect(&drawn["at"])[3]
+        };
+        let note_at_one = note(&noted);
+        let mut notes_measured = 0;
         let width = rect(&first["table"]["rail"])[2];
         let mut response = seat.looks("text-smaller");
         let mut folded_at = Vec::new();
@@ -3097,6 +3243,14 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
                 left[0] + left[2] <= tray[0],
                 "At {size} and step {step} the tray {tray:?} reaches the journal {left:?}"
             );
+            if sitting["folded"] == false {
+                let height = note(&response);
+                assert!(
+                    (height - note_at_one * step).abs() <= 2.0,
+                    "At {size} and step {step} a note is {height} tall, not {note_at_one} × {step}"
+                );
+                notes_measured += 1;
+            }
             let lengths = scaled_lengths(&response);
             // The two keys' outlines are four hairlines, and the switch's two, which stay
             // one pixel wide at every step: in the keys' short span they count.
@@ -3114,6 +3268,8 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
                 );
             }
         }
+        assert_eq!(notes_measured, steps.len() - folded_at.len());
+        assert!(notes_measured >= 2, "{size}: the note's size was compared");
         seat.captures(&moment.picture(&format!("the-check-at-step-1.5-{size}.png")));
         // On the owner's display the panels stay to the step 1.25 and fold at 1.375 and
         // 1.5, as the spec worked out.
@@ -4236,13 +4392,35 @@ fn a_note_moves_up_and_down_and_a_deleted_one_leaves_its_line_with_undo_each_so_
     assert_eq!(note_texts(&moved), [b, c, a]);
     assert_eq!(kept_texts(&data), [b, c, a]);
 
-    // The order is kept when the window closes and opens again.
+    // The owner adds to a kept note: its text is theirs to change, and its label and its
+    // source stay as they were.
+    let added = " (so she says)";
+    seat.presses_in_composer("journal:note:2");
+    let changed = seat.types("journal:note:2", added);
+    // The press puts the caret among the note's words.
+    let longer = note_texts(&changed)[2].clone();
+    assert!(longer.contains(added), "{longer}");
+    assert_eq!(longer.replacen(added, "", 1), a, "Only that was added");
+    let a = longer.as_str();
+    assert_eq!(note_texts(&changed), [b, c, a]);
+    for what in ["label", "kept", "privately"] {
+        assert_eq!(
+            notes(&changed)[2][what],
+            notes(&moved)[2][what],
+            "Changing the note changed its {what}"
+        );
+    }
+    assert!(notes(&changed)[2]["kept"]["entry"].is_u64());
+    assert_eq!(kept_texts(&data), [b, c, a]);
+
+    // The order and the change are kept when the window closes and opens again.
     seat.closes(&mut owner);
     let seat = Seat::opened(&mut owner, &data, &socket);
     let reopened = seat.until("the journal", |response| {
         response["observation"]["journal"]["count"] == 3
     });
     assert_eq!(note_texts(&reopened), [b, c, a]);
+    assert_eq!(notes(&reopened), notes(&changed), "Each label is as it was");
 
     // A deleted note leaves a line in its place, with "Undo", and is not kept.
     let deleted = seat.presses_on_note(1, "delete");
@@ -4521,6 +4699,13 @@ fn words_dragged_in_one_entry_are_kept_or_copied_as_they_were_said_and_the_selec
     let note = notes(&kept).last().unwrap().clone();
     assert_eq!(note["text"], expected.as_str(), "{note:#}");
     assert_eq!(note["kept"]["entry"], index, "{note:#}");
+    let beat = stream[..index]
+        .iter()
+        .rev()
+        .find_map(|item| item["rule"].as_str()?.strip_prefix("Beat "))
+        .expect("The entry stands under its beat's rule");
+    let speaker = stream[index]["speaker"].as_str().unwrap();
+    assert_eq!(note["label"], format!("{speaker} \u{b7} beat {beat}"));
     assert_eq!(
         kept["observation"]["composer"], drafted["observation"]["composer"],
         "Keeping leaves the draft and the focus as they were"

@@ -897,6 +897,8 @@ fn opening_words(frame: &RgbImage, count: usize) -> (Vec<(u32, u32)>, u32) {
 fn words_dragged_with_the_pointer_or_selected_with_shift_and_the_arrows_are_kept_and_copied_to_the_display_s_clipboard()
  {
     let display = Display::connect();
+    // The window fills the screen, as it does on the owner's desktop.
+    let _grants = FullScreenGrants::start();
     let mut run = Run::opened(&display, true);
     std::thread::sleep(Duration::from_secs(1));
     let idle = run.drawn();

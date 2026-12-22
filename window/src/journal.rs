@@ -799,7 +799,8 @@ fn undo_pressed(_: On<Activate>, mut journal: ResMut<Journal>) {
 }
 
 /// Show the controls of the note the pointer rests on and of the note whose field has
-/// focus, each on the ground of a card, as the studies draw the note in hand.
+/// focus, and set each apart from the page as the studies draw the note in hand: the one
+/// under the pointer on a strip, and the one being written on a field's ground, outlined.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn controls(
     hover: Option<Res<HoverMap>>,
@@ -808,15 +809,14 @@ fn controls(
     focus: Res<InputFocus>,
     fields: Query<&NoteField>,
     look: Res<Look>,
-    mut shown: Query<(&NoteControls, &mut Visibility)>,
-    mut grounds: Query<(&NoteBody, &mut BackgroundColor)>,
+    mut shown: Query<(&NoteControls, &mut Visibility, &mut BackgroundColor)>,
+    mut grounds: Query<(&NoteBody, &mut BackgroundColor, &mut Outline), Without<NoteControls>>,
 ) {
-    let mut lit: Vec<u64> = focus
+    let written = focus
         .get()
         .and_then(|entity| fields.get(entity).ok())
-        .map(|field| field.0)
-        .into_iter()
-        .collect();
+        .map(|field| field.0);
+    let mut lit: Vec<u64> = written.into_iter().collect();
     let hits = hover
         .as_ref()
         .and_then(|hover| hover.get(&PointerId::Mouse))
@@ -832,7 +832,17 @@ fn controls(
             at = parents.get(entity).ok().map(ChildOf::parent);
         }
     }
-    for (controls, mut visibility) in &mut shown {
+    let palette = look.theme.palette();
+    let ground_of = |id: u64| {
+        if written == Some(id) {
+            palette.field
+        } else if lit.contains(&id) {
+            palette.strip
+        } else {
+            Color::NONE
+        }
+    };
+    for (controls, mut visibility, mut ground) in &mut shown {
         let wanted = if lit.contains(&controls.0) {
             Visibility::Inherited
         } else {
@@ -841,16 +851,23 @@ fn controls(
         if *visibility != wanted {
             *visibility = wanted;
         }
+        let wanted = ground_of(controls.0);
+        if ground.0 != wanted {
+            ground.0 = wanted;
+        }
     }
-    let card = look.theme.palette().card;
-    for (body, mut ground) in &mut grounds {
-        let wanted = if lit.contains(&body.0) {
-            card
+    for (body, mut ground, mut outline) in &mut grounds {
+        let wanted = ground_of(body.0);
+        if ground.0 != wanted {
+            ground.0 = wanted;
+        }
+        let edge = if written == Some(body.0) {
+            palette.open
         } else {
             Color::NONE
         };
-        if ground.0 != wanted {
-            ground.0 = wanted;
+        if outline.color != edge {
+            outline.color = edge;
         }
     }
 }
@@ -1057,6 +1074,8 @@ fn page(
                     top: px(0),
                     bottom: px(0),
                     width: draw.px(board(44.0)),
+                    // As round as the page's own corners, which it would stand out of.
+                    border_radius: BorderRadius::left(draw.px(board(14.0))),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -1435,21 +1454,21 @@ impl Drawing<'_> {
     /// or its field has focus, and take their room whether they show or not, so the label
     /// never moves.
     fn note_controls(&self, label: &mut ChildSpawnerCommands, place: usize, id: u64, kept: bool) {
-        label.spawn((
-            Node {
-                flex_grow: 1.0,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
         label
             .spawn((
                 NoteControls(id),
                 Node {
+                    // At the right of the label's first line and over it, so that a note
+                    // keeps its height whether its controls show or not, and a label they do
+                    // not fit beside leaves no empty line for them.
+                    position_type: PositionType::Absolute,
+                    right: px(0),
+                    top: self.px(board(-4.0)),
                     align_items: AlignItems::Center,
                     column_gap: self.px(board(4.0)),
                     ..default()
                 },
+                BackgroundColor(Color::NONE),
                 Visibility::Hidden,
             ))
             .with_children(|controls| {
@@ -1519,6 +1538,8 @@ impl Drawing<'_> {
                 ..default()
             },
             BackgroundColor(Color::NONE),
+            // Drawn inside the note's edge, where the list does not clip it.
+            Outline::new(px(1.5), px(-1.5), Color::NONE),
         ))
         .insert(BorderColor::all(palette.line))
         .with_children(|body| {

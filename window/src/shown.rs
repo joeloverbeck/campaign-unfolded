@@ -82,6 +82,8 @@ pub struct Card {
     pub mark: Mark,
     /// In a sitting, where the seat stands while it is not at the table.
     pub away: Option<Presence>,
+    /// Whether the scene has ended, so nothing more is asked of the seat.
+    pub over: bool,
 }
 
 /// The words for where a seat stands while it is not at the table, the one source of the
@@ -343,6 +345,7 @@ impl Shown {
             return Vec::new();
         };
         let beat = view.beat.as_ref();
+        let over = self.state() == State::Ended;
         let gm = Card {
             name: GM.to_owned(),
             who: Who::Gm,
@@ -353,14 +356,16 @@ impl Shown {
                 _ => Mark::None,
             },
             away: None,
+            over,
         };
         let pcs = self.pcs();
         let mut cards = vec![gm];
         for (index, pc) in pcs.iter().enumerate() {
             // Once the window no longer plays its seat, it shows the seat as no longer its own.
             let gone = index == 0 && self.gone.is_some();
-            let said = !gone && beat.is_some_and(|beat| beat.said.contains(pc));
-            let owed = !gone && beat.is_some_and(|beat| beat.owed.contains(pc));
+            let asked = !gone && !over;
+            let said = asked && beat.is_some_and(|beat| beat.said.contains(pc));
+            let owed = asked && beat.is_some_and(|beat| beat.owed.contains(pc));
             cards.push(Card {
                 name: pc.clone(),
                 who: Who::Pc(index),
@@ -373,6 +378,8 @@ impl Shown {
                     "say owed".to_owned()
                 } else if said {
                     "has had their say".to_owned()
+                } else if over {
+                    SCENE_ENDED.to_owned()
                 } else {
                     String::new()
                 },
@@ -384,6 +391,7 @@ impl Shown {
                     Mark::None
                 },
                 away: None,
+                over,
             });
         }
         // A seat that is not at the table shows where it stands in place of what it owes.
@@ -738,12 +746,15 @@ pub(crate) fn first_name(pc: &str) -> &str {
     pc.split_whitespace().next().unwrap_or(pc)
 }
 
+/// The status of every seat once the scene has ended, as the study of that moment draws it.
+const SCENE_ENDED: &str = "scene ended";
+
 fn gm_status(beat: &BeatView) -> String {
     match beat.stage {
         Stage::Opening => format!("to open beat {}", beat.number),
         Stage::Open => format!("opened beat {}", beat.number),
         Stage::Resolving => "resolving the attempts".to_owned(),
-        Stage::Ended => "the scene has ended".to_owned(),
+        Stage::Ended => SCENE_ENDED.to_owned(),
     }
 }
 
