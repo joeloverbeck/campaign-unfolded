@@ -23,7 +23,8 @@ if [[ -n ${CI:-} ]]; then
 fi
 
 # A change to the seats' launch profile sources or stand-in checks runs each affected
-# client's check against stand-in models, where that client is installed, after the tests.
+# client's check against stand-in models, where that client is installed: Codex's beside the
+# tests, and Claude Code's after them.
 # CI has neither client, so it skips this; the launcher still refuses a profile whose check
 # is not recorded. The bridge's role instructions and tool names are written into each
 # profile. A client past its pin would fail that check after every test had run, so it is
@@ -73,6 +74,23 @@ agent_seat_windows() {
   done
 }
 running_before=$(agent_seat_windows)
+left_running() {
+  comm -13 <(sort <<<"$running_before") <(agent_seat_windows | sort)
+}
+# End the windows this run left, and fail when there were any.
+end_left_windows() {
+  local left _
+  for _ in 1 2 3 4 5; do
+    [[ -z $(left_running) ]] && return 0
+    sleep 1
+  done
+  left=$(left_running)
+  [[ -n $left ]] || return 0
+  # shellcheck disable=SC2086
+  kill -KILL $left 2>/dev/null || true
+  echo "error: the tests left agent-seat windows running, now ended: $(tr '\n' ' ' <<<"$left")" >&2
+  return 1
+}
 
 # The docs too, since the agent runs this check before a merge: a paragraph that check-docs
 # refuses would have passed here, and no agent page said to run it (#152). Hosted CI runs it
@@ -88,6 +106,9 @@ git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake
 
 # The cases of the pin move's comparison of variables (#174).
 scripts/test-compare-variables
+
+# The cases of running two parts at once, as the Codex check and the tests below (#162).
+scripts/test-side-by-side
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
@@ -105,7 +126,23 @@ cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
 # `cargo test` builds them without it, so a target folder that never built them on their
 # own failed every test of the sitting (#105's review).
 cargo build --locked -p campaign-table
-cargo test --locked "${packages[@]}"
+# The Codex check holds one wait for five minutes, so it runs beside the tests: on
+# 2026-12-22 that took 7 minutes 54 seconds where one after the other took 14 minutes 5
+# seconds (#162). Every test program is built first. Cargo lets another build start while
+# tests run, and one then would replace the table's programs under the tests that start them.
+if [[ " ${changed[*]} " == *" codex "* ]]; then
+  echo "check-workspace: codex's launch profile or stand-in checks changed; running scripts/check-clients codex --no-record beside the tests"
+  cargo test --locked "${packages[@]}" --no-run
+  # shellcheck source=SCRIPTDIR/lib/side-by-side.sh
+  source scripts/lib/side-by-side.sh
+  side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
+    scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || {
+    end_left_windows || true
+    exit 1
+  }
+else
+  cargo test --locked "${packages[@]}"
+fi
 cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 
 tree=$(cargo tree --locked -p campaign-table --target all -e normal,build,dev --prefix none --format '{p}')
@@ -115,6 +152,7 @@ if grep -E '^bevy(_[a-z0-9_]+)? ' <<<"$tree"; then
 fi
 
 for client in "${changed[@]}"; do
+  [[ $client != codex ]] || continue # It ran beside the tests.
   echo "check-workspace: $client's launch profile or stand-in checks changed; running scripts/check-clients $client --no-record"
   scripts/check-clients "$client" --no-record
 done
@@ -123,20 +161,7 @@ if $real_window; then
   scripts/real-window
 fi
 
-left_running() {
-  comm -13 <(sort <<<"$running_before") <(agent_seat_windows | sort)
-}
-for _ in 1 2 3 4 5; do
-  [[ -z $(left_running) ]] && break
-  sleep 1
-done
-left=$(left_running)
-if [[ -n $left ]]; then
-  # shellcheck disable=SC2086
-  kill -KILL $left 2>/dev/null || true
-  echo "error: the tests left agent-seat windows running, now ended: $(tr '\n' ' ' <<<"$left")" >&2
-  exit 1
-fi
+end_left_windows || exit 1
 
 # A passing run otherwise ends on a test's output, which a capped read cannot tell from a
 # failure in a later step (#100's session).

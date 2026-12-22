@@ -76,7 +76,11 @@ passes() {
       [[ $status -eq 0 ]] && grep -qE '^test result: ok\. [1-9][0-9]* passed' "$2"
       ;;
     codex)
-      CAMPAIGN_CODEX_LIVE=1 cargo test --locked -p campaign-table --test codex_live \
+      # With the workspace's packages selected, as scripts/check-workspace selects them for
+      # the tests it runs beside this. Cargo picks dependencies' features by the selection,
+      # so `-p campaign-table` would build the table's programs again and replace them under
+      # those tests (#162).
+      CAMPAIGN_CODEX_LIVE=1 cargo test --locked --workspace --test codex_live \
         2>&1 | tee "$2" || status=$?
       [[ $status -eq 0 ]] && grep -qF "codex_live: the Codex seat's profile passes." "$2"
       ;;
