@@ -323,10 +323,10 @@ find "$data/clients/codex/seats" -path "*/$table.*/sessions/*" -name 'rollout-*.
   done
 ```
 
-Every handed-over seat must have a line with replies. During the run, put the UTC time of the owner's last start before it, such as `since=2026-12-22T16:59`: a seat goes on with its own conversation when the owner comes back, and its earlier replies would pass for new ones. After the run leave `since` out, for the whole sitting. Claude Code records the model that answered, and Codex the one it asked.
+Every handed-over seat must have a line with replies. During the run, set `since` first, on a line of its own, to the UTC time of the owner's last start, such as `since=2026-12-22T16:59`: a seat goes on with its own conversation when the owner comes back, and its earlier replies would pass for new ones. It limits the replies alone, since the records of titles and totals carry no time. After the run leave it out, for the whole sitting. Claude Code records the model that answered, and Codex the one it asked.
 
 - **The seat's own model.** Every reply must be by the model that `readiness.txt` gives the seat, and at its effort on Claude Code. Anything else [stops the run](#what-stops-the-run). In #118 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](../what-clients-do-at-a-seat.md#the-versions-the-table-admits) until the break. It has named the model in full since, which no live run has yet shown to hold.
-- **No call beside the turns.** A Claude Code seat must have 0 titles, and its totals must name its own model alone: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). The totals alone do not show it, since a call to the seat's own model would not stand out there. They are kept as the client ends, so `none kept` is expected while it runs.
+- **No call beside the turns.** A Claude Code seat must have 0 titles, and its totals must name its own model alone: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). The totals alone do not show it, since a call to the seat's own model would not stand out there. They are kept as the client ends, so `none kept` is expected until the owner first leaves.
 
 After the run, bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with both answers.
 
