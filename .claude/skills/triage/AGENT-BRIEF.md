@@ -16,6 +16,8 @@ The issue may sit in `ready-for-agent` for days or weeks. The codebase will chan
 - **Don't** reference line numbers
 - **Don't** assume the current implementation structure will remain the same
 
+The tracker's rules for [writing an issue](../../../docs/agents/issue-tracker.md#writing-an-issue) win where they differ: a test, script or document that a criterion rests on is named by its file.
+
 ### Behavioral, not procedural
 
 Describe **what** the system should do, not **how** to implement it. The agent will explore the codebase fresh and make its own implementation decisions.
@@ -65,6 +67,10 @@ Be specific about edge cases and error conditions.
 **Out of scope:**
 - Thing that should NOT be changed or addressed in this issue
 - Adjacent feature that might seem related but is separate
+
+**Work selection (`WORK-1`):**
+The lines that "Writing an issue" in docs/agents/issue-tracker.md lists,
+when the issue's body does not hold them and it is not a ticket of a spec.
 ```
 
 ## Examples
