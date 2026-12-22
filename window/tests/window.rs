@@ -13,7 +13,7 @@ mod support;
 
 mod agent_seat;
 
-use agent_seat::{AgentSeat, acts_of, panel_texts};
+use agent_seat::{AgentSeat, acts_of, panel_texts, rect, words_at};
 use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{
     ALONE, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, EVERYONE, PASS, PRIVATELY, QUESTION, SEND,
@@ -213,18 +213,6 @@ impl Seat {
             .to_rgb8()
     }
 
-    /// Turn the wheel over the stream by `lines`, upward when positive, at the window's
-    /// revision: the window's response once it has settled.
-    fn scrolls(&self, lines: f32) -> Value {
-        let revision = self.settled()["revision"].clone();
-        let response = self.ask(&json!({"op": "scroll", "revision": revision,
-                                         "component": "stream", "y": lines}));
-        assert_eq!(response["status"], "scrolled", "{response:#}");
-        let settled = self.settled();
-        assert_eq!(settled["settled"], true, "{settled:#}");
-        settled
-    }
-
     /// What the window shows now, without letting it settle: its seat's response.
     fn observed(&self) -> Value {
         let response = self.ask(&json!({"op": "observe"}));
@@ -261,17 +249,6 @@ impl Seat {
 /// How far below the stream's top the compared region of a picture begins, in logical
 /// pixels: the band at the rail's edge where the count of entries below stands.
 const EDGE_BAND: f64 = 40.0;
-
-/// A rectangle a response's layout gives, in logical pixels: its left, top, width and height.
-fn rect(at: &Value) -> [f64; 4] {
-    let at: Vec<f64> = at
-        .as_array()
-        .unwrap_or_else(|| panic!("{at} is no rectangle"))
-        .iter()
-        .map(|side| side.as_f64().unwrap())
-        .collect();
-    [at[0], at[1], at[2], at[3]]
-}
 
 /// The part of `picture` inside `at`, a rectangle in logical pixels of the window that
 /// `response` lays out.
@@ -2410,10 +2387,11 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         !holds(&requests, planted),
         "A request holds the note:\n{requests}"
     );
-    // Nor do the owner's reports of the table, which hold what the seats said.
-    let beats = support::free::reports(&data, "--beats");
-    assert!(holds(&beats, ilses), "{beats}");
-    for report in [beats, support::free::reports(&data, "--waits")] {
+    // Nor do the owner's reports of the table, each shown to report it: one holds what the
+    // seats said, and the other the calls they made.
+    for (flag, told) in [("--beats", ilses), ("--waits", "narrate_outcome")] {
+        let report = support::free::reports(&data, flag);
+        assert!(holds(&report, told), "{flag} tells nothing:\n{report}");
         assert!(
             !holds(&report, planted),
             "A report holds the note:\n{report}"
@@ -4095,14 +4073,6 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
 }
 
 impl Seat {
-    /// Rest the pointer on the component `name`: the window's response once it has settled.
-    fn points(&self, name: &str) -> Value {
-        let revision = self.settled()["revision"].clone();
-        let pointed = self.ask(&json!({"op": "point", "revision": revision, "component": name}));
-        assert_eq!(pointed["status"], "pointed", "{pointed:#}");
-        self.settled()
-    }
-
     /// Rest the pointer on the note at `place`, and press its control `does` that shows
     /// there: the window's response once it has settled.
     fn presses_on_note(&self, place: usize, does: &str) -> Value {
@@ -4512,44 +4482,6 @@ fn word_places(text: &str) -> Vec<(usize, usize)> {
 /// The characters of `text` from `start` to before `end`.
 fn characters(text: &str, start: usize, end: usize) -> String {
     text.chars().skip(start).take(end - start).collect()
-}
-
-/// Where the words of the entry at `index` stand, as a response's layout gives them: one
-/// rectangle a word, on its first line.
-fn words_at(response: &Value, index: usize) -> Vec<[f64; 4]> {
-    selection_layout(response)["words"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|shown| shown["entry"] == index)
-        .unwrap_or_else(|| {
-            panic!(
-                "The entry {index} shows its words: {:#}",
-                selection_layout(response)
-            )
-        })["words"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(rect)
-        .collect()
-}
-
-impl Seat {
-    /// Press on the `word`th word of the entry at `index` and drag the pointer to `to`, in
-    /// logical pixels, before letting go: the window's response once it has settled.
-    fn drags(&self, index: usize, word: usize, to: (f64, f64)) -> Value {
-        let settled = self.settled();
-        let from = words_at(&settled, index)[word];
-        let (x, y) = (from[0] + 1.0, from[1] + from[3] / 2.0);
-        let response = self.ask(&json!({"op": "drag", "revision": settled["revision"],
-                                         "component": format!("word:{index}:{word}"),
-                                         "button": "left", "x": to.0 - x, "y": to.1 - y}));
-        assert_eq!(response["status"], "dragged", "{response:#}");
-        let settled = self.settled();
-        assert_eq!(settled["settled"], true, "{settled:#}");
-        settled
-    }
 }
 
 #[test]

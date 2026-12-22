@@ -2,7 +2,7 @@
 
 This is the procedure for [ticket #118](https://github.com/joeloverbeck/campaign-unfolded/issues/118), step 2 of the proof of [a sitting at the window from start to stop](https://github.com/joeloverbeck/campaign-unfolded/issues/105): the owner plays one of their four PCs in a new private situation, started with [the one command](../../README.md#sit-at-the-window-with-one-command), and agent seats play the GM and the other three. The owner plays, and an agent does the rest. Run it only under the owner's activation of that step, since every seat's turn spends the owner's subscription.
 
-It was written for [#56](https://github.com/joeloverbeck/campaign-unfolded/issues/56), whose rehearsal of 2026-12-16 used the older commands. They still work, and only a rehearsal played that way needs [their section](#the-older-route-from-the-console).
+It was written for [#56](https://github.com/joeloverbeck/campaign-unfolded/issues/56), whose rehearsal of 2026-12-16 was played with a console beside the window. The tests still play that way, and only a rehearsal that uses it needs [its section](#the-older-route-from-the-console).
 
 | | |
 | --- | --- |
@@ -101,10 +101,10 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 Stop at the first of these, at any point. Record privately what happened and how far the run got. A rerun after a repair needs a new activation and a table of its own.
 
 - **A refused preparation.** `--prepare-rehearsal` refuses a situation it cannot play, and `campaign` refuses a missing archive, or an archive or situation changed since preparation. A refusal names positions, counts and paths, never the party's words. Fix what the situation file can fix and prepare again. A refusal you cannot fix there stops the run.
-- **A client that is not ready.** `--readiness`, `campaign` or the launcher reports it, or a client asks to sign in or to update during the run.
+- **A client that is not ready.** `--readiness`, `campaign` or the launcher reports it, or a client asks to sign in or to update during the run, which [the watch](#watch-the-clients-windows) shows.
 - **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context.** Each seat is inspected once its session has first called the table. In a sitting, a failed inspection closes every client and the window says that the sitting has stopped. With `scripts/seat-windows`, `open` prints that the inspection failed, and you stop the run yourself. Inspect each seat again [after the run](#after-the-run). An inspection finds only passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when someone reads one.
 - **The expedition's opening anywhere:** in the situation file, at the window or in the record. No seat is given the archive's `gm` folder, or any shared document `common` does not name. The inspection finds a passage of the `gm` folder, but not one of the `shared` folder, and only the owner can recognise the opening retold.
-- **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. An offer is not a stop while extra usage is off: decline it, record when it appeared and what it offered, and go on.
+- **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. An offer is not a stop while extra usage is off: nobody takes it, and you record which seat had one and when, and go on.
 - **The ceiling.** Hand over [step 7](#7-end-the-scene).
 
 ## Before the sitting
@@ -191,15 +191,58 @@ data=~/.local/share/campaign-unfolded; RECORD=~/.local/share/campaign-118
      --hand-over gm=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT --hand-over OTHER=CLIENT
    ```
 
-   It must end with `There is no display for the window: DISPLAY is not set.` The situation, the archive and the seats' names have then passed, and nothing was started or set up. Any other refusal is in the line or in the preparation.
+   It must end with `There is no display for the window: DISPLAY is not set. Start campaign from a terminal on your desktop.` The situation, the archive and the seats' names have then passed, and nothing was started or set up. Any other refusal is in the line or in the preparation.
 3. Hand over steps 3, 4 and 5, each as a message of its own.
 
 ## During the sitting
 
 - Until the scene has ended, build nothing, pull nothing and run no other agent. The sitting runs the checkout's programs, and agents spend the same weekly limit.
-- Leave the clients' windows, the journal and the drafts alone. The journal is the owner's, and no agent opens it.
+- Before you hand over step 3, and again before step 6, start [the watch on the clients' windows](#watch-the-clients-windows). Otherwise leave those windows alone: attach to none, type in none and print none.
+- Leave the journal and the drafts alone. The journal is the owner's, and no agent opens it.
 - Note when the owner starts, leaves, returns and ends, in UTC.
 - When the owner has left, run [Nothing left running](#nothing-left-running) and [Each seat's inspection](#each-seats-inspection). Then hand over step 6, and step 7 as a message of its own.
+
+### Watch the clients' windows
+
+The clients run where nobody sees them, and a client that stops at a prompt of its own only looks slow at the table. This loop reads each client's window about once a minute, touches nothing and calls no model. It prints the time, the seat and the kind of prompt, and none of the window's words, which would spoil the scene for an owner who reads your output. Run it in Bash as a background task that wakes you at each line, such as Claude Code's Monitor:
+
+```sh
+looks() {
+  for server in "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"/seats-sitting-118-*; do
+    on=(tmux -L "${server##*/}")
+    "${on[@]}" list-windows -a -F '#{window_id} #{window_name}' 2>/dev/null |
+      while read -r window seat; do
+        if text=$(set -o pipefail; "${on[@]}" capture-pane -p -J -t "$window" 2>/dev/null | tr -s '[:space:]' ' ')
+        then echo "$seat: read"; else echo "$seat: CANNOT BE READ"; fi
+        while IFS=: read -r kind phrases; do
+          command grep -qE -- "$phrases" <<< "$text" && echo "$seat: $kind"
+        done <<'KINDS'
+sign-in:Login expired ·|Please run /login|Not logged in( ·|[.] Run)|Select login method|access token could not be refreshed|log out and sign in again|Sign in with ChatGPT
+update:Update (available|installed)|Auto-update failed|Update now [(]runs|Skip until next version
+limit:You.ve hit your ([a-z0-9-]+ )*limit ·|You.ve hit your usage limit[.]|Usage limit reached ·
+offer of credits or extra usage:/usage-credits|/upgrade|chatgpt[.]com/(explore|settings/usage)|purchase more credits|out of (usage )?credits
+KINDS
+      done
+  done | sort
+}
+before=
+while :; do
+  now=$(looks) at=$(date -u +%H:%M)
+  diff <(echo "$before") <(echo "$now") |
+    sed -n "s/^> \(.\)/$at \1/p; s/^< \(.\)/$at no longer \1/p"
+  before=$now
+  sleep 60
+done
+```
+
+Each handed-over seat must have its line ending in `read` within a minute or so of its client's start: until then nothing watches it. After that a line comes only when something changes. Pass on to the owner only the seat and the kind:
+
+- **sign-in** or **update**: the run stops. Ask the owner to press **Leave for now**.
+- **limit**: the seat plays nothing more until its limit resets, and the owner may leave for now meanwhile.
+- **offer of credits or extra usage**: see [what stops the run](#what-stops-the-run).
+- **CANNOT BE READ**, or a seat **no longer** read while the owner plays: its window has closed. The panel shows the seat as empty, and the owner can bring it back.
+
+Most phrases for a sign-in, a limit and an offer are those the clients showed [against stand-in models](../what-clients-do-at-a-seat.md#what-each-client-showed). The others, and every one for an update, were only read in the programs of Claude Code 2.1.355 and Codex 0.179.0 on 2026-12-22. No live run has reached a limit or lost a sign-in, so a prompt worded otherwise goes unseen. End the loop once the clients are closed.
 
 ## After the run
 
@@ -288,7 +331,7 @@ Then bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up
 
 ## The older route, from the console
 
-`campaign-table`, `scripts/seat-windows` and `/window` still play a prepared situation as #56's rehearsal did, with a console open beside the window. Prepare as above, at a store of its own.
+These are the steps #56's runbook gave, with a console open beside the window. The record of its rehearsal does not say how the sessions were started, and says that the owner ended it with `/quit` and closed them by hand, which step 4 avoids. Prepare as above, at a store of its own.
 
 1. **Start the table,** playing a PC at the console. In free play the console does not play the GM, so its seat must be handed over:
 
