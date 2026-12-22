@@ -242,7 +242,7 @@ Each handed-over seat must have its line ending in `read` within a minute or so 
 - **offer of credits or extra usage**: see [what stops the run](#what-stops-the-run).
 - **CANNOT BE READ**, or a seat **no longer** read while the owner plays: its window has closed. The panel shows the seat as empty, and the owner can bring it back.
 
-Most phrases for a sign-in, a limit and an offer are those the clients showed [against stand-in models](../what-clients-do-at-a-seat.md#what-each-client-showed). The others, and every one for an update, were only read in the programs of Claude Code 2.1.355 and Codex 0.179.0 on 2026-12-22. No live run has reached a limit or lost a sign-in, so a prompt worded otherwise goes unseen. End the loop once the clients are closed.
+Most phrases for a sign-in, a limit and an offer are those the clients showed [against stand-in models](../what-clients-do-at-a-seat.md#what-each-client-showed). The others, and every one for an update, were only read in the programs of Claude Code 2.1.356 and Codex 0.179.0 on 2026-12-22. No live run has reached a limit or lost a sign-in, so a prompt worded otherwise goes unseen. End the loop once the clients are closed.
 
 ## After the run
 
