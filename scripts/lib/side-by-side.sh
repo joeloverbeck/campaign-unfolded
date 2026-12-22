@@ -46,9 +46,9 @@ end_parts() {
 #
 # The front command writes where this shell does. What the behind command writes is kept in
 # LOG and printed whole once both have ended, so neither part's output runs through the
-# other's. The last two lines name each part, how it ended and its own seconds, so that a
-# change to what runs beside what has its figures (#183). failed_parts then holds the names
-# of those that failed. Each part runs to its own end even when the other has
+# other's. The last two lines name each part, how it ended and its own seconds, which tell
+# whoever changes what runs together how long each part is (#183). failed_parts then holds
+# the names of those that failed. Each part runs to its own end even when the other has
 # failed: a part that is cut short cannot end the terminals it opened, and one run then
 # tells both results. Fails when either part failed.
 #

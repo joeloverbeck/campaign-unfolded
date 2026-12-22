@@ -26,4 +26,4 @@ Run `scripts/check-workspace` once, on the head you will merge and once `scripts
 
 While it runs, push that head and open a draft pull request with the "pr" skill, closing the ticket, so that the hosted checks run beside it. Once it passes, put its last line in the body and merge as [`docs/agents/merging.md`](../../../docs/agents/merging.md) says.
 
-When you end a turn to wait, say what is running, when it began, from a `date +%T` run in the message that starts it, and when it should end, by its last run's time.
+When you end a turn to wait, say what is running, when it began and when it should end, by its last run's time. Take the start from `date +%T`, run in the message that starts it.

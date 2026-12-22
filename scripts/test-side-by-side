@@ -61,29 +61,29 @@ error: the front failed after N s (exit 3)
 error: the back failed after N s (exit 4)
 OUT
 
-# Each part's time is its own, whichever ends first: a wait for the front and then for the
-# back would give a back that ended first the front's time. The two pairs run at once, since
-# each has a part of two seconds.
+# Each part's time and exit are its own, whichever ends first: a wait for the front and then
+# for the back would give a back that ended first the front's time. The two pairs run at
+# once, since each has a part of two seconds, and one is of parts that fail.
 timed() {
   mkdir "$work/$1-$2"
-  "$work/pair" "$work/$1-$2" "sleep $1" "sleep $2" >"$work/$1-$2/printed" 2>&1
+  "$work/pair" "$work/$1-$2" "sleep $1; exit $3" "sleep $2; exit $4" >"$work/$1-$2/printed" 2>&1
 }
-timed 0 2 &
-timed 2 0 &
+timed 0 2 4 3 &
+timed 2 0 0 0 &
 wait
-# Expect the pair $1 to say that its part $2 took from $3 to $4 seconds. They are whole
+# Expect the pair $1 to print the line $2, with N from $3 to $4 seconds. They are whole
 # seconds of the clock, so a part that ends at once can show one.
-took() {
+expect_time() {
   local seconds
   cp "$work/$1/printed" "$work/printed"
-  seconds=$(sed -nE "s/^pair: the $2 passed in ([0-9]+) s\$/\1/p" "$work/printed")
+  seconds=$(sed -n "s/^${2/ N / \\([0-9]*\\) }\$/\1/p" "$work/printed")
   [[ -n $seconds && $seconds -ge $3 && $seconds -le $4 ]] \
-    || wrong "says that the $2 took '$seconds' s, not from $3 to $4, in the pair $1"
+    || wrong "says '$seconds' and not $3 to $4 for N in '$2', in the pair $1"
 }
-took 0-2 back 0 1
-took 0-2 front 2 60
-took 2-0 back 2 60
-took 2-0 front 0 1
+expect_time 0-2 'error: the back failed after N s (exit 4)' 0 1
+expect_time 0-2 'error: the front failed after N s (exit 3)' 2 60
+expect_time 2-0 'pair: the back passed in N s' 2 60
+expect_time 2-0 'pair: the front passed in N s' 0 1
 
 # Each part waits for a file that only the other writes, so they end only when both run.
 meet="for _ in {1..50}; do [[ -e $work/%s ]] && exit 0; sleep 0.1; done; exit 5"
