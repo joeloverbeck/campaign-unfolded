@@ -38,6 +38,7 @@ use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::kept;
 use crate::look::Look;
 use crate::reading::{Entry, Reading};
+use crate::selection::Selection;
 use crate::shown::{GM, Item, Shown, State, Who, is_gm, kind_name, listed};
 use crate::sitting::{RIBBON, Sides, TOP, board};
 use bevy::input::mouse::MouseScrollUnit;
@@ -935,8 +936,9 @@ fn wheel(
     let height = node.size().y * inverse;
     let end = (node.content_size().y * inverse - height).max(0.0);
     let to = (node.scroll_position.y * inverse - by).clamp(0.0, end);
+    // At their end they follow it from there (`follow`), unless a note is being written.
     journal.follows = to > end - inverse;
-    position.y = if journal.follows { f32::MAX } else { to };
+    position.y = to;
 }
 
 /// Show the keep control on the entry of the conversation the pointer rests on: the
@@ -1318,15 +1320,18 @@ fn fit(
 }
 
 /// While the journal follows its end, and the owner is not writing in it, its notes show
-/// their end. While the owner writes they stay where they are, but for a note just begun at
-/// the end, which they show, and for the line with the caret (`bring`).
+/// their end. While the owner writes, or selects words in the conversation from a note, they
+/// stay where they are, but for a note just begun at the end, which they show, and for the
+/// line with the caret (`bring`).
 fn follow(
     mut journal: ResMut<Journal>,
     focus: Res<InputFocus>,
+    selection: Res<Selection>,
     fields: Query<(), With<NoteField>>,
     mut lists: Query<(&ComputedNode, &mut ScrollPosition), With<NotesList>>,
 ) {
-    let writing = focus.get().is_some_and(|entity| fields.contains(entity));
+    let writing = focus.get().is_some_and(|entity| fields.contains(entity))
+        || selection.began_in_journal(&fields);
     let reveal = std::mem::take(&mut journal.reveal);
     for (node, mut position) in &mut lists {
         if reveal {
@@ -1366,17 +1371,24 @@ struct Writing {
 
 /// Once the notes are laid out: when the owner has written in a note, moved its caret or gone
 /// to it, scroll the notes as far as brings the line with the caret wholly into sight, and no
-/// further. Until the owner does so again they are the wheel's, wherever the caret is.
+/// further. Until the owner does so again they are the wheel's, wherever the caret is. A
+/// selection in the conversation holds the keyboard for a while, and the note that then has it
+/// back is where the owner was, not one they went to, though it was drawn again meanwhile with
+/// its caret at its end.
 ///
 /// A field grows to its new lines a frame after they are written, and the notes scroll a frame
 /// after they are told to, so this draws on until the line is there. It waits while the
 /// pointer is pressed, so the words do not move from under it.
 #[allow(clippy::type_complexity)] // A Bevy query: its type is what it reads.
+#[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and moves.
 fn bring(
     mut journal: ResMut<Journal>,
     focus: Res<InputFocus>,
+    selection: Res<Selection>,
+    notes: Query<(), With<NoteField>>,
     fields: Query<
         (
+            Entity,
             &NoteField,
             &EditableText,
             &TextLayoutInfo,
@@ -1387,29 +1399,45 @@ fn bring(
     >,
     mut lists: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<NotesList>>,
     pointers: Query<&PointerPressState>,
-    mut seen: Local<Option<Writing>>,
+    mut seen: Local<Option<(Entity, Writing)>>,
+    mut held: Local<bool>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
+    if selection.began_in_journal(&notes) {
+        *held = true;
+        journal.bringing = false;
+        return;
+    }
     let written = focus.get().and_then(|entity| fields.get(entity).ok());
-    let now = written.map(|(field, text, ..)| {
+    let now = written.map(|(entity, field, text, ..)| {
         let selection = text.editor.raw_selection();
-        Writing {
+        let writing = Writing {
             note: field.0,
             text: text.value().to_string(),
             selected: [selection.anchor(), selection.focus()],
-        }
+        };
+        (entity, writing)
     });
-    if *seen != now {
-        *seen = now;
+    let held = std::mem::take(&mut *held);
+    let moved = match (&*seen, &now) {
+        (Some((was, before)), Some((is, now))) => {
+            let drawn_again = held && was != is && before.note == now.note;
+            before != now && !drawn_again
+        }
+        (None, None) => false,
+        _ => true,
+    };
+    *seen = now;
+    if moved {
         journal.bringing = written.is_some();
     }
-    let Some((_, text, laid, node, transform)) = written else {
+    let Some((_, _, text, laid, node, transform)) = written else {
         return;
     };
     let waits = pointers.iter().any(PointerPressState::is_primary_pressed);
     let fitted =
         |text: &EditableText| lines(text).is_some_and(|now| text.visible_lines == Some(now));
-    if !fields.iter().all(|(_, text, ..)| fitted(text)) {
+    if !fields.iter().all(|(_, _, text, ..)| fitted(text)) {
         if journal.bringing && !waits {
             redraw.write(RequestRedraw);
         }

@@ -2485,6 +2485,95 @@ fn the_line_being_written_in_a_full_journal_stays_in_sight_and_nothing_else_move
     in_both_themes(seat, &moment.pictures, "journal-writing-in-the-middle");
 }
 
+impl Seat {
+    /// Drag over the first three words of the entry at `index`: the window's response once it
+    /// has settled, with them selected.
+    fn selects_words(&self, index: usize) -> Value {
+        let end = words_at(&self.settled(), index)[2];
+        let selected = self.drags(index, 0, (end[0] + end[2] - 1.0, end[1] + end[3] / 2.0));
+        assert!(selection(&selected)["words"].is_string(), "{selected:#}");
+        selected
+    }
+}
+
+#[test]
+fn selecting_words_while_a_note_is_written_leaves_the_notes_where_they_were_scrolled_to() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::rebuilt("1280x720");
+    let seat = &moment.seat;
+    seat.until("Maren's say in beat 4", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Maren Esk (triangle): attempt")
+    });
+    let full = seat.fills_the_journal();
+    let shown = by_entry(&full["observation"]);
+    let (top, bottom) = in_view(&full);
+    let index = (top as usize + 1..bottom as usize)
+        .rev()
+        .find(|index| {
+            let text = shown[*index]["text"].as_str().unwrap_or_default();
+            text.split_whitespace().count() > 5
+        })
+        .expect("An entry in view with some words");
+    let stay = |response: &Value, at: f64, doing: &str| {
+        assert_eq!(notes_scrolled(response), at, "{doing} moved the notes");
+    };
+
+    // Writing in a note above the end, the owner keeps an entry: the notes stand where they
+    // stood, no longer at their end, and selecting words does not take them there.
+    let above = note_in_sight(&full);
+    seat.presses_in_composer(&above);
+    let held = notes_scrolled(&seat.keeps(index));
+    stay(&seat.selects_words(index), held, "Selecting");
+    let kept = seat.presses_in_composer("selection:keep");
+    stay(&kept, held, "Keeping");
+    let count = notes(&kept).len();
+    // The wheel takes them there, and up again.
+    let end = seat.scrolls_notes(&above, -30.0);
+    assert_eq!(journal_layout(&end)["end_shows"], true, "{end:#}");
+
+    // Scrolled away from the note being written, they stay there as words are selected,
+    // kept, copied and let go, and as the notes are drawn again under a selection.
+    seat.presses_in_composer("journal:write");
+    let last = format!("journal:note:{count}");
+    seat.types(&last, "She lied");
+    // The caret stands before the words, where a note drawn again does not begin it.
+    seat.keys("Home");
+    let away = seat.scrolls_notes(&last, 30.0);
+    assert!(!caret_shows(&away), "{:#}", journal_layout(&away));
+    let at = notes_scrolled(&away);
+    let ends: [(&str, &dyn Fn() -> Value); 4] = [
+        ("Keeping the words", &|| {
+            seat.presses_in_composer("selection:keep")
+        }),
+        ("Copying the words", &|| {
+            seat.presses_in_composer("selection:copy");
+            seat.keys("Escape")
+        }),
+        ("Escape", &|| seat.keys("Escape")),
+        ("Another theme", &|| {
+            seat.looks("theme-light");
+            seat.keys("Escape")
+        }),
+    ];
+    for (doing, ends) in ends {
+        stay(&seat.selects_words(index), at, "Selecting");
+        let ended = ends();
+        assert!(selection(&ended)["entry"].is_null(), "{doing}: {ended:#}");
+        assert_eq!(ended["observation"]["composer"]["focus"], last.as_str());
+        stay(&ended, at, doing);
+        seat.advances(30);
+        stay(&seat.settled(), at, doing);
+    }
+
+    // The next letter brings the line being written back.
+    let before = seat.settled();
+    let wrote = seat.types(&last, "s");
+    assert!(caret_kept_in_sight(&before, &wrote, "Writing on") > 0.0);
+}
+
 #[test]
 fn words_dragged_over_in_a_note_stay_under_the_pointer_until_it_lets_go() {
     let _one = ONE_WINDOW
