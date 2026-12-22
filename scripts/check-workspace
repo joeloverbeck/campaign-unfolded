@@ -25,9 +25,9 @@ fi
 # A change to the seats' launch profile sources or stand-in checks runs each affected
 # client's check against stand-in models, where that client is installed: Codex's beside the
 # tests, and Claude Code's after them. CI has neither client, so it skips this; the launcher
-# still refuses a profile whose check is not recorded. The bridge's role instructions and tool names are written into each
-# profile. A client past its pin would fail that check after every test had run, so it is
-# refused here, first.
+# still refuses a profile whose check is not recorded. The bridge's role instructions and
+# tool names are written into each profile. A client past its pin would fail that check
+# after every test had run, so it is refused here, first.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
