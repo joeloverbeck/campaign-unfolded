@@ -237,7 +237,7 @@ To end the scene, press End the scene in the window's panel and confirm, or type
 
 Coming back, each seat is opened for whoever controls it now, as its store says, even if you handed it over since. A seat whose client has played under that controller continues its own session, and is asked to return to the table. One whose client ends before it calls the table gets one fresh session, which the table brings up to date.
 
-That is what a client that cannot continue its session is expected to do, but only stand-in clients have been seen doing it: Claude Code 2.1.354 holds words for a folder with no conversation to continue, and Codex 0.179.0's source starts a fresh conversation there instead of ending.
+That is what a client that cannot continue its session is expected to do, but only stand-in clients have been seen doing it: Claude Code 2.1.355 holds words for a folder with no conversation to continue, and Codex 0.179.0's source starts a fresh conversation there instead of ending.
 
 In the [first live run of a sitting with both clients](https://github.com/joeloverbeck/campaign-unfolded/issues/117), by [its runbook](docs/runbooks/window-sitting.md), on 2026-12-21, every real client went on with its own session when the sitting was left and opened again, and so did one of each kind that was ended and brought back.
 
