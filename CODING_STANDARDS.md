@@ -31,6 +31,12 @@ The stand-ins also wait in each order a seat may: after their say, before it, an
 
 Flag a wake or renewal rule whose tests use only stand-ins that answer once, or that wait in one order only.
 
+## A program that a test runs is put in place by another process
+
+A test that puts a program in place and then runs it has another process write the file: `support::install_script` for a stand-in, `install` for a copy. Where the test process writes it, a process that another test starts at that moment inherits the open file, and running the program now and then fails with "Text file busy". A stand-in `claude` written that way failed 20 of 300 runs on 2026-12-12, and #186 found a copy of `campaign` made that way as it let a second sitting run beside it.
+
+Flag a test that writes a program with `std::fs::write` or `std::fs::copy` and runs it, in a test file whose tests run side by side. A file that nothing runs, and a folder, may be written directly.
+
 ## A picture that stands beside a study is taken at the study's size
 
 A picture offered as evidence that the window matches an approved study is taken at the study's own size, and the reviewer compares their proportions: how much of the window the conversation and each panel take, and the size of the text. Spec #40's window was accepted on 27 pictures at 1280×720 and 1920×1080 (#56), beside studies drawn at 3072×1728. Nobody noticed that on the owner's display the conversation took about half the approved width at the starting text size, and 78% of it at the largest.
