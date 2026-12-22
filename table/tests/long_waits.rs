@@ -180,7 +180,7 @@ fn the_running_table_keeps_each_seats_waits_and_the_owner_reads_them_by_client_a
     let gm_waits = gm.waits();
     let garrow_waits = garrow.waits();
     owner.sees("Ilse, the ferryman waits. Well?");
-    owner.until_seats("Garrow Teague: handed over to Claude Code on opus at high effort, held by a session: waiting");
+    owner.until_seats("Garrow Teague: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: waiting");
     owner.until_seats(
         "The GM: handed over to Codex on gpt-6.2-sol at high effort, held by a session: waiting",
     );
@@ -238,7 +238,7 @@ fn a_wait_the_table_closes_on_tells_the_session_to_end_its_turn_and_the_decision
     let mut garrow = Agent::launch(&machine, &seat);
     garrow.calls("get_context", json!({}));
     let waiting = garrow.waits();
-    owner.until_seats("Garrow Teague: handed over to Claude Code on opus at high effort, held by a session: waiting");
+    owner.until_seats("Garrow Teague: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: waiting");
     owner.leaves();
 
     let (closed, closed_failed) = text(&garrow.answer(waiting));
@@ -458,7 +458,7 @@ fn a_wait_its_client_breaks_leaves_the_decision_open_and_shows_the_owner_how_to_
     let mut garrow = Agent::launch(&machine, &seat);
     garrow.calls("get_context", json!({}));
     let waiting = garrow.waits();
-    owner.until_seats("Garrow Teague: handed over to Claude Code on opus at high effort, held by a session: waiting");
+    owner.until_seats("Garrow Teague: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: waiting");
 
     // The client breaks the wait, as the user's interruption or a tool timeout does.
     garrow.sends(

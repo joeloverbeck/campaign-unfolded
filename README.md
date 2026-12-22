@@ -122,7 +122,7 @@ Without `--store`, they act on the default table. A seat you took back with `/ta
 
 The script's own test, `cargo test -p campaign-table --test seat_windows -- --ignored`, drives a stand-in for the launcher, with the real `campaign-seat --inspect`, and needs tmux and jq. `scripts/check-workspace` runs it, but hosted CI does not. The two live sittings of [#47](https://github.com/joeloverbeck/campaign-unfolded/issues/47) on 2026-12-15 used the script, before its work moved into the `campaign` program ([#111](https://github.com/joeloverbeck/campaign-unfolded/issues/111)).
 
-The profile also sets the model and effort each session plays on, so no client default chooses them: Claude Code seats play on Opus at high effort (`--model opus --effort high`), and Codex seats on `gpt-6.2-sol` at high reasoning effort (`model` and `model_reasoning_effort` in the seat's Codex profile). `--readiness` and `/seats` show them to you; no seat is told what plays it.
+The profile also sets the model and effort each session plays on, so no client default chooses them: Claude Code seats play on Opus 5.6 at high effort (`--model claude-opus-5-6 --effort high`, the full name, since [the alias `opus` can mean another version](docs/what-clients-do-at-a-seat.md#the-versions-the-table-admits)), and Codex seats on `gpt-6.2-sol` at high reasoning effort (`model` and `model_reasoning_effort` in the seat's Codex profile). `--readiness` and `/seats` show them to you; no seat is told what plays it.
 
 `target/debug/campaign-table --readiness` checks both clients and says what to do when one is not ready. The launcher runs the same checks and starts nothing unless they pass:
 

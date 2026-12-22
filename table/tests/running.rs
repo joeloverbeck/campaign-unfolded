@@ -843,7 +843,7 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     owner.sees("Ilse Varrow's session has ended.");
     let advice = owner.sees("> ");
     let let_go = owner.until_seats(
-        "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
+        "Ilse Varrow: handed over to Claude Code on claude-opus-5-6 at high effort, no session holds it yet",
     );
     machine.signed_in(false);
     let (relaunched, lapsed) = machine.runs(launcher, &["--launch", seat_arg]);
@@ -962,7 +962,7 @@ fn a_session_stopped_at_its_usage_limit_leaves_its_decision_open_and_moves_to_no
     let told = owner.sees("stay as they are.");
     let advice = owner.sees("> ");
     let seats = owner.until_seats(
-        "Ilse Varrow: handed over to Claude Code on opus at high effort, no session holds it yet",
+        "Ilse Varrow: handed over to Claude Code on claude-opus-5-6 at high effort, no session holds it yet",
     );
     let (after, _) = Agent::admitted(&seat).calls("get_context", json!({}));
 

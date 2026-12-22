@@ -142,6 +142,16 @@ No environment variable is new or gone. The one name listed apart, `ANTHROPIC_WO
 
 The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.355 as `scripts/check-clients claude --no-record` on 2026-12-22, passed, its full-paths control again listing folders of the owner's home. Its requests were set beside those kept from 2.1.354's check of 2026-12-21, and those of the session that still asks for a title too: they are the same but for identifiers, scratch folders, the date and the client's version. So a seat's turns ask for `claude-opus-5-6` at high effort, the one-token `quota` request still names Haiku 4.5, and the control asked twice for a title, of `claude-opus-5-6` at medium effort. The next live run confirms the subscription route.
 
+### The live run of 2026-12-22, at 2.1.355, and the model's full name
+
+The sitting of [#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118) on 2026-12-22 was the first live run on a release after 2.1.353. It answered what the records above left to one:
+
+- *The model.* The alias `opus` did not hold every seat to Opus 5.6. Of two seats started about a second apart by the same profile, `--model opus --effort high`, one played on Opus 5.6 and the other asked for `claude-opus-5-5`, and got it, for all of its 27 replies before the break.
+- *A seat started again.* After the owner returned, both asked for `claude-opus-5-6`, so a seat that began on Opus 5.5 went on with Opus 5.6.
+- *The title.* Both seats' totals named no Haiku model, so the call that names a session no longer goes out on the subscription.
+
+The cause of the first inside the client is not known. The [model configuration page](https://code.claude.com/docs/en/model-config), read the same day, gives an alias an earlier version on Amazon Bedrock, under an organization's restrictions, and for a saved `opus` with fast mode on, and none of these fits. It says to use the full name to pin a version. So the pin's model changed from `opus` to `claude-opus-5-6`, the Opus the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200), with the client's version as it was. From then on a new Opus reaches the seats only by a change to the pin. The next live run shows whether every seat plays on it.
+
 ## Codex
 
 ### 0.177.0 to 0.177.3, 2026-12-12

@@ -37,7 +37,7 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 
 *Once the situation is prepared, with its framing and the characters' names.*
 
-> Which character do you play? And who plays the GM and each of the other three, Claude Code or Codex? At least one on Claude Code, please: this is its first live run on Opus 5.6.
+> Which character do you play? And who plays the GM and each of the other three, Claude Code or Codex? At least one on Claude Code, please: this is the first live run since its profile names Opus 5.6 in full.
 
 ### 3. Start
 
@@ -309,10 +309,10 @@ for talk in "$data"/clients/claude/projects/*-sitting-118-seats-*/*.jsonl; do
 done
 ```
 
-It prints one line for each conversation of each Claude Code seat, and none of its words. A seat with one conversation went on with its own session when the owner came back. Two things are left for this run to confirm on the subscription ([what the pin moves rested on](../agents/pin-moves.md)):
+It prints one line for each conversation of each Claude Code seat, and none of its words. A seat with one conversation went on with its own session when the owner came back. Confirm two things on the subscription ([what the pin moves rested on](../agents/pin-moves.md)):
 
-- **Opus 5.6 at high effort.** Every reply must be by `claude-opus-5-6 at high`. Anything else is a finding.
-- **Haiku gone.** The totals must name `claude-opus-5-6` alone, now that the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). `none kept` leaves it unknown.
+- **Opus 5.6 at high effort.** Every reply must be by `claude-opus-5-6 at high`. Anything else is a finding. In the sitting of 2026-12-22 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](../what-clients-do-at-a-seat.md#the-versions-the-table-admits) until the break. The profile has named the model in full since, which no live run has yet shown to hold.
+- **No Haiku.** The totals must name `claude-opus-5-6` alone, as those of that sitting named no Haiku model: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). `none kept` leaves it unknown.
 
 Then bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with both answers.
 

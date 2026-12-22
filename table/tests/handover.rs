@@ -751,16 +751,16 @@ fn an_interrupted_wait_or_session_resumes_and_answers_the_work_it_left_open() {
     );
     let wait = gm.waits();
     owner.until_seats(
-        "The GM: handed over to Claude Code on opus at high effort, held by a session: waiting",
+        "The GM: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: waiting",
     );
     // Its client interrupts the wait; the same session waits again.
     gm.cancels(wait);
     owner.until_seats(
-        "The GM: handed over to Claude Code on opus at high effort, held by a session: connected",
+        "The GM: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: connected",
     );
     let wait = gm.waits();
     owner.until_seats(
-        "The GM: handed over to Claude Code on opus at high effort, held by a session: waiting",
+        "The GM: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: waiting",
     );
     owner.types("/choose 1");
     owner.sees("Ilse Varrow acts: Pay the ferryman and cross tonight.");
@@ -945,7 +945,7 @@ fn closing_the_table_and_every_client_mid_decision_and_resuming_keeps_the_decisi
         "The GM: handed over to Codex on gpt-6.2-sol at high effort, held by a session: waiting",
     );
     owner.until_seats(
-        "Ilse Varrow: handed over to Claude Code on opus at high effort, held by a session: connected",
+        "Ilse Varrow: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: connected",
     );
 
     // Take a break the way the owner does: close the table and every client.
@@ -1067,7 +1067,7 @@ fn closing_the_table_and_every_client_mid_decision_and_resuming_keeps_the_decisi
         "{not_garrows_turn}"
     );
     let seats = owner.until_seats(
-        "Ilse Varrow: handed over to Claude Code on opus at high effort, held by a session: connected",
+        "Ilse Varrow: handed over to Claude Code on claude-opus-5-6 at high effort, held by a session: connected",
     );
     assert!(
         seats.contains(
