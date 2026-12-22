@@ -13,6 +13,8 @@ An implementer builds one ticket in a worktree of its own, on its own branch, fr
 
    `scripts/mutate` runs its command twice, one run after the other. For a check that mostly waits, such as `CAMPAIGN_CODEX_LIVE=recap`, build the test binary once as it is and once with each mutant, copy each build outside the checkout, restore the file, and run the copies side by side, as #149 did. This suits a check that runs the test binary alone and keeps its files in a new folder each time. While one run of a check goes, start at most four more of that check: each removes all but the five newest of its folders, and a slow run's is among the oldest. The `resume` and `pause` parts start the built `campaign-seat`, which every copy would share, so probe those with `scripts/mutate`.
 
+   A fault planted for a whole run of `scripts/check-workspace`, by hand or as the line of a `scripts/mutate` probe, is one that `cargo fmt --all` leaves as it is and that Clippy passes. The check runs both before any Rust test, and a stop there reads as red. In #186's session a planted line that was too long stopped it at rustfmt.
+
    A worktree that runs the old code keeps its own target directory: the table's programs hold the checkout they were built from, so through a shared `CARGO_TARGET_DIR` one built from the worktree can stay in the other checkout's `target/debug` and fail its rehearsal tests.
 3. **Edit files with the Edit tool**, with several calls in one message for several sites. A hook refuses in-place pattern edits. Before a `replace_all`, count its old text in the sites you mean and in the whole file: the two counts must match. In #137, `entries(report)` stood in 36 closures and five asserts besides, and four of those asserts came out naming another variable. When a change alters what many closures are given, rename their parameter too, so a body that still reads the old name fails to compile.
 4. **Wait out a refused build** as the refusal says, because builds run one at a time in the session's memory scope. Stop and report any other hook or permission refusal.
@@ -21,6 +23,8 @@ An implementer builds one ticket in a worktree of its own, on its own branch, fr
 7. **Finish on the integration tip.** Merge the tip of `origin/<integration>` into your branch, then run `scripts/check-workspace` at its head. It must pass, and its last line must name that head with 0 uncommitted files. When it fails in a test your change cannot reach, run that test alone, open an issue for it, and run the whole check again on the same head with no edits. Name the failed run in the report or pull request. In #133, a sitting wait that judged one settle and returned another failed once, then passed alone and in the rerun (#137).
 
    For a change to what the check runs at once, `scripts/measure-check NAME` measures one run of it: its time, its memory, its windows' memory on the GPU and its failed tests.
+
+   A probe of your own that takes figures, such as timing lines put in a test for one run, ends by listing each of its measurements with how often it was taken, a zero included. Read that list before you write a figure down. In #186 one timing line stood in an assertion's message, which runs only on failure, and the issue's table reported a wait that was never measured.
 
 ## Report
 
