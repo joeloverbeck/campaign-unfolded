@@ -66,8 +66,9 @@ const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 /// control leaves out.
 const TITLE: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
 /// What a seat's turns ask for: the model the profile names in full, at its effort. When a
-/// pin move turns this red, the release no longer takes that name as it stands: record what
-/// it asked for and tell the owner, who chooses the seats' model, before changing it here.
+/// pin move turns this red, the release no longer takes the name or the effort as it stands:
+/// record what it asked for and tell the owner, who chooses the seats' model and effort,
+/// before changing it here.
 const PLAYS_ON: &str = "claude-opus-5-6 at high effort";
 /// Another Opus, which the control names in place of the profile's.
 const ANOTHER_MODEL: &str = "claude-opus-5-5";

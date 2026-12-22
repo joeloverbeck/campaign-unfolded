@@ -144,13 +144,21 @@ The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.355
 
 ### The live run of 2026-12-22, at 2.1.355, and the model's full name
 
-The sitting of [#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118) on 2026-12-22 was the first live run on a release after 2.1.353. It answered what the records above left to one:
+The pin's model changed from the alias `opus` to the full name `claude-opus-5-6` on 2026-12-22, with the client's version, 2.1.355, and the effort, high, as they were. So there were no two releases to compare, and the record above holds for the rest of the profile.
 
-- *The model.* The alias `opus` did not hold every seat to Opus 5.6. Of two seats started about a second apart by the same profile, `--model opus --effort high`, one played on Opus 5.6 and the other asked for `claude-opus-5-5`, and got it, for all of its 27 replies before the break.
-- *A seat started again.* After the owner returned, both asked for `claude-opus-5-6`, so a seat that began on Opus 5.5 went on with Opus 5.6.
-- *The title.* Both seats' totals named no Haiku model, so the call that names a session no longer goes out on the subscription.
+It rests on the sitting of [#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118) that day, the first live run on a release after 2.1.353, which answered what the records above left to one:
 
-The cause of the first inside the client is not known. The [model configuration page](https://code.claude.com/docs/en/model-config), read the same day, gives an alias an earlier version on Amazon Bedrock, under an organization's restrictions, and for a saved `opus` with fast mode on, and none of these fits. It says to use the full name to pin a version. So the pin's model changed from `opus` to `claude-opus-5-6`, the Opus the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200), with the client's version as it was. From then on a new Opus reaches the seats only by a change to the pin. The next live run shows whether every seat plays on it.
+- *The model.* The alias [gave two seats of the sitting different versions](../what-clients-do-at-a-seat.md#the-versions-the-table-admits), and Opus 5.6 to both once they were started again. The [model configuration page](https://code.claude.com/docs/en/model-config), read the same day, gives an alias an earlier version on Amazon Bedrock, under an organization's restrictions, and for a saved `opus` with fast mode on, and none of these fits. It says to use the full name to pin a version. The name is that of the Opus the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200).
+- *The title.* The client's own records of the sitting [show no name asked for](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request); no request was watched on its way out.
+
+From then on a new Opus reaches the seats only by a change to the pin.
+
+The check against a fake model server (`tests/pinned_claude.rs`), run on 2.1.355 with the full name as `scripts/check-clients claude --no-record` on 2026-12-22, passed, its full-paths control again listing folders of the owner's home. A new control runs the same session with `claude-opus-5-5` in place of the profile's model, and the check fails unless its turns ask for that one, as both did. The requests were set beside those kept from the alias's check of the same day, and those of the session that still asks for a title too: they are the same but for identifiers, scratch folders and the date. So a seat's turns ask for `claude-opus-5-6` at high effort, and the check saw the same two kinds beside them:
+
+- *The quota request*, one token before the first turn, to Haiku 4.5 with no effort.
+- *The title*, from the control without the profile's variable alone, twice, to `claude-opus-5-6` at medium effort.
+
+The next live run confirms the subscription route, and shows whether every seat plays on the model the profile names.
 
 ## Codex
 
