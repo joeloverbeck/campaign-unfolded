@@ -16,8 +16,9 @@
 #   NAME.figures   the figures, which it also prints
 #
 # A NAME that has figures is refused, so that no run replaces another's. It exits as the
-# check does, or with 124 when the check is stopped after 25 minutes. It reads the GPU
-# through nvidia-smi, on a machine with one GPU.
+# check does. A check that still runs after 25 minutes is stopped, with 124 or 137, and
+# something it started may then run on. The GPU is read through nvidia-smi, on a machine
+# with one GPU.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -92,6 +93,7 @@ group=/sys/fs/cgroup${scope#0::}
     $4 > processes { processes = $4 }
     $5 > load { load = $5 }
     END {
+      if (!NR) { print "GPU and load average: never read"; exit }
       print "GPU memory in use on the whole machine: " start + 0 " MiB at the start, " used + 0 " MiB at most"
       print "GPU memory of the run itself: " mine + 0 " MiB at most, in at most " processes + 0 " processes at once"
       print "GPU busy: " busy + 0 "% at most; load average: " load + 0 " at most; " NR " samples"
