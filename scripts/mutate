@@ -27,6 +27,8 @@
 # Exit 2: the check failed on the original, the mutant was not applied, the file was not
 # restored, or the probe's tool did not build. Exit 130: interrupted, with the file restored;
 # an interrupt, a hang-up or a TERM that reaches this script alone goes on to the tool.
+# `scripts/test-mutate` holds cases of these, with a TERM for the three signals and none for
+# a file that could not be restored.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 

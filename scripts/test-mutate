@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Cases for scripts/mutate, on a throwaway file and with checks that build nothing: that an
+# outcome gives the exit status its header names and says why, that a TERM to the script alone
+# ends it with 130 and all it started, and that the file has its bytes back when the script
+# returns. unfolded-tabletop's own tests hold what its tool does beyond that. It takes about
+# a second once the tool is built; scripts/check-workspace runs it.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+# The tool keeps the original in a file of its own there, which outlives a tool that is killed.
+export TMPDIR=$work
+file=$work/settings
+original='  limit=3' mutant='  limit=4'
+printf '%s\n' first=1 "$original" twice=5 twice=5 >"$work/unchanged"
+failed=false
+wrong() {
+  echo "error: scripts/mutate $1; it printed:" >&2
+  cat "$work/printed" >&2
+  failed=true
+}
+# Read as soon as the script returns: a tool that runs on restores the file later (#161).
+expect_restored() {
+  cmp -s "$work/unchanged" "$file" || wrong "returned with the file changed, $1"
+}
+
+# Run the script on the file with the arguments $3..., and expect the exit status $1 and the
+# words $2. Four of these outcomes share the status 2, and only their words tell them apart.
+case_of() {
+  local expected=$1 words=$2 status=0
+  shift 2
+  cp "$work/unchanged" "$file"
+  scripts/mutate "$file" "$@" >"$work/printed" 2>&1 || status=$?
+  expect_restored "where it should say '$words'"
+  [[ $status -eq $expected ]] || wrong "exited $status, not $expected, where it should say '$words'"
+  grep -qF -- "$words" "$work/printed" || wrong "did not say '$words'"
+}
+case_of 0 'plant-fault: caught' "$original" "$mutant" -- grep -qxF -- "$original" "$file"
+case_of 1 'plant-fault: missed' "$original" "$mutant" -- grep -qxF first=1 "$file"
+case_of 2 'the check exited 1 on the unchanged code' "$original" "$mutant" -- false
+# A part of a line is not the line.
+case_of 2 'the old line occurs 0 times' limit=3 limit=4 -- true
+case_of 2 'the old line occurs 2 times' twice=5 twice=6 -- true
+case_of 2 'pipes without pipefail' "$original" "$mutant" -- sh -c "grep limit=3 '$file' | tail -n 1"
+
+# A Cargo that cannot build the tool, and one that is still building it: each stands in for
+# the real one, so no case depends on how long a build takes.
+mkdir "$work/broken" "$work/building"
+printf '#!/bin/sh\nexit 101\n' >"$work/broken/cargo"
+# What waits for a TERM writes its process first, and ends by itself.
+waits="echo \$\$ >'$work/waiting'; exec sleep 20"
+printf '#!/bin/sh\n%s\n' "$waits" >"$work/building/cargo"
+chmod +x "$work"/*/cargo
+PATH=$work/broken:$PATH case_of 2 "the probe's tool did not build" "$original" "$mutant" -- true
+
+# Start the script with the check $2..., send a TERM to it alone once $1 waits, and expect
+# 130 with nothing it started still running. What does run on is ended here.
+term_while() {
+  local waiting=$1 status=0 left='' script started pid _
+  shift
+  rm -f "$work/waiting"
+  cp "$work/unchanged" "$file"
+  scripts/mutate "$file" "$original" "$mutant" -- "$@" >"$work/printed" 2>&1 &
+  script=$!
+  for _ in {1..300}; do
+    [[ ! -s $work/waiting ]] || break
+    sleep 0.1
+  done
+  [[ -s $work/waiting ]] || wrong "did not reach $waiting"
+  cp "$file" "$work/while-waiting"
+  started="$(pgrep -P "$script" || :) $(cat "$work/waiting" 2>/dev/null || :)"
+  kill -s TERM "$script" || :
+  wait "$script" || status=$?
+  expect_restored "after a TERM during $waiting"
+  [[ $status -eq 130 ]] || wrong "exited $status, not 130, on a TERM during $waiting"
+  for pid in $started; do
+    ! kill -KILL "$pid" 2>/dev/null || left+=" $pid"
+  done
+  [[ -z $left ]] || wrong "left processes running after a TERM during $waiting"
+}
+term_while "the check's run on the mutant" \
+  bash -c "! grep -qxF -- '$original' '$file' || exit 0; $waits"
+grep -qxF -- "$mutant" "$work/while-waiting" || wrong "ran the check a second time without the mutant"
+PATH=$work/building:$PATH term_while "the tool's build" true
+
+if $failed; then exit 1; fi
+echo "test-mutate: passed"

@@ -3,7 +3,7 @@
 An implementer builds one ticket in a worktree of its own, on its own branch, from the integration branch its brief names. The brief adds the ticket, the spec and any notes. This page is the rest.
 
 1. **Start on the integration branch.** Run `git fetch origin`, then `git merge-base --is-ancestor origin/<integration> HEAD`. When that fails, run `git reset --hard origin/<integration>`: a new worktree starts from the main checkout's branch and holds nothing yet.
-2. **Build test-first** with the `tdd` skill. Show each new check red before green, opt-in and stand-in checks included. When a new check passes at once, show it red with `scripts/mutate`.
+2. **Build test-first** with the `tdd` skill. Show each new check red before green, opt-in and stand-in checks included. When a new check passes at once, show it red with `scripts/mutate`, whose own cases `scripts/test-mutate` holds.
 
    After a change under `table/tests/support`, run `cargo check --locked --workspace --tests`: the window's tests compile that module too. Put the tests of a helper there in a test file of their own, as `table/tests/walk.rs` holds the walk's: a `#[test]` in the module runs once in every binary that compiles it.
 
