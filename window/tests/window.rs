@@ -2387,9 +2387,9 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
         !holds(&requests, planted),
         "A request holds the note:\n{requests}"
     );
-    // Nor do the owner's reports of the table, each shown to report it: they hold what the
-    // seats said, and which seats called.
-    for (flag, told) in [("--beats", ilses), ("--waits", "Maren Esk")] {
+    // Nor do the owner's reports of the table, each shown to report it: one holds what the
+    // seats said, and the other the calls they made.
+    for (flag, told) in [("--beats", ilses), ("--waits", "narrate_outcome")] {
         let report = support::free::reports(&data, flag);
         assert!(holds(&report, told), "{flag} tells nothing:\n{report}");
         assert!(
