@@ -299,7 +299,10 @@ impl Journal {
                 (arrive, keys, point, page, controls, ribbon, fit, follow)
                     .chain()
                     .after(crate::draw::draw)
-                    .after(crate::look::fit),
+                    .after(crate::look::fit)
+                    // Which leaves the focus to the page, and the page gives it to what it
+                    // draws in place of what had it.
+                    .after(crate::composer::compose),
             )
             .add_systems(PostUpdate, bring.after(bevy::ui::UiSystems::PostLayout))
             .add_systems(Last, collect);
@@ -747,6 +750,32 @@ fn keep_pressed(
     }
 }
 
+/// What stands in the journal's page: a note's field, "Undo" or the line that starts a note.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct InPage<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    pages: Query<'w, 's, (), With<Page>>,
+}
+
+impl InPage<'_, '_> {
+    /// Whether `focus` is in the journal's page, on something it still draws.
+    pub fn holds(&self, focus: &InputFocus) -> bool {
+        focus.get().is_some_and(|entity| {
+            self.parents
+                .iter_ancestors(entity)
+                .any(|above| self.pages.contains(above))
+        })
+    }
+}
+
+/// Pressing a control that changes how the window looks leaves focus in the journal, if it is
+/// there: the owner writes on in their note.
+pub fn keeps_focus_in_page(mut acquire: On<AcquireFocus>, focus: Res<InputFocus>, in_page: InPage) {
+    if in_page.holds(&focus) {
+        acquire.propagate(false);
+    }
+}
+
 /// Pressing the keep control or the ribbon leaves focus where it was: the owner's draft or
 /// note keeps it.
 fn keeps_focus(mut acquire: On<AcquireFocus>) {
@@ -978,8 +1007,9 @@ struct Shape {
 }
 
 /// Draw the page again whenever the window's look or width, the fold, the notes read or
-/// taken away, or the journal's trouble change, keeping focus on the note that had it; and
-/// add the notes kept or begun since at its end.
+/// taken away, or the journal's trouble change, keeping focus on the note or control that had
+/// it; and add the notes kept or begun since at its end. A journal that folds with the focus
+/// in it stands open over the conversation, so the owner writes on.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn page(
     mut commands: Commands,
@@ -992,11 +1022,20 @@ fn page(
     page: Single<Entity, With<Page>>,
     lists: Query<(Entity, &ComputedNode), With<NotesList>>,
     mut fields: Query<(Entity, &NoteField, &mut EditableText)>,
+    named: Query<&Named>,
+    in_page: InPage,
     mut focus: ResMut<InputFocus>,
     mut drawn: Local<Option<Shape>>,
 ) {
     let sides = sides(&look, &windows);
     let folded = sides.is_none_or(|sides| sides.folded);
+    let stood = drawn
+        .as_ref()
+        .and_then(|before| before.sides)
+        .is_some_and(|sides| !sides.folded);
+    if folded && stood && in_page.holds(&focus) {
+        journal.open = true;
+    }
     // Unfolded, the journal stands in its place, and nothing is open over the conversation.
     if !folded && journal.open {
         journal.open = false;
@@ -1046,6 +1085,11 @@ fn page(
         .get()
         .and_then(|entity| fields.get_mut(entity).ok())
         .map(|(_, field, mut text)| (field.0, std::mem::take(&mut *text)));
+    // So does "Undo" or the line that starts a note, by its name.
+    let held = focus
+        .get()
+        .filter(|_| focused.is_none() && in_page.holds(&focus))
+        .and_then(|entity| Some((entity, named.get(entity).ok()?.0.clone())));
     commands.entity(*page).despawn_related::<Children>();
     // Its line stays in sight where it was: a note that moves takes it elsewhere.
     if focused.is_some() && journal.caret_shows {
@@ -1056,7 +1100,7 @@ fn page(
             display: Display::None,
             ..default()
         });
-        if focused.is_some() {
+        if focused.is_some() || held.is_some() {
             focus.clear();
         }
         return;
@@ -1116,6 +1160,22 @@ fn page(
         && let Some(undo) = undo
     {
         focus.set(undo, FocusCause::Navigated);
+    }
+    if let Some((entity, name)) = held
+        && focus.get() == Some(entity)
+    {
+        commands.queue(move |world: &mut World| {
+            let drawn = world
+                .query::<(Entity, &Named)>()
+                .iter(world)
+                .find(|(_, named)| named.0 == name)
+                .map(|(entity, _)| entity);
+            let mut focus = world.resource_mut::<InputFocus>();
+            match drawn {
+                Some(entity) => focus.set(entity, FocusCause::Navigated),
+                None => focus.clear(),
+            }
+        });
     }
 }
 

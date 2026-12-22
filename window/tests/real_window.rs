@@ -298,14 +298,15 @@ impl Drop for FullScreenGrants {
     }
 }
 
-/// One run of the route: the public scene of free play with the GM and Garrow played by
-/// scripted seats, the GM's opening of beat 1 told, and the owner's window open on Ilse
+/// One run of the route: the public scene of free play with the other seats played by
+/// scripts, the GM's opening of beat 1 told, and the owner's window open on Ilse
 /// Varrow on the display.
 struct Run<'a> {
     display: &'a Display,
     owner: Owner,
     garrow: Agent,
-    _gm: Agent,
+    gm: Agent,
+    maren: Agent,
     window: Window,
     pid: u32,
     _folder: tempfile::TempDir,
@@ -350,8 +351,10 @@ impl<'a> Run<'a> {
         );
         let garrow = owner.seat_file("Garrow Teague");
         let gm = owner.seat_file("The GM");
+        let maren = owner.seat_file("Maren Esk");
         owner.sees("Nothing needs your response now.");
         let (mut gm, garrow) = (Agent::launch(&gm), Agent::launch(&garrow));
+        let maren = Agent::launch(&maren);
         opens(&mut gm, 1, MILL);
         owner.sees("Needs your response: Your say in beat 1");
         owner.types("/window");
@@ -364,7 +367,8 @@ impl<'a> Run<'a> {
             display,
             owner,
             garrow,
-            _gm: gm,
+            gm,
+            maren,
             window,
             pid,
             _folder: folder,
@@ -1110,5 +1114,61 @@ fn lines_pasted_into_a_note_past_the_journal_s_end_leave_the_caret_s_line_in_sig
     println!(
         "{lines} lines pasted into a note with Ctrl+V, more than the journal shows, left the \
          caret's line whole in sight, and Ctrl+Home brought the note's first line in."
+    );
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn real_keys_typed_in_a_note_stay_in_it_as_the_next_beat_opens_and_the_look_changes() {
+    let display = Display::connect();
+    let _grants = FullScreenGrants::start();
+    let mut run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    run.drawn();
+    // The pass chosen, the owner begins a note and has their say from it.
+    run.keyboard(&[
+        &["key", "--delay", "200", "Tab", "Tab", "space", "ctrl+n"],
+        &["type", "--delay", "30", "she lied "],
+        &["key", "--delay", "200", "ctrl+Return"],
+    ]);
+    until("Garrow hearing Ilse's pass", || {
+        let heard = run.garrow_hears();
+        heard.contains("Ilse Varrow passes.").then_some(())
+    });
+
+    // They write on while the others speak and the GM opens the next beat.
+    let words = "about the wheel, and her brother is not asleep at all, ".repeat(2);
+    let had = run.drawn();
+    std::thread::scope(|threads| {
+        let typing = threads.spawn(|| xdotool(&["type", "--delay", "60", &words]));
+        acts(&mut run.garrow, "say", json!({"beat": 1, "pass": true}));
+        acts(&mut run.maren, "say", json!({"beat": 1, "pass": true}));
+        opens(&mut run.gm, 2, "The wheel stops.");
+        assert!(!typing.is_finished(), "The beat opened after the last key");
+        typing.join().unwrap();
+    });
+    let opened = run.still(run.frame());
+    assert!(opened != had);
+    keep(&opened, "note-as-a-beat-opens.png");
+    let mut text = format!("she lied {words}");
+    until("every key in the note", || {
+        (run.notes() == [text.as_str()]).then_some(())
+    });
+
+    // The text grows and shrinks and the theme turns between one word and the next.
+    for chord in ["ctrl+equal", "ctrl+t", "ctrl+minus", "ctrl+t", "F11", "F11"] {
+        run.keyboard(&[&["key", chord], &["type", "--delay", "30", "x"]]);
+        std::thread::sleep(Duration::from_millis(300));
+        text.push('x');
+    }
+    until("every key after a change of the look in the note", || {
+        (run.notes() == [text.as_str()]).then_some(())
+    });
+    keep(&run.drawn(), "note-after-the-look.png");
+    run.closes();
+    println!(
+        "{} keys typed in a note stayed in it as the next beat opened, and one after each of \
+         six changes of the look.",
+        words.len()
     );
 }

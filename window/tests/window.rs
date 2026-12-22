@@ -2591,6 +2591,240 @@ fn the_line_being_written_stays_in_sight_at_every_text_size_in_the_smallest_wind
     }
 }
 
+impl Seat {
+    /// Type `text` key by key to whatever has focus, as an owner types on while the window
+    /// changes: a key the window was too busy for, or that met it as it changed, is pressed
+    /// again until it is taken.
+    fn types_on(&self, text: &str) {
+        for typed in text.chars() {
+            let key = if typed == ' ' {
+                "Space".to_owned()
+            } else {
+                typed.to_string()
+            };
+            let started = Instant::now();
+            loop {
+                let answer = self.keys_now(&key);
+                if answer["status"] == "pressed" {
+                    break;
+                }
+                assert!(started.elapsed() < PATIENCE, "{key:?}: {answer:#}");
+                self.advances(1);
+            }
+        }
+    }
+
+    /// Give the note at `place`, of one line, focus with the caret before its words.
+    fn takes_up_note(&self, place: usize) {
+        self.presses_in_composer(&format!("journal:note:{place}"));
+        self.keys("Home");
+    }
+
+    /// The note at `place` once the window has settled, which must be `text` and have focus,
+    /// with nothing drafted in the composer.
+    fn writes_on_in_the_note(&self, place: usize, text: &str, across: &str) {
+        let response = self.settled();
+        assert_eq!(note_texts(&response)[place], text, "Across {across}");
+        let composer = &response["observation"]["composer"];
+        assert!(
+            composer["words"].as_str().is_none_or(str::is_empty),
+            "Across {across}, a key reached the composer: {composer:#}"
+        );
+        // The caret shows in the note that has focus alone.
+        let note = format!("journal:note:{place}");
+        let caret = &journal_layout(&response)["caret"];
+        assert_eq!(caret["note"], note.as_str(), "Across {across}");
+    }
+}
+
+/// Wait until the window's composer has the form `form`, or "none".
+fn composer_has(seat: &Seat, form: &str) {
+    seat.until(&format!("the composer's form {form:?}"), |response| {
+        let shows = &response["observation"]["composer"]["form"];
+        shows.as_str().unwrap_or("none") == form
+    });
+}
+
+#[test]
+fn a_note_being_written_keeps_every_key_typed_while_the_table_plays_on() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Moment {
+        mut owner,
+        mut gm,
+        mut garrow,
+        mut maren,
+        seat,
+        _folder,
+        ..
+    } = Moment::opening("1920x1080");
+    composer_has(&seat, "say");
+    seat.presses_in_composer(PASS);
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:0", "wheel");
+    seat.takes_up_note(0);
+    let mut text = String::new();
+    // Each change comes with a word typed while it does, and one once it is there.
+    let mut writes = |across: &str, form: &str, change: &mut (dyn FnMut() + Send)| {
+        std::thread::scope(|threads| {
+            let changing = threads.spawn(change);
+            seat.types_on("lied ");
+            changing.join().unwrap();
+        });
+        composer_has(&seat, form);
+        seat.types_on("now ");
+        text.push_str("lied now ");
+        seat.writes_on_in_the_note(0, &format!("{text}wheel"), across);
+    };
+
+    // The owner has had their say, and the next beat opens while they write.
+    seat.activates(SEND);
+    writes("the say had", "had", &mut || {});
+    writes("the next beat's opening", "say", &mut || {
+        says(&mut garrow, 1, json!({"pass": true}));
+        says(&mut maren, 1, json!({"pass": true}));
+        opens(&mut gm, 2, "The wheel stops.");
+    });
+
+    // The GM asks about their attempt, and hears the answer.
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Climbs to the loft");
+    seat.takes_up_note(0);
+    seat.activates(SEND);
+    writes("the attempt had", "had", &mut || {});
+    writes("the GM's question", "clarification", &mut || {
+        says(&mut garrow, 2, json!({"pass": true}));
+        says(&mut maren, 2, json!({"pass": true}));
+        acts(
+            &mut gm,
+            "ask_about_attempt",
+            json!({"beat": 2, "pc": "Ilse Varrow", "words": "Quietly?"}),
+        );
+    });
+    seat.presses_in_composer(ANSWER);
+    seat.types(ANSWER, "Quietly");
+    seat.takes_up_note(0);
+    seat.activates(SEND);
+    writes("the answer", "had", &mut || {});
+
+    // A check waits for their roll, and the scene ends.
+    writes("a check", "check", &mut || {
+        acts(
+            &mut gm,
+            "call_check",
+            json!({"beat": 2, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+        );
+    });
+    writes("the scene's end", "none", &mut || {
+        owner.types("/stop");
+        owner.sees("The party stops here.");
+    });
+}
+
+#[test]
+fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_change() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // In the smallest window, which F11 leaves its size, a larger text folds the journal: it
+    // then stands open over the conversation with the note being written.
+    let looks = ["theme-light", "text-larger", "theme-dark", "text-smaller"];
+    let screens = ["F11", "F11"];
+    for (size, changes) in [
+        ("1280x720", looks.to_vec()),
+        ("1920x1080", [&screens[..], &looks].concat()),
+    ] {
+        let moment = Moment::opening(size);
+        let seat = &moment.seat;
+        composer_has(seat, "say");
+        seat.presses_in_composer("journal:write");
+        seat.types("journal:note:0", "wheel");
+        seat.takes_up_note(0);
+        let mut text = String::new();
+        let mut folds = 0;
+        for change in changes {
+            let before = seat.settled();
+            let changed = if change == "F11" {
+                seat.keys(change)
+            } else {
+                seat.looks(change)
+            };
+            let shows = |response: &Value| {
+                let viewport = response["table"]["viewport"].clone();
+                (look_of(response), viewport)
+            };
+            assert_ne!(shows(&before), shows(&changed), "{change}");
+            // The folded panel is shut again, to be opened for the next change.
+            if journal_layout(&changed)["folded"] == true {
+                folds += 1;
+                seat.presses("sitting");
+            }
+            seat.types_on("lied ");
+            text.push_str("lied ");
+            seat.writes_on_in_the_note(0, &format!("{text}wheel"), &format!("{change} at {size}"));
+        }
+        // Deleted, the note leaves the focus to its line's "Undo", which keeps it too.
+        seat.presses_on_note(0, "delete");
+        assert!(note_texts(&seat.looks("text-larger")).is_empty());
+        let undone = seat.keys("Enter");
+        assert_eq!(note_texts(&undone), [format!("{text}wheel")], "{size}");
+        assert_eq!(folds, if size == "1280x720" { 2 } else { 0 }, "{size}");
+    }
+}
+
+#[test]
+fn a_selection_made_from_a_note_gives_it_back_the_keys_after_the_next_beat_opens() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::opening("1920x1080");
+    let seat = &moment.seat;
+    composer_has(seat, "say");
+    seat.presses_in_composer(PASS);
+    seat.presses_in_composer(SEND);
+    composer_has(seat, "had");
+    seat.presses_in_composer("journal:write");
+    seat.types("journal:note:0", "wheel");
+    seat.takes_up_note(0);
+    let selected = seat.settled();
+    let words = words_at(&selected, 1);
+    let end = words[2];
+    let selected = seat.drags(1, 0, (end[0] + end[2] - 1.0, end[1] + end[3] / 2.0));
+    let held = selection(&selected)["words"].clone();
+    assert!(held.is_string(), "{selected:#}");
+
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    opens(&mut moment.gm, 2, "The wheel stops.");
+    composer_has(seat, "say");
+    seat.types_on("x");
+    let opened = seat.settled();
+    assert_eq!(selection(&opened)["words"], held, "The selection stands");
+    assert_eq!(note_texts(&opened), ["wheel"]);
+    seat.keys("Escape");
+    seat.types_on("lied ");
+    seat.writes_on_in_the_note(0, "lied wheel", "a beat opening under a selection");
+
+    // The note deleted, its line's "Undo" keeps the focus as the GM's question comes.
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Climbs to the loft");
+    seat.presses_in_composer("journal:note:0");
+    seat.presses_on_note(0, "delete");
+    seat.presses_in_composer(SEND);
+    composer_has(seat, "had");
+    says(&mut moment.garrow, 2, json!({"pass": true}));
+    says(&mut moment.maren, 2, json!({"pass": true}));
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 2, "pc": "Ilse Varrow", "words": "Quietly?"}),
+    );
+    composer_has(seat, "clarification");
+    let undone = seat.keys("Enter");
+    assert_eq!(note_texts(&undone), ["lied wheel"]);
+}
+
 /// Take the window's picture as `name` with the folded journal open over the conversation,
 /// in the dark theme and in the light, and leave it dark and open. Escape shuts the panel
 /// that changes the theme, and the journal with it, so the ribbon opens it again.
@@ -3521,6 +3755,10 @@ fn the_column_takes_the_studies_share_of_the_window_and_the_whole_window_grows_b
             rect(&drawn["at"])[3]
         };
         let note_at_one = note(&noted);
+        // A press elsewhere lets the note go: a journal that folds with a note being written in
+        // it stands open over the conversation, which its own test covers.
+        seat.presses("end-scene");
+        seat.presses("go-on-playing");
         let mut notes_measured = 0;
         let width = rect(&first["table"]["rail"])[2];
         let mut response = seat.looks("text-smaller");

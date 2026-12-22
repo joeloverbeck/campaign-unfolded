@@ -722,6 +722,10 @@ impl Drawing<'_> {
         if marked {
             key.insert(crate::sitting::Marked);
         }
+        // It opens the panel the look's controls stand in, folded.
+        if act == Act::Open {
+            key.observe(crate::journal::keeps_focus_in_page);
+        }
         key.observe(crate::sitting::press).with_children(|key| {
             if marked {
                 self.tinted(key, self.marks.vacant.clone(), 14.0, self.palette.open);
@@ -766,6 +770,7 @@ impl Drawing<'_> {
                     BorderColor::all(palette.line),
                 ))
                 .observe(look::press)
+                .observe(crate::journal::keeps_focus_in_page)
                 .observe(crate::sitting::kept_open)
                 .with_children(|key| self.control_label(key, KEY, ink, control));
             }
@@ -808,6 +813,7 @@ impl Drawing<'_> {
                         BackgroundColor(fill),
                     ))
                     .observe(look::press)
+                    .observe(crate::journal::keeps_focus_in_page)
                     .observe(crate::sitting::kept_open)
                     .with_children(|option| {
                         self.control_label(option, KEY.weighing(weight), ink, control);
