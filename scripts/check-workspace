@@ -124,8 +124,10 @@ git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake
 # The cases of the pin move's comparison of variables (#174).
 scripts/test-compare-variables
 
-# The cases of running two parts at once, as the Codex check and the tests below (#162).
+# The cases of running two parts at once (#162), and of splitting the tests in two (#183),
+# as the tests below run.
 scripts/test-side-by-side
+scripts/test-set-apart
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
@@ -145,22 +147,37 @@ step build
 # `cargo test` builds them without it, so a target folder that never built them on their
 # own failed every test of the sitting (#105's review).
 cargo build --locked -p campaign-table
-# The Codex check holds one wait for five minutes, so it runs beside the tests: on
-# 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
-# (#162). Every test program is built first. Cargo lets another build start while tests
-# run, and one then would replace the table's programs under the tests that start them.
+# Every test program is built before two parts run at once. Cargo lets another build start
+# while tests run, and one then would replace the table's programs under the tests that
+# start them (#162).
 cargo test --locked "${packages[@]}" --no-run
+# shellcheck source=SCRIPTDIR/lib/side-by-side.sh
+source scripts/lib/side-by-side.sh
+# Once a part has failed: the last line names it, after what the sweep says too.
+exit_for_failed_parts() {
+  end_left_windows || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
+  exit 1
+}
 if [[ " ${changed[*]} " == *" codex "* ]]; then
+  # The Codex check holds one wait for five minutes, so it runs beside the tests: on
+  # 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
+  # (#162). The tests stay one part here: they end before the Codex check even so, and a
+  # third part would save nothing (#183).
   step 'tests beside the Codex check'
   echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
-  # shellcheck source=SCRIPTDIR/lib/side-by-side.sh
-  source scripts/lib/side-by-side.sh
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
-    scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || {
-    # The last line names the failed part, after what the sweep says too.
-    end_left_windows || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
-    exit 1
-  }
+    scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || exit_for_failed_parts
+elif [[ -z ${CI:-} ]]; then
+  # The sitting's tests wait on one another, since each window renders on the GPU, and take
+  # longer than all the others together. They run beside those: on 2026-12-22 the whole
+  # check took about 4 minutes so, and about 6 and a half one after the other (#183). CI
+  # has no window.
+  step "the sitting's tests beside the others"
+  # shellcheck source=SCRIPTDIR/lib/set-apart.sh
+  source scripts/lib/set-apart.sh
+  set_apart sitting --locked "${packages[@]}"
+  side_by_side target/tmp/check-workspace/sitting.log "the sitting's tests" "the other tests" \
+    "${apart[@]}" -- "${rest[@]}" || exit_for_failed_parts
 else
   step tests
   cargo test --locked "${packages[@]}"
