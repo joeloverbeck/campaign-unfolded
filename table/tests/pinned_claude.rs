@@ -65,6 +65,10 @@ const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 /// The variable that turns off the client's request for a name for each session, which the
 /// control leaves out.
 const TITLE: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
+/// What a seat's turns ask for. The profile names a model by an alias, `opus`, whose model
+/// each release settles: 2.1.354 moved it from Opus 5.5 to Opus 5.6. When a pin move turns
+/// this red, record the new model and tell the owner, then change it here.
+const PLAYS_ON: &str = "claude-opus-5-6 at high effort";
 /// How long the check watches a session after its turn for a model call nobody asked for.
 /// Against the fake server, 2.1.346 asked for a suggestion 0.05 seconds after the turn.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -84,7 +88,11 @@ fn the_pinned_claude_code_offers_the_model_the_seats_tools_alone_and_reads_nothi
     // In /tmp, so that the table's data folder inside the stand-in owner's home is no
     // deeper than a usual one, and a session's runtime folder there can hold a socket.
     let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pinned-claude-check");
+    // A folder for each release: a pin move sets this one's requests beside the last one's,
+    // with `scripts/compare-claude-requests`.
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("pinned-claude-check")
+        .join(Client::ClaudeCode.pin().version);
     let _ = std::fs::remove_dir_all(&kept);
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::create_dir_all(dir.path().join("root/tmp")).unwrap();
@@ -210,6 +218,13 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     .unwrap();
     let turns = main_turns(&requests);
     let first = turns.first().expect("A turn reached the model");
+    for turn in &turns {
+        assert_eq!(
+            model_and_effort(turn),
+            PLAYS_ON,
+            "The seat's turn asks for another model or effort: see PLAYS_ON"
+        );
+    }
     let seats: Vec<String> = tool_names(Role::Pc)
         .iter()
         .map(|name| format!("mcp__campaign-seat__{name}"))

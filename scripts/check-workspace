@@ -86,6 +86,9 @@ fi
 git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake-campaign-seat \
   | xargs -0 shellcheck -x
 
+# The cases of the pin move's comparison of variables (#174).
+scripts/test-compare-variables
+
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
 scripts/check-tests
