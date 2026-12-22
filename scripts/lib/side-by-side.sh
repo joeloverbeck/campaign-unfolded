@@ -46,7 +46,8 @@ end_parts() {
 #
 # The front command writes where this shell does. What the behind command writes is kept in
 # LOG and printed whole once both have ended, so neither part's output runs through the
-# other's. The last two lines name each part and how it ended, and failed_parts then holds
+# other's. The last two lines name each part, how it ended and its own seconds, which tell
+# whoever changes what runs together how long each part is (#183). failed_parts then holds
 # the names of those that failed. Each part runs to its own end even when the other has
 # failed: a part that is cut short cannot end the terminals it opened, and one run then
 # tells both results. Fails when either part failed.
@@ -62,7 +63,8 @@ side_by_side() {
     shift
   done
   shift
-  local behind='' front='' signalled='' behind_status=0 front_status=0
+  local behind='' front='' signalled='' began=$SECONDS first='' second=''
+  local -A status=() took=()
   failed_parts=()
   mkdir -p "$(dirname "$log")"
   # A signal that comes before both parts are known waits until they are.
@@ -73,24 +75,30 @@ side_by_side() {
   env --default-signal=INT,QUIT "$@" &
   front=$!
   [[ -z $signalled ]] || end_parts "$front" "$behind"
-  wait "$front" || front_status=$?
-  if kill -0 "$behind" 2>/dev/null; then
-    echo "${0##*/}: $front_name ended (exit $front_status); waiting for $behind_name"
+  # Whichever part ends first is waited for first, so that each has its own time.
+  status=(["$front"]=0 ["$behind"]=0)
+  wait -n -p first "$front" "$behind" || status[$first]=$?
+  took[$first]=$((SECONDS - began))
+  second=$front
+  if [[ $first == "$front" ]]; then
+    second=$behind
+    echo "${0##*/}: $front_name ended (exit ${status[$front]}); waiting for $behind_name"
   fi
-  wait "$behind" || behind_status=$?
+  wait "$second" || status[$second]=$?
+  took[$second]=$((SECONDS - began))
   trap - INT TERM HUP
   echo "${0##*/}: the output of $behind_name, also in $log:"
   cat "$log"
   # The failures come last, so a capped read cannot end on the part that passed.
-  if ((front_status == 0)); then echo "${0##*/}: $front_name passed"; fi
-  if ((behind_status == 0)); then echo "${0##*/}: $behind_name passed"; fi
-  if ((front_status != 0)); then
+  if ((status[$front] == 0)); then echo "${0##*/}: $front_name passed in ${took[$front]} s"; fi
+  if ((status[$behind] == 0)); then echo "${0##*/}: $behind_name passed in ${took[$behind]} s"; fi
+  if ((status[$front] != 0)); then
     failed_parts+=("$front_name")
-    echo "error: $front_name failed (exit $front_status)" >&2
+    echo "error: $front_name failed after ${took[$front]} s (exit ${status[$front]})" >&2
   fi
-  if ((behind_status != 0)); then
+  if ((status[$behind] != 0)); then
     failed_parts+=("$behind_name")
-    echo "error: $behind_name failed (exit $behind_status)" >&2
+    echo "error: $behind_name failed after ${took[$behind]} s (exit ${status[$behind]})" >&2
   fi
   ((${#failed_parts[@]} == 0))
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Cases for scripts/lib/side-by-side.sh, on stand-in commands: that a fault in either part,
 # or in both, fails the whole and is named last, that each part's output is kept apart, that
-# both parts run at once, and that a signal to the script ends all that runs below it. It
-# takes a few seconds and builds nothing; scripts/check-workspace runs it.
+# both parts run at once, that each part's own time is told, and that a signal to the script
+# ends all that runs below it. It takes a few seconds and builds nothing;
+# scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -16,24 +17,27 @@ wrong() {
   failed=true
 }
 
-# A script of its own, as scripts/check-workspace is, so that a signal reaches only it.
+# A script of its own, as scripts/check-workspace is, so that a signal reaches only it. It
+# has run for a while when the parts start, as that has.
 cat >"$work/pair" <<'PAIR'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+SECONDS=100
 source scripts/lib/side-by-side.sh
 side_by_side "$1/behind.log" "the back" "the front" bash -c "$2" -- bash -c "$3"
 PAIR
 chmod +x "$work/pair"
 
 # Run a pair that ends with $1 behind and $2 in front, and expect the exit status $3 and the
-# last lines on standard input.
+# last lines on standard input, with N for a number of seconds.
 case_of() {
   local status=0
   cat >"$work/expected"
   "$work/pair" "$work" "echo back-1; sleep 0.3; echo back-2; exit $1" \
     "echo front-1; sleep 0.1; echo front-2; exit $2" >"$work/printed" 2>&1 || status=$?
   [[ $status -eq $3 ]] || wrong "exited $status, not $3, for a back that exits $1 and a front that exits $2"
-  tail -n 2 "$work/printed" | diff -u --label expected --label printed "$work/expected" - >&2 \
+  tail -n 2 "$work/printed" | sed -E 's/ (in|after) [0-9]+ s/ \1 N s/' \
+    | diff -u --label expected --label printed "$work/expected" - >&2 \
     || wrong "ends otherwise for a back that exits $1 and a front that exits $2"
   # The front's lines come first, then the back's whole, though the back began at once.
   [[ $(grep -E '^(front|back)-' "$work/printed" | tr '\n' ' ') == "front-1 front-2 back-1 back-2 " ]] \
@@ -41,21 +45,45 @@ case_of() {
   [[ $(cat "$work/behind.log") == $'back-1\nback-2' ]] || wrong "did not keep the back's output in its log"
 }
 case_of 0 0 0 <<'OUT'
-pair: the front passed
-pair: the back passed
+pair: the front passed in N s
+pair: the back passed in N s
 OUT
 case_of 0 3 1 <<'OUT'
-pair: the back passed
-error: the front failed (exit 3)
+pair: the back passed in N s
+error: the front failed after N s (exit 3)
 OUT
 case_of 4 0 1 <<'OUT'
-pair: the front passed
-error: the back failed (exit 4)
+pair: the front passed in N s
+error: the back failed after N s (exit 4)
 OUT
 case_of 4 3 1 <<'OUT'
-error: the front failed (exit 3)
-error: the back failed (exit 4)
+error: the front failed after N s (exit 3)
+error: the back failed after N s (exit 4)
 OUT
+
+# Each part's time and exit are its own, whichever ends first: a wait for the front and then
+# for the back would give a back that ended first the front's time. The two pairs run at
+# once, since each has a part of two seconds, and one is of parts that fail.
+timed() {
+  mkdir "$work/$1-$2"
+  "$work/pair" "$work/$1-$2" "sleep $1; exit $3" "sleep $2; exit $4" >"$work/$1-$2/printed" 2>&1
+}
+timed 0 2 4 3 &
+timed 2 0 0 0 &
+wait
+# Expect the pair $1 to print the line $2, with N from $3 to $4 seconds. They are whole
+# seconds of the clock, so a part that ends at once can show one.
+expect_time() {
+  local seconds
+  cp "$work/$1/printed" "$work/printed"
+  seconds=$(sed -n "s/^${2/ N / \\([0-9]*\\) }\$/\1/p" "$work/printed")
+  [[ -n $seconds && $seconds -ge $3 && $seconds -le $4 ]] \
+    || wrong "says '$seconds' and not $3 to $4 for N in '$2', in the pair $1"
+}
+expect_time 0-2 'error: the back failed after N s (exit 4)' 0 1
+expect_time 0-2 'error: the front failed after N s (exit 3)' 2 60
+expect_time 2-0 'pair: the back passed in N s' 2 60
+expect_time 2-0 'pair: the front passed in N s' 0 1
 
 # Each part waits for a file that only the other writes, so they end only when both run.
 meet="for _ in {1..50}; do [[ -e $work/%s ]] && exit 0; sleep 0.1; done; exit 5"
