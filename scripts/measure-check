@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Measure one run of scripts/check-workspace: how long it takes, how much memory it and its
+# windows on the GPU use, and which tests failed. For a change to what the check runs at
+# once, compared with the check as it was (#162, #183, #186).
+#
+# usage: scripts/measure-check NAME
+#
+# Run the check once before, so that everything is built: the figures give the time of each
+# step, a build among them. The run has a memory scope of its own, with the limits of a
+# session, so its peak is the run's alone. What it leaves lies in target/tmp/measure-check:
+#
+#   NAME.log       what the check printed
+#   NAME.samples   a line for each second or so: the GPU memory in use on the whole
+#                  machine, in MiB; how busy the GPU is, in percent; the GPU memory of the
+#                  run's own processes, in MiB; how many those are; and the load average
+#   NAME.figures   the figures, which it also prints
+#
+# A NAME that has figures is refused, so that no run replaces another's. It exits as the
+# check does. A check that still runs after 25 minutes is stopped, with 124 or 137, and
+# something it started may then run on. The GPU is read through nvidia-smi, on a machine
+# with one GPU.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+if [[ ! ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] || (($# > 1)) && [[ ${2:-} != in-its-scope ]]; then
+  echo "usage: scripts/measure-check NAME, of letters, digits, dots, dashes and underscores" >&2
+  exit 2
+fi
+cd "$(git rev-parse --show-toplevel)"
+name=$1 out=target/tmp/measure-check
+if [[ ${2:-} != in-its-scope ]]; then
+  for tool in nvidia-smi systemd-run; do
+    command -v "$tool" >/dev/null || { echo "error: measuring the check needs $tool" >&2; exit 1; }
+  done
+  if [[ -e $out/$name.figures ]]; then
+    echo "error: $out/$name.figures is there from another run: give this one another name" >&2
+    exit 1
+  fi
+  exec systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G \
+    -- scripts/measure-check "$name" in-its-scope
+fi
+mkdir -p "$out"
+scope=$(grep '^0::' /proc/self/cgroup)
+# What is measured, read before anything runs, as the check reads it.
+head="$(git rev-parse HEAD), $(git status --porcelain --untracked-files=all | wc -l) uncommitted files"
+
+# One line of NAME.samples, or none when the GPU cannot be read just then. A process is the
+# run's own when it is in the run's scope.
+sample() {
+  local load
+  read -r load _ </proc/loadavg
+  nvidia-smi -q -x | awk -v scope="$scope" -v load="$load" '
+    function number(line) { gsub(/[^0-9]/, "", line); return line + 0 }
+    /<fb_memory_usage>/ { memory = 1 }
+    memory && /<used>/ { used = number($0); memory = 0 }
+    /<gpu_util>/ { busy = number($0) }
+    /<pid>/ {
+      file = "/proc/" number($0) "/cgroup"
+      line = ""
+      own = (getline line < file) > 0 && line == scope
+      close(file)
+    }
+    own && /<used_memory>/ { mine += number($0); processes++; own = 0 }
+    END { if (used) print used, busy + 0, mine + 0, processes + 0, load }'
+}
+: >"$out/$name.samples"
+while [[ -d /proc/$$ ]]; do
+  sample || true
+  sleep 1
+done >>"$out/$name.samples" &
+sampler=$!
+
+echo "measure-check: running scripts/check-workspace; its output is in $out/$name.log"
+status=0
+began=$(date +%s.%N)
+timeout --foreground -k 30 1500 scripts/check-workspace >"$out/$name.log" 2>&1 || status=$?
+ended=$(date +%s.%N)
+kill "$sampler"
+wait "$sampler" 2>/dev/null || true
+
+group=/sys/fs/cgroup${scope#0::}
+{
+  echo "head: $head"
+  echo "exit: $status"
+  awk -v a="$began" -v b="$ended" 'BEGIN { printf "wall time: %.1f s\n", b - a }'
+  echo "memory.peak: $(($(<"$group/memory.peak") / 1048576)) MiB"
+  echo "memory.events: $(tr '\n' ' ' <"$group/memory.events")"
+  awk '
+    NR == 1 { start = $1 }
+    $1 > used { used = $1 }
+    $2 > busy { busy = $2 }
+    $3 > mine { mine = $3 }
+    $4 > processes { processes = $4 }
+    $5 > load { load = $5 }
+    END {
+      if (!NR) { print "GPU and load average: never read"; exit }
+      print "GPU memory in use on the whole machine: " start + 0 " MiB at the start, " used + 0 " MiB at most"
+      print "GPU memory of the run itself: " mine + 0 " MiB at most, in at most " processes + 0 " processes at once"
+      print "GPU busy: " busy + 0 "% at most; load average: " load + 0 " at most; " NR " samples"
+    }' "$out/$name.samples"
+  awk '/^test result:/ { p += $4; f += $6; i += $8 } END { print "tests: " p + 0 " passed, " f + 0 " failed, " i + 0 " ignored" }' \
+    "$out/$name.log"
+  # Each failed test, each part that ran beside another with its time, each step's time and
+  # how the check ended.
+  grep -E '^test .* \.\.\. FAILED$|^error: |^check-workspace: (docs [0-9]|(.* )?(passed|stopped) )' \
+    "$out/$name.log" || true
+} | tee "$out/$name.figures"
+exit "$status"

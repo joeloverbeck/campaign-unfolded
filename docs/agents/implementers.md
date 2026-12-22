@@ -20,6 +20,8 @@ An implementer builds one ticket in a worktree of its own, on its own branch, fr
 6. **Correct the documents.** Before the commit that completes the ticket, search the documents for its number, as `git grep -nE '#147\b|issues/147\b' -- '*.md'` does for #147, and correct each passage that the change makes untrue. #147's first commit left a runbook telling the owner to expect the fault.
 7. **Finish on the integration tip.** Merge the tip of `origin/<integration>` into your branch, then run `scripts/check-workspace` at its head. It must pass, and its last line must name that head with 0 uncommitted files. When it fails in a test your change cannot reach, run that test alone, open an issue for it, and run the whole check again on the same head with no edits. Name the failed run in the report or pull request. In #133, a sitting wait that judged one settle and returned another failed once, then passed alone and in the rerun (#137).
 
+   For a change to what the check runs at once, `scripts/measure-check NAME` measures one run of it: its time, its memory, its windows' memory on the GPU and its failed tests.
+
 ## Report
 
 The report goes on the ticket as you write it, in a public repository, for the owner to read. Keep it under 30 lines, in this order:
