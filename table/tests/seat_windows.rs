@@ -6,7 +6,8 @@
 //! script with its tmux servers in a scratch folder of its own, never the owner's, at a
 //! table prepared for the rehearsal of the repository's public sample.
 //!
-//! It needs tmux and jq, which CI lacks, so it is opt-in:
+//! It needs jq, and tmux, which hosted CI does not promise, so it is opt-in and
+//! `scripts/check-workspace` runs it on the owner's machine:
 //! `cargo test --locked -p campaign-table --test seat_windows -- --ignored`.
 
 mod sample;
