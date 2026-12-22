@@ -7,7 +7,9 @@
 # line and sends nothing, Ctrl+Enter sends the say as typed, Ctrl+G turns the composer to a
 # question that is asked as typed, and Ctrl+T switches the theme. Then show words dragged over
 # with the pointer, and words selected with Shift and the arrows, kept exactly, and what Ctrl+C
-# copies read from the display's clipboard by another program. Opt-in and outside CI: the
+# copies read from the display's clipboard by another program. Then show lines pasted into a
+# note past the journal's end leaving the caret's line in sight, and keys typed in a note as
+# the next beat opens, and as the look changes, all staying in it. Opt-in and outside CI: the
 # tests are in `window/tests/real_window.rs`, which this builds and runs one at a time.
 #
 # usage: scripts/real-window

@@ -7,7 +7,9 @@
 //! through the X server as a keyboard does, reaches the composer, and its chords turn the
 //! composer to a question and switch the theme. Words dragged over with the pointer, and
 //! words selected with Shift and the arrows, are kept exactly, and what Ctrl+C copies is read
-//! from the display's clipboard by another program.
+//! from the display's clipboard by another program. Lines pasted into a note past the
+//! journal's end leave the caret's line in sight, and keys typed in a note as the next beat
+//! opens, and as the look changes, all stay in it.
 //!
 //! Opt-in and outside CI: `scripts/real-window` runs it on an isolated display that Xvfb
 //! serves. It needs `DISPLAY` to name an X11 display, and says so in plain words when none
