@@ -8,7 +8,7 @@ Implement the work described by the user in the spec or tickets.
 
 If the user passes a ticket reference, fetch it (and its spec, if any) from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
 
-Before any other step, read the rules the root instructions list for accepting or activating work.
+Before any other step, read the rules the root instructions list for accepting or activating work. Then follow [Selecting work](../../../docs/agents/issue-tracker.md#selecting-work) to its end.
 
 Run `scripts/check-pins`. When it names a client past its pin and the ticket may change a launch profile source, [move that pin](../../../docs/agents/clients.md#moving-a-pin) first.
 
