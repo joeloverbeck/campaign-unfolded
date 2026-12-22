@@ -33,9 +33,9 @@ Flag a wake or renewal rule whose tests use only stand-ins that answer once, or 
 
 ## A program that a test runs is put in place by another process
 
-A test that puts a program in place and then runs it has another process write the file: `support::install_script` for a stand-in, `install` for a copy. Where the test process writes it, a process that another test starts at that moment inherits the open file, and running the program now and then fails with "Text file busy". A stand-in `claude` written that way failed 20 of 300 runs on 2026-12-12, and #186 found a copy of `campaign` made that way as it let a second sitting run beside it.
+A test that puts a program in place and then runs it has another process write the file: `support::install_script` for a stand-in, `install` for a copy. Where the test process writes it, a process that another test starts at that moment inherits the open file, and running the program now and then fails with "Text file busy". A stand-in `claude` failed so (2a140c2), and in a probe for #186, with other threads starting processes all the time, 127 of 200 copies made that way did, and none of 200 that `install` made.
 
-Flag a test that writes a program with `std::fs::write` or `std::fs::copy` and runs it, in a test file whose tests run side by side. A file that nothing runs, and a folder, may be written directly.
+Flag a test that writes a program with `std::fs::write` or `std::fs::copy` and runs it. A file that nothing runs may be written directly, and so may a program of `table/tests/codex_live.rs`, which runs its checks one after another.
 
 ## A picture that stands beside a study is taken at the study's size
 
