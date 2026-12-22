@@ -40,6 +40,8 @@ if [[ ${2:-} != in-its-scope ]]; then
 fi
 mkdir -p "$out"
 scope=$(grep '^0::' /proc/self/cgroup)
+# What is measured, read before anything runs, as the check reads it.
+head="$(git rev-parse HEAD), $(git status --porcelain --untracked-files=all | wc -l) uncommitted files"
 
 # One line of NAME.samples, or none when the GPU cannot be read just then. A process is the
 # run's own when it is in the run's scope.
@@ -77,7 +79,7 @@ wait "$sampler" 2>/dev/null || true
 
 group=/sys/fs/cgroup${scope#0::}
 {
-  echo "head: $(git rev-parse HEAD), $(git status --porcelain --untracked-files=all | wc -l) uncommitted files"
+  echo "head: $head"
   echo "exit: $status"
   awk -v a="$began" -v b="$ended" 'BEGIN { printf "wall time: %.1f s\n", b - a }'
   echo "memory.peak: $(($(<"$group/memory.peak") / 1048576)) MiB"

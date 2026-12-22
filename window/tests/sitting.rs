@@ -27,12 +27,39 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use support::files::{Held, fails_naming, read_at, walk};
 
-/// One sitting at a time: each window renders on the GPU.
-static ONE_SITTING: Mutex<()> = Mutex::new(());
+/// How many sittings run at once: each window renders on the GPU.
+const AT_ONCE: usize = 2;
+
+/// How many sittings run now, and the word to the tests that wait that one has ended.
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// A test's place among the sittings that run at once. A test takes it before anything
+/// else, so that it is given back last, however the test ends.
+struct Place;
+
+impl Place {
+    /// Wait for a place and take it.
+    fn taken() -> Self {
+        let (running, one_ended) = &RUNNING;
+        let mut running = one_ended
+            .wait_while(running.lock().unwrap(), |running| *running == AT_ONCE)
+            .unwrap();
+        *running += 1;
+        Self
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let (running, one_ended) = &RUNNING;
+        *running.lock().unwrap() -= 1;
+        one_ended.notify_one();
+    }
+}
 
 /// How long a sitting may take to show what the test waits for.
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -1364,9 +1391,7 @@ impl MidBeat {
 
 #[test]
 fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_middle_of_a_beat() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mid = MidBeat::new();
     // The command opened every seat's client through the launcher, which typed its line
     // once, when its prompt showed.
@@ -1422,9 +1447,7 @@ fn a_table_set_up_and_started_with_one_command_is_left_from_the_panel_in_the_mid
 #[test]
 fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_journal_kept_to_the_window_which_takes_a_draft_before_any_seat_has_called()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::new();
     let scene = mid.machine.scene();
     // The owner writes a note of their own in the journal, which is the window's alone.
@@ -1552,9 +1575,7 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
 
 #[test]
 fn an_interrupt_at_the_terminal_leaves_in_the_middle_of_a_beat() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::new();
     let scene = mid.machine.scene();
     // Ctrl-C reaches the terminal's foreground process group.
@@ -1564,9 +1585,7 @@ fn an_interrupt_at_the_terminal_leaves_in_the_middle_of_a_beat() {
 
 #[test]
 fn closing_the_terminal_leaves_in_the_middle_of_a_beat() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::new();
     let scene = mid.machine.scene();
     // The terminal hangs up its foreground process group, and its input ends.
@@ -1577,9 +1596,7 @@ fn closing_the_terminal_leaves_in_the_middle_of_a_beat() {
 
 #[test]
 fn an_interrupt_leaves_before_the_gm_opens_the_beat() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::at(Stage::BeforeTheBeat);
     let scene = mid.machine.scene();
     assert!(!scene.contains(MILL), "{scene}");
@@ -1589,9 +1606,7 @@ fn an_interrupt_leaves_before_the_gm_opens_the_beat() {
 
 #[test]
 fn closing_the_terminal_leaves_while_a_say_is_owed() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::at(Stage::SayOwed);
     let scene = mid.machine.scene();
     mid.sitting.signals_group("-HUP");
@@ -1601,9 +1616,7 @@ fn closing_the_terminal_leaves_while_a_say_is_owed() {
 
 #[test]
 fn leaving_from_the_panel_while_the_gm_owes_an_answer_to_a_question() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::at(Stage::AnswerOwed);
     let scene = mid.machine.scene();
     assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
@@ -1615,9 +1628,7 @@ const IN_FLIGHT: &str = "I climb to the loft and wait there for the miller.";
 
 #[test]
 fn a_request_in_flight_as_a_failing_window_leaves_is_recorded_whole_or_not_at_all() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::at(Stage::SayOwed);
     let scene = mid.machine.scene();
     let window = mid.machine.window().expect("The window runs");
@@ -1662,9 +1673,7 @@ fn a_request_in_flight_as_a_failing_window_leaves_is_recorded_whole_or_not_at_al
 
 #[test]
 fn a_window_that_fails_leaves_in_the_middle_of_a_beat() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::new();
     let scene = mid.machine.scene();
     let window = mid.machine.window().expect("The window runs");
@@ -1739,9 +1748,7 @@ fn read_the_ending(machine: &Machine, seat: &str) -> bool {
 #[test]
 fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the_table_opens_again_for_reading()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     const LIMIT: u64 = 20;
     let mut machine = Machine::new();
     machine.patience = Some(20);
@@ -1941,9 +1948,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
 #[test]
 fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_once_it_has_read_the_ending()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut mid = MidBeat::new();
     for seat in ["gm", "garrow", "maren"] {
         assert!(!told_the_ending(&mid.machine, seat));
@@ -1986,9 +1991,7 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
 
 #[test]
 fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drops() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     // Maren's client stays silent. A failed inspection stops the sitting, as
     // `a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none_of_it`
@@ -2016,9 +2019,7 @@ fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drop
 
 #[test]
 fn a_client_that_ends_while_it_waits_gives_one_notice_that_it_has_ended() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     sitting.sees("The window opens for Ilse Varrow");
@@ -2252,9 +2253,7 @@ fn says_that_the_sitting_stopped(window: &Window, sitting: &Sitting) {
 
 #[test]
 fn a_seat_told_another_seats_passage_stops_the_sitting_and_the_window_names_none_of_it() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     // At the size of the owner's display, for the pictures.
     let machine = Machine::at("3072x1728");
     machine.part("garrow", "leaks");
@@ -2342,9 +2341,7 @@ fn stopped_with_the_window_held(
 #[test]
 fn a_window_that_joins_after_a_failed_inspection_says_that_the_sitting_has_stopped_and_shows_the_scene()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = stopped_with_the_window_held(&machine, || ());
 
@@ -2361,9 +2358,7 @@ fn a_window_that_joins_after_a_failed_inspection_says_that_the_sitting_has_stopp
 #[test]
 fn a_window_between_two_requests_as_the_sitting_stops_reads_the_scene_is_told_so_and_does_nothing_else()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let file = machine.data().join("mill.window");
     // It joins as the window's program does, and has asked for nothing as the sitting stops.
@@ -2403,9 +2398,7 @@ fn a_window_between_two_requests_as_the_sitting_stops_reads_the_scene_is_told_so
 
 #[test]
 fn innocent_words_that_resemble_another_seats_passage_stop_nothing() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     machine.part("garrow", "resembles");
     machine.holds_seat("garrow", true);
@@ -2502,9 +2495,7 @@ fn the_record_of_what_campaign_keeps_fails_with_the_path_of_a_folder_it_cannot_l
 
 #[test]
 fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_and_starts_nothing() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let campaign = support::program("campaign");
     let starts = |changed: &[(&'static str, Option<OsString>)]| {
@@ -2568,7 +2559,14 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
     // The launcher is not built beside the command.
     let alone = machine.path("alone/campaign");
     std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
-    std::fs::copy(&campaign, &alone).unwrap();
+    // A process of its own copies it, as `support::install_script` says: another sitting's
+    // test may start a process meanwhile, which would hold the copy open for writing.
+    let copied = Command::new("install")
+        .arg(&campaign)
+        .arg(&alone)
+        .status()
+        .expect("install runs");
+    assert!(copied.success(), "install put {} in place", alone.display());
     refused(
         &machine,
         || machine.starts_with(&alone, &SET_UP, &[]),
@@ -2637,9 +2635,7 @@ fn every_check_is_made_before_anything_opens_and_a_failed_one_says_what_to_do_an
 
 #[test]
 fn a_start_that_loses_the_tables_socket_to_one_already_running_changes_nothing_it_keeps() {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     // Another start of the table holds its socket, as one that claimed it a moment before
     // this start did.
@@ -2696,9 +2692,7 @@ fn packs_the_sample(folder: &Path) -> PathBuf {
 #[test]
 fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepared_starts_nothing()
 {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let situation = packs_the_sample(&machine.path("private"));
     let archive = situation.with_file_name("party.zip");
@@ -2833,9 +2827,7 @@ fn logged<'a>(session: &'a str, label: &str) -> Vec<&'a str> {
 #[test]
 fn each_seat_goes_on_with_its_own_session_and_one_its_launcher_refuses_starts_afresh_once_knowing_its_open_work()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = machine.starts(&MIXED);
     sitting.shows_all(&[
@@ -2996,9 +2988,7 @@ const CODEX_AT_GARROW: [&str; 13] = [
 #[test]
 fn after_the_command_is_killed_the_next_start_ends_what_it_left_and_opens_each_seat_for_its_present_controller()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let mut machine = Machine::new();
     let mut sitting = machine.starts(&CODEX_AT_GARROW);
     sitting
@@ -3222,9 +3212,7 @@ fn in_both_themes(machine: &Machine, window: &Window, name: &str) {
 #[test]
 fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_waiting_comes_back_with_one_press_to_its_open_work()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::at("3072x1728");
     // Every stand-in is held before it reaches its tool server: every seat is arriving.
     machine.holds(true);
@@ -3395,9 +3383,7 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
 #[test]
 fn a_seat_that_cannot_be_brought_back_says_so_and_nothing_more_is_started_and_folded_the_panels_button_is_marked_while_a_seat_is_missing()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::at("3072x1728");
     let mut sitting = machine.starts(&SET_UP);
     sitting.sees("The window opens for Ilse Varrow");
@@ -3545,9 +3531,7 @@ fn all_closed(machine: &Machine, sitting: &mut Sitting) {
 #[test]
 fn handing_a_seat_over_in_a_sitting_closes_its_old_client_and_starts_the_new_one_and_taking_one_back_closes_its_client()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
@@ -3646,9 +3630,7 @@ const MAREN_DRAFT: &str = "I count the sacks";
 #[test]
 fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_drafts_and_journal_and_the_next_start_opens_the_same()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
@@ -3765,9 +3747,7 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
 #[test]
 fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_still_leaves_the_sitting()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
@@ -3863,9 +3843,7 @@ fn handing_over_the_character_the_owner_plays_tells_the_window_and_closing_it_st
 #[test]
 fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_command_the_refusal_names_and_the_bare_command_opens_it()
  {
-    let _one = ONE_SITTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _place = Place::taken();
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
