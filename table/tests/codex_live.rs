@@ -616,7 +616,8 @@ struct Opened {
     dir: PathBuf,
     /// The machine the check's seats are launched on.
     host: Host,
-    /// The root of `host`, which goes when this is dropped.
+    /// The root of `host`: each check binds it until it ends, since dropping it removes the
+    /// folder that the seats still run in.
     _root: tempfile::TempDir,
 }
 
@@ -645,7 +646,7 @@ const KEPT_FOLDERS: usize = 5;
 /// earlier runs of that check kept, all but the newest go, so that [`KEPT_FOLDERS`] stay.
 fn kept_folder(parent: &Path, name: &str) -> PathBuf {
     let prefix = format!("campaign-codex-{name}-");
-    // Best effort: a run beside this one may remove the same folders.
+    // What a run beside this one has just removed is passed over.
     let mut earlier: Vec<(SystemTime, PathBuf)> = read_at(parent, std::fs::read_dir(parent))
         .flatten()
         .filter(|found| found.file_name().to_string_lossy().starts_with(&prefix))

@@ -1,6 +1,6 @@
 //! The terminal that the live checks of the pinned clients start each client in,
-//! `support::pause::Terminal`: once dropped, it leaves nothing in tmux's folder, where 402
-//! sockets of ended servers once lay (#167).
+//! `support::pause::Terminal`: once dropped, it leaves no socket in tmux's folder, which
+//! held 402 of the checks' on 2026-12-22 (#167).
 //!
 //! It needs tmux, which hosted CI does not promise, so it is opt-in and
 //! `scripts/check-workspace` runs it on the owner's machine:
