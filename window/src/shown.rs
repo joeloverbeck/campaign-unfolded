@@ -82,8 +82,6 @@ pub struct Card {
     pub mark: Mark,
     /// In a sitting, where the seat stands while it is not at the table.
     pub away: Option<Presence>,
-    /// Whether the scene has ended, so nothing more is asked of the seat.
-    pub over: bool,
 }
 
 /// The words for where a seat stands while it is not at the table, the one source of the
@@ -356,7 +354,6 @@ impl Shown {
                 _ => Mark::None,
             },
             away: None,
-            over,
         };
         let pcs = self.pcs();
         let mut cards = vec![gm];
@@ -391,7 +388,6 @@ impl Shown {
                     Mark::None
                 },
                 away: None,
-                over,
             });
         }
         // A seat that is not at the table shows where it stands in place of what it owes.
