@@ -13,8 +13,8 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
-# How long each step took, for the line before the last: #160 and #162 had to work theirs out
-# from the times of a log's file. `step NAME` ends the step before it.
+# How long each step took, for the line before the last: the first figures on #162 had to be
+# worked out from the times of a log. `step NAME` ends the step before it.
 steps='' step_name='' step_start=0
 step() {
   [[ -z $step_name ]] || steps+="${steps:+, }$step_name $((SECONDS - step_start)) s"
@@ -34,8 +34,9 @@ fi
 # tests, and Claude Code's after them. CI has neither client, so it skips this; the launcher
 # still refuses a profile whose check is not recorded. The bridge's role instructions and
 # tool names are written into each profile. A client past its pin would fail that check
-# after every test had run, so it is refused here, first. The scripts that run those checks
-# are among their sources: #162 changed how Codex's runs, and its merged head never ran it.
+# after every test had run, so it is refused here, first. scripts/check-clients and
+# side-by-side.sh are sources too: #162 changed both, and its merged head never ran the
+# Codex check. This file, which changes often, is not.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
@@ -151,7 +152,7 @@ cargo build --locked -p campaign-table
 cargo test --locked "${packages[@]}" --no-run
 if [[ " ${changed[*]} " == *" codex "* ]]; then
   step 'tests beside the Codex check'
-  echo "check-workspace: codex's launch profile or stand-in checks changed; running scripts/check-clients codex --no-record beside the tests"
+  echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
   # shellcheck source=SCRIPTDIR/lib/side-by-side.sh
   source scripts/lib/side-by-side.sh
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
@@ -164,7 +165,7 @@ else
   step tests
   cargo test --locked "${packages[@]}"
 fi
-step "the archive tool's tests and the tree"
+step "the archive tool's tests and the search for Bevy"
 cargo test --locked --manifest-path tools/party-readback/Cargo.toml
 
 tree=$(cargo tree --locked -p campaign-table --target all -e normal,build,dev --prefix none --format '{p}')
@@ -176,7 +177,7 @@ fi
 for client in "${changed[@]}"; do
   [[ $client != codex ]] || continue # It ran beside the tests.
   step "the $client check"
-  echo "check-workspace: $client's launch profile or stand-in checks changed; running scripts/check-clients $client --no-record"
+  echo "check-workspace: $client's launch profile, its check or a script that runs it changed; running scripts/check-clients $client --no-record"
   scripts/check-clients "$client" --no-record
 done
 if $real_window; then
