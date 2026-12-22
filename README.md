@@ -4,7 +4,7 @@ A traditional tabletop RPG for Ubuntu, designed for a human player who wants to 
 
 The first target is a bounded expedition to **Weatherstone** using **Forbidden Lands, first edition**. A retreat can end the expedition. Its consequences carry into the next adventure. The application is public and the owner supplies the books and campaign privately.
 
-**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console, and Claude Code or Codex sessions play seats the owner hands over through seat-bound MCP servers. The owner accepted the trial and its private rehearsal on 2026-12-14. The next spec, selected on 2026-12-15, is [free play at a table you can read](docs/foundation/gates.md): a first desktop window and a scene with no prepared decisions.
+**Project stage.** This repository holds the founding decisions and the first text table from the [G1 seat trial](https://github.com/joeloverbeck/campaign-unfolded/issues/11). The table plays one short original scene at a console, and Claude Code or Codex sessions play seats the owner hands over through seat-bound MCP servers. The owner accepted the trial and its private rehearsal on 2026-12-14. The owner accepted [free play in a desktop window](https://github.com/joeloverbeck/campaign-unfolded/issues/56) on 2026-12-16. The spec under way, selected that day, is [a sitting at the window from start to stop, with a journal](docs/foundation/gates.md).
 
 - For the intended experience and scope, read [Product and scope](docs/foundation/product.md).
 - To design a change, open the [foundation index](docs/foundation/README.md) and [Unfolded reuse policy](docs/foundation/engineering.md).
@@ -215,11 +215,13 @@ target/debug/campaign                # the table you opened last
 target/debug/campaign mill           # that table
 ```
 
-`--rehearsal SITUATION` in place of `--free-play` sets up a private rehearsal you prepared with `campaign-table --prepare-rehearsal`; the window shows free play only. The table is kept in `$XDG_DATA_HOME/campaign-unfolded/NAME.sqlite` unless you give `--store PATH`. The tables you set up are remembered beside it in `tables.json`, which only you can read and which holds no credential and nothing of the fiction; who plays each seat stays in the table's store.
+`--rehearsal SITUATION` in place of `--free-play` sets up a private rehearsal you [prepared at the table's store](#rehearse-with-your-own-party); the window shows free play only. The table is kept in `$XDG_DATA_HOME/campaign-unfolded/NAME.sqlite` unless you give `--store PATH`. The tables you set up are remembered beside it in `tables.json`, which only you can read and which holds no credential and nothing of the fiction; who plays each seat stays in the table's store.
 
 Before it opens anything, `campaign` checks, in this order: that `tables.json` can be read; that a rehearsal's situation and archive are the ones it was prepared from; that no table already runs at the store; that `campaign-seat` and the window's program are built; that tmux runs; that `DISPLAY` names a display, whose socket is there when it is this machine's; that the store opens; and that each client that will play is ready, by the readiness check of `campaign-table --readiness`. The launcher makes that last check again as it starts each seat. The first check that fails says what failed and what to do, and nothing has started: no table, window, session or tmux server.
 
 The window opens first and takes your draft at once. The terminal says when each client starts, whether each seat's inspection after its first call passed, and, to you alone, when a client ends or a session stops waiting. `tmux -L … attach`, which it prints, shows the clients' windows. A failed inspection stops the sitting. The terminal names the `--inspect` command that shows its report, every seat's client is closed at once, and every session's held wait is answered as when a table closes, so no seat learns why. The window stays open with the scene: it says that the sitting has stopped and that the terminal holds the report, and names no seat's passage. Read on, then close the window to leave as below. Read the report before you start that table again.
+
+Your journal stands at the left of the conversation, and nobody else at the table ever sees it. Drag over words in the conversation and press Keep these words, or point at an entry and press Keep to keep it whole. Ctrl+N starts a note of your own, and each note is saved as you write it. In a window too narrow for them, the journal and the panel fold away: Ctrl+B opens the journal, and the rail's This sitting button the panel. The window opens full screen, and F11 changes it to a maximized window and back.
 
 The terminal also takes the console's commands for changing who plays a seat. `/hand-over SEAT=claude` or `=codex` checks that the client is ready, as the launcher would, and refuses a client that is not, leaving the present one playing; otherwise it closes the seat's old client and starts a fresh session for its new controller, which finds the seat's open work.
 
@@ -249,16 +251,23 @@ If the command itself was killed, its window ends with it, and the next start cl
 
 ## Rehearse with your own party
 
-The same table plays a private rehearsal with your four PCs, from your party archive and a situation file you write privately, at a table of its own. The [private rehearsal runbook](docs/runbooks/private-rehearsal.md) gives the steps:
+A private rehearsal plays your own PCs, from your party archive and a situation file written privately, at a table of its own. A situation in free play's form, which gives the GM's preparation in place of decisions, is played at the window with the one command. Prepare it at the store the table's name gives, then set the table up:
+
+```sh
+target/debug/campaign-table --prepare-rehearsal SITUATION --store ~/.local/share/campaign-unfolded/NAME.sqlite
+target/debug/campaign --set-up NAME --rehearsal SITUATION --play SEAT --hand-over SEAT=claude ...
+```
+
+Without `--store`, `--prepare-rehearsal` prepares another store, `rehearsal.sqlite`, and `campaign` refuses the table and names the command to run. The [free play rehearsal runbook](docs/runbooks/free-play-rehearsal.md) gives a whole sitting, from the situation file to the checks after it, and the repository's public sample in `table/tests/free-play-rehearsal` shows the whole form.
+
+A situation that moves by prepared decisions is played at the console, by the [private rehearsal runbook](docs/runbooks/private-rehearsal.md):
 
 ```sh
 target/debug/campaign-table --prepare-rehearsal SITUATION
 target/debug/campaign-table --rehearsal SITUATION --seat SEAT --hand-over SEAT=claude ...
 ```
 
-Preparation checks the situation against the archive and records the SHA-256 of both privately. It reads the archive whole to identify it, but leaves the documents of its `gm` folder unpacked, and no seat is given any of them. The rehearsal plays only the archive copy and the situation file it was prepared from; without the archive, the rehearsal does not start and the original scene still plays. Each PC's controller is given, before its first decision and after every hand-over, the common history the situation names and, from that PC's own dossier, its quick guide, sheet, relationships, voice direction and chosen speech samples, marked as illustrations rather than events. It can read more of its own dossier, never another PC's. The GM is given the common history and the situation's preparation. The rehearsal keeps its own history, apart from the original scene's, and a store keeps the history of one preparation alone: the runbook gives each run a store of its own.
-
-A situation in free play's form gives the GM's preparation in place of decisions, and its rehearsal moves in beats, as the public scene of free play does. Preparation, digests, the store and what each seat is given stay as above. The [free play rehearsal runbook](docs/runbooks/free-play-rehearsal.md) prepares one, and the repository's public sample in `table/tests/free-play-rehearsal` shows the whole form.
+In either form, preparation checks the situation against the archive and records the SHA-256 of both privately. It reads the archive whole to identify it, but leaves the documents of its `gm` folder unpacked, and no seat is given any of them. The rehearsal plays only the archive copy and the situation file it was prepared from; without the archive, the rehearsal does not start and the original scene still plays. Each PC's controller is given, before its first decision and after every hand-over, the common history the situation names and, from that PC's own dossier, its quick guide, sheet, relationships, voice direction and chosen speech samples, marked as illustrations rather than events. It can read more of its own dossier, never another PC's. The GM is given the common history and the situation's preparation. The rehearsal keeps its own history, apart from the original scene's, and a store keeps the history of one preparation alone: the runbook gives each run a store of its own.
 
 `campaign-seat --inspect` on a rehearsal seat's launch file also looks, word for word, for each passage of another PC's dossier and of the archive's `gm` folder in what the seat was told: each heading, paragraph, quotation, list or code block of eight words or more, its words in the archive's order whatever their case, punctuation or line breaks, and, in a passage not found whole, each sentence and list item of eight words or more.
 
