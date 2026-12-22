@@ -1048,6 +1048,12 @@ fn page(
         again: journal.again,
         trouble: journal.trouble.is_some(),
     };
+    // A journal that closes in the frame something in it was to have focus gives it none, then
+    // or when it opens again.
+    if !shows {
+        journal.focus_next = None;
+        journal.focus_undo = false;
+    }
     let draw = Drawing::new(&faces, &marks, *look);
     if drawn.as_ref() == Some(&now) {
         // Only notes were added: they take their place at the end.
@@ -2106,8 +2112,28 @@ mod tests {
         app
     }
 
+    /// The same, with the journal's page drawn and its fields collected.
+    fn paged(folder: &Path, larger: usize) -> App {
+        let mut app = keyboard(folder, larger);
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<Image>()
+            .init_asset::<Font>()
+            .add_systems(Update, page.after(keys))
+            .add_systems(Last, collect);
+        Faces::add(&mut app);
+        Marks::add(&mut app);
+        app.world_mut().spawn((Page, Node::default()));
+        app.update();
+        app
+    }
+
     /// Ctrl and `code`, going down and coming up, in one frame; or the key alone.
     fn press(app: &mut App, code: KeyCode, ctrl: bool) {
+        presses(app, &[(code, ctrl)]);
+    }
+
+    /// Each of `chords`, as `press` presses one, all in one frame.
+    fn presses(app: &mut App, chords: &[(KeyCode, bool)]) {
         use bevy::input::ButtonState::{Pressed, Released};
         use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
         let key = |code, logical: Key, state| KeyboardInput {
@@ -2119,15 +2145,51 @@ mod tests {
             window: Entity::PLACEHOLDER,
         };
         let other = || Key::Unidentified(NativeKey::Unidentified);
-        let mut keys = vec![key(code, other(), Pressed), key(code, other(), Released)];
-        if ctrl {
-            keys.insert(0, key(KeyCode::ControlLeft, Key::Control, Pressed));
-            keys.push(key(KeyCode::ControlLeft, Key::Control, Released));
-        }
-        for key in keys {
-            app.world_mut().write_message(key);
+        for (code, ctrl) in chords.iter().copied() {
+            let mut keys = vec![key(code, other(), Pressed), key(code, other(), Released)];
+            if ctrl {
+                keys.insert(0, key(KeyCode::ControlLeft, Key::Control, Pressed));
+                keys.push(key(KeyCode::ControlLeft, Key::Control, Released));
+            }
+            for key in keys {
+                app.world_mut().write_message(key);
+            }
         }
         app.update();
+    }
+
+    #[test]
+    fn a_journal_closed_as_it_was_to_give_focus_gives_none_when_it_opens_again() {
+        use KeyCode::{Escape, KeyB, KeyD, KeyN};
+        let folder = tempfile::tempdir().unwrap();
+        let focused = |app: &App| app.world().resource::<InputFocus>().get();
+        // At 1280 wide the panels fold from the step 1.125 on. A note begun as the journal
+        // closes has no focus to wait for, and nothing written in it: it goes.
+        let mut app = paged(folder.path(), 2);
+        presses(&mut app, &[(KeyN, true), (KeyB, true)]);
+        assert!(!app.world().resource::<Journal>().open());
+        press(&mut app, KeyB, true);
+        assert!(app.world().resource::<Journal>().open());
+        assert_eq!(focused(&app), None, "Opened to be read");
+        assert_eq!(app.world().resource::<Journal>().notes().count(), 0);
+
+        // So with the line of a note deleted as it closes.
+        let journal = holding(folder.path(), vec![own("Watch the wheel.", 3)]);
+        app.insert_resource(journal);
+        press(&mut app, KeyB, true);
+        let field = app
+            .world_mut()
+            .query_filtered::<Entity, With<NoteField>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(field, FocusCause::Navigated);
+        presses(&mut app, &[(KeyD, true), (Escape, false)]);
+        assert!(app.world().resource::<Journal>().deleted.is_some());
+        press(&mut app, KeyB, true);
+        assert!(app.world().resource::<Journal>().open());
+        assert_eq!(focused(&app), None, "Opened to be read");
     }
 
     #[test]
