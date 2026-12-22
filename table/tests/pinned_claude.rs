@@ -88,11 +88,7 @@ fn the_pinned_claude_code_offers_the_model_the_seats_tools_alone_and_reads_nothi
     // In /tmp, so that the table's data folder inside the stand-in owner's home is no
     // deeper than a usual one, and a session's runtime folder there can hold a socket.
     let dir = tempfile::tempdir_in("/tmp").unwrap();
-    // A folder for each release: a pin move sets this one's requests beside the last one's,
-    // with `scripts/compare-claude-requests`.
-    let kept = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("pinned-claude-check")
-        .join(Client::ClaudeCode.pin().version);
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pinned-claude-check");
     let _ = std::fs::remove_dir_all(&kept);
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::create_dir_all(dir.path().join("root/tmp")).unwrap();
@@ -381,6 +377,11 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         .into_iter()
         .next()
         .expect("The resumed session reached the model");
+    assert_eq!(
+        model_and_effort(&back),
+        PLAYS_ON,
+        "The resumed seat's turn asks for another model or effort: see PLAYS_ON"
+    );
     let conversation = back["messages"].to_string();
     assert!(
         conversation.contains(OPENING) && conversation.contains(RESUMING),
@@ -542,6 +543,17 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
          whether the profile turns it off"
     );
     println!("Without {TITLE}=1, the client asked for a title: {titles:?}");
+
+    // The run passed: its requests are this release's, which the next pin move sets beside
+    // the next one's with `scripts/compare-claude-requests`. They are apart from the run's
+    // folder, which each run clears, so a run that fails leaves them as they were.
+    let release = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("pinned-claude-requests")
+        .join(Client::ClaudeCode.pin().version);
+    std::fs::create_dir_all(&release).unwrap();
+    for file in ["requests.json", "requests-title-control.json"] {
+        std::fs::copy(kept.join(file), release.join(file)).unwrap();
+    }
 }
 
 /// What each of `requests` last asked the model, shortened.

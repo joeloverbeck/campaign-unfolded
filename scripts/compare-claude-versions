@@ -176,15 +176,16 @@ holds_name() {
 if [[ ${#fetched[@]} -gt 0 ]]; then
   cat "${fetched[@]/#/$work/doc-}" > "$work/docs"
   echo "Docs read: ${fetched[*]/#/$docs/}"
-  # Claude Code's own names: its flags, its variables and its settings keys. The variables
-  # every program reads, such as XDG_DATA_HOME, are not its pages' to name.
+  # Claude Code's own names: its flags, its variables and its settings keys. A flag of
+  # Codex's in admission.rs, such as --last, passes for one of them. The variables every
+  # program reads, such as XDG_DATA_HOME, are not its pages' to name.
   missing=()
   while read -r name; do
     [[ $name =~ ^(--|CLAUDE_|ANTHROPIC_|DISABLE_|ENABLE_|[a-z]) ]] || continue
     grep -q -F -- "$name" "$work/strings-$new" || continue
     holds_name "$name" "$work/docs" || missing+=("$name")
   done < "$work/names"
-  echo "Names the table relies on that no page read names, Codex's --last among them: ${missing[*]:-none}"
+  echo "Names the table relies on, for either client, that no page read names: ${missing[*]:-none}"
   named=()
   while read -r name; do
     holds_name "$name" "$work/docs" && named+=("$name")

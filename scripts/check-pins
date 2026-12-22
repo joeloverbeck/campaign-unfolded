@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Say which installed client is past the version the table pins, before work starts:
+# Say which installed client is not at the version the table pins, before work starts:
 # scripts/check-workspace refuses such a client only at the end. In #151's session the pin
 # was behind from the start, and that showed after the reviews. .claude/settings.json runs
 # this as each Claude Code session starts, and the implement skill names it for the others.
@@ -12,13 +12,13 @@ cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 
-past=false
+off=false
 for client in claude codex; do
   command -v "$client" > /dev/null || continue
-  at_pin "$client" 2>&1 || past=true
+  at_pin "$client" 2>&1 || off=true
 done
-if $past; then
-  echo "check-pins: that comes before work that changes a launch profile source, listed in" \
-    "scripts/check-workspace, and before a live run. Other work can go on."
+if $off; then
+  echo "check-pins: put this right before work that changes a launch profile source, listed" \
+    "in scripts/check-workspace, and before a live run. Other work can go on."
   exit 1
 fi

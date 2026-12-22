@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
 # Compare what two Claude Code releases asked the fake model server for, for a pin move's
 # record: step 3 of "Moving a pin" in docs/agents/clients.md. scripts/check-clients claude
-# keeps each release's requests in target/tmp/pinned-claude-check/<version>.
+# keeps a release's requests in target/tmp/pinned-claude-requests/<version> once it passes.
 #
 # usage: scripts/compare-claude-requests OLD NEW
 #
-# It prints the lines that differ, whole, with what differs in any two runs (identifiers,
-# scratch folders, the client's own version) written alike. A text of many lines, such as
-# the system prompt, is compared line by line.
+# It prints the lines that differ, whole. What differs between two runs of one release
+# (identifiers, scratch folders, the date) and the client's own version are written alike. A
+# text of many lines, such as the system prompt, is compared line by line.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
-(($# == 2)) || {
-  echo "usage: scripts/compare-claude-requests OLD NEW" >&2
+(($# == 2)) && [[ $1 != "$2" ]] || {
+  echo "usage: scripts/compare-claude-requests OLD NEW, two releases' versions" >&2
   exit 2
 }
 cd "$(git rev-parse --show-toplevel)"
-kept=target/tmp/pinned-claude-check
+kept=target/tmp/pinned-claude-requests
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 
 for file in requests.json requests-title-control.json; do
   for version in "$1" "$2"; do
     [[ -f $kept/$version/$file ]] || {
-      echo "compare-claude-requests: no $kept/$version/$file: the check has not run on $version" \
-        "in this checkout, or its target folder was cleaned." >&2
+      echo "compare-claude-requests: no $kept/$version/$file: the check has not passed on" \
+        "$version in this checkout, or its target folder was cleaned." >&2
       exit 1
     }
     jq -S 'walk(if type == "string" and contains("\n") then split("\n") else . end)' \
@@ -32,6 +32,7 @@ for file in requests.json requests-title-control.json; do
       -e 's/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/UUID/g' \
       -e 's/[0-9a-f]{64}/DEVICE/g' \
       -e 's/([.-])tmp[A-Za-z0-9]{6}/\1tmpXXXXXX/g' \
+      -e "s/(Today's date is )[0-9-]{10}/\1DATE/g" \
       -e "s/cc_version=${version//./\\.}\.[0-9a-f]+/cc_version=VERSION/g" > "$work/$version"
   done
   echo "== $file, $1 -> $2"
