@@ -30,13 +30,28 @@ Each relevant fact/claim needs an identity, subject/entity references, validity 
 
 **KNOW-03:** Enforce audiences in every route: live chat, context assembly, search, summaries, handouts, maps, error messages, exports, notifications, and restart recaps. Filter before content reaches a model, including before summaries are generated. Never generate a global secret-bearing summary and ask each player to ignore irrelevant parts.
 
-**KNOW-04:** Private in-character communication must be possible in the fiction. A whisper channel does not let separated PCs communicate through a wall or across a continent without an appropriate means. Table-level private discussion is labeled as such and does not automatically transmit knowledge to characters.
+**KNOW-04:** Private in-character communication must be possible in the fiction. A whisper channel does not let separated PCs communicate through a wall or across a continent without an appropriate means. A whisper reaches one companion in the same place. Others there see that the two whisper, and never the words, unless they do not know that one of the two is there. Table-level private discussion is labeled as such and does not automatically transmit knowledge to characters.
 
 **KNOW-05:** Disclosure is an event. Telling another PC a secret updates that recipient's knowledge with the actual communicated claim; it does not automatically reveal the underlying truth to the whole party.
 
 When one PC tells another something privately, the GM's seat hears it too. The GM is the table's referee and needs the confidence to keep later narration consistent. The other PCs do not hear it, and NPCs act on it only if the fiction lets them. This is the [owner's decision of 2026-12-12](https://github.com/joeloverbeck/campaign-unfolded/issues/14#issuecomment-7644604057); the first build of #14 kept confidences from the GM.
 
 **KNOW-06:** PC and NPC dossier records distinguish original characterization, fixed facts, evolving relationships, current motives, and new accepted backstory. Keep a dated history of changes. Permit sincere development, conflict and flawed decisions; do not score roleplay only by mechanical optimization.
+
+### Each character's perspective
+
+The owner settled KNOW-08 to KNOW-10 and the whispers of KNOW-04 on 23 December 2026. [Each character's perspective](playing.md#each-characters-perspective) says what a player meets at the table, and the [research](sources.md) behind it is S44–S54.
+
+**KNOW-08:** Of what happens in the fiction, a PC's seat is given only what its character perceives. A character is always in one place, where people can ordinarily see and hear each other, and perceives what is said aloud and done openly there. The GM decides what counts as one place and who is in it. A character who attempts to leave is still there until the GM resolves the attempt. The GM can also tell a detail to some of the characters in a place. The others are not told it, nor that anything was told.
+
+**KNOW-09:** Perception depends on the character. The GM judges what carries from one place to another, and tells it sparingly: in the speaker's own words when the character could make them out, and as a description when not. For this the GM's seat is given what each PC can sense beyond the ordinary or short of it, such as seeing in the dark. That comes only from what the owner wrote about the character, and the owner can correct it before a sitting. The rest of the dossier stays with the PC's seat.
+
+**KNOW-10:** A seat is shown who its character believes is with them. The GM decides who hides from whom, and who left unnoticed.
+
+- **A companion in hiding** shows as elsewhere to each character who does not know they are there, and that character's seat is shown nothing of what they attempt. Words said aloud are still heard by everyone in the place, so a companion who speaks gives themselves away.
+- **A companion who slipped away unnoticed** shows as any companion who is there, until the character would notice. A whisper to them is accepted as usual and reaches only the GM, who tells what the character then notices.
+
+When companions meet again, nobody is brought up to date: what each learned apart stays theirs until they tell it (KNOW-05). An agent's seat is reminded of that, in the same words for every PC.
 
 ### Memory that survives a model session
 
