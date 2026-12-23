@@ -2,7 +2,7 @@
 
 These boards are for the next spec, [each character's perspective](../../../docs/foundation/playing.md#each-characters-perspective), in which each player is told only what their own character perceives. They ask: what does the accepted window show when the party divides?
 
-They offer no alternatives. On 23 December 2026 the owner decided that the directions already accepted cover this: [the script table](../01-conversation/README.md#g-the-script-table-selected) and [the notebook and the sitting](../02-journal/README.md#f-the-notebook-and-the-sitting-selected). Everything not named below stands as those rounds have it.
+They offer no alternatives. On 23 December 2026 the owner decided that the directions already accepted cover this: [the script table](../01-conversation/README.md#g-the-script-table-selected) and [the notebook and the sitting](../02-journal/README.md#f-the-notebook-and-the-sitting-selected). Everything not named below stands as those rounds have it. The owner approved these boards the same day.
 
 ## The moments shown
 

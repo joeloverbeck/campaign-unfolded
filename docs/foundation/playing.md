@@ -136,6 +136,7 @@ The owner settled this boundary on 23 December 2026 for the spec after [a sittin
 | A whisper | The companion it is for. Others in the place see that the two whisper |
 | What can be seen of an attempt | The companions in the same place who know the character is there |
 | The hidden part of an attempt, and a pass | That player alone |
+| What a companion does to a character without their noticing | The player who does it, and that character once they would notice ([PACE-12](time-and-recovery.md#free-play)) |
 | A question, a clarification, a check and its roll | That player alone |
 | Something heard or seen from another place | Those the GM judges it reaches |
 

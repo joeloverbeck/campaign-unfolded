@@ -28,7 +28,7 @@ The owner settled this rule on 15 December 2026 for play outside a structured se
 
 **PACE-11:** A say is given whole, in one piece. It carries the character's words, if any, spoken aloud or whispered, and then either an attempt or a pass. Characters have their say in any order. No character has a second say in the same beat.
 
-**PACE-12:** An attempt has not happened until the GM resolves it. The GM resolves a beat's attempts in the order they were declared. A later say may oppose an earlier attempt, but it cannot cancel that attempt or act before it. A character who had their say before an attempt was declared answers it in the next beat. When an attempt would bring a consequence on another player character, the GM asks that character before recording it.
+**PACE-12:** An attempt has not happened until the GM resolves it. The GM resolves a beat's attempts in the order they were declared. A later say may oppose an earlier attempt, but it cannot cancel that attempt or act before it. A character who had their say before an attempt was declared answers it in the next beat. When an attempt would bring a consequence on another player character, the GM asks that character before recording it. Where the character would not notice the consequence, such as a picked pocket, asking would give it away. The GM then settles it without asking, tells the character nothing, and tells them when they would notice. Whatever they would feel or notice is still asked first. The owner decided that on 23 December 2026, for every player character alike, their own included.
 
 **PACE-13:** The rule binds every seat in the same way. Nothing in it tells a seat which of the others a person plays.
 
@@ -42,7 +42,7 @@ The owner settled PACE-14 to PACE-17 on the same day, for how a player and the G
 
 **PACE-17:** When the GM calls a check, it names how hard the attempt is and what the character can tell is at risk. The player then rolls or withdraws. No dice are rolled before the player chooses, and nothing is withdrawn after they are rolled. A withdrawn attempt is not made: the character's words stand, and no other attempt takes its place in that beat. A player withdraws an attempt only here and in PACE-16. Otherwise what is said is said, as PACE-12 has it. Only that player and the GM see the check, its difficulty and risk, and the roll. Companions get the GM's telling of what they can perceive of the result.
 
-The owner settled PACE-18 to PACE-20 on 23 December 2026, for a table where [each player gets only their character's perspective](playing.md#each-characters-perspective), and changed PACE-15 to PACE-17 to match.
+The owner settled PACE-18 to PACE-20 on 23 December 2026, for a table where [each player gets only their character's perspective](playing.md#each-characters-perspective), and changed PACE-12 and PACE-15 to PACE-17 to match.
 
 **PACE-18:** A divided party still shares one beat. Every player character in the scene has a say in it, wherever they are, so no place runs ahead of another. The GM tells an attempt's outcome to those who can perceive it. Where nothing changed for a character, the beat opens without narration for them. This is for a party divided for a while within a scene. A permanent split is [CHAR-06](characters-and-knowledge.md)'s.
 
