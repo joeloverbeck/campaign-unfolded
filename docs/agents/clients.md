@@ -15,7 +15,7 @@ After a profile change, encode a negative control run in `pinned_claude.rs` or `
 
 ## Moving a pin
 
-The owner keeps each client updated, so a pin falls behind the installed client, which `scripts/check-pins` says. The client's installer keeps the pinned release's program for a while. Until that is gone, `scripts/check-workspace` and `scripts/check-clients … --no-record` check a branch with it and name both versions, so work that changes a launch profile need not wait. Move the pin before a live run, which plays the installed client, or when the pinned program is gone and the work changes a source of that client's check:
+The owner keeps each client updated, so a pin falls behind the installed client, which `scripts/check-pins` says. Its installer can keep the pinned release's program beside the new one: on 2026-12-23 the owner's machine held Claude Code 2.1.354 to 2.1.357, and Codex 0.177.4 beside 0.179.0. While the pinned one is there, `scripts/check-workspace` and `scripts/check-clients … --no-record` check a branch with it and name both versions, so work that changes a launch profile need not wait. A part of a check run by its own Cargo command, such as Codex's `recap`, takes the first client on `PATH`: put the pinned program's folder first there, for Codex `~/.codex/packages/standalone/releases/<version>-<target>/bin`. Move the pin before a live run, which plays the installed client, or when the pinned program is gone and the work changes a source of that client's check:
 
 1. **Read what changed.** Between the pinned version and the installed one, check each flag, setting and environment variable in the client's launch profile (`table/src/admission.rs`) against the sources above.
 

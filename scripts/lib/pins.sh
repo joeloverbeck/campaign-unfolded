@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The table's pin of a client, as `PINNED` in table/src/admission.rs gives it. Sourced by
 # scripts/check-clients, scripts/check-pins, scripts/check-workspace and
-# scripts/compare-claude-versions from the checkout's root.
+# scripts/compare-claude-versions from the checkout's root; scripts/test-pins holds its cases.
 
 # Print the version pinned for client $1, claude or codex.
 pin_of() {
@@ -30,8 +30,8 @@ version_of() {
 }
 
 # When the installed client $1 is past its pin, print where its installer still keeps the
-# program of the pinned release, as it does for a while after an update. Fail when that is
-# gone, or when the client is not past its pin.
+# program of the pinned release. Fail when it keeps none, or when the client is not past its
+# pin.
 kept_program() {
   local client=$1 pin installed program programs=()
   pin=$(pin_of "$client")
@@ -52,6 +52,11 @@ kept_program() {
   return 1
 }
 
+# Say, as the calling script, that the installed client $1 is not the version the table pins.
+past_pin() {
+  echo "${0##*/}: $1 $(version_of "$1" "$1") is installed, and the table admits $(pin_of "$1") alone."
+}
+
 # Succeed when the installed client $1 is the version the table pins; otherwise say how it
 # differs, as the calling script, and fail.
 at_pin() {
@@ -67,8 +72,7 @@ at_pin() {
     return 1
   fi
   if [[ $installed != "$pin" ]]; then
-    echo "$caller: $client $installed is installed, and the table admits $pin alone." \
-      "Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
+    echo "$(past_pin "$client") Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
     return 1
   fi
 }
@@ -76,22 +80,21 @@ at_pin() {
 # For a check that records nothing. As at_pin, but when the installed client $1 is past its
 # pin and the pinned release's program is still on disk, put that program first on PATH for
 # the calling script and all it starts, and say so: a branch whose launch profile was written
-# for the pinned release need not wait for the pin to move (#198). A check that records, and a
-# live run, use at_pin, since the launcher runs the installed client.
+# for the pinned release need not wait for the pin to move (#198). A check that records uses
+# at_pin, since the launcher runs the installed client, which admission.rs holds to the pin.
 pinned_first() {
-  local client=$1 pin installed program folder
+  local client=$1 pin program folder
   if ! program=$(kept_program "$client"); then
     # Handed back, so that the line the calling script says it stopped at is its own.
     at_pin "$client" || return 1
     return 0
   fi
   pin=$(pin_of "$client")
-  installed=$(version_of "$client" "$client")
+  # Said before PATH changes, while the installed client is still the first there.
+  echo "$(past_pin "$client") Checking with $pin, which is still on disk: $program"
   # Claude Code's file is named by its version, so a link gives it the client's name.
   folder=$PWD/target/tmp/pinned-clients/$client-$pin
   mkdir -p "$folder"
   ln -sfn "$program" "$folder/$client"
   PATH=$folder:$PATH
-  echo "${0##*/}: $client $installed is installed, and the table admits $pin alone." \
-    "Checking with $pin, which is still on disk: $program"
 }

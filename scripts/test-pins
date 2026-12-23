@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Cases for a client at its pin and past it (scripts/lib/pins.sh), on stand-in clients, a
 # stand-in Cargo and a home of its own: which program scripts/check-clients runs, when it
-# refuses, and what it records. Each stand-in writes down that it ran. It takes about a
-# second and builds nothing; scripts/check-workspace runs it.
+# refuses, and what it records; which one all that scripts/check-workspace starts would find;
+# and what scripts/check-pins says. Each stand-in writes down that it ran. It takes about two
+# seconds and builds nothing; scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -77,6 +78,12 @@ case_of() {
   stand_in claude "$work/bin/claude" "${pin[claude]}" installed
   stand_in codex "$work/bin/codex" "${pin[codex]}" installed
 }
+# Update the installed client $1 past its pin. With `kept`, its installer keeps the pinned
+# release's program.
+update() {
+  stand_in "$1" "$work/bin/$1" "${newer[$1]}" installed
+  [[ ${2:-} != kept ]] || stand_in "$1" "${kept[$1]}" "${pin[$1]}" kept
+}
 wrong() {
   echo "error: $name: $1; it printed:" >&2
   cat "$work/printed" >&2
@@ -112,8 +119,7 @@ for client in claude codex; do
 recorded $client"
 
   case_of "$client past its pin, the pinned program on disk"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
-  stand_in "$client" "${kept[$client]}" "${pin[$client]}" kept
+  update "$client" kept
   expect 0 scripts/check-clients "$client" --no-record
   expect_ran "kept $client ${pin[$client]}"
   expect_line "check-clients: $past Checking with ${pin[$client]}, which is still on disk: ${kept[$client]}"
@@ -125,20 +131,19 @@ recorded $client"
 
   # The launcher runs the installed client, so a record needs that one at its pin.
   case_of "$client past its pin, the pinned program on disk, in a run that records"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
-  stand_in "$client" "${kept[$client]}" "${pin[$client]}" kept
+  update "$client" kept
   expect 1 scripts/check-clients "$client"
   expect_ran ''
   expect_line "$refusal"
 
   case_of "$client past its pin, the pinned program gone"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
+  update "$client"
   expect 1 scripts/check-clients "$client" --no-record
   expect_ran ''
   expect_line "$refusal"
 
   case_of "$client past its pin, a program that is not the pinned one in its place"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
+  update "$client"
   stand_in "$client" "${kept[$client]}" "${pin[$client]}-alpha.2" kept
   expect 1 scripts/check-clients "$client" --no-record
   expect_ran ''
@@ -148,16 +153,14 @@ done
 # Codex's folders end in their target, so a name that starts as the pinned one's can be an
 # earlier release's, which comes first.
 case_of "codex past its pin, a pre-release kept beside the pinned program"
-stand_in codex "$work/bin/codex" "${newer[codex]}" installed
-stand_in codex "${kept[codex]}" "${pin[codex]}" kept
+update codex kept
 stand_in codex "${kept[codex]/0.5.0-/0.5.0-alpha.2-}" "${pin[codex]}-alpha.2" kept
 expect 0 scripts/check-clients codex --no-record
 expect_ran "kept codex ${pin[codex]}"
 
 case_of "both clients past their pins, the pinned programs on disk"
 for client in claude codex; do
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
-  stand_in "$client" "${kept[$client]}" "${pin[$client]}" kept
+  update "$client" kept
 done
 expect 0 scripts/check-clients all --no-record
 expect_ran "kept claude ${pin[claude]}
@@ -171,8 +174,7 @@ for client in claude codex; do
   past="check-workspace: $client ${newer[$client]} is installed, and the table admits ${pin[$client]} alone."
 
   case_of "$client past its pin in the workspace check, the pinned program on disk"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
-  stand_in "$client" "${kept[$client]}" "${pin[$client]}" kept
+  update "$client" kept
   expect 1 scripts/check-workspace
   expect_line "$past Checking with ${pin[$client]}, which is still on disk: ${kept[$client]}"
   expect_line "check-workspace: this change also runs: check-clients claude, check-clients codex"
@@ -180,7 +182,7 @@ for client in claude codex; do
     || wrong "what it starts finds '$(cat "$work/ran")'"
 
   case_of "$client past its pin in the workspace check, the pinned program gone"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
+  update "$client"
   expect 1 scripts/check-workspace
   expect_line "$past Move the pin first: docs/agents/clients.md#moving-a-pin"
   expect_ran ''
@@ -191,19 +193,20 @@ case_of "both clients at their pins, as a session starts"
 expect 0 scripts/check-pins
 [[ ! -s $work/printed ]] || wrong "it is not quiet"
 for client in claude codex; do
-  behind="check-pins: $client ${newer[$client]} is installed, and the table admits ${pin[$client]} alone. Move the pin first: docs/agents/clients.md#moving-a-pin"
+  past="check-pins: $client ${newer[$client]} is installed, and the table admits ${pin[$client]} alone."
 
   case_of "$client past its pin as a session starts, the pinned program on disk"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
-  stand_in "$client" "${kept[$client]}" "${pin[$client]}" kept
+  update "$client" kept
   expect 1 scripts/check-pins
-  expect_line "$behind"
-  expect_line "check-pins: put this right before a live run. A branch is checked with $client ${pin[$client]}, which is still on disk, so other work can go on."
+  expect_line "$past Move the pin before a live run: docs/agents/clients.md#moving-a-pin"
+  expect_line "check-pins: a branch is checked with $client ${pin[$client]}, which is still on disk, so other work can go on."
+  # Nothing else, such as a line that says to move the pin before any work.
+  [[ $(wc -l <"$work/printed") -eq 2 ]] || wrong "it says more than that"
 
   case_of "$client past its pin as a session starts, the pinned program gone"
-  stand_in "$client" "$work/bin/$client" "${newer[$client]}" installed
+  update "$client"
   expect 1 scripts/check-pins
-  expect_line "$behind"
+  expect_line "$past Move the pin first: docs/agents/clients.md#moving-a-pin"
   expect_line "check-pins: put this right before a live run, and before work that changes a source of $client's check, listed in scripts/check-workspace: without the pinned program, such a branch cannot be checked. Other work can go on."
 done
 

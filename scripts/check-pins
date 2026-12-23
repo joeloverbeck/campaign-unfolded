@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Say which installed client is not at the version the table pins, and what waits for that,
 # before work starts: when the pinned release's program is gone too, scripts/check-workspace
-# refuses the client, but only at the end. In #151's session the pin was behind from the
-# start, and that showed after the reviews. .claude/settings.json runs this as each Claude
-# Code session starts, and the implement skill names it for the others.
+# refuses the client, but it runs only once the work is done. In #151's session the pin was
+# behind from the start, and that showed after the reviews. .claude/settings.json runs this
+# as each Claude Code session starts, and the implement skill names it for the others.
 #
 # It prints nothing when each installed client is at its pin. Exit 1: one is not.
 set -Eeuo pipefail
@@ -16,12 +16,13 @@ source scripts/lib/pins.sh
 off=false
 for client in claude codex; do
   command -v "$client" > /dev/null || continue
-  at_pin "$client" 2>&1 && continue
-  off=true
   if kept_program "$client" > /dev/null; then
-    echo "check-pins: put this right before a live run. A branch is checked with $client" \
-      "$(pin_of "$client"), which is still on disk, so other work can go on."
-  else
+    off=true
+    echo "$(past_pin "$client") Move the pin before a live run: docs/agents/clients.md#moving-a-pin"
+    echo "check-pins: a branch is checked with $client $(pin_of "$client"), which is still on" \
+      "disk, so other work can go on."
+  elif ! at_pin "$client" 2>&1; then
+    off=true
     echo "check-pins: put this right before a live run, and before work that changes a source" \
       "of $client's check, listed in scripts/check-workspace: without the pinned program," \
       "such a branch cannot be checked. Other work can go on."

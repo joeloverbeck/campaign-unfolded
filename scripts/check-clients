@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Check the installed clients with the launch profiles this checkout's table gives their
-# seats, against a stand-in model on 127.0.0.1, and record each client whose checks pass.
+# Check the pinned clients with the launch profiles this checkout's table gives their seats,
+# against a stand-in model on 127.0.0.1, and record each client whose checks pass.
 # The launcher plays no client until its record matches the installed version and the
 # current launch profile. The checks spend no quota and use none of the owner's sign-ins:
 # see docs/runbooks/pinned-claude-check.md for Claude Code, and "Checking the Codex profile"
@@ -53,7 +53,7 @@ logs=target/tmp/check-clients
 mkdir -p "$logs"
 cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
 
-# Key a pass by the exact clean Git tree and installed client version. A dirty tree, a
+# Key a pass by the exact clean Git tree and the version of the client checked. A dirty tree, a
 # shortened Codex wait block, or a missing client is never cached.
 cache_key() {
   local client=$1
@@ -92,10 +92,10 @@ passes() {
 }
 
 failed=()
-admits=pinned_first
-if [[ $record -eq 1 ]]; then admits=at_pin; fi
+pin_check=pinned_first
+if [[ $record -eq 1 ]]; then pin_check=at_pin; fi
 for client in "${clients[@]}"; do
-  if ! "$admits" "$client"; then
+  if ! "$pin_check" "$client"; then
     failed+=("$client")
     continue
   fi
