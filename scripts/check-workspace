@@ -74,38 +74,15 @@ if ((${#extra[@]})); then
   echo "check-workspace: this change also runs: ${also:2}"
 fi
 
-# Each test ends the agent-seat windows it starts. One that leaks them leaves GPU memory held
-# in the session's memory scope, and they ignore SIGTERM (#105's review). The windows of this
-# checkout's programs already running are noted here, so that only those this run left are
-# ended at its end.
+# The agent-seat windows of this checkout's programs already running are noted here, so that
+# only those this run left are ended at its end.
+# shellcheck source=SCRIPTDIR/lib/left-windows.sh
+source scripts/lib/left-windows.sh
 target=$(cargo metadata --locked --no-deps --format-version 1 | grep -o '"target_directory":"[^"]*"' | cut -d'"' -f4)
-agent_seat_windows() {
-  local pid
-  for pid in $(pgrep -x campaign-window || true); do
-    if [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == "$target"/* ]] &&
-      tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qx -- '--agent-seat'; then
-      echo "$pid"
-    fi
-  done
-}
-running_before=$(agent_seat_windows)
-left_running() {
-  comm -13 <(sort <<<"$running_before") <(agent_seat_windows | sort)
-}
-# End the windows this run left, and fail when there were any.
-end_left_windows() {
-  local left _
-  for _ in 1 2 3 4 5; do
-    [[ -z $(left_running) ]] && return 0
-    sleep 1
-  done
-  left=$(left_running)
-  [[ -n $left ]] || return 0
-  # shellcheck disable=SC2086
-  kill -KILL $left 2>/dev/null || true
-  echo "error: the tests left agent-seat windows running, now ended: $(tr '\n' ' ' <<<"$left")" >&2
-  return 1
-}
+running_before=$(agent_seat_windows "$target")
+if [[ -n $running_before ]]; then
+  echo "check-workspace: agent-seat windows already running, left alone: ${running_before//$'\n'/ }. One may be a sitting's: its --launch and --socket tell. One that a stopped test left ignores a TERM, and kill -KILL ends it."
+fi
 
 # The docs too, since the agent runs this check before a merge: a paragraph that check-docs
 # refuses would have passed here, and no agent page said to run it (#152). Hosted CI runs it
@@ -125,9 +102,10 @@ git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake
 scripts/test-compare-variables
 
 # The cases of running two parts at once (#162), and of splitting the tests in two (#183),
-# as the tests below run.
+# as the tests below run, and of ending the windows they leave.
 scripts/test-side-by-side
 scripts/test-set-apart
+scripts/test-left-windows
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
@@ -165,7 +143,7 @@ scripts/test-mutate
 source scripts/lib/side-by-side.sh
 # Once a part has failed: the last line names it, after what the sweep says too.
 exit_for_failed_parts() {
-  end_left_windows || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
+  end_left_windows "$target" "$running_before" || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
   exit 1
 }
 if [[ " ${changed[*]} " == *" codex "* ]]; then
@@ -213,7 +191,7 @@ if $real_window; then
   scripts/real-window
 fi
 
-end_left_windows || exit 1
+end_left_windows "$target" "$running_before" || exit 1
 step ''
 
 echo "check-workspace: $steps"

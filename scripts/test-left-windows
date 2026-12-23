@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Cases for scripts/lib/left-windows.sh, on stand-in windows: that a window which started
+# itself again through /proc/self/exe, as the agent seat does, is found and ended, and that
+# what is no such window, or ran before, is left alone. It takes about eight seconds and builds
+# nothing; scripts/check-workspace runs it.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=SCRIPTDIR/lib/left-windows.sh
+source scripts/lib/left-windows.sh
+work=$(realpath "$(mktemp -d)")
+started=()
+trap 'kill -KILL "${started[@]}" 2>/dev/null || true; rm -rf "${work:?}"' EXIT
+failed=false
+wrong() {
+  echo "error: $1" >&2
+  failed=true
+}
+# Whether process $1 runs: one that ended and is not collected yet has no program.
+runs() {
+  [[ -e /proc/$1/exe ]]
+}
+
+mkdir -p "$work/target/debug" "$work/elsewhere"
+for folder in target/debug elsewhere; do
+  cp -- "$(command -v bash)" "$work/$folder/campaign-window"
+done
+mkfifo "$work/never"
+# What a stand-in does: it ignores a TERM, as the seat does, and waits for $1 seconds, or for
+# a line that never comes.
+# shellcheck disable=SC2016
+waits='trap "" TERM; echo >"$2"; read -r ${1:+-t "$1"} _ <>"$3" || :; exit'
+
+# Start the program in the folder $1 as `exe`, for $2 seconds or for good, with the arguments
+# $3..., and leave its process in `window`.
+start() {
+  local folder=$1 seconds=$2 ready="$work/ready.${#started[@]}"
+  shift 2
+  # shellcheck disable=SC2016
+  "$work/$folder/campaign-window" -c 'exec /proc/self/exe -c "$0" "$@"' \
+    "$waits" window "$seconds" "$ready" "$work/never" "$@" &
+  window=$!
+  # Or this shell would say that it was killed.
+  disown "$window"
+  started+=("$window")
+  for _ in {1..50}; do
+    [[ ! -e $ready ]] || break
+    sleep 0.1
+  done
+  [[ $(cat "/proc/$window/comm") == exe ]] \
+    || wrong "a stand-in is named $(cat "/proc/$window/comm"), not exe as the seat's window is"
+}
+
+start target/debug '' --launch x --agent-seat --seat-size 1280x720
+before=$window
+start target/debug '' --launch x
+start target/debug '' --launch x --agent-seated
+start elsewhere '' --launch x --agent-seat
+found=$(agent_seat_windows "$work/target")
+[[ $found == "$before" ]] || wrong "agent_seat_windows found '$found' and not the window $before alone"
+
+end_left_windows "$work/target" "$before" 2>"$work/said" \
+  || wrong "end_left_windows failed with no window left: $(cat "$work/said")"
+
+start target/debug 1 --agent-seat
+end_left_windows "$work/target" "$before" 2>"$work/said" \
+  || wrong "end_left_windows did not wait for a window that ended by itself: $(cat "$work/said")"
+
+start target/debug '' --launch x --agent-seat
+left=$window
+if end_left_windows "$work/target" "$before" 2>"$work/said"; then
+  wrong "end_left_windows passed with the window $left left"
+fi
+grep -qxF "error: the tests left agent-seat windows running, now ended: $left" "$work/said" \
+  || wrong "end_left_windows did not name the window $left: $(cat "$work/said")"
+for _ in {1..20}; do
+  runs "$left" || break
+  sleep 0.1
+done
+if runs "$left"; then wrong "end_left_windows left the window $left running"; fi
+for window in "${started[@]:0:4}"; do
+  runs "$window" || wrong "end_left_windows ended the process $window, which was not the run's window"
+done
+
+if $failed; then exit 1; fi
+echo "test-left-windows: passed"
