@@ -96,7 +96,17 @@ home_root=/home
 users_root=/Users
 
 # 1. Clean baseline passes.
-expect_check 'clean baseline' 0 'check-docs: passed'
+expect_check 'clean baseline' 0
+if [[ $(tail -n 1 "$log") == 'check-docs: passed' ]]; then
+    echo 'PASS its last line says that it passed'
+else
+    echo "FAIL its last line is '$(tail -n 1 "$log")', not 'check-docs: passed'" >&2
+    failures=$((failures + 1))
+fi
+# Lychee runs last. xargs ends with 123 when it fails.
+printf '[gone](gone.md)\n' >"$checkout/$docs_dir/broken-link.md"
+expect_check 'broken link refused' 123 'gone.md' '!check-docs: passed'
+rm -- "$checkout/$docs_dir/broken-link.md"
 
 # 2. Boundary near-misses stay quiet (relative paths, host/folder prefixes, missing trailing slash).
 cat >"$checkout/$art_dir/near-misses.txt" <<EOF

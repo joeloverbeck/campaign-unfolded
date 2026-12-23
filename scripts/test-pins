@@ -190,12 +190,16 @@ for client in claude codex; do
 done
 
 # A change to a script that decides how a client is checked runs that client's check too:
-# #162 merged without the Codex check, since such a script was missing from the lists. Expect
+# #162 merged without the Codex check, since such a script was missing from the lists. What
+# scripts/check-clients sources is read from it, so that a part added there is asked for too;
+# a script that only scripts/check-workspace uses for a check is named here by hand. Expect
 # scripts/check-workspace to say that a branch which changes scripts/$1 also runs $2.
 expect_also() {
   local also
   case_of "a branch that changes scripts/$1"
   in_checkout git checkout -q -- .
+  # A file that is not there would be added, and no list asks for a new file.
+  [[ -f $checkout/scripts/$1 ]] || wrong "there is no scripts/$1"
   echo '# A change.' >>"$checkout/scripts/$1"
   expect 1 scripts/check-workspace
   also=$(sed -n 's/^check-workspace: this change also runs: //p' "$work/printed")
@@ -204,7 +208,11 @@ expect_also() {
   [[ -s $work/ran ]] || wrong "it stopped before it could say"
 }
 expect_also check-clients "check-clients claude, check-clients codex"
-expect_also lib/pins.sh "check-clients claude, check-clients codex"
+mapfile -t parts < <(sed -nE 's/^[[:space:]]*source scripts\///p' scripts/check-clients)
+[[ ${#parts[@]} -gt 0 ]] || wrong "scripts/check-clients sources nothing that this can read"
+for part in "${parts[@]}"; do
+  expect_also "$part" "check-clients claude, check-clients codex"
+done
 expect_also lib/side-by-side.sh "check-clients codex"
 expect_also check-docs ""
 
