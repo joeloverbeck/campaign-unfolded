@@ -2703,6 +2703,23 @@ impl Seat {
         }
     }
 
+    /// Change the window's size with F11, or its look with the sitting panel's control named
+    /// by `change`: the window's response once it has settled, changed.
+    fn changes(&self, change: &str) -> Value {
+        let shows = |response: &Value| {
+            let viewport = response["table"]["viewport"].clone();
+            (look_of(response), viewport)
+        };
+        let before = self.settled();
+        let changed = if change == "F11" {
+            self.keys(change)
+        } else {
+            self.looks(change)
+        };
+        assert_ne!(shows(&before), shows(&changed), "{change}");
+        changed
+    }
+
     /// Give the note at `place`, of one line, focus with the caret before its words.
     fn takes_up_note(&self, place: usize) {
         self.presses_in_composer(&format!("journal:note:{place}"));
@@ -2833,17 +2850,7 @@ fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_chan
         let mut text = String::new();
         let mut folds = 0;
         for change in changes {
-            let before = seat.settled();
-            let changed = if change == "F11" {
-                seat.keys(change)
-            } else {
-                seat.looks(change)
-            };
-            let shows = |response: &Value| {
-                let viewport = response["table"]["viewport"].clone();
-                (look_of(response), viewport)
-            };
-            assert_ne!(shows(&before), shows(&changed), "{change}");
+            let changed = seat.changes(change);
             // The folded panel is shut again, to be opened for the next change.
             if journal_layout(&changed)["folded"] == true {
                 folds += 1;
@@ -2873,6 +2880,93 @@ fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_chan
         assert_eq!(note_texts(&begun)[1..], [""], "{size}");
         assert_eq!(folds, if size == "1280x720" { 2 } else { 0 }, "{size}");
     }
+}
+
+#[test]
+fn a_note_has_its_caret_back_where_it_was_after_the_look_or_the_size_changes_under_a_selection() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Each group of changes stands under one selection, and together they leave the window as
+    // it was, for the next way of ending one.
+    let looks: [&[&str]; 3] = [
+        &["theme-light"],
+        &["text-larger"],
+        &["theme-dark", "text-smaller"],
+    ];
+    let screens: [&[&str]; 2] = [&["F11"], &["F11"]];
+    // In the smallest window a larger text folds the journal, as in the test above.
+    for (size, groups) in [
+        ("1280x720", looks.to_vec()),
+        ("1920x1080", [&looks[..], &screens].concat()),
+    ] {
+        let moment = Moment::opening(size);
+        let seat = &moment.seat;
+        composer_has(seat, "say");
+        seat.presses_in_composer("journal:write");
+        seat.types("journal:note:0", "wheel");
+        seat.takes_up_note(0);
+        let mut text = String::new();
+        let mut folds = 0;
+        for end in ["keep", "copy", "Escape"] {
+            for group in &groups {
+                let across = format!("{end:?} after {group:?} at {size}");
+                let words = selection(&seat.selects_words(1))["words"].clone();
+                for change in *group {
+                    let mut changed = seat.changes(change);
+                    if journal_layout(&changed)["folded"] == true {
+                        folds += 1;
+                        changed = seat.presses("sitting");
+                    }
+                    assert_eq!(selection(&changed)["words"], words, "{across}");
+                }
+                match end {
+                    "keep" => drop(seat.presses_in_composer("selection:keep")),
+                    "copy" => {
+                        let copied = seat.presses_in_composer("selection:copy");
+                        assert_eq!(selection(&copied)["copied"]["words"], words, "{across}");
+                        seat.keys("Escape");
+                    }
+                    _ => drop(seat.keys("Escape")),
+                }
+                assert!(selection(&seat.settled())["entry"].is_null(), "{across}");
+                seat.types_on("lied ");
+                text.push_str("lied ");
+                seat.writes_on_in_the_note(0, &format!("{text}wheel"), &across);
+            }
+        }
+        // Folded at the larger text, in both themes, for each way of ending a selection.
+        assert_eq!(folds, if size == "1280x720" { 6 } else { 0 }, "{size}");
+    }
+}
+
+#[test]
+fn a_note_of_one_line_that_larger_text_wraps_shows_whole_without_another_input() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::opening("1920x1080");
+    let seat = &moment.seat;
+    composer_has(seat, "say");
+    let height = |response: &Value| rect(&journal_layout(response)["notes"][0]["at"])[3];
+    // As many words as one line takes.
+    seat.presses_in_composer("journal:write");
+    let line = height(&seat.types("journal:note:0", "so"));
+    let wrapped = (0..40).any(|_| height(&seat.types("journal:note:0", " so")) > line);
+    assert!(wrapped, "Forty words more took no second line");
+    for _ in 0..3 {
+        seat.keys("Backspace");
+    }
+    seat.presses_in_composer(WORDS);
+    assert_eq!(height(&seat.settled()), line);
+
+    let larger = seat.looks("text-larger");
+    assert!(
+        height(&larger) > 1.5 * line,
+        "The note shows both its lines"
+    );
+    seat.advances(30);
+    assert_eq!(height(&seat.settled()), height(&larger));
 }
 
 #[test]

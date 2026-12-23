@@ -1011,7 +1011,8 @@ struct Shape {
 /// Draw the page again whenever the window's look or width, the fold, the notes read or
 /// taken away, or the journal's trouble change, keeping focus on the note or control that had
 /// it; and add the notes kept or begun since at its end. A journal that folds with the focus
-/// in it stands open over the conversation, so the owner writes on.
+/// in it, or while a selection made from a note holds the keyboard, stands open over the
+/// conversation, so the owner writes on.
 #[allow(clippy::too_many_arguments)] // A Bevy system: its parameters are what it reads and draws.
 fn page(
     mut commands: Commands,
@@ -1026,6 +1027,8 @@ fn page(
     mut fields: Query<(Entity, &NoteField, &mut EditableText)>,
     named: Query<&Named>,
     in_page: InPage,
+    selection: Res<Selection>,
+    notes: Query<(), With<NoteField>>,
     mut focus: ResMut<InputFocus>,
     mut drawn: Local<Option<Shape>>,
 ) {
@@ -1035,7 +1038,7 @@ fn page(
         .as_ref()
         .and_then(|before| before.sides)
         .is_some_and(|sides| !sides.folded);
-    if folded && stood && in_page.holds(&focus) {
+    if folded && stood && (in_page.holds(&focus) || selection.began_in_journal(&notes)) {
         journal.open = true;
     }
     // Unfolded, the journal stands in its place, and nothing is open over the conversation.
@@ -1075,7 +1078,7 @@ fn page(
                 spawned.push((*id, draw.note(list, place, *id, note, ruled, &shown)));
             }
         });
-        give_focus(&mut journal, &mut focus, &spawned, None, &mut commands);
+        give_focus(&mut journal, &mut focus, &spawned, None);
         return;
     }
     // The notes stay scrolled as far as they were, at the scale they are drawn at now.
@@ -1087,17 +1090,22 @@ fn page(
     });
     *drawn = Some(now);
     journal.added.clear();
-    // The note with focus keeps it, with its caret where it was and the keys of this frame
-    // that wait in its field.
+    // The note with focus keeps it.
     let focused = focus
         .get()
-        .and_then(|entity| fields.get_mut(entity).ok())
-        .map(|(_, field, mut text)| (field.0, std::mem::take(&mut *text)));
+        .and_then(|entity| fields.get(entity).ok())
+        .map(|(_, field, _)| field.0);
     // So does "Undo" or the line that starts a note, by its name.
     let held = focus
         .get()
         .filter(|_| focused.is_none() && in_page.holds(&focus))
         .and_then(|entity| Some((entity, named.get(entity).ok()?.0.clone())));
+    // Each note keeps its caret where it was, and the keys of this frame that wait in its
+    // field: the one a selection in the conversation was made from has focus again later.
+    let written: Vec<(u64, EditableText)> = fields
+        .iter_mut()
+        .map(|(_, field, mut text)| (field.0, std::mem::take(&mut *text)))
+        .collect();
     commands.entity(*page).despawn_related::<Children>();
     // Its line stays in sight where it was: a note that moves takes it elsewhere.
     if focused.is_some() && journal.caret_shows {
@@ -1162,7 +1170,12 @@ fn page(
         }
         (spawned, undo) = draw.journal(page, journal_now, &shown, spined, scrolled);
     });
-    give_focus(&mut journal, &mut focus, &spawned, focused, &mut commands);
+    for (id, was) in written {
+        if let Some((_, entity)) = spawned.iter().find(|(drawn, _)| *drawn == id) {
+            write_on(*entity, was, &mut commands);
+        }
+    }
+    give_focus(&mut journal, &mut focus, &spawned, focused);
     // The note deleted from the keyboard leaves the focus to its line's "Undo".
     if std::mem::take(&mut journal.focus_undo)
         && let Some(undo) = undo
@@ -1187,14 +1200,29 @@ fn page(
     }
 }
 
+/// Go on in the note's new field `entity` from its field before, `was`: its caret and the keys
+/// that waited in it.
+fn write_on(entity: Entity, mut was: EditableText, commands: &mut Commands) {
+    // Its lines were laid out for the field before: `fit` waits until they are again.
+    was.editor.set_width(None);
+    commands
+        .entity(entity)
+        .queue(move |mut field: EntityWorldMut| {
+            if let Some(mut text) = field.get_mut::<EditableText>() {
+                text.editor = was.editor;
+                text.pending_edits = was.pending_edits;
+                text.pending_paste = was.pending_paste;
+            }
+        });
+}
+
 /// Give focus to the note that is to have it, among those just drawn, or back to the one
-/// that had it, whose field was `focused`, with its caret and the keys that waited in it.
+/// that had it, `focused`.
 fn give_focus(
     journal: &mut Journal,
     focus: &mut InputFocus,
     spawned: &[(u64, Entity)],
-    focused: Option<(u64, EditableText)>,
-    commands: &mut Commands,
+    focused: Option<u64>,
 ) {
     if let Some(id) = journal.focus_next
         && let Some((_, entity)) = spawned.iter().find(|(drawn, _)| *drawn == id)
@@ -1203,22 +1231,11 @@ fn give_focus(
         journal.focus_next = None;
         return;
     }
-    let Some((id, was)) = focused else {
+    let Some(id) = focused else {
         return;
     };
     match spawned.iter().find(|(drawn, _)| *drawn == id) {
-        Some((_, entity)) => {
-            focus.set(*entity, FocusCause::Navigated);
-            commands
-                .entity(*entity)
-                .queue(move |mut field: EntityWorldMut| {
-                    if let Some(mut text) = field.get_mut::<EditableText>() {
-                        text.editor = was.editor;
-                        text.pending_edits = was.pending_edits;
-                        text.pending_paste = was.pending_paste;
-                    }
-                });
-        }
+        Some((_, entity)) => focus.set(*entity, FocusCause::Navigated),
         None => focus.clear(),
     }
 }
@@ -1373,8 +1390,7 @@ struct Writing {
 /// to it, scroll the notes as far as brings the line with the caret wholly into sight, and no
 /// further. Until the owner does so again they are the wheel's, wherever the caret is. A
 /// selection in the conversation holds the keyboard for a while, and the note that then has it
-/// back is where the owner was, not one they went to, though it was drawn again meanwhile with
-/// its caret at its end.
+/// back is where the owner was, not one they went to.
 ///
 /// A field grows to its new lines a frame after they are written, and the notes scroll a frame
 /// after they are told to, so this draws on until the line is there. It waits while the
@@ -1388,7 +1404,6 @@ fn bring(
     notes: Query<(), With<NoteField>>,
     fields: Query<
         (
-            Entity,
             &NoteField,
             &EditableText,
             &TextLayoutInfo,
@@ -1399,45 +1414,33 @@ fn bring(
     >,
     mut lists: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<NotesList>>,
     pointers: Query<&PointerPressState>,
-    mut seen: Local<Option<(Entity, Writing)>>,
-    mut held: Local<bool>,
+    mut seen: Local<Option<Writing>>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     if selection.began_in_journal(&notes) {
-        *held = true;
         journal.bringing = false;
         return;
     }
     let written = focus.get().and_then(|entity| fields.get(entity).ok());
-    let now = written.map(|(entity, field, text, ..)| {
+    let now = written.map(|(field, text, ..)| {
         let selection = text.editor.raw_selection();
-        let writing = Writing {
+        Writing {
             note: field.0,
             text: text.value().to_string(),
             selected: [selection.anchor(), selection.focus()],
-        };
-        (entity, writing)
-    });
-    let held = std::mem::take(&mut *held);
-    let moved = match (&*seen, &now) {
-        (Some((was, before)), Some((is, now))) => {
-            let drawn_again = held && was != is && before.note == now.note;
-            before != now && !drawn_again
         }
-        (None, None) => false,
-        _ => true,
-    };
-    *seen = now;
-    if moved {
+    });
+    if *seen != now {
+        *seen = now;
         journal.bringing = written.is_some();
     }
-    let Some((_, _, text, laid, node, transform)) = written else {
+    let Some((_, text, laid, node, transform)) = written else {
         return;
     };
     let waits = pointers.iter().any(PointerPressState::is_primary_pressed);
     let fitted =
         |text: &EditableText| lines(text).is_some_and(|now| text.visible_lines == Some(now));
-    if !fields.iter().all(|(_, _, text, ..)| fitted(text)) {
+    if !fields.iter().all(|(_, text, ..)| fitted(text)) {
         if journal.bringing && !waits {
             redraw.write(RequestRedraw);
         }
@@ -2146,6 +2149,7 @@ mod tests {
         app.add_plugins(AssetPlugin::default())
             .init_asset::<Image>()
             .init_asset::<Font>()
+            .init_resource::<Selection>()
             .add_systems(Update, page.after(keys))
             .add_systems(Last, collect);
         Faces::add(&mut app);
