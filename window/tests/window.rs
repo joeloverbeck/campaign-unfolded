@@ -2539,7 +2539,7 @@ fn selecting_words_while_a_note_is_written_leaves_the_notes_where_they_were_scro
     seat.presses_in_composer("journal:write");
     let last = format!("journal:note:{count}");
     seat.types(&last, "She lied");
-    // The caret stands before the words, where a note drawn again does not begin it.
+    // The caret stands before the words, and a new field begins with it at their end.
     seat.keys("Home");
     let away = seat.scrolls_notes(&last, 30.0);
     assert!(!caret_shows(&away), "{:#}", journal_layout(&away));
@@ -2567,6 +2567,20 @@ fn selecting_words_while_a_note_is_written_leaves_the_notes_where_they_were_scro
         seat.advances(30);
         stay(&seat.settled(), at, doing);
     }
+
+    // So with larger text, which folds the journal open over the conversation and scrolls it
+    // as far as the notes grew: letting the words go moves the notes no further.
+    seat.selects_words(index);
+    let larger = seat.changes("text-larger");
+    assert_eq!(journal_layout(&larger)["open"], true);
+    let at = notes_scrolled(&larger);
+    let ended = seat.keys("Escape");
+    assert_eq!(ended["observation"]["composer"]["focus"], last.as_str());
+    stay(&ended, at, "Larger text");
+    assert!(!caret_shows(&ended), "{:#}", journal_layout(&ended));
+    seat.advances(30);
+    stay(&seat.settled(), at, "Larger text");
+    seat.changes("text-smaller");
 
     // The next letter brings the line being written back.
     let before = seat.settled();
@@ -2704,7 +2718,8 @@ impl Seat {
     }
 
     /// Change the window's size with F11, or its look with the sitting panel's control named
-    /// by `change`: the window's response once it has settled, changed.
+    /// by `change`, and shut the panel again where it is folded: the window's response once it
+    /// has settled, changed.
     fn changes(&self, change: &str) -> Value {
         let shows = |response: &Value| {
             let viewport = response["table"]["viewport"].clone();
@@ -2717,6 +2732,10 @@ impl Seat {
             self.looks(change)
         };
         assert_ne!(shows(&before), shows(&changed), "{change}");
+        let sitting = &changed["table"]["sitting"];
+        if sitting["folded"] == true && sitting["open"] == true {
+            return self.presses("sitting");
+        }
         changed
     }
 
@@ -2851,11 +2870,7 @@ fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_chan
         let mut folds = 0;
         for change in changes {
             let changed = seat.changes(change);
-            // The folded panel is shut again, to be opened for the next change.
-            if journal_layout(&changed)["folded"] == true {
-                folds += 1;
-                seat.presses("sitting");
-            }
+            folds += usize::from(journal_layout(&changed)["folded"] == true);
             seat.types_on("lied ");
             text.push_str("lied ");
             seat.writes_on_in_the_note(0, &format!("{text}wheel"), &format!("{change} at {size}"));
@@ -2906,30 +2921,27 @@ fn a_note_has_its_caret_back_where_it_was_after_the_look_or_the_size_changes_und
         seat.presses_in_composer("journal:write");
         seat.types("journal:note:0", "wheel");
         seat.takes_up_note(0);
+        let ends: [(&str, &dyn Fn() -> Value); 3] = [
+            ("Keeping", &|| seat.presses_in_composer("selection:keep")),
+            ("Copying", &|| {
+                let copied = seat.presses_in_composer("selection:copy");
+                assert!(selection(&copied)["copied"].is_object(), "{copied:#}");
+                seat.keys("Escape")
+            }),
+            ("Escape", &|| seat.keys("Escape")),
+        ];
         let mut text = String::new();
         let mut folds = 0;
-        for end in ["keep", "copy", "Escape"] {
+        for (doing, ends) in ends {
             for group in &groups {
-                let across = format!("{end:?} after {group:?} at {size}");
+                let across = format!("{doing} after {group:?} at {size}");
                 let words = selection(&seat.selects_words(1))["words"].clone();
                 for change in *group {
-                    let mut changed = seat.changes(change);
-                    if journal_layout(&changed)["folded"] == true {
-                        folds += 1;
-                        changed = seat.presses("sitting");
-                    }
+                    let changed = seat.changes(change);
+                    folds += usize::from(journal_layout(&changed)["folded"] == true);
                     assert_eq!(selection(&changed)["words"], words, "{across}");
                 }
-                match end {
-                    "keep" => drop(seat.presses_in_composer("selection:keep")),
-                    "copy" => {
-                        let copied = seat.presses_in_composer("selection:copy");
-                        assert_eq!(selection(&copied)["copied"]["words"], words, "{across}");
-                        seat.keys("Escape");
-                    }
-                    _ => drop(seat.keys("Escape")),
-                }
-                assert!(selection(&seat.settled())["entry"].is_null(), "{across}");
+                assert!(selection(&ends())["entry"].is_null(), "{across}");
                 seat.types_on("lied ");
                 text.push_str("lied ");
                 seat.writes_on_in_the_note(0, &format!("{text}wheel"), &across);

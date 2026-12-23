@@ -1100,8 +1100,8 @@ fn page(
         .get()
         .filter(|_| focused.is_none() && in_page.holds(&focus))
         .and_then(|entity| Some((entity, named.get(entity).ok()?.0.clone())));
-    // Each note keeps its caret where it was, and the keys of this frame that wait in its
-    // field: the one a selection in the conversation was made from has focus again later.
+    // Each note drawn again keeps its caret where it was, and the keys of this frame that wait
+    // in its field: the one a selection in the conversation was made from has focus again later.
     let written: Vec<(u64, EditableText)> = fields
         .iter_mut()
         .map(|(_, field, mut text)| (field.0, std::mem::take(&mut *text)))
@@ -1390,7 +1390,7 @@ struct Writing {
 /// to it, scroll the notes as far as brings the line with the caret wholly into sight, and no
 /// further. Until the owner does so again they are the wheel's, wherever the caret is. A
 /// selection in the conversation holds the keyboard for a while, and the note that then has it
-/// back is where the owner was, not one they went to.
+/// back, with its caret where it was, is where the owner was, not one they went to.
 ///
 /// A field grows to its new lines a frame after they are written, and the notes scroll a frame
 /// after they are told to, so this draws on until the line is there. It waits while the
