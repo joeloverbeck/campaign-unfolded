@@ -21,7 +21,7 @@ Release acceptance requires evidence for each case below. At founding, all 32 ca
 | AC-13 | Spatial legality | Test blocked movement, unreachable targets, relevant range/cover and unknown exits. Both UI and MCP reject the same illegal actions. |
 | AC-14 | Social/PC conflict | Resolve disagreement, withheld information and a supported contested PC action without assuming a human leader or overriding a PC's voluntary response. |
 | AC-15 | Initiative and reactions | A faster connection cannot bypass another seat's pending defense/reaction. Late stale submissions are rejected with a legal resynchronization path. |
-| AC-16 | Independent scenes | Run a split party with a later interaction. Fictional times synchronize and one branch does not retroactively invalidate the other's unmade choices. |
+| AC-16 | Independent scenes | Run a split party with a later interaction. Fictional times synchronize and one branch does not retroactively invalidate the other's unmade choices. Each seat receives only what its character perceives. Two runs that differ only where a character cannot perceive it look the same to that character's seat, in its refusals, counts, wakes and restarts too. |
 | AC-17 | Death and replacement | A legal lethal result persists across reload; no hidden rescue occurs. Deceased identity/history remains; replacement creation obeys CHAR-05. |
 | AC-18 | Session-bound mechanics | Pause/resume repeatedly and replace a client. No per-session reset or award occurs until a genuine mechanical session closes, and closure is applied once. |
 | AC-19 | Seat handover | Switch human-to-agent and agent-to-human around pending work. Old credentials cannot act; new controllers receive only the correct history. |

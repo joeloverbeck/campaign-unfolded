@@ -106,6 +106,23 @@ Inspected on 16 December 2026 for [the sitting and its journal](playing.md#a-sit
 
 Bevy's `EditableText` has a read-only mode that allows selection and copying without edits. Nobody has tried it here.
 
+### Reuse for each character's perspective
+
+Inspected on 23 December 2026 for [each character's perspective](playing.md#each-characters-perspective), at each checkout's `origin/main`. Nothing was run, and open issues, unmerged branches and most native-window tests were not read. No checkout shares a mechanism for who may know what, and none decides by place who sees or hears something, so Campaign builds both. It keeps its own rule that an event names its audience when it is recorded.
+
+No test found treats a counter, a revision, a wake or a delay as something that tells a seat too much. Campaign needs a test of its own for that: two sittings, the same in one seat's place and different elsewhere, must give that seat the same answers, refusals, counts and wakes, also after a restart and a handover.
+
+| Checkout and inspected commit | Behavior traced and decision for this spec |
+| --- | --- |
+| unfolded-tabletop `00fb846bba163dfc414c080a9d9db202cb907384` | `agent-players/src/seats.rs` leaves out, by its own words, “what is hidden from whom”, and the game supplies each wait's news. Its seats still fit. A game's revision changes with every choice, so it can tell a seat that something happened. Trace what Campaign passes on. |
+| poker-unfolded `96ea64b9d3e810fdff70b8d31c7342e9bd04c509` | `tests/game/own_view.rs` changes everything a member cannot know and requires an equal view, and its detector is tried on planted leaks. Follow this pattern. |
+| arkham-unfolded `7401b9447f3ca7f86da3a648335660956b7906df` | `tests/partners.rs` requires that a hidden card is refused exactly as one that does not exist. The partner's view is built field by field. Follow both. |
+| netrunner-unfolded `6c4047cd4ea1921b830ee3f2ff07d8613468d237` | The history is worded for each viewer when something happens, and each viewer gets an entry. Campaign leaves the entry out, because an entry would say that something happened. |
+| baseball-highlights-unfolded `c2895bfee2720262c25666f4ea200c7c163858c7` | A test searches refusals for hidden facts as well as answers. Follow it. |
+| cuba-libre-unfolded `9b319fa4c3aac6b0300f65fd3d95ed8c1cea6325` | A test holds a list of the field names a faction's seat may be given. |
+| between-tides-unfolded `77035cf72b0a4018b0bdb8edab2cfc72e5a55369` | The view is taken apart without a rest pattern, so a new field cannot pass unnoticed. |
+| mudsong `a65d4caca1bc97e401651cbe462677309d228a34` | Nothing to reuse for this spec. |
+
 ## Local MCP and command contract
 
 Use a seat-bound local stdio MCP bridge connecting to the campaign server through a private local transport as the initial design. Standard stdio is supported by MCP; a localhost HTTP variant is optional and requires its own access protections. [S20](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

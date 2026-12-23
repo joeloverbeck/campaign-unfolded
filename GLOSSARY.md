@@ -38,11 +38,28 @@ _Avoid_: session, which is an agent client's
 The owner's own notes from playing one character in one campaign, kept across **sittings** and seen by nobody else at the table.
 _Avoid_: diary
 
+### Who perceives what
+
+**Place**
+
+Where characters can ordinarily see and hear each other, as the GM decides. A player character is always in one place.
+_Avoid_: location, room
+
+**Perspective**
+
+What one character perceives, and so all of what happens in the fiction that their **seat** is given.
+_Avoid_: view, point of view
+
+**Whisper**
+
+Words a player character says to one companion in the same **place**. The GM hears them, and others there see only that the two whisper.
+_Avoid_: private words, private message
+
 ### Free play
 
 **Beat**
 
-One exchange of free play: the GM speaks or lets the talk go on, each player character present has one **say**, and the GM resolves what they attempted.
+One exchange of free play: the GM speaks or lets the talk go on, each player character in the scene has one **say**, and the GM resolves what they attempted. A divided party shares one beat.
 _Avoid_: round, turn
 
 **Say**
@@ -52,7 +69,7 @@ _Avoid_: line, post, message
 
 **Attempt**
 
-What a player character tries to do, declared in their **say**. It has not happened in the fiction until the GM resolves it.
+What a player character tries to do, declared in their **say**. It has not happened in the fiction until the GM resolves it. Part or all of it can be hidden from everyone but the GM.
 _Avoid_: action, intention, move
 
 **Pass**
@@ -67,7 +84,7 @@ _Avoid_: test, save
 
 **Question**
 
-What a player asks the GM out of character while a **beat** is open. It attempts nothing and is not a **say**.
+What a player asks the GM out of character while a **beat** is open, between the two of them. It attempts nothing and is not a **say**.
 _Avoid_: aside, table talk
 
 **Clarification**

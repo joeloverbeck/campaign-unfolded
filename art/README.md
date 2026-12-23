@@ -4,11 +4,11 @@ Launch a development session from the checkout root with `vectorcraft-cli`, `fig
 
 The three editors run over stdio with the checkout as their read root and `art/` as their write root. Save editable studies and their review exports together here, using original or redistribution-cleared material. Private campaign sources and artwork belong in the configured private data directory outside the checkout. Live GM and PC profiles must exclude these development servers. [Private data and seat isolation](../docs/foundation/private-data.md)
 
-For design work, follow the [pre-spec visual review](../docs/foundation/engineering.md#visual-direction-before-a-spec). Each review is a folder under `rounds/`, whose README shows the alternatives and records the owner's choice. The first is [the table in conversation](rounds/01-conversation/README.md), and the second is [the journal and the sitting](rounds/02-journal/README.md). Typefaces that a study's FigCraft file needs are in [`fonts/`](fonts/README.md), with their licences.
+For design work, follow the [pre-spec visual review](../docs/foundation/engineering.md#visual-direction-before-a-spec). Each review is a folder under `rounds/`, whose README shows the alternatives and records the owner's choice. The first is [the table in conversation](rounds/01-conversation/README.md), and the second is [the journal and the sitting](rounds/02-journal/README.md). A folder can also hold further states of an accepted direction, with no alternatives, as [each character's perspective](rounds/03-perspective/README.md) does. Typefaces that a study's FigCraft file needs are in [`fonts/`](fonts/README.md), with their licences.
 
 ## Build scripts
 
-A round's studies can be built by scripts kept beside them, which drive the same three editors over stdio. The first round's are in [rounds/01-conversation/build](rounds/01-conversation/build/), and [its notes](rounds/01-conversation/README.md#build-scripts) say how to run them. The second round's, in [rounds/02-journal/build](rounds/02-journal/build/), reuse the first's.
+A round's studies can be built by scripts kept beside them, which drive the same three editors over stdio. The first round's are in [rounds/01-conversation/build](rounds/01-conversation/build/), and [its notes](rounds/01-conversation/README.md#build-scripts) say how to run them. The second round's, in [rounds/02-journal/build](rounds/02-journal/build/), reuse the first's, and those in [rounds/03-perspective/build](rounds/03-perspective/build/) reuse both.
 
 ## Editor pitfalls
 

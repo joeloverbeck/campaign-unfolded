@@ -72,3 +72,11 @@ The production format uses collision-resistant opaque identifiers and validates 
 **LOG-08:** A text correction creates a replacement segment, retaining the original in audit history. Existing audio bindings to the old text become stale and are explicitly reported. Re-exporting the same accepted history produces identical IDs, exact text and ordering.
 
 **LOG-09:** Exported media/handout references inherit disclosure and redistribution restrictions. Private ownership of source PDFs does not automatically make every derived export suitable for public release.
+
+## The transcript of a played scene
+
+The owner decided on 23 December 2026 that what happened in a scene can be read outside the window, because the window shows only [one character's perspective](playing.md#each-characters-perspective).
+
+One terminal command writes a scene that has ended as a readable document in the private data folder. It goes beat by beat and place by place, and marks who perceived each passage. Whispers, questions and the hidden parts of attempts are in it. The GM's unused preparation is not. The command refuses while the scene goes on, so that it cannot spoil a scene the owner has only left for now. A scene played before the table knew places has a transcript too, without them.
+
+It is for the owner alone, and no agent is given it. The exports of LOG-05 and LOG-06, with their records and stable IDs, stay with G6.

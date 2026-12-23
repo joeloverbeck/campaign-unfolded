@@ -6,6 +6,8 @@ On 15 December 2026 the owner selected **free play at a table you can read** for
 
 On 16 December 2026, after that window's [private rehearsal](https://github.com/joeloverbeck/campaign-unfolded/issues/56), the owner selected **a sitting at the window from start to stop, with a journal** for the next spec ([#82](https://github.com/joeloverbeck/campaign-unfolded/issues/82) and [#83](https://github.com/joeloverbeck/campaign-unfolded/issues/83) together). [A sitting at the window](playing.md#a-sitting-at-the-window) sets its boundary. It starts the table, the seats' clients and the window with one terminal command, because the rehearsal showed the cost of starting each by hand. The owner chose G3, the first Forbidden Lands rules adapter, as the spec after it.
 
+On 23 December 2026, after playing that spec's [private sitting](https://github.com/joeloverbeck/campaign-unfolded/issues/118), the owner selected **each character's perspective** for the next spec, ahead of G3. [Its boundary](playing.md#each-characters-perspective) gives each player, a person or an agent, only what their own character perceives, and lets the owner read the whole of a played scene outside the window. It takes from G4 the private scenes that play needs, and from G6 only a readable transcript. G3 comes after it. Implementation begins with a separate activation.
+
 ## Implementation milestones and release gates
 
 | Milestone | Deliverable | Exit condition |
