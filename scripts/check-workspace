@@ -81,7 +81,7 @@ source scripts/lib/left-windows.sh
 target=$(cargo metadata --locked --no-deps --format-version 1 | grep -o '"target_directory":"[^"]*"' | cut -d'"' -f4)
 running_before=$(agent_seat_windows "$target")
 if [[ -n $running_before ]]; then
-  echo "check-workspace: agent-seat windows already running, left alone: ${running_before//$'\n'/ }. A test that was stopped leaves its window, which only kill -KILL ends."
+  echo "check-workspace: agent-seat windows already running, left alone: ${running_before//$'\n'/ }. One may be a sitting's: its --launch and --socket tell. One that a stopped test left ignores a TERM, and kill -KILL ends it."
 fi
 
 # The docs too, since the agent runs this check before a merge: a paragraph that check-docs

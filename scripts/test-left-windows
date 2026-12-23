@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cases for scripts/lib/left-windows.sh, on stand-in windows: that a window which started
 # itself again through /proc/self/exe, as the agent seat does, is found and ended, and that
-# what is no such window, or ran before, is left alone. It takes about six seconds and builds
+# what is no such window, or ran before, is left alone. It takes about eight seconds and builds
 # nothing; scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
@@ -17,9 +17,9 @@ wrong() {
   echo "error: $1" >&2
   failed=true
 }
-# Whether process $1 runs: one that ended and is not collected yet does not.
+# Whether process $1 runs: one that ended and is not collected yet has no program.
 runs() {
-  [[ -r /proc/$1/status ]] && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null
+  [[ -e /proc/$1/exe ]]
 }
 
 mkdir -p "$work/target/debug" "$work/elsewhere"

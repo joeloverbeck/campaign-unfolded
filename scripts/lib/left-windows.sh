@@ -9,9 +9,9 @@
 # agent_seat_windows TARGET
 #
 # The processes, each on a line, that run a program below the folder TARGET as an agent-seat
-# window. They are found by the program and its arguments: to outlive what started it, a seat
-# starts itself again through /proc/self/exe, which names the process `exe`. The first search
-# asked for the name `campaign-window` and never found one (#197's retro).
+# window, a test's or a sitting's. They are found by the program and its arguments: a seat held
+# on a socket starts itself again through /proc/self/exe, which names the process `exe`, and
+# the first search asked for the name `campaign-window` (#197's retro).
 agent_seat_windows() {
   local program
   # Processes end while they are looked at, and others' programs cannot be read.
