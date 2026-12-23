@@ -24,7 +24,7 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 A session sees only its own issue, so it counts the finished ones here (`WORK-3`). Thirteen were closed after #117's live sitting before a session counted.
 
-1. **Find the last real use** the owner accepted of what the spec in progress is after: the newest closed ticket for a live run, or for a sitting of their own. Take its `closedAt`.
+1. **Find the last real use** the owner accepted of what the spec in progress is after: the newest closed ticket for a live run, or for a sitting of their own. Take its `closedAt`, or, when a pull request closed it, the latest among the issues that one closed (`gh pr view <number> --json closingIssuesReferences`): what the owner accepted with it is no work completed since. #83 closed a second after #118, in the same merge, and was counted.
 2. **Count the issues completed since:** `gh issue list --state closed --limit 100 --search "closed:><closedAt> reason:completed" --json number,title --jq 'length, (.[] | "#\(.number) \(.title)")'`. This is the least it can be, since pull requests that close no issue are not in it.
 3. **Find the owner's newest decision on where work goes**, in the comments of the spec in progress, read whole: an activation, a pause, or an answer to step 5. When it allows a number of issues, count those completed since its own date too.
 4. **Say both** to the owner: the count, and the decision with its date and how far it reaches.
