@@ -10,17 +10,17 @@ The issue tracker and triage label vocabulary should have been provided to you. 
 
 ## Process
 
-1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
+1. Explore the repo to understand the current state of the codebase, if you haven't already. When the spec rests on more code than a few calls would read, send a read-only helper to each area of it, at the root instructions' choice for `Explore` sweeps, to report what the code does today, each claim with its `file:line` at a named commit. Save each report in the decision log, or in a scratch file outside the checkout when no grilling kept one, so that it outlives a compaction, and read for yourself only the lines a decision rests on: #205's session read 366,000 characters of code itself, and the one helper it sent returned 11,000. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
-Check with the user that these seams match their expectations.
-
 3. Write the spec as a draft outside the checkout, using the template below.
 
-4. Have one reviewer sub-agent with a fresh context window check the draft before it is published, at the root instructions' choice for code reviewers. Give it the draft, the decision log when a grilling session kept one, and the foundations, studies and code the draft cites. Its brief: "Report each place where the draft contradicts or misattributes a source, leaves out a decision the user made, or states something about today's code that the code does not bear out. Quote the draft's line and the source's. Under 400 words." Check each finding against its source and correct the draft.
+4. Have one reviewer sub-agent with a fresh context window check the draft before it is published, at the root instructions' choice for code reviewers. Give it the draft, the decision log when a grilling session kept one, and the foundations, studies and code the draft cites. Its brief: "Report each place where the draft contradicts or misattributes a source, contradicts itself, leaves out a decision the user made, or states something about today's code that the code does not bear out. Quote both lines. Then report each case where a build that follows the draft exactly would still break what the spec is for, step by step. Under 500 words." Check each finding against its source and correct the draft. The last question found three leaks in #205's draft.
 
-5. Publish the spec to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
+5. Give the user the corrected draft and ask, in one message, whether the seams match their expectations and whether they agree with each thing the spec decides that the foundations leave open. Wait for the answers and correct the draft to them.
+
+6. Publish the spec to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
 
 <spec-template>
 

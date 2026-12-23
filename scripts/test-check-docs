@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Offline regression suite for scripts/check-docs personal-path scanning (#172).
-# Exercises tracked/untracked files, raw non-UTF-8 binary bytes, boundary near-misses,
-# tracked/untracked/live symlinks, unreadable files and directories (chmod 000),
+# Offline regression suite for scripts/check-docs: its personal-path scanning (#172), and the length
+# of a glossary entry. The scanning exercises tracked/untracked files, raw non-UTF-8 binary bytes,
+# boundary near-misses, tracked/untracked/live symlinks, unreadable files and directories (chmod 000),
 # deleted tracked files, and the 32 MiB size bound in an isolated disposable Git checkout.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
@@ -196,7 +196,27 @@ expect_check 'file 1 byte over 32 MiB refused before scanning' 1 \
     '32 MiB' "$art_dir/oversized.bin" '!name a home directory'
 rm -- "$checkout/$art_dir/oversized.bin"
 
-# 12. Clean state still passes after all fixtures are removed.
+# 12. A glossary entry of more than two sentences fails, naming its term, wherever the entry stands
+# and however its lines break. Two sentences pass, with an abbreviation, a name with a title, an
+# ellipsis, a decimal and a quoted question in them, and so do the words before the first term.
+glossary_with() {
+    printf '# Glossary\n\nFirst. Second. Third. Fourth.\n\n%s\n\n**Table**\n\nThe shared play space.\n' "$1" \
+        >"$checkout/GLOSSARY.md"
+}
+cp -- "$checkout/GLOSSARY.md" "$scratch/glossary"
+glossary_with $'**Say**\n\nOne line. It has words. It ends.\n_Avoid_: post'
+expect_check 'entry of three sentences refused' 1 'GLOSSARY.md:5: "Say" has 3 sentences' '!"Table"'
+glossary_with $'**Say**:\nIt binds all GMs. It has words. It ends.\n_Avoid_: post'
+expect_check 'entry of three sentences under a term with a colon refused' 1 'GLOSSARY.md:5: "Say" has 3 sentences'
+glossary_with $'**Say**\nIs it one line?\nIt has **words**.\n**Pass** may follow it.'
+expect_check 'entry of three sentences on three lines refused' 1 '"Say" has 3 sentences'
+printf '# Glossary\n\n**Say**\n\nOne line (a short one). "It has words." It ends' >"$checkout/GLOSSARY.md"
+expect_check 'last entry of three sentences refused' 1 '"Say" has 3 sentences'
+glossary_with $'**Say**\n\nA line, e.g. Mrs. Esk\'s "May I?" at the door... or 2.5 lines.\nIt ends, as Mr. Pell\'s did.\n_Avoid_: post. Line. Remark'
+expect_check 'two sentences with near-misses stay quiet' 0
+cp -- "$scratch/glossary" "$checkout/GLOSSARY.md"
+
+# 13. Clean state still passes after all fixtures are removed.
 expect_check 'restored clean baseline' 0
 
 if ((failures)); then

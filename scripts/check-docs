@@ -11,9 +11,22 @@ mapfile -d '' -t pages < <(git ls-files -z --cached --others --exclude-standard 
 # A glossary entry uses the glossary's own words. It fails on a word or pair of words that an _Avoid_
 # line lists, alone or with a plural s, unless the word is part of a term's name, as "question" is.
 # A longer item on an _Avoid_ line is a remark and is not searched for.
+# An entry also has one or two sentences, as the domain-modeling skill's GLOSSARY-FORMAT.md says. A
+# sentence ends where a full stop, question mark or exclamation mark comes before a capital letter.
 awk '
     function trimmed(text) { gsub(/^[ \t]+|[ \t]+$/, "", text); return text }
-    { sub(/\r$/, "") }
+    function end_entry(   sentences) {
+        gsub(/(^|[^A-Za-z])(e\.g|i\.e|Mrs?|Ms|Dr|St)\./, "", entry)
+        sentences = 1 + gsub(/[.!?]["*_)]* +["*_([]*[A-Z]/, "", entry)
+        if (term_line && sentences > 2) {
+            printf "GLOSSARY.md:%d: \"%s\" has %d sentences; an entry has one or two\n", term_line, name, sentences > "/dev/stderr"
+            bad = 1
+        }
+        entry = ""
+        term_line = 0
+    }
+    # A term may stand with a colon, as the format has it, or without.
+    { sub(/\r$/, ""); if ($0 ~ /^\*\*.+\*\*:$/) sub(/:$/, "") }
     FNR == NR {
         if ($0 ~ /^\*\*.+\*\*$/) {
             n = split(tolower(substr($0, 3, length($0) - 4)), words, /[^a-z]+/)
@@ -28,8 +41,11 @@ awk '
         }
         next
     }
+    /^\*\*.+\*\*$/ || /^_Avoid_:/ || /^#/ { end_entry() }
+    /^\*\*.+\*\*$/ { term_line = FNR; name = substr($0, 3, length($0) - 4) }
     /^_Avoid_:/ || /^#/ { next }
     {
+        if (FNR != term_line) entry = entry " " $0
         line = tolower($0)
         for (word in avoid) {
             if (word in term) continue
@@ -41,7 +57,7 @@ awk '
             }
         }
     }
-    END { exit bad }
+    END { end_entry(); exit bad }
 ' GLOSSARY.md GLOSSARY.md
 
 # A study opens from any checkout. An editor's project file can save absolute paths, so this fails on
