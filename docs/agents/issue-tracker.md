@@ -63,6 +63,7 @@ Run each check an issue's done-when names against today's code while writing the
 - **A new test that must fail before the fix.** Word it as "Each new test goes red on the old behaviour: a run before the fix, or a `scripts/mutate` probe that restores it." Both are the evidence `CODING_STANDARDS.md` accepts, and a reviewer reading "before the fix" literally would flag the probe.
 - **An existing test that must still pass.** Find it, and name it by its function. When there is none, ask for a new one. #147 relied on tests that a closed or replaced window's credential joins nothing, and there were none for a window.
 - **A command whose result decides done**, such as a search that should come back empty. Run it, and check that it matches only what the change removes: `grep -w` for a name.
+- **A whole run of a check.** Ask for it on something the ticket itself changes, so that the last run before the merge shows it. #198 asked for one on a branch that changes `table/src/admission.rs`, which that ticket left alone, so it took a second run of 9 and a half minutes.
 
 ## Pull requests as a triage surface
 

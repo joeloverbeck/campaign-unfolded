@@ -96,7 +96,7 @@ home_root=/home
 users_root=/Users
 
 # 1. Clean baseline passes.
-expect_check 'clean baseline' 0
+expect_check 'clean baseline' 0 'check-docs: passed'
 
 # 2. Boundary near-misses stay quiet (relative paths, host/folder prefixes, missing trailing slash).
 cat >"$checkout/$art_dir/near-misses.txt" <<EOF

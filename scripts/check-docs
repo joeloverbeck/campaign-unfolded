@@ -154,3 +154,5 @@ command -v lychee >/dev/null || {
 }
 printf '%s\0' "${pages[@]}" |
     xargs -0 lychee --offline --include-fragments=anchor-only --no-progress --root-dir "$PWD" --
+# Lychee ends on blank lines, so a capped read of a pass showed nothing (#198's session).
+echo "check-docs: passed"
