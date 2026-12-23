@@ -110,7 +110,7 @@ Bevy's `EditableText` has a read-only mode that allows selection and copying wit
 
 Inspected on 23 December 2026 for [each character's perspective](playing.md#each-characters-perspective), at each checkout's `origin/main`. Nothing was run, and open issues, unmerged branches and most native-window tests were not read. No checkout shares a mechanism for who may know what, and none decides by place who sees or hears something, so Campaign builds both. It keeps its own rule that an event names its audience when it is recorded.
 
-No test found treats a counter, a revision, a wake or a delay as something that tells a seat too much. Campaign needs a test of its own for that: two sittings, the same in one seat's place and different elsewhere, must give that seat the same answers, refusals, counts and wakes, also after a restart and a handover.
+No test found treats a counter, a revision, a wake or a delay as something that tells a seat too much. Campaign needs a test of its own for that, and [AC-16](acceptance.md) says what its two runs must have in common.
 
 | Checkout and inspected commit | Behavior traced and decision for this spec |
 | --- | --- |

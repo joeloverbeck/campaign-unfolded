@@ -12,7 +12,7 @@ from journal import *          # noqa: E402,F403
 import states                  # noqa: E402
 
 OUT = str(BUILD.parent)  # not the second round's, which the import brings
-SX, SW, TOP, DOCK_H = 846, 1380, 128, 392
+SX, SW, TOP = 846, 1380, 128
 
 
 def new_mark(th, name, size):
@@ -46,7 +46,7 @@ def place_sep(th, beat, place):
 
 
 def broken(th, tag, body, icon=None, name="private"):
-    """What reaches you and not the others beside you: the broken outline of private words."""
+    """What reaches you and not the others beside you: the broken outline of a whisper to you."""
     return V(name, [H("ph", [icon or IMG(th["private"], 22), CAPS(tag, 15, th["soft"])], gap=8), *body],
              gap=2, pad=[8, 16, 10, 16], cornerRadius=10, stroke=th["soft"], strokeWeight=2, dashes=[10, 8], sizingH="fill")
 
@@ -80,10 +80,12 @@ def sound(th, key, where, text):
     return e_row(th, key, NAMES["gm"], th["names"]["gm"], tok(th, "gm", 44), [line], meta="you hear, from " + where)
 
 
-def whisper(th, who, to):
+def whisper(th, who, to, attempt):
+    """A say beside you whose words are for another, with what you can see of its attempt."""
     line = H("whispered", [new_mark(th, "whisper", 34), T("They whisper together. You can’t make out the words.", 25, th["soft"], ALG, "Italic", lh=36, wrap=True)],
              gap=12, sizingH="fill")
-    return e_row(th, "whisper " + who, NAMES[who], th["names"][who], tok(th, who, 44), [line], meta="whispers to " + NAMES[to].split()[0])
+    return e_row(th, "whisper " + who, NAMES[who], th["names"][who], tok(th, who, 44), [line, attempt_strip(th, attempt, serif=True, size=27, lh=40)],
+                 meta="whispers to " + NAMES[to].split()[0])
 
 
 def says(th, who, key, words=None, attempt=None, hidden=None, passes=False):
@@ -122,11 +124,16 @@ def own_roll(th):
 
 # ---------------------------------------------------------------- the composer
 
-def composer_two_parts(th, words, seen, hidden, onlooker, heard_by):
-    fields = H("parts", [field(th, "What %s sees you do" % onlooker, seen), field(th, "Only the GM is told · optional", hidden)], gap=14, crossAlign="min", sizingH="fill")
+def playing(th, beat):
+    return T("Ilse Varrow · beat %d" % beat, 20, th["soft"])
+
+
+def composer_two_parts(th, beat, words, seen, hidden, onlooker, heard_by):
+    """An attempt needs one of its two parts, and either will do."""
+    fields = H("parts", [field(th, "What %s sees you do" % onlooker, seen), field(th, "Only the GM is told", hidden)], gap=14, crossAlign="min", sizingH="fill")
     fields["children"][1]["props"].update(stroke=th["soft"], dashes=[10, 8])
     return V("composer", [
-        H("head", [tok(th, "ilse", 40), T("Your say", 27, th["ink"], KREON, "SemiBold"), T("Ilse Varrow · beat 6", 20, th["soft"]),
+        H("head", [tok(th, "ilse", 40), T("Your say", 27, th["ink"], KREON, "SemiBold"), playing(th, beat),
                    T(heard_by, 20, th["soft"]), SPACER(), seg(th, ["Aloud", "Whisper to…"])], gap=14, sizingH="fill"),
         field(th, "Words · optional", words),
         H("attempt row", [seg(th, ["Attempt", "Pass"]), fields], gap=14, crossAlign="min", sizingH="fill"),
@@ -135,19 +142,20 @@ def composer_two_parts(th, words, seen, hidden, onlooker, heard_by):
         gap=12, pad=[14, 22, 14, 22], fill=th["card"], stroke=th["open"], strokeWeight=2, cornerRadius=18, sizingH="fill")
 
 
-def composer_ask(th, draft):
+def composer_ask(th, beat, draft):
     return V("composer", [
-        H("head", [IMG(th["question"], 40, name="token"), T("Ask the GM", 27, th["ink"], KREON, "SemiBold"), T("Ilse Varrow · beat 4", 20, th["soft"])], gap=14, sizingH="fill"),
+        H("head", [IMG(th["question"], 40, name="token"), T("Ask the GM", 27, th["ink"], KREON, "SemiBold"), playing(th, beat)], gap=14, sizingH="fill"),
         field(th, "Your question · only you and the GM will see it", draft),
         H("foot", [states.outline_button(th, "Back to your say"), T("A question does not use your say.", 18, th["soft"]), SPACER(),
                    T("1 of 3 asked this beat", 18, th["soft"]), states.solid_button(th, "Ask the GM")], gap=16, sizingH="fill")],
         gap=14, pad=[18, 22, 18, 22], fill=th["card"], stroke=th["q"], strokeWeight=2, cornerRadius=18, sizingH="fill")
 
 
-def composer_wait(th):
+def composer_wait(th, beat):
     return V("composer", [
-        H("head", [tok(th, "ilse", 40), T("You have had your say", 27, th["ink"], KREON, "SemiBold"), T("Ilse Varrow · beat 9", 20, th["soft"])], gap=14),
-        H("wait", [IMG(th["waiting"], 26), T("Waiting for the others.", 24, th["ink"], ATK, "Bold"), T("One say each beat: your next is in beat 10.", 20, th["soft"])], gap=12)],
+        H("head", [tok(th, "ilse", 40), T("You have had your say", 27, th["ink"], KREON, "SemiBold"), playing(th, beat)], gap=14),
+        H("wait", [IMG(th["waiting"], 26), T("Waiting for the others.", 24, th["ink"], ATK, "Bold"),
+                   T("One say each beat: your next is in beat %d." % (beat + 1), 20, th["soft"])], gap=12)],
         gap=14, pad=[20, 22, 22, 22], fill=th["card"], stroke=th["line"], strokeWeight=2, cornerRadius=18, sizingH="fill")
 
 
@@ -155,6 +163,7 @@ def composer_wait(th):
 
 TO_FERRYMAN = "Walk up to the ferryman, hands open."
 FOR_THE_COIL = "Get close enough to pull that coil from under his oilskin."
+TO_THE_HORN = "Leaves the landing and goes up the bank, toward the horn."
 
 
 def you_card(th, kind, text):
@@ -165,18 +174,17 @@ def together(th):
     """Beat 4, the whole party at the landing."""
     rows = [e_say(th, "garrow", C.GARROW3, attempt=C.GARROW3_ATT, private=True, key="garrow 3"),
             says(th, "ilse", "ilse 3", C.ILSE3, attempt=C.ILSE3_ATT), own_roll(th), place_sep(th, 4, "At the landing"),
-            narrates(th, "gm 4", C.NARR4), whisper(th, "garrow", "maren"),
+            narrates(th, "gm 4", C.NARR4), whisper(th, "garrow", "maren", TO_THE_HORN),
             says(th, "maren", "maren 4", C.MAREN4, attempt=C.MAREN4_ATT),
             asks(th, "asks 4", C.Q_PRIV_ASK, C.Q_PRIV_ANS)]
     cards = [seat_card(th, "gm", "gm", "opened beat 4"), you_card(th, "open", "say owed"),
              seat_card(th, "garrow", "said", "has had their say"), seat_card(th, "maren", "said", "has had their say")]
-    return 4, "At the landing", cards, rows, composer_ask(th, "Can I tell what Garrow is so careful to hide from me?")
+    return 4, "At the landing", cards, rows, composer_ask(th, 4, "Can I tell what Garrow is so careful to hide from me?")
 
 
 def apart(th):
     """Beat 6: Garrow has gone up the bank, and Ilse and Maren are at the landing."""
-    rows = [says(th, "garrow", "garrow 4", "“I’ll see who is blowing it.”", attempt="Leaves the landing and goes up the bank, toward the horn."),
-            place_sep(th, 5, "At the landing"),
+    rows = [whisper(th, "garrow", "maren", TO_THE_HORN), says(th, "maren", "maren 4", C.MAREN4, attempt=C.MAREN4_ATT), place_sep(th, 5, "At the landing"),
             narrates(th, "gm 5", "Garrow goes up the bank toward the horn. Ten paces, and the rain has him."),
             says(th, "maren", "maren 5", "“He should have taken the lantern.”"),
             says(th, "ilse", "ilse 5", "“Let him listen first.”", attempt="Crouches at the mooring post and turns the rope’s end to the light.",
@@ -188,7 +196,7 @@ def apart(th):
             says(th, "maren", "maren 6", "“You heard him.”", attempt="Turns the lantern down and steps off the planks into the reeds.")]
     cards = [seat_card(th, "gm", "gm", "opened beat 6"), you_card(th, "open", "say owed"), elsewhere(th, "garrow"),
              seat_card(th, "maren", "said", "has had their say")]
-    comp = composer_two_parts(th, "Who are you waiting for, ferryman?", TO_FERRYMAN, FOR_THE_COIL, "Maren", "heard by Maren Esk and the GM")
+    comp = composer_two_parts(th, 6, "Who are you waiting for, ferryman?", TO_FERRYMAN, FOR_THE_COIL, "Maren", "heard by Maren Esk and the GM")
     return 6, "At the landing", cards, rows, comp
 
 
@@ -198,19 +206,19 @@ def alone(th):
             place_sep(th, 7, "At the landing"),
             narrates(th, "gm 7", "Up close he smells of lamp oil. The coil comes away in your hand, and he lets it go. Behind you the reeds have closed over Maren "
                                  "and the light."),
-            noticed(th, "noticed 7", "He is not looking at you. He is counting under his breath."),
             says(th, "ilse", "ilse 7", "“Take me over. Now, and only me.”", attempt="Steps onto the raft and holds the silver where he can see it."),
             place_sep(th, 8, "On the raft"),
             narrates(th, "gm 8", "He takes it, and he pushes off. The landing slides away behind you and the rain closes over it. "
                                  "There is the dark, the water, and the ferryman breathing through his mouth."),
             sound(th, "sound 8", "the landing", "A horse, hard on the planks. Then somebody laughs. It is a man, too far off to know."),
             says(th, "ilse", "ilse 8", "“You cut your own rope. Why?”", attempt="Sits down between him and the pole."),
+            narrates(th, "gm 8 follows", "He lets you sit. He looks at the rope, and not at you."),
             e_row(th, "npc 8", NAMES["npc"], th["names"]["npc"], tok(th, "npc", 44), [e_words(th, "“Because I was told what comes over behind you.”")],
                   meta="voiced by the GM"),
             place_sep(th, 9, "On the raft"), quiet(th),
             says(th, "ilse", "ilse 9", "“Told by whom?”", passes=True)]
     cards = [seat_card(th, "gm", "gm", "opened beat 9"), you_card(th, "said", "has had their say"), elsewhere(th, "garrow"), elsewhere(th, "maren")]
-    return 9, "On the raft", cards, rows, composer_wait(th)
+    return 9, "On the raft", cards, rows, composer_wait(th, 9)
 
 
 STATES = [("together", "the party together", together, 392), ("apart", "the party apart", apart, 408), ("alone", "Ilse alone", alone, 170)]

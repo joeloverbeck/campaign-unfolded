@@ -52,7 +52,7 @@ _Avoid_: view, point of view
 
 **Whisper**
 
-Words a player character says to one companion in the same **place**. The GM hears them, and others there see only that the two whisper.
+Words a player character says to one companion in the same **place**. The GM hears them, and others there see at most that the two whisper.
 _Avoid_: private words, private message
 
 ### Free play
@@ -69,7 +69,7 @@ _Avoid_: line, post, message
 
 **Attempt**
 
-What a player character tries to do, declared in their **say**. It has not happened in the fiction until the GM resolves it. Part or all of it can be hidden from everyone but the GM.
+What a player character tries to do, declared in their **say**, and hidden in part or whole from everyone but the GM if they wish. It has not happened in the fiction until the GM resolves it.
 _Avoid_: action, intention, move
 
 **Pass**

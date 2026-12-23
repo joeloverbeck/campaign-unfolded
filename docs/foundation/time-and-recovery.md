@@ -46,9 +46,9 @@ The owner settled PACE-18 to PACE-20 on 23 December 2026, for a table where [eac
 
 **PACE-18:** A divided party still shares one beat. Every player character in the scene has a say in it, wherever they are, so no place runs ahead of another. The GM tells an attempt's outcome to those who can perceive it. Where nothing changed for a character, the beat opens without narration for them. This is for a party divided for a while within a scene. A permanent split is [CHAR-06](characters-and-knowledge.md)'s.
 
-**PACE-19:** An attempt can have two parts. Companions in the same place read what they can see the character start to do, so that they can help or oppose it. The GM alone is told the rest, such as an aim, or something done on the sly. An attempt can be all of one or all of the other. No other player's seat is told that an attempt had a hidden part, or that a character passed.
+**PACE-19:** An attempt can have two parts. Companions in the same place who know the character is there read what they can see the character start to do, so that they can help or oppose it. The GM alone is told the rest, such as an aim, or something done on the sly. An attempt can be all of one or all of the other. No other player's seat is told that an attempt had a hidden part, or that a character passed.
 
-**PACE-20:** The table waits in the open only for what a character can see. A companion believed to be in the same place shows as owing a say or as having had it, and never whether they attempted something or passed. Of a companion elsewhere the seat learns nothing, and while the table waits for other seats it says that it waits for the others.
+**PACE-20:** What a seat is shown while the table waits gives nothing away. A companion whom the character believes to be there ([KNOW-10](characters-and-knowledge.md#each-characters-perspective)) shows as owing a say or as having had it, and never whether they attempted something or passed. Of a companion elsewhere nothing shows. A seat that has had its say is told that the table waits for the others. That stays the same until something reaches its character, so it says neither when the last say came in nor that the GM has begun to resolve.
 
 ## Persistence, mistakes, and recovery
 

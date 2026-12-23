@@ -44,9 +44,14 @@ The owner settled KNOW-08 to KNOW-10 and the whispers of KNOW-04 on 23 December 
 
 **KNOW-08:** Of what happens in the fiction, a PC's seat is given only what its character perceives. A character is always in one place, where people can ordinarily see and hear each other, and perceives what is said aloud and done openly there. The GM decides what counts as one place and who is in it. A character who attempts to leave is still there until the GM resolves the attempt. The GM can also tell a detail to some of the characters in a place. The others are not told it, nor that anything was told.
 
-**KNOW-09:** Perception depends on the character. The GM judges what carries from one place to another, and tells it sparingly: in the speaker's own words when the character could make them out, and as a description when not. For this the GM's seat is given what each PC can sense beyond the ordinary or short of it, such as seeing in the dark. That comes only from what the owner wrote about the character, and the owner can correct it. The rest of the dossier stays with the PC's seat.
+**KNOW-09:** Perception depends on the character. The GM judges what carries from one place to another, and tells it sparingly: in the speaker's own words when the character could make them out, and as a description when not. For this the GM's seat is given what each PC can sense beyond the ordinary or short of it, such as seeing in the dark. That comes only from what the owner wrote about the character, and the owner can correct it before a sitting. The rest of the dossier stays with the PC's seat.
 
-**KNOW-10:** A seat is shown who its character believes is with them. A companion in hiding shows as elsewhere, and one who slipped away unnoticed shows as present until the character would notice. The GM decides both. When companions meet again, nobody is brought up to date: what each learned apart stays theirs until they tell it (KNOW-05). An agent's seat is reminded of that, in the same words for every PC.
+**KNOW-10:** A seat is shown who its character believes is with them. The GM decides who hides from whom, and who left unnoticed.
+
+- **A companion in hiding** shows as elsewhere to each character who does not know they are there, and that character's seat is shown nothing of what they attempt. Words said aloud are still heard by everyone in the place, so a companion who speaks gives themselves away.
+- **A companion who slipped away unnoticed** shows as any companion who is there, until the character would notice. A whisper to them is accepted as usual and reaches only the GM, who tells what the character then notices.
+
+When companions meet again, nobody is brought up to date: what each learned apart stays theirs until they tell it (KNOW-05). An agent's seat is reminded of that, in the same words for every PC.
 
 ### Memory that survives a model session
 

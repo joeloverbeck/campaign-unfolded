@@ -79,4 +79,4 @@ The owner decided on 23 December 2026 that what happened in a scene can be read 
 
 One terminal command writes a scene that has ended as a readable document in the private data folder. It goes beat by beat and place by place, and marks who perceived each passage. Whispers, questions and the hidden parts of attempts are in it. The GM's unused preparation is not. The command refuses while the scene goes on, so that it cannot spoil a scene the owner has only left for now. A scene played before the table knew places has a transcript too, without them.
 
-It is for the owner alone, and no agent is given it. The exports of LOG-05 and LOG-06, with their records and stable IDs, stay with G6.
+It is for the owner, and no agent that plays a seat is given it. The exports of LOG-05 and LOG-06, with their records and stable IDs, stay with G6.

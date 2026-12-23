@@ -58,13 +58,13 @@ The owner plays one PC in the window while agent seats play the GM and the other
 
 | Where | What |
 | --- | --- |
-| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, private words, checks and outcomes told apart. Questions to the GM and their answers, for everyone present or for the GM alone. The GM's clarification of an attempt, with the answer or the withdrawal. The choice to roll or to withdraw when a check is called. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. A light and a dark theme, switched in the window. |
+| In the window | The conversation, with GM narration, NPC speech, PC speech, attempts, whispers, checks and outcomes told apart. Questions to the GM and their answers, for everyone present or for the GM alone. The GM's clarification of an attempt, with the answer or the withdrawal. The choice to roll or to withdraw when a check is called. Which PC the owner is playing, and who will hear a say before it is sent. Whose say the table is waiting for, in words that do not tell a person's seat from an agent's. A composer that keeps its draft. Earlier lines that stay where the reader left them, with a mark where the unread lines begin. Text that can be made larger or smaller. A light and a dark theme, switched in the window. |
 | In the terminal | Launching seats, handing a seat over, taking it back, and the readiness checks. |
 | Later specs | Sheets, maps, rules explanations, search, portraits, talk out of character among the players, and watching without a seat. |
 
 The owner selected the window's visual direction on 15 December 2026: [the script table](../../art/rounds/01-conversation/README.md#g-the-script-table-selected). It is one layout in two themes. Who spoke and what kind of thing it was stand in the left margin, and what was said stands to the right. A check opens a dice tray under the last say, and the roll is shown there. The same studies draw a question for the GM alone, the GM's clarification, and the tray waiting for the player to roll or withdraw. The window starts in the dark theme and remembers the choice on this machine.
 
-Until the first rules adapter exists, a stand-in check settles an attempt whose outcome is uncertain. The GM names how hard the attempt is and what the character can tell is at risk, and the player rolls or withdraws ([PACE-17](time-and-recovery.md#free-play)). The table then rolls and records the dice before anyone sees them, and the GM narrates from the recorded result. The stand-in uses no character values, and the rules adapter replaces it. In this spec everyone present sees every attempt.
+Until the first rules adapter exists, a stand-in check settles an attempt whose outcome is uncertain. The GM names how hard the attempt is and what the character can tell is at risk, and the player rolls or withdraws ([PACE-17](time-and-recovery.md#free-play)). The table then rolls and records the dice before anyone sees them, and the GM narrates from the recorded result. The stand-in uses no character values, and the rules adapter replaces it. In [spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40) everyone present sees every attempt.
 
 Some of what a table does out of character stays out of this spec, each by the owner's decision of 15 December 2026.
 
@@ -134,16 +134,16 @@ The owner settled this boundary on 23 December 2026 for the spec after [a sittin
 | Narration, and what the world's people say | Those the GM tells it to: everyone in a place, or some of the characters there |
 | Words said aloud | The characters in the same place |
 | A whisper | The companion it is for. Others in the place see that the two whisper |
-| What can be seen of an attempt | The companions in the same place |
+| What can be seen of an attempt | The companions in the same place who know the character is there |
 | The hidden part of an attempt, and a pass | That player alone |
 | A question, a clarification, a check and its roll | That player alone |
 | Something heard or seen from another place | Those the GM judges it reaches |
 
-**In the window.** The scene's name and each beat's opening say where the character is. A companion who is not with them shows as “elsewhere”, and nothing more. The composer names who will hear or see a say, as the character believes it. “Privately to…” becomes “Whisper to…”, and the choice between everyone here and the GM alone goes from the question. A detail only this character notices is marked as private words are. A seat whose client has dropped is still named in the sitting panel, wherever its character is, because that is about the table and not the fiction.
+**In the window.** The scene's name and each beat's opening say where the character is. A companion who is not with them shows as “elsewhere”, and nothing more. The composer names who will hear or see a say, as the character believes it. “Privately to…” becomes “Whisper to…”, and the choice between everyone here and the GM alone goes from the question. An attempt has a field for each of its two parts and needs only one of them, and where no companion is there it has a single field. A detail only this character notices is marked as a whisper to them is. A seat whose client has dropped is still named in the sitting panel, wherever its character is, because that is about the table and not the fiction.
 
 **Afterwards.** The window does not offer what happened elsewhere, during a scene or after it. The owner can read it outside the window, in [the transcript of a played scene](transcript.md#the-transcript-of-a-played-scene). What was shown in scenes played before this stays as it was shown.
 
-**What the table can promise.** It decides which seat receives each passage, and none of its counts, refusals or wakes may tell a seat that something happened elsewhere (SAVE-02). It cannot keep the GM from writing, in a passage, something its reader could not know. The first proof measures how often a GM does. How long a wait lasts can still hint that others are busy.
+**What the table can promise.** It decides which seat receives each passage, and nothing else about it may tell a seat that something happened elsewhere ([AC-16](acceptance.md)). It cannot keep the GM from writing, in a passage, something its reader could not know. The first proof measures how often a GM does. How long a wait lasts can still hint that others are busy.
 
 The GM's own hidden rolls, character sheets and maps stay with their gates.
 
@@ -151,5 +151,5 @@ The GM's own hidden rolls, character sheets and maps stay with their gates.
 
 **Proof.** Two steps, each with an activation of its own.
 
-1. **Agents only.** A public scene that divides the party, played once with Claude as the GM and once with Codex. Every passage is checked against what its reader could perceive, and any slip is dealt with before the second step. The owner reads one short report.
+1. **Agents only.** A public scene that divides the party, played once with Claude as the GM and once with Codex. The development session that runs it checks every passage against what its reader could perceive, and any slip is dealt with before the second step. The owner reads one short report.
 2. **The owner at the window.** One private sitting in a new situation that divides the party early, with a ceiling of about 90 minutes. Afterwards the owner can read the transcript. Its events stay out of campaign history.
