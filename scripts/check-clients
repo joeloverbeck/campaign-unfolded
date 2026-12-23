@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Check the installed clients with the launch profiles this checkout's table gives their
-# seats, against a stand-in model on 127.0.0.1, and record each client whose checks pass.
+# Check the pinned clients with the launch profiles this checkout's table gives their seats,
+# against a stand-in model on 127.0.0.1, and record each client whose checks pass.
 # The launcher plays no client until its record matches the installed version and the
 # current launch profile. The checks spend no quota and use none of the owner's sign-ins:
 # see docs/runbooks/pinned-claude-check.md for Claude Code, and "Checking the Codex profile"
@@ -8,7 +8,9 @@
 #
 # usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record] [--force]
 #
-# --no-record runs the checks and records nothing, as scripts/check-workspace does.
+# --no-record runs the checks and records nothing, as scripts/check-workspace does. It
+# checks a client that has updated past its pin with the pinned release's program, while the
+# client's installer still keeps that, and says so.
 # When the working tree is clean, --no-record reuses a pass already cached for the same
 # Git tree and client version under the shared .git directory; pass --force to rerun.
 #
@@ -41,7 +43,9 @@ for arg in "$@"; do
 done
 
 # The table admits one version of each client, its pin in table/src/admission.rs. A client
-# that has updated past its pin is refused here, before any build, with the way on.
+# that has updated past its pin is refused here, before any build, with the way on: always in
+# a run that records, since the launcher runs the installed client, and otherwise only when
+# the pinned release's program is gone.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 
@@ -49,7 +53,7 @@ logs=target/tmp/check-clients
 mkdir -p "$logs"
 cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
 
-# Key a pass by the exact clean Git tree and installed client version. A dirty tree, a
+# Key a pass by the exact clean Git tree and the version of the client checked. A dirty tree, a
 # shortened Codex wait block, or a missing client is never cached.
 cache_key() {
   local client=$1
@@ -88,8 +92,10 @@ passes() {
 }
 
 failed=()
+pin_check=pinned_first
+if [[ $record -eq 1 ]]; then pin_check=at_pin; fi
 for client in "${clients[@]}"; do
-  if ! at_pin "$client"; then
+  if ! "$pin_check" "$client"; then
     failed+=("$client")
     continue
   fi

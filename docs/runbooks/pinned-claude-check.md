@@ -1,6 +1,6 @@
 # Check the pinned Claude Code against a fake model server
 
-This check runs the installed Claude Code with a seat's own launch profile and the real seat server, against a fake model server on 127.0.0.1. It shows what reaches the model and what the client's process opens. It spends no quota and uses none of your sign-ins: a stand-in answers the sign-in check, a made-up subscription sign-in signs the requests, and a proxy that refuses every connection catches anything not sent to the fake server.
+This check runs the pinned Claude Code with a seat's own launch profile and the real seat server, against a fake model server on 127.0.0.1. It shows what reaches the model and what the client's process opens. It spends no quota and uses none of your sign-ins: a stand-in answers the sign-in check, a made-up subscription sign-in signs the requests, and a proxy that refuses every connection catches anything not sent to the fake server.
 
 | | |
 | --- | --- |

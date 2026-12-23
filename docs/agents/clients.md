@@ -15,7 +15,7 @@ After a profile change, encode a negative control run in `pinned_claude.rs` or `
 
 ## Moving a pin
 
-The owner keeps each client updated, so a pin falls behind the installed client, which `scripts/check-pins` says. Move it before work that changes a launch profile, and before a live run:
+The owner keeps each client updated, so a pin falls behind the installed client, which `scripts/check-pins` says. Its installer can keep the pinned release's program beside the new one: on 2026-12-23 the owner's machine held Claude Code 2.1.354 to 2.1.357, and Codex 0.177.4 beside 0.179.0. While the pinned one is there, `scripts/check-workspace` and `scripts/check-clients … --no-record` check a branch with it and name both versions, so work that changes a launch profile need not wait. Codex's `recap` part, which neither script runs, takes the first `codex` on `PATH`: put `~/.codex/packages/standalone/releases/<version>-<target>/bin` first there. Move the pin before a live run, which plays the installed client, or when the pinned program is gone and the work changes a source of that client's check:
 
 1. **Read what changed.** Between the pinned version and the installed one, check each flag, setting and environment variable in the client's launch profile (`table/src/admission.rs`) against the sources above.
 
@@ -39,5 +39,5 @@ The owner keeps each client updated, so a pin falls behind the installed client,
    Record a kind that did not change too, because comparing two versions never shows it: Claude Code's title call stood in the kept requests of 2.1.351 and 2.1.353 unrecorded, and the owner first heard of a second model from a live run (#152).
 
    Bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with what the check showed.
-4. **Merge it** with a review and a publication record. A pin move is its own pull request from the default branch, merged before the work it unblocks; then merge the default branch into that work. When both clients are past their pins, one implementer moves both on one branch: each move changes `admission.rs`, so `scripts/check-workspace` checks both clients and refuses the one still past its pin.
+4. **Merge it** with a review and a publication record. A pin move is its own pull request from the default branch, merged before the work it unblocks; then merge the default branch into that work. When both clients are past their pins, one implementer moves both on one branch: each move changes `admission.rs`, so `scripts/check-workspace` checks both clients each time, and refuses one still past its pin whose pinned program is gone.
 5. **Before the next live run**, the owner checks that the account allows no charges past the plan, as the README's [readiness list](../../README.md#play-a-seat-with-claude-code-or-codex) says. The owner then records it for the new version: `campaign-table --confirm-no-extra-usage <client>`. Then `scripts/check-clients <client>` records the check. That run's report confirms the subscription route.
