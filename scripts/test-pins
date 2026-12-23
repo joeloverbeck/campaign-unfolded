@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Cases for a client at its pin and past it (scripts/lib/pins.sh), on stand-in clients, a
 # stand-in Cargo and a home of its own: which program scripts/check-clients runs, when it
-# refuses, and what it records; which one all that scripts/check-workspace starts would find;
-# and what scripts/check-pins says. Each stand-in writes down that it ran. It takes about two
-# seconds and builds nothing; scripts/check-workspace runs it.
+# refuses, and what it records; which one all that scripts/check-workspace starts would find,
+# and which changes run a client's check there; and what scripts/check-pins says. Each
+# stand-in writes down that it ran. It takes about two seconds and builds nothing;
+# scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -187,6 +188,33 @@ for client in claude codex; do
   expect_line "$past Move the pin first: docs/agents/clients.md#moving-a-pin"
   expect_ran ''
 done
+
+# A change to a script that decides how a client is checked runs that client's check too:
+# #162 merged without the Codex check, since such a script was missing from the lists. What
+# scripts/check-clients sources is read from it, so that a part added there is asked for too;
+# a script that only scripts/check-workspace uses for a check is named here by hand. Expect
+# scripts/check-workspace to say that a branch which changes scripts/$1 also runs $2.
+expect_also() {
+  local also
+  case_of "a branch that changes scripts/$1"
+  in_checkout git checkout -q -- .
+  # A file that is not there would be added, and no list asks for a new file.
+  [[ -f $checkout/scripts/$1 ]] || wrong "there is no scripts/$1"
+  echo '# A change.' >>"$checkout/scripts/$1"
+  expect 1 scripts/check-workspace
+  also=$(sed -n 's/^check-workspace: this change also runs: //p' "$work/printed")
+  [[ $also == "$2" ]] || wrong "it also runs '$also', not '$2'"
+  # It got as far as its first Cargo command, so saying nothing is an answer.
+  [[ -s $work/ran ]] || wrong "it stopped before it could say"
+}
+expect_also check-clients "check-clients claude, check-clients codex"
+mapfile -t parts < <(sed -nE 's/^[[:space:]]*source scripts\///p' scripts/check-clients)
+[[ ${#parts[@]} -gt 0 ]] || wrong "scripts/check-clients sources nothing that this can read"
+for part in "${parts[@]}"; do
+  expect_also "$part" "check-clients claude, check-clients codex"
+done
+expect_also lib/side-by-side.sh "check-clients codex"
+expect_also check-docs ""
 
 # scripts/check-pins says when the pin has to move.
 case_of "both clients at their pins, as a session starts"

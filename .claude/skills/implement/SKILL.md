@@ -18,7 +18,7 @@ Run typechecking regularly and single test files regularly.
 
 Once done, correct the documents as step 6 of [`docs/agents/implementers.md`](../../../docs/agents/implementers.md) says, and commit your work to the current branch, or to a new branch when the current one is `main`.
 
-When a check outlasts a review, as the `recap` part of `table/tests/codex_live.rs` does, start the review while it runs and tell the reviewers which result is still to come. Then run the check once on the fixed commit.
+When a check outlasts a review, as the `recap` part of `table/tests/codex_live.rs` does, start the review while it runs and tell the reviewers which result is still to come. The run still reads the checkout, so make the review's fixes meanwhile in a clone and commit them there. Once the run ends, bring them over with `git fetch CLONE BRANCH && git merge --ff-only FETCH_HEAD`. Then run the check once on the fixed commit.
 
 Then call the Skill tool with "code-review" to review the work, telling the Spec reviewer that `scripts/check-workspace` runs after the review, and each gap you saw and left, with your reason. Before fixing a finding, read the repair rules the root instructions list and classify the finding as `OPS-3` says. Commit any fixes on top. When a fix adds a rule, a case or an output that the findings did not spell out, send its commit back to the Spec reviewer, with what you ran on it, before the workspace check.
 
