@@ -57,7 +57,7 @@ A resumed Claude Code seat plays on the model its start asks for, not on the one
 
 Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2026-12-15, and [each pin move's record](agents/pin-moves.md#claude-code) says that its control found it again.
 
-Each pin's next live run confirms its subscription route. The check and the launcher refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile.
+Each pin's next live run confirms its subscription route. The launcher, and a check that records, refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile. A check that records nothing runs the pinned release's program instead, while the client's installer still keeps it.
 
 A confirmation of no charges past the plan holds for the version it was recorded for, and none is recorded for a version the table does not admit.
 

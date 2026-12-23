@@ -8,7 +8,9 @@
 #
 # usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record] [--force]
 #
-# --no-record runs the checks and records nothing, as scripts/check-workspace does.
+# --no-record runs the checks and records nothing, as scripts/check-workspace does. It
+# checks a client that has updated past its pin with the pinned release's program, while the
+# client's installer still keeps that, and says so.
 # When the working tree is clean, --no-record reuses a pass already cached for the same
 # Git tree and client version under the shared .git directory; pass --force to rerun.
 #
@@ -41,7 +43,9 @@ for arg in "$@"; do
 done
 
 # The table admits one version of each client, its pin in table/src/admission.rs. A client
-# that has updated past its pin is refused here, before any build, with the way on.
+# that has updated past its pin is refused here, before any build, with the way on: always in
+# a run that records, since the launcher runs the installed client, and otherwise only when
+# the pinned release's program is gone.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 
@@ -88,8 +92,10 @@ passes() {
 }
 
 failed=()
+admits=pinned_first
+if [[ $record -eq 1 ]]; then admits=at_pin; fi
 for client in "${clients[@]}"; do
-  if ! at_pin "$client"; then
+  if ! "$admits" "$client"; then
     failed+=("$client")
     continue
   fi

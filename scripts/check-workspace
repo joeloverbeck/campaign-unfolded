@@ -33,10 +33,12 @@ fi
 # client's check against stand-in models, where that client is installed: Codex's beside the
 # tests, and Claude Code's after them. CI has neither client, so it skips this; the launcher
 # still refuses a profile whose check is not recorded. The bridge's role instructions and
-# tool names are written into each profile. A client past its pin would fail that check
-# after every test had run, so it is refused here, first. scripts/check-clients and
-# side-by-side.sh are sources too: #162 changed both, and its merged head never ran the
-# Codex check. This file, which changes often, is not.
+# tool names are written into each profile. A client past its pin is checked with the pinned
+# release's program while its installer still keeps it, put first on PATH here for all that
+# follows. When that is gone the client would fail its check after every test had run, so it
+# is refused here, first. scripts/check-clients, pins.sh and side-by-side.sh are sources too:
+# #162 changed the first and the last, and its merged head never ran the Codex check. This
+# file, which changes often, is not.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
 profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
@@ -46,9 +48,10 @@ support_sources=(table/tests/support)
 for module in "${unused_by_client_checks[@]}"; do
   support_sources+=(":(exclude)table/tests/support/$module.rs")
 done
-claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs "${support_sources[@]}" scripts/check-clients)
+claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs "${support_sources[@]}"
+  scripts/check-clients scripts/lib/pins.sh)
 codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs "${support_sources[@]}"
-  scripts/check-clients scripts/lib/side-by-side.sh)
+  scripts/check-clients scripts/lib/pins.sh scripts/lib/side-by-side.sh)
 changed=()
 # A change to the window runs its real X11 route too. Its keyboard test had broken at #108,
 # when the journal took a Tab stop, and no check ran it until two merges later (#105's retro).
@@ -65,7 +68,7 @@ if [[ -z ${CI:-} ]] && base=$(git merge-base HEAD origin/main 2>/dev/null); then
   fi
 fi
 for client in "${changed[@]}"; do
-  at_pin "$client"
+  pinned_first "$client"
 done
 extra=("${changed[@]/#/check-clients }")
 if $real_window; then extra+=(real-window); fi
@@ -100,6 +103,9 @@ git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake
 
 # The cases of the pin move's comparison of variables (#174).
 scripts/test-compare-variables
+
+# The cases of a client past its pin (#198).
+scripts/test-pins
 
 # The cases of running two parts at once (#162), and of splitting the tests in two (#183),
 # as the tests below run, and of ending the windows they leave.
