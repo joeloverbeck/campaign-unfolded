@@ -16,7 +16,7 @@ mapfile -d '' -t pages < <(git ls-files -z --cached --others --exclude-standard 
 awk '
     function trimmed(text) { gsub(/^[ \t]+|[ \t]+$/, "", text); return text }
     function end_entry(   sentences) {
-        gsub(/(e\.g|i\.e|Mrs?|Ms|Dr|St)\. /, "", entry)
+        gsub(/(^|[^A-Za-z])(e\.g|i\.e|Mrs?|Ms|Dr|St)\./, "", entry)
         sentences = 1 + gsub(/[.!?]["*_)]* +["*_([]*[A-Z]/, "", entry)
         if (term_line && sentences > 2) {
             printf "GLOSSARY.md:%d: \"%s\" has %d sentences; an entry has one or two\n", term_line, name, sentences > "/dev/stderr"
@@ -25,7 +25,8 @@ awk '
         entry = ""
         term_line = 0
     }
-    { sub(/\r$/, "") }
+    # A term may stand with a colon, as the format has it, or without.
+    { sub(/\r$/, ""); if ($0 ~ /^\*\*.+\*\*:$/) sub(/:$/, "") }
     FNR == NR {
         if ($0 ~ /^\*\*.+\*\*$/) {
             n = split(tolower(substr($0, 3, length($0) - 4)), words, /[^a-z]+/)

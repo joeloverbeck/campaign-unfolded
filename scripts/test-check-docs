@@ -206,6 +206,8 @@ glossary_with() {
 cp -- "$checkout/GLOSSARY.md" "$scratch/glossary"
 glossary_with $'**Say**\n\nOne line. It has words. It ends.\n_Avoid_: post'
 expect_check 'entry of three sentences refused' 1 'GLOSSARY.md:5: "Say" has 3 sentences' '!"Table"'
+glossary_with $'**Say**:\nIt binds all GMs. It has words. It ends.\n_Avoid_: post'
+expect_check 'entry of three sentences under a term with a colon refused' 1 'GLOSSARY.md:5: "Say" has 3 sentences'
 glossary_with $'**Say**\nIs it one line?\nIt has **words**.\n**Pass** may follow it.'
 expect_check 'entry of three sentences on three lines refused' 1 '"Say" has 3 sentences'
 printf '# Glossary\n\n**Say**\n\nOne line (a short one). "It has words." It ends' >"$checkout/GLOSSARY.md"
