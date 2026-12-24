@@ -527,6 +527,24 @@ fn what_a_character_attempts_believing_they_are_alone_goes_to_the_gm_who_is_told
 }
 
 #[test]
+fn a_passage_for_two_of_whom_one_hides_from_the_other_names_neither_to_the_other() {
+    let (_dir, mut scene) = without_maren(true);
+    for seat in ["ilse", "garrow", "maren"] {
+        scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+    }
+    // Garrow is there too and misses it, so it is marked for both of them.
+    let drip = told_to(&["Ilse", "Maren"], narration("Water drips on your neck."));
+    scene.opens_with(2, &[drip]);
+    for (seat, other) in [("ilse", "Maren"), ("maren", "Ilse")] {
+        let view = scene.view(seat);
+        let last = view["history"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["text"], "Water drips on your neck.", "{seat}");
+        assert_eq!(last["noticed_with"], json!([]), "{seat}: {last}");
+        assert!(!last.to_string().contains(other), "{seat}: {last}");
+    }
+}
+
+#[test]
 fn at_each_stage_of_a_beat_a_restart_and_a_new_controller_find_every_belief_where_it_was() {
     let (_dir, store) = store();
     let mut scene = Scene::new(&store, SUCCEEDS);
