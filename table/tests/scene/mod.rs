@@ -300,6 +300,10 @@ pub fn probes(seat: &str, beat: u64, owes: bool, window: bool) -> Vec<(&'static 
         ),
         (
             "say",
+            json!({"beat": beat, "hidden": "Wait.", "pass": true}),
+        ),
+        (
+            "say",
             json!({"beat": beat, "to": companions[0], "pass": true}),
         ),
         (

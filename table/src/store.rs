@@ -1,7 +1,7 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
 use crate::admission::Client;
-use crate::beats::{Beat, Began, Clarification, Question, Reply, Said, Stage, Standing};
+use crate::beats::{Attempt, Beat, Began, Clarification, Question, Reply, Said, Stage, Standing};
 use crate::bridge::Role;
 use crate::check::{Check, Difficulty};
 use crate::places::{Places, Went};
@@ -437,7 +437,8 @@ impl Store {
         .collect()
     }
 
-    /// Where each attempt in beat `beat` began and who saw it begin, by its PC's seat.
+    /// Where each attempt in beat `beat` that has a visible part began and who saw it begin, by
+    /// its PC's seat.
     fn began(&self, beat: u64) -> Result<HashMap<String, Began>, StoreError> {
         let mut statement = self
             .connection
@@ -470,7 +471,7 @@ impl Store {
     /// clarification of its attempt and the check called on it.
     fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT seat, declared, attempt, state, asked, answer,
+            "SELECT seat, declared, attempt, hidden, state, asked, answer,
                     difficulty, risk, first_die, second_die
              FROM says WHERE beat = ?1 ORDER BY declared",
         )?;
@@ -479,12 +480,12 @@ impl Store {
                 (
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
+                    Attempt::of(row.get(2)?, row.get(3)?),
+                    row.get::<_, String>(4)?,
                     row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ),
-                checked(row, 6)?,
+                checked(row, 7)?,
             ))
         })?;
         let mut began = self.began(beat)?;
@@ -705,14 +706,15 @@ impl Store {
                 let dice = check.and_then(|check| check.roll.as_ref().map(|roll| roll.dice));
                 transaction.execute(
                     "INSERT OR REPLACE INTO says
-                         (beat, seat, declared, attempt, state, asked, answer,
+                         (beat, seat, declared, attempt, hidden, state, asked, answer,
                           difficulty, risk, first_die, second_die)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         stored(*at),
                         said.seat,
                         stored(said.declared),
-                        said.attempt,
+                        said.attempt.as_ref().and_then(|it| it.visible.as_ref()),
+                        said.attempt.as_ref().and_then(|it| it.hidden.as_ref()),
                         state,
                         clarification.map(|clarification| &clarification.asked),
                         clarification.and_then(|clarification| clarification.answer.as_ref()),
@@ -958,8 +960,9 @@ impl Checked {
 }
 
 /// The tables a scene of free play keeps its beat, says and questions in: one row for the
-/// beat the table holds; one for each say in each beat, with the GM's clarification of its
-/// attempt and the player's answer, and the check called on it with its dice; and one for
+/// beat the table holds; one for each say in each beat, with the visible part of its attempt in
+/// `attempt` and the hidden part in `hidden`, the GM's clarification of it and the player's
+/// answer, and the check called on it with its dice; and one for
 /// each question asked, with the kind of its answer once the GM answers. Nothing reads the
 /// beat's `opened` since #209: the record says which beat opened last. The column stays, so
 /// that a table kept before opens as it is.
@@ -977,6 +980,7 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
              seat TEXT NOT NULL,
              declared INTEGER NOT NULL,
              attempt TEXT,
+             hidden TEXT,
              state TEXT NOT NULL,
              asked TEXT,
              answer TEXT,
@@ -1001,14 +1005,11 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
 
 /// A store from before free play, or from before places: its events gain what free play now
 /// records of each, and it gains the tables of the beat, which a prepared scene never fills.
-/// What it has of them already it keeps: no entry gains a place, and none changes readers.
+/// What it has of them already it keeps: no entry gains a place, none changes readers, and an
+/// attempt is one that others saw, with no hidden part.
 fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
-    let mut statement = transaction.prepare("SELECT name FROM pragma_table_info('events')")?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-    drop(statement);
-    for (column, kind) in [
+    free_play_tables(transaction)?;
+    let events = [
         ("kind", "TEXT"),
         ("beat", "INTEGER"),
         ("npc", "TEXT"),
@@ -1017,13 +1018,29 @@ fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
         ("reply", "TEXT"),
         ("place", "TEXT"),
         ("heard_from", "TEXT"),
-    ] {
-        if !columns.iter().any(|known| known == column) {
+    ];
+    gains(transaction, "events", &events)?;
+    gains(transaction, "says", &[("hidden", "TEXT")])
+}
+
+/// The table `table` gains each of `columns` it lacks, by name and type.
+fn gains(
+    transaction: &Transaction,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let mut statement = transaction.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let known = statement
+        .query_map([table], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    drop(statement);
+    for (column, kind) in columns {
+        if !known.iter().any(|known| known == column) {
             transaction
-                .execute_batch(&format!("ALTER TABLE events ADD COLUMN {column} {kind};"))?;
+                .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind};"))?;
         }
     }
-    free_play_tables(transaction)
+    Ok(())
 }
 
 /// A store from before the GM heard what one PC tells another (owner decision,

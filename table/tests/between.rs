@@ -12,7 +12,7 @@ mod support;
 use scene::{SEATS, SUCCEEDS, Scene, store};
 use serde_json::{Value, json};
 use std::path::Path;
-use support::free::{narration, opening, outcome};
+use support::free::{YARD, narration, opening, outcome, told_in, told_to};
 
 /// The history of `view` as the test writes it: who, what kind, to whom, and the words. That
 /// everyone went to the one place this file plays in, which the GM is shown, is left out.
@@ -219,6 +219,189 @@ fn the_gm_alone_is_told_who_saw_a_withdrawn_attempt_begin() {
     for seat in ["garrow", "maren", "ilse"] {
         assert_eq!(saw(&scene.view(seat)), Vec::<Value>::new(), "{seat}");
     }
+}
+
+/// What Garrow gives of an attempt, and how the GM is told it: the part others see, a hidden
+/// part alone, or both.
+fn in_parts() -> [(Value, &'static str); 3] {
+    [
+        (json!({"attempt": "Lean on the door."}), "Lean on the door."),
+        (
+            json!({"hidden": "Work the pin out."}),
+            "(hidden part: Work the pin out.)",
+        ),
+        (
+            json!({"attempt": "Lean on the door.", "hidden": "Work the pin out."}),
+            "Lean on the door. (hidden part: Work the pin out.)",
+        ),
+    ]
+}
+
+/// The scene of a beat in which Garrow attempts `parts` and the others pass, and the store.
+fn garrow_attempts(parts: &Value) -> (tempfile::TempDir, std::path::PathBuf, Scene) {
+    let (dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    scene.opens(1, "Rain drums on the yard.");
+    let mut say = parts.clone();
+    say["beat"] = json!(1);
+    scene.does("garrow", "say", say);
+    for seat in ["ilse", "maren"] {
+        scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+    }
+    (dir, store, scene)
+}
+
+fn of_garrow_s(mut more: Value) -> Value {
+    more["beat"] = json!(1);
+    more["pc"] = json!("Garrow");
+    more
+}
+
+/// The attempt `parts`, as the beat shows it to its player and to the GM, with `more` of it.
+fn garrow_s(parts: &Value, more: &Value) -> Value {
+    let mut attempted = json!({"by": "Garrow Teague", "resolved": false});
+    for added in [parts, more] {
+        for (name, value) in added.as_object().unwrap() {
+            attempted[name] = value.clone();
+        }
+    }
+    attempted
+}
+
+#[test]
+fn an_attempt_in_either_part_or_both_is_clarified_rolled_for_and_resolved_alike() {
+    for (parts, in_words) in in_parts() {
+        let (_dir, store, mut scene) = garrow_attempts(&parts);
+        let clarification = json!({"asked": "How?", "answer": "By hand."});
+        let check = json!({"difficulty": "likely", "needs": 6, "risk": "It creaks."});
+        let rolled = json!({"difficulty": "likely", "needs": 6, "risk": "It creaks.",
+            "roll": {"dice": [6, 2], "total": 8, "success": true}});
+        let work = format!("Resolve Garrow Teague's attempt in beat 1: {in_words}");
+        assert_eq!(scene.view("gm")["pending"]["question"], *work);
+        let steps = [
+            (
+                "gm",
+                "ask_about_attempt",
+                of_garrow_s(json!({"words": "How?"})),
+                json!({"clarification": {"asked": "How?"}}),
+            ),
+            (
+                "garrow",
+                "answer_gm",
+                json!({"beat": 1, "words": "By hand."}),
+                json!({"clarification": clarification}),
+            ),
+            (
+                "gm",
+                "call_check",
+                of_garrow_s(json!({"difficulty": "likely", "risk": "It creaks."})),
+                json!({"clarification": clarification, "check": check}),
+            ),
+            (
+                "garrow",
+                "roll_dice",
+                json!({"beat": 1}),
+                json!({"clarification": clarification, "check": rolled}),
+            ),
+        ];
+        for (seat, op, arguments, more) in steps {
+            scene.does(seat, op, arguments);
+            // The same at a table that starts again, and to a new controller.
+            drop(scene);
+            scene = Scene::new(&store, SUCCEEDS);
+            let whole = garrow_s(&parts, &more);
+            assert_eq!(scene.view("garrow")["beat"]["attempt"], whole, "{op}");
+            assert_eq!(scene.view("gm")["beat"]["attempts"], json!([whole]), "{op}");
+        }
+        let work = format!(
+            "Resolve Garrow Teague's attempt in beat 1 from its roll. It rolled 6 and 2, 8 \
+             against 6 or more: a success. The attempt: {in_words}"
+        );
+        assert_eq!(scene.view("gm")["pending"]["question"], *work);
+        // Told to the yard, it says whose attempt it follows only to those who saw one begin.
+        let gives = [told_in(YARD, narration("The door gives."))];
+        scene.does("gm", "resolve", outcome(1, "Garrow", &gives));
+        assert_eq!(scene.view("garrow")["beat"]["attempt"]["resolved"], true);
+        assert_eq!(scene.view("gm")["pending"]["question"], "Open beat 2.");
+        for seat in ["ilse", "maren"] {
+            let view = scene.view(seat);
+            let last = view["history"].as_array().unwrap().last().unwrap().clone();
+            assert_eq!(last["text"], "The door gives.", "{seat}");
+            let whose = if parts["attempt"].is_null() {
+                Value::Null
+            } else {
+                json!("Garrow Teague")
+            };
+            assert_eq!(last["resolves"], whose, "{seat}, {parts}");
+            assert!(!view.to_string().contains("pin out"), "{seat}: {view}");
+        }
+    }
+}
+
+#[test]
+fn a_withdrawn_attempt_is_whole_to_the_gm_who_is_told_others_saw_it_begin_only_if_they_did() {
+    for (parts, _) in in_parts() {
+        let (_dir, _store, mut scene) = garrow_attempts(&parts);
+        let others = ["ilse", "maren"].map(|seat| scene.view(seat));
+        let asks = of_garrow_s(json!({"words": "How?"}));
+        scene.does("gm", "ask_about_attempt", asks);
+        scene.does("garrow", "withdraw_attempt", json!({"beat": 1}));
+
+        let last = |view: Value| view["history"].as_array().unwrap().last().unwrap().clone();
+        let mut withdrawal = json!({"speaker": "Garrow Teague", "to": "the GM", "beat": 1,
+            "kind": "withdrawal", "text": parts["attempt"].as_str().unwrap_or("")});
+        if !parts["hidden"].is_null() {
+            withdrawal["hidden"] = parts["hidden"].clone();
+        }
+        assert_eq!(last(scene.view("garrow")), withdrawal);
+        withdrawal["to"] = json!("you");
+        if !parts["attempt"].is_null() {
+            withdrawal["saw_it_begin"] = json!(["Ilse Varrow", "Maren Esk"]);
+        }
+        let gm = scene.view("gm");
+        assert_eq!(gm["pending"]["question"], "Open beat 2.");
+        assert_eq!(last(gm), withdrawal);
+        assert_eq!(["ilse", "maren"].map(|seat| scene.view(seat)), others);
+    }
+}
+
+#[test]
+fn a_say_ends_with_an_attempt_in_either_part_or_a_pass_and_never_both_or_neither() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    scene.opens(1, "Rain drums on the yard.");
+    let before = SEATS.map(|seat| scene.view(seat));
+    let neither = "A say ends with an attempt or a pass: say what Garrow Teague attempts, or pass.";
+    let both = "A say has an attempt or a pass, not both.";
+    for (mut say, reason) in [
+        (json!({"words": "Cold."}), neither),
+        (json!({"attempt": " ", "hidden": ""}), neither),
+        (json!({"hidden": "Work the pin out.", "pass": true}), both),
+        (
+            json!({"attempt": "Lean.", "hidden": "Work the pin out.", "pass": true}),
+            both,
+        ),
+    ] {
+        say["beat"] = json!(1);
+        let refused = scene.asks("garrow", "say", say.clone());
+        assert_eq!(refused["status"], "refused", "{say}: {refused}");
+        assert_eq!(refused["reason"], reason, "{say}");
+    }
+    assert_eq!(SEATS.map(|seat| scene.view(seat)), before);
+    // Words, spoken to one companion, go with a hidden part as with any say.
+    let say = json!({"beat": 1, "words": "Now.", "to": "Maren", "hidden": "Work the pin out."});
+    let said = scene.does("garrow", "say", say);
+    assert_eq!(
+        said,
+        "Said in beat 1. Your words were heard privately by Maren Esk and the GM. Only the GM is \
+         told what you attempt."
+    );
+    // What follows a hidden part can be told to its player alone.
+    for seat in ["ilse", "maren"] {
+        scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+    }
+    let loose = [told_to(&["Garrow"], narration("It is loose."))];
+    scene.does("gm", "resolve", outcome(1, "Garrow", &loose));
 }
 
 /// Make the store at `store` what the table kept of the same scene before #207: every entry

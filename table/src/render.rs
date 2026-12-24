@@ -1,6 +1,8 @@
 //! A seat's view in words, the same for the owner's console and a seat's tools.
 
-use crate::beats::{BeatView, InPlace, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat};
+use crate::beats::{
+    BeatView, InPlace, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat, both_parts,
+};
 use crate::scene::Part;
 use crate::table::{Entry, Kind, View};
 
@@ -95,6 +97,7 @@ fn words_of(entry: &Entry) -> String {
             entry.place.as_deref().unwrap_or_default()
         ),
         Kind::Attempt => format!("{speaker} attempts: {}", entry.text),
+        Kind::Hidden => format!("{speaker} attempts, hidden from the others: {}", entry.text),
         Kind::Pass => format!("{speaker} passes."),
         Kind::Outcome => what_follows(entry.resolves.as_deref().unwrap_or("someone")),
         Kind::Question => format!("{speaker} asks the GM: {}", entry.text),
@@ -115,7 +118,9 @@ fn words_of(entry: &Entry) -> String {
         ),
         Kind::Clarified => format!("{speaker} clarifies: {}", entry.text),
         Kind::Withdrawal => {
-            let withdraws = format!("{speaker} withdraws the attempt: {}", entry.text);
+            let visible = Some(entry.text.as_str()).filter(|text| !text.is_empty());
+            let attempt = both_parts(visible, entry.hidden.as_deref());
+            let withdraws = format!("{speaker} withdraws the attempt: {attempt}");
             if entry.saw_it_begin.is_empty() {
                 withdraws
             } else {
@@ -420,7 +425,7 @@ fn attempts(beat: &WholeBeat) -> String {
                 "  {}. {}: {}{state}\n",
                 number + 1,
                 attempted.by,
-                attempted.attempt
+                attempted.in_words()
             ));
             if let Some(clarification) = &attempted.clarification {
                 out.push_str(&format!("     The GM asked: {}\n", clarification.asked));

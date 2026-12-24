@@ -447,6 +447,27 @@ fn differences(party: &Party) -> Vec<Elsewhere> {
             ..garrow("Garrow withdraws", swims(), false)
         },
         Elsewhere {
+            last: vec![holds()],
+            shows: vec!["Swim to the raft.", "Cut it loose."],
+            ..garrow(
+                "Garrow attempts something with a hidden part",
+                say(
+                    "garrow",
+                    json!({"attempt": "Swim to the raft.", "hidden": "Cut it loose."}),
+                ),
+                true,
+            )
+        },
+        Elsewhere {
+            first: vec![clarifies(), clarified(), calls_a_check(), rolls(), holds()],
+            shows: vec!["Cut it loose.", "To break it.", "The bar cracks."],
+            ..garrow(
+                "Garrow attempts something hidden alone",
+                say("garrow", json!({"hidden": "Cut it loose."})),
+                false,
+            )
+        },
+        Elsewhere {
             first: vec![told_garrow(&[
                 landing("He goes under."),
                 goes(&["Garrow"], "On the raft"),
@@ -647,11 +668,166 @@ fn two_scenes_that_differ_only_in_another_place_are_the_same_to_every_seat_that_
     });
 }
 
+/// Garrow's say beside Maren and Ilse, and what passes between his player and the GM about it.
+struct Beside {
+    what: &'static str,
+    his: Value,
+    /// What follows it that the others are told nothing of.
+    then: Vec<Step>,
+    /// Whether the GM then tells the yard, where everyone is, what follows it.
+    seen: bool,
+    /// Words the GM's view holds, and that of the scene it is compared with does not.
+    shows: Vec<&'static str>,
+}
+
+/// A beat in which Garrow has his say beside Maren and Ilse, both of whom hear and see him, and
+/// the opening of the next, then a new controller of Maren's seat and a table that starts
+/// again: what Maren and Ilse were given, and the GM's view as it ended.
+fn beside(one: &Beside) -> ([Watched; 2], Value) {
+    let (_dir, store) = store();
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    let mut watched = [Watched::new("maren"), Watched::new("ilse")];
+    let notes = |scene: &mut Scene, watched: &mut [Watched; 2], at: &str, beat: u64| {
+        for watched in watched {
+            watched.notes(scene, at, beat);
+        }
+    };
+    for watched in &mut watched {
+        watched.waits(&mut scene);
+    }
+    scene.opens(1, "Rain drums on the yard.");
+    notes(&mut scene, &mut watched, "the beat opens", 1);
+    let (seat, op, his) = say("garrow", one.his.clone());
+    scene.does(seat, op, his);
+    notes(&mut scene, &mut watched, "Garrow's say", 1);
+    watched[0].does(&mut scene, "say", attempts("Free the wheel."));
+    watched[0].waits(&mut scene);
+    watched[1].does(&mut scene, "say", json!({"beat": 1, "pass": true}));
+    notes(&mut scene, &mut watched, "the last say", 1);
+    quietly(&mut scene, &mut watched, 1, one.then.clone());
+    if one.seen {
+        scene.resolves("Garrow Teague", "The door holds.");
+    }
+    notes(&mut scene, &mut watched, "after Garrow's say", 1);
+    scene.resolves("Maren Esk", "The wheel lifts.");
+    notes(&mut scene, &mut watched, "the next beat waits", 1);
+    scene.opens(2, "The shutter bangs.");
+    notes(&mut scene, &mut watched, "the next beat opens", 2);
+    let gm = scene.view("gm");
+    scene.hands_over("maren");
+    notes(&mut scene, &mut watched, "a new controller", 2);
+    drop(scene);
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    notes(&mut scene, &mut watched, "a table that started again", 2);
+    (watched, gm)
+}
+
+#[test]
+fn a_hidden_part_beside_a_character_is_the_same_to_them_as_none_and_alone_the_same_as_a_pass() {
+    let sly = || told_garrow(&[told_to(&["Garrow"], narration("It is loose."))]);
+    let one = |what, his: Value, then: Vec<Step>, seen, shows: &[&'static str]| Beside {
+        what,
+        his,
+        then,
+        seen,
+        shows: shows.to_vec(),
+    };
+    let hidden = || json!({"words": "Cold.", "hidden": "Work the hinge pin out."});
+    let leans = || json!({"attempt": "Lean on the door."});
+    let both = || json!({"attempt": "Lean on the door.", "hidden": "Work the hinge pin out."});
+    let pin = "Work the hinge pin out.";
+    for (plain, others) in [
+        (
+            one(
+                "A pass",
+                json!({"words": "Cold.", "pass": true}),
+                vec![],
+                false,
+                &[],
+            ),
+            vec![
+                one(
+                    "Hidden alone",
+                    hidden(),
+                    vec![sly()],
+                    false,
+                    &[pin, "It is loose."],
+                ),
+                one(
+                    "Hidden alone, clarified and rolled for",
+                    hidden(),
+                    vec![clarifies(), clarified(), calls_a_check(), rolls(), sly()],
+                    false,
+                    &[pin, "To break it.", "The bar cracks."],
+                ),
+                one(
+                    "Hidden alone, withdrawn",
+                    hidden(),
+                    vec![clarifies(), withdraws()],
+                    false,
+                    &[pin, "withdrawal"],
+                ),
+            ],
+        ),
+        (
+            one("The part they see", leans(), vec![], true, &[]),
+            vec![
+                one("Both parts", both(), vec![], true, &[pin]),
+                one(
+                    "Both parts, clarified and rolled for",
+                    both(),
+                    vec![clarifies(), clarified(), calls_a_check(), rolls()],
+                    true,
+                    &[pin, "To break it.", "The bar cracks."],
+                ),
+            ],
+        ),
+        (
+            one(
+                "The part they see, withdrawn",
+                leans(),
+                vec![clarifies(), withdraws()],
+                false,
+                &[],
+            ),
+            vec![one(
+                "Both parts, withdrawn",
+                both(),
+                vec![calls_a_check(), withdraws()],
+                false,
+                &[pin],
+            )],
+        ),
+    ] {
+        let (without, gm) = beside(&plain);
+        let gm = gm.to_string();
+        for other in others {
+            let (with, shown) = beside(&other);
+            let shown = shown.to_string();
+            for words in &other.shows {
+                assert!(
+                    shown.contains(words),
+                    "{}: {words:?} in {shown}",
+                    other.what
+                );
+                assert!(!gm.contains(words), "{}: {words:?} in {gm}", plain.what);
+            }
+            for (one, other_seat) in with.iter().zip(&without) {
+                same(
+                    &format!("{} and {}", other.what, plain.what),
+                    one,
+                    other_seat,
+                );
+            }
+        }
+    }
+}
+
 /// A beat in the yard with everyone in it, an attempt of Garrow's and one of Maren's, and the
 /// opening of the next, as Maren's session and the owner as Ilse at the window are given it,
 /// with the GM's view as it ended. With `details`, the GM tells Garrow alone something as each
 /// beat opens, and before and after what follows each attempt.
-fn beside(details: bool) -> ([Watched; 2], Value) {
+fn beside_one_told(details: bool) -> ([Watched; 2], Value) {
     let (_dir, store) = store();
     let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
     let mut watched = [Watched::new("maren"), Watched::new("ilse")];
@@ -701,7 +877,7 @@ fn beside(details: bool) -> ([Watched; 2], Value) {
 
 #[test]
 fn two_scenes_that_differ_only_in_details_told_to_a_companion_are_the_same_to_those_beside_him() {
-    let [(told, with), (plain, without)] = [true, false].map(beside);
+    let [(told, with), (plain, without)] = [true, false].map(beside_one_told);
     for detail in [
         "The mule limps.",
         "Your purse is gone.",

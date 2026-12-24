@@ -1088,6 +1088,88 @@ fn a_companion_s_withdrawal_shows_nothing_and_the_owner_s_own_clarification_and_
 }
 
 #[test]
+fn the_window_shows_the_owner_the_hidden_part_of_their_own_attempt_wherever_it_shows_the_attempt() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The console takes both parts, and the window shows them.
+    let hidden = "Keeps a hand on the silver.";
+    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        opens(gm, 1, MILL);
+        says(garrow, 1, json!({"hidden": "Palms the key."}));
+        says(maren, 1, json!({"pass": true}));
+        let say = format!("Who else is awake? /attempt {HER_ATTEMPT} /hidden {hidden}");
+        owner_says(owner, 1, &say);
+    });
+    let seat = &moment.seat;
+    let said = seat.until("Ilse's say", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    // Garrow's hidden part, like a pass, is nowhere in it.
+    assert_eq!(
+        entries(&said["observation"])[2..],
+        [
+            "Ilse Varrow (circle): words",
+            "Ilse Varrow (circle): attempt",
+            "Ilse Varrow (circle): hidden, private",
+        ]
+    );
+    let own = last_entry(&said["observation"]);
+    assert_eq!(own["label"], "The hidden part of the attempt");
+    assert_eq!(own["text"], hidden);
+    assert_eq!(own["sees"], json!(["you", "the GM"]));
+    seat.captures(&moment.picture("your-hidden-part-1280x720.png"));
+    seat.looks("theme-light");
+    seat.captures(&moment.picture("your-hidden-part-light-1280x720.png"));
+    seat.looks("theme-dark");
+
+    // What the GM asks of the attempt, its check and its withdrawal show both parts.
+    let whole = format!("{HER_ATTEMPT} (hidden part: {hidden})");
+    acts(
+        &mut moment.gm,
+        "narrate_outcome",
+        outcome(
+            1,
+            "Garrow Teague",
+            &[told_to(&["Garrow"], narration("It is cold."))],
+        ),
+    );
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Ilse Varrow", "words": "Which hand?"}),
+    );
+    let asked = seat.until("the GM's clarification", |response| {
+        response["observation"]["composer"]["form"] == "clarification"
+    });
+    assert_eq!(asked["observation"]["composer"]["attempt"], whole);
+    seat.types(ANSWER, "The left.");
+    seat.activates(SEND);
+    seat.until("her answer", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): clarified, private")
+    });
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+    );
+    let called = seat.until("the tray waiting for Ilse", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
+    });
+    assert_eq!(
+        tray(&called["observation"], "Ilse Varrow")["attempt"],
+        whole
+    );
+    seat.activates(campaign_window::tray::WITHDRAW);
+    let withdrawn = seat.until("the withdrawal", |response| {
+        last_entry(&response["observation"])["kind"] == "withdrawal"
+    });
+    assert_eq!(last_entry(&withdrawn["observation"])["text"], whole);
+    let _ = &mut moment.owner;
+}
+
+#[test]
 fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_the_awaited_seat() {
     let _one = ONE_WINDOW
         .lock()
