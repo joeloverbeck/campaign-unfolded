@@ -62,17 +62,25 @@ fn what_follows(pc: &str) -> String {
     format!("What follows {pc}'s attempt:")
 }
 
+/// What marks a passage that not every companion beside its reader notices, if it is one: who
+/// notices it, the reader and `with`, or for a reader who hides, `not_all`, only that not
+/// everyone there does.
+pub fn noticed_by(with: Option<&[String]>, not_all: bool) -> Option<String> {
+    if not_all {
+        return Some("Not everyone here notices this".to_owned());
+    }
+    let who = [&["you".to_owned()], with?].concat();
+    Some(format!("Only {} notice this", list(&who)))
+}
+
 /// A passage of the GM's with what marks it: whom it is for, when it is not for everyone in a
 /// place, and where it is heard from. The GM is told whom it was for; a player, that only
-/// their PC notices it, or who else there does.
+/// their PC notices it, or who else there does, or while their PC hides, that not everyone does.
 fn passage(entry: &Entry) -> String {
     let heard = entry.heard_from.as_ref();
     let heard = heard.map(|from| format!("heard from {from}"));
     let to = entry.to.as_deref();
-    let alone = entry.noticed_with.as_ref().map(|others| {
-        let who = [&["you".to_owned()], others.as_slice()].concat();
-        format!("Only {} notice this", list(&who))
-    });
+    let alone = noticed_by(entry.noticed_with.as_deref(), entry.not_noticed_by_all);
     let Some(speaker) = &entry.speaker else {
         let marks = [alone, to.map(|to| format!("To {to} alone")), heard];
         let marks: Vec<String> = marks.into_iter().flatten().collect();
@@ -330,8 +338,8 @@ pub fn news(new: &[Entry], view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, where its PC is and who hears it, or for the GM who is where, what it alone was given to know, what needs its
-/// response and, for the GM, its preparation for that.
+/// Whom the seat plays, where its PC is and who hears it, or for the GM who is where, what it
+/// alone was given to know, what needs its response and, for the GM, its preparation for that.
 pub fn status(view: &View) -> String {
     let mut out = if view.gm {
         "You are the GM.\n".to_owned()
@@ -361,7 +369,7 @@ pub fn status(view: &View) -> String {
             }
             if !beat.hidden.is_empty() {
                 out.push_str(&format!(
-                    "In hiding, and not seen by whoever comes in: {}.\n",
+                    "Not seen by whoever comes in: {}.\n",
                     list(&beat.hidden)
                 ));
             }

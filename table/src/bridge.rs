@@ -137,13 +137,16 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      tell one whose senses are weaker nothing of what they would miss. Where nothing is \
      written, a PC's senses are ordinary.\n\n\
      Each player is shown who their PC believes is there. That follows what you tell of who goes \
-     where, unless you say otherwise in the same list. With `goes_to`, name in `unnoticed_by` \
-     who does not notice: those in the place left go on believing that the PC is there, and \
-     those in the place reached do not see them come. To have PCs hide where they are, name \
-     them in `who` and in `hides_from` those there who do not notice where they are, with an \
-     empty list when everyone there does or nobody is there. Whoever comes in later does not \
-     see them. When somebody would notice, name them in `who` and in `notice` whom they notice: \
-     that a PC is there, or that one is gone. A PC who speaks aloud is known to everyone there. \
+     where, unless you say otherwise in the same list. To have PCs hide where they are, name \
+     them in `who` and in `hides_from` those there who do not notice where they are; everyone \
+     else there does. The list is empty when all of them do, or when nobody is there. Whoever \
+     comes in later does not see them. A PC who comes in secret goes there and then hides, in \
+     the same list, also when somebody notices them at once. With `goes_to`, name in \
+     `unnoticed_by` who misses a PC that does not hide: those in the place left go on believing \
+     that the PC is there, and those in the place reached do not see them come. Name those left \
+     behind unaware there too when a PC slips away. When somebody would notice, name them in \
+     `who` and in `notice` whom they notice: that a PC is there, or that one is gone. A PC who \
+     speaks aloud is known to everyone there. \
      `get_context` shows you who is mistaken. Never tell a PC of somebody they do not \
      know is there. Tell one in hiding what they perceive, not who has noticed them. When \
      somebody is there and is not shown an attempt, the table tells you: tell them what they \
@@ -1144,15 +1147,17 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "items": {"type": "string"},
                         "description": "With `goes_to`: the PCs who do not notice, by name. \
                                         Those in the place left still believe that `who` are \
-                                        there; those in the place reached do not see them.",
+                                        there; those in the place reached do not see them \
+                                        come. For `who` that come in secret, say after it \
+                                        that they hide, with `hides_from`.",
                     },
                     "hides_from": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "The PCs there who do not notice where `who` hide, by \
-                                        name. The others there do. An empty list when all of \
-                                        them do, or when nobody is there. Whoever comes in \
-                                        later does not see `who`.",
+                                        name. The others there notice them from then on. An \
+                                        empty list when all of them do, or when nobody is \
+                                        there. Whoever comes in later does not see `who`.",
                     },
                     "notice": {
                         "type": "array",

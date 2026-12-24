@@ -305,6 +305,89 @@ fn a_divided_scene_is_written_whole_once_it_has_ended_and_says_who_perceived_eac
 }
 
 #[test]
+fn an_opening_that_tells_moves_and_tells_again_leaves_everyone_in_the_place_the_window_shows() {
+    let machine = Machine::new();
+    machine.opened_last("mill", Played::FreePlay);
+    let mut scene = Scene::with_window(&machine.store("mill"), SUCCEEDS, "ilse");
+    let both = [
+        goes(&["Ilse", "Garrow", "Maren"], LANDING),
+        landing("Rain on the river."),
+        goes(&["Garrow"], MILL),
+        mill("The mill is dark."),
+    ];
+    scene.opens_with(1, &both);
+    for seat in ["ilse", "garrow", "maren"] {
+        scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+    }
+    let all = [
+        landing("The rain stops."),
+        goes(&["Ilse", "Maren"], MILL),
+        mill("It is dry here."),
+    ];
+    scene.opens_with(2, &all);
+    let garrow = scene.view("garrow");
+    let history = garrow["history"].as_array().unwrap().iter();
+    let opened = history.filter(|entry| entry["kind"] == "opening");
+    let places: Vec<&Value> = opened.map(|entry| &entry["place"]).collect();
+    assert_eq!(places, [MILL, MILL]);
+    let ilse = Caller::Owner { seat: "ilse" };
+    scene.table.stop(ilse, "stop").unwrap();
+
+    let written = machine.writes(&["--transcript"], "mill");
+    let beats = &written[written.find("## Beat 1").unwrap()..written.find("## The end").unwrap()];
+    assert_eq!(
+        beats,
+        "## Beat 1
+
+### At the landing
+
+*Here as the beat opens: Ilse Varrow and Maren Esk.*
+
+- Rain on the river.
+
+- *Garrow Teague goes to \"In the mill\".*
+
+- *(Between Ilse Varrow and the GM)* **Ilse Varrow passes.**
+
+- *(Between Maren Esk and the GM)* **Maren Esk passes.**
+
+### In the mill
+
+*Here as the beat opens: Garrow Teague.*
+
+- *Garrow Teague comes from \"At the landing\".*
+
+- The mill is dark.
+
+- *(Between Garrow Teague and the GM)* **Garrow Teague passes.**
+
+## Beat 2
+
+### In the mill
+
+*Here as the beat opens: Ilse Varrow, Garrow Teague and Maren Esk.*
+
+- *Ilse Varrow comes from \"At the landing\".*
+
+- *Maren Esk comes from \"At the landing\".*
+
+- It is dry here.
+
+### At the landing
+
+*Nobody is here as the beat opens.*
+
+- The rain stops.
+
+- *Ilse Varrow goes to \"In the mill\".*
+
+- *Maren Esk goes to \"In the mill\".*
+
+"
+    );
+}
+
+#[test]
 fn a_scene_from_before_places_is_written_with_its_beats_and_who_was_told_each_passage() {
     let machine = Machine::new();
     for (name, sql) in [("unfinished", UNFINISHED), ("ended", ENDED)] {

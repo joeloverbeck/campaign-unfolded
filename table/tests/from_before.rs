@@ -41,8 +41,18 @@ fn shown_then(json: &str) -> [Value; 4] {
     SEATS.map(|seat| shown[seat].clone())
 }
 
+/// What each seat is shown of its history, but for which of its questions each question and
+/// answer is, which that build did not say and this one does.
 fn histories(scene: &mut Scene) -> [Value; 4] {
-    SEATS.map(|seat| scene.view(seat)["history"].clone())
+    SEATS.map(|seat| {
+        let mut history = scene.view(seat)["history"].clone();
+        for entry in history.as_array_mut().unwrap() {
+            let number = entry.as_object_mut().unwrap().remove("question");
+            let asked = entry["kind"] == "question" || entry["kind"] == "answer";
+            assert_eq!(number.is_some(), asked, "{seat}: {entry}");
+        }
+        history
+    })
 }
 
 #[test]
@@ -221,6 +231,12 @@ fn a_scene_left_unfinished_before_places_goes_on_and_its_next_beat_says_where_ev
         told_in(yard, narration("Straw falls.")),
     ];
     scene.does("gm", "open_beat", opening(3, &parts));
+
+    // Maren is told nothing as it opens, and that she is in a place is new to her.
+    let maren = scene.view("maren");
+    let opened = maren["history"].as_array().unwrap().last().unwrap();
+    assert_eq!(opened["place"], "In the loft", "{opened}");
+    assert_eq!(opened["unchanged"], Value::Null, "{opened}");
 
     // Each seat keeps what it was told then, and was told only its own since.
     let now = histories(&mut scene);

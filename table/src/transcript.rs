@@ -13,13 +13,14 @@
 //! not in it. It reads a copy of the store ([`Store::read`]) and leaves the store as it is.
 //!
 //! **Places.** Each entry stands in the place it belongs to, and a passage told to characters
-//! by name in each place where one of them was. Whoever is in a place perceived what stands
-//! there, unless a mark before it names who did: the readers the table recorded, never worked
+//! by name in each place where one of them was: the place it was told in, also when the opening
+//! that tells it has them go on from there. Who is where as a beat opens is as the window has it,
+//! after the whole of what the GM opened it with. Whoever is in a place perceived what stands there, unless a mark before it names who did: the readers the table recorded, never worked
 //! out again. A beat from before places has no headings for them.
 
 use crate::beats::Stage;
 use crate::check::Check;
-use crate::places::Places;
+use crate::places::{Places, opening};
 use crate::render::{answers, list, quoted};
 use crate::scene::{Pc, Scene};
 use crate::store::{Event, Store, StoreError};
@@ -134,36 +135,23 @@ impl Document {
         if number.is_none() && events.iter().all(|event| event.kind == Kind::Said) {
             return;
         }
-        // Who goes somewhere before anything else happens is there as the beat opens.
-        let mut went: Vec<(&Event, Option<String>)> = Vec::new();
-        for event in events {
-            let again = went
-                .iter()
-                .any(|(earlier, _)| earlier.speaker == event.speaker);
-            if event.kind != Kind::Goes || again {
-                break;
-            }
-            went.push((event, self.is_in(event)));
-            self.places.follows(self.scene, event);
-        }
-        let rest = &events[went.len()..];
+        // Who is where as the beat opens is where the whole of its opening leaves them.
+        let list = opening(events);
+        let opened = self.places.after(self.scene, list);
         let mut sections: Vec<Section> = Vec::new();
         for pc in self.scene.pcs {
-            let place = self.places.of(pc.id).map(str::to_owned);
+            let place = opened.of(pc.id).map(str::to_owned);
             if !sections.iter().any(|section| section.place == place) {
-                let opened = self.opened(place.as_deref());
-                sections.push(Section::new(place, opened));
+                let who = self.opened(&opened, place.as_deref());
+                sections.push(Section::new(place, who));
             }
         }
-        for (event, from) in went {
-            self.goes(&mut sections, event, from, true);
-        }
-        for event in rest {
+        for (index, event) in events.iter().enumerate() {
             let from = self.is_in(event);
             self.places.follows(self.scene, event);
             match event.kind {
                 Kind::Said => {}
-                Kind::Goes => self.goes(&mut sections, event, from, false),
+                Kind::Goes => self.goes(&mut sections, event, from, index < list.len()),
                 _ => self.entry(&mut sections, event),
             }
         }
@@ -194,17 +182,19 @@ impl Document {
         self.places.of(pc).map(str::to_owned)
     }
 
-    /// Who is in `place` as a beat opens, and who there is mistaken about whom.
-    fn opened(&self, place: Option<&str>) -> String {
-        let here = self.here(place);
+    /// Who is in `place` as a beat opens, with everyone where `opened` has them, and who there is
+    /// mistaken about whom.
+    fn opened(&self, opened: &Places, place: Option<&str>) -> String {
+        let here = self.scene.pcs.iter();
+        let here: Vec<&Pc> = here.filter(|pc| opened.of(pc.id) == place).collect();
         let names: Vec<String> = here.iter().map(|pc| line(pc.name)).collect();
         let Some(_) = place else {
             return format!("Told to {}, except where it says who was.", list(&names));
         };
-        let mut opened = format!("Here as the beat opens: {}.", list(&names));
-        for mistaken in self.places.mistaken(self.scene) {
+        let mut told = format!("Here as the beat opens: {}.", list(&names));
+        for mistaken in opened.mistaken(self.scene) {
             if here.iter().any(|pc| pc.name == mistaken.pc) {
-                opened.push_str(&format!(
+                told.push_str(&format!(
                     " {} believes that {} is {}.",
                     line(&mistaken.pc),
                     line(&mistaken.companion),
@@ -212,7 +202,7 @@ impl Document {
                 ));
             }
         }
-        opened
+        told
     }
 
     /// The PCs that are in `place`.
@@ -222,8 +212,9 @@ impl Document {
     }
 
     /// A PC went to a place, `from` another if from a named one: each of the two tells it, with
-    /// who there did not notice. When they went `as_it_opens`, a place that nobody is left in
-    /// has no part in the beat, and one they are in from the start says only who is there.
+    /// who there did not notice. When they went `as_it_opens`, a place in which nobody is left
+    /// and nothing was told has no part in the beat, and one they are in from the start says only
+    /// who is there.
     fn goes(
         &self,
         sections: &mut Vec<Section>,
@@ -233,6 +224,7 @@ impl Document {
     ) {
         let pc = self.who(event);
         let to = event.place.clone();
+        let had_a_part = sections.iter().any(|section| section.place == from);
         let mut tells = |place: Option<String>, went: String| {
             let unnoticed = self.unnoticed(event, place.as_deref());
             self.tells(sections, place, event, format!("*{pc} {went}{unnoticed}.*"));
@@ -242,7 +234,7 @@ impl Document {
             Some(from) => {
                 let comes = format!("comes from \"{}\"", line(&from));
                 let from = Some(from);
-                if !as_it_opens || !self.here(from.as_deref()).is_empty() {
+                if !as_it_opens || had_a_part {
                     tells(from, goes);
                 }
                 tells(to, comes);
@@ -321,8 +313,7 @@ impl Document {
         }
         let asker = event.question.and_then(|number| self.askers.get(&number));
         let whose = event.speaker.as_ref().or(event.resolves.as_ref());
-        let passage = matches!(event.kind, Kind::Narration | Kind::Speech);
-        if let Some(whose) = whose.or(asker).filter(|_| !passage) {
+        if let Some(whose) = whose.or(asker).filter(|_| !event.kind.passage()) {
             return vec![of(whose)];
         }
         let mut places = Vec::new();
@@ -344,28 +335,15 @@ impl Document {
     /// What marks `event` in `place`: where it is heard from, and who perceived it when that is
     /// not whoever is there. What stays between a player and the GM says so.
     fn mark(&self, event: &Event, place: Option<&str>) -> Option<String> {
-        use Kind::{Answer, Hides, Notices, Question, Whispering};
-        use Kind::{Check, Clarification, Clarified, Hidden, Pass, Roll, Withdrawal};
+        use Kind::{Hides, Notices, Whispering};
         let heard = event.heard_from.as_ref();
         let heard = heard.map(|from| format!("Heard from {}", line(from)));
         let told = self.told(event);
         let names = |pcs: &[&Pc]| list(&pcs.iter().map(|pc| line(pc.name)).collect::<Vec<_>>());
-        let between = matches!(
-            event.kind,
-            Answer
-                | Check
-                | Clarification
-                | Clarified
-                | Hidden
-                | Pass
-                | Question
-                | Roll
-                | Withdrawal
-        );
         let who = match told.as_slice() {
             // These say in their own words who sees it, or who does not notice it.
             _ if matches!(event.kind, Hides | Notices | Whispering) => None,
-            [one] if between => Some(format!("Between {} and the GM", line(one.name))),
+            [one] if event.kind.between() => Some(format!("Between {} and the GM", line(one.name))),
             _ => {
                 let here = self.here(place);
                 let (with, elsewhere): (Vec<&Pc>, Vec<&Pc>) = told

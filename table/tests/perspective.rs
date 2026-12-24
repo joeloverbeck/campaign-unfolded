@@ -1250,17 +1250,21 @@ fn a_companion_who_slipped_away_is_the_same_to_whom_they_left_as_one_who_stayed_
 #[test]
 fn a_character_in_hiding_is_shown_nothing_of_who_has_noticed_them() {
     let everyone = ["Ilse", "Garrow", "Maren"];
-    // Maren hides from both, or comes into the yard unnoticed by both.
+    // Maren hides from both, or comes into the yard in secret.
+    let comes = |from: &[&str]| {
+        vec![
+            goes(&everyone, YARD),
+            goes(&["Maren"], MILL),
+            goes(&["Maren"], YARD),
+            hides(&["Maren"], from),
+        ]
+    };
     let ways = [
         vec![
             goes(&everyone, YARD),
             hides(&["Maren"], &["Ilse", "Garrow"]),
         ],
-        vec![
-            goes(&everyone, YARD),
-            goes(&["Maren"], MILL),
-            unnoticed(&["Ilse", "Garrow"], goes(&["Maren"], YARD)),
-        ],
+        comes(&["Ilse", "Garrow"]),
     ];
     let played = |way: &[Value], noticed: Option<&[&str]>| {
         let (_dir, store) = store();
@@ -1319,11 +1323,74 @@ fn a_character_in_hiding_is_shown_nothing_of_who_has_noticed_them() {
             .filter(|it| it["text"] == "The strap gives.")
             .collect();
         assert_eq!(told.len(), 2);
-        assert!(
-            told.iter().all(|it| it["noticed_with"] == json!([])),
-            "{told:?}"
-        );
+        for told in told {
+            assert_eq!(told["noticed_with"], Value::Null, "{told}");
+            assert_eq!(told["not_noticed_by_all"], true, "{told}");
+        }
+        assert_eq!(last["view"]["beat"]["in_secret"], true, "{last}");
     }
+    // Whom the GM says that she does not hide from notices her at once.
+    let (hidden, _) = played(&ways[1], None);
+    for from in [&["Garrow"][..], &["Ilse"], &[]] {
+        let (noticed, ilse) = played(&comes(from), None);
+        assert_eq!(ilse.contains("Maren"), !from.contains(&"Ilse"), "{ilse}");
+        same(&format!("Hidden from {from:?}"), &noticed, &hidden);
+    }
+}
+
+#[test]
+fn a_character_who_comes_openly_is_shown_nothing_of_somebody_who_did_not_notice() {
+    let everyone = ["Ilse", "Garrow", "Maren"];
+    let played = |missed_by: &[&str]| {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        let mut watched = Watched::new("maren");
+        watched.waits(&mut scene);
+        let comes = goes(&["Maren"], YARD);
+        let comes = match missed_by {
+            [] => comes,
+            by => unnoticed(by, comes),
+        };
+        let opens = [
+            goes(&everyone, YARD),
+            goes(&["Maren"], MILL),
+            comes,
+            told_to(&everyone, narration("Rain.")),
+        ];
+        scene.opens_with(1, &opens);
+        watched.notes(&mut scene, "the beat opens", 1);
+        let hidden = scene.view("gm")["beat"]["hidden"].clone();
+        let whisper = json!({"beat": 1, "words": "Hush.", "to": "Garrow",
+            "attempt": "Reach for the axe."});
+        watched.does(&mut scene, "say", whisper);
+        for seat in ["ilse", "garrow"] {
+            scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+            watched.notes(&mut scene, "another's say", 1);
+        }
+        let told = |readers: &[&str]| told_to(readers, narration("The strap gives."));
+        let told = [told(&["Maren", "Garrow"]), told(&["Maren"])];
+        scene.does("gm", "resolve", outcome(1, "Maren", &told));
+        watched.notes(&mut scene, "what follows it", 1);
+        scene.opens_with(2, &[]);
+        watched.notes(&mut scene, "beat 2 opens", 2);
+        (watched, hidden)
+    };
+    let (seen, hidden) = played(&[]);
+    assert_eq!(hidden, Value::Null);
+    for by in [&["Ilse"][..], &["Ilse", "Garrow"]] {
+        let (missed, hidden) = played(by);
+        // The GM is told that whoever comes in now does not see her.
+        assert_eq!(hidden, json!(["Maren Esk"]), "Missed by {by:?}");
+        same(&format!("Missed by {by:?}"), &missed, &seen);
+    }
+    let mut given = seen.given.iter();
+    let (_, said) = given.find(|(at, _)| at.contains("'s say ")).unwrap();
+    assert_eq!(
+        said["text"],
+        "Said in beat 1. Your whisper was heard by Garrow Teague and the GM. Ilse Varrow can see \
+         that the two of you whisper, and cannot hear the words. Your attempt is seen by Ilse \
+         Varrow, Garrow Teague and the GM."
+    );
 }
 
 /// Everything Maren's session was answered, in order: what it called, and the whole answer.

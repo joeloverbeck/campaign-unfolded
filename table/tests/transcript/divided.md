@@ -116,7 +116,7 @@ Rain drums on the yard of Sallow Mill. The miller, Hobb Carrow, has not been see
 
 ### In the mill
 
-*Here as the beat opens: Garrow Teague and Maren Esk.*
+*Here as the beat opens: Garrow Teague and Maren Esk. Garrow Teague believes that Maren Esk is elsewhere.*
 
 - *Garrow Teague comes from "At the landing".*
 

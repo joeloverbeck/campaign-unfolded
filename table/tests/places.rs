@@ -66,6 +66,9 @@ fn told(view: &Value) -> Vec<String> {
                 told += &format!(" and {}", other.as_str().unwrap());
             }
         }
+        if entry["not_noticed_by_all"] == true {
+            told += " ! not everyone";
+        }
         for seen_by in entry["seen_by"].as_array().into_iter().flatten() {
             told += &format!(" seen by {}", seen_by.as_str().unwrap());
         }
@@ -431,7 +434,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "Garrow Teague whisper: Stay down. > you",
         "- outcome:  of Maren Esk",
         // In hiding, she is not told who else there notices it.
-        "- narration: The raft dips. of Maren Esk ! only you",
+        "- narration: The raft dips. of Maren Esk ! not everyone",
         "- narration: A splash. of Maren Esk",
         "- outcome:  of Ilse Varrow",
         "- narration: Only rope. of Ilse Varrow",
@@ -580,6 +583,107 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
     drop(scene);
     let mut scene = Scene::new(&store, SUCCEEDS);
     assert_eq!(SEATS.map(|seat| scene.view(seat)), before);
+}
+
+/// What happens before beat 2 opens in a case of the test below, and what it opens with.
+struct Opens {
+    what: &'static str,
+    /// What follows Garrow's attempt in beat 1.
+    before: Vec<Value>,
+    with: Vec<Value>,
+    /// Whether Ilse is shown that beat 2 brought her nothing new.
+    unchanged: bool,
+}
+
+#[test]
+fn a_beat_that_opens_says_that_nothing_is_new_only_to_whom_nothing_is() {
+    let opens = |what, before: &[Value], with: &[Value], unchanged| Opens {
+        what,
+        before: before.to_vec(),
+        with: with.to_vec(),
+        unchanged,
+    };
+    let still = || vec![landing("The bar holds.")];
+    let garrow = |words: &str| told_to(&["Garrow"], narration(words));
+    let slips = || unnoticed(&["Ilse"], goes(&["Garrow"], MILL));
+    let walks = || goes(&["Garrow"], MILL);
+    for case in [
+        opens("Nothing", &still(), &[], true),
+        opens(
+            "She is told something",
+            &still(),
+            &[landing("Hail.")],
+            false,
+        ),
+        opens("Another is", &still(), &[garrow("Your boot leaks.")], true),
+        opens("She goes", &still(), &[goes(&["Ilse"], MILL)], false),
+        opens("A companion goes", &still(), &[walks()], false),
+        opens("One slips away", &still(), &[slips()], true),
+        opens(
+            "One hides from her",
+            &still(),
+            &[hides(&["Maren"], &["Ilse"])],
+            false,
+        ),
+        opens(
+            "She notices that one has gone",
+            &[slips(), garrow("Dust.")],
+            &[notices(&["Ilse"], &["Garrow"])],
+            false,
+        ),
+        opens(
+            "One comes back whom she never missed",
+            &[slips(), garrow("Dust.")],
+            &[goes(&["Garrow"], LANDING)],
+            true,
+        ),
+        // The beat before told her that he went, or it did not.
+        opens(
+            "One went as she was told",
+            &[landing("He walks off."), walks(), garrow("Dust.")],
+            &[],
+            true,
+        ),
+        opens(
+            "One went without a word to her",
+            &[walks(), garrow("Dust.")],
+            &[],
+            false,
+        ),
+    ] {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        scene.opens_with(1, &[goes(&EVERYONE, LANDING), landing("Rain.")]);
+        scene.does(
+            "garrow",
+            "say",
+            json!({"beat": 1, "attempt": "Try the bar."}),
+        );
+        for seat in ["ilse", "maren"] {
+            scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+        }
+        resolves(&mut scene, 1, "Garrow", &case.before);
+        scene.opens_with(2, &case.with);
+        let opened = |view: &Value| -> Vec<Value> {
+            let history = view["history"].as_array().unwrap().iter();
+            let opened = history.filter(|entry| entry["kind"] == "opening");
+            opened.map(|entry| entry["unchanged"].clone()).collect()
+        };
+        let second = if case.unchanged {
+            json!(true)
+        } else {
+            Value::Null
+        };
+        assert_eq!(
+            opened(&scene.view("ilse")),
+            [Value::Null, second],
+            "{}",
+            case.what
+        );
+        // The GM is told what happened, and never that nothing did.
+        let gm = opened(&scene.view("gm"));
+        assert_eq!(gm, [Value::Null, Value::Null], "{}", case.what);
+    }
 }
 
 const BANK: &str = "On the bank";

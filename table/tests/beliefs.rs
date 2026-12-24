@@ -108,6 +108,7 @@ fn ways() -> Vec<Way> {
     let together = || vec![goes(&EVERYONE, LANDING)];
     let garrow_away = || vec![goes(&["Garrow"], MILL), goes(&["Ilse", "Maren"], LANDING)];
     let slips = || Gm(vec![unnoticed(&["Ilse"], goes(&["Garrow"], MILL))]);
+    let missed = || Gm(vec![unnoticed(&["Ilse"], goes(&["Garrow"], LANDING))]);
     let slipped: Shown = ["Garrow Maren", "", "Ilse"];
     let left: Shown = ["Maren", "", "Ilse"];
     let hidden: Shown = ["Garrow", "Ilse Maren", "Ilse Garrow"];
@@ -212,6 +213,68 @@ fn ways() -> Vec<Way> {
                     go("Garrow", LANDING),
                     ["Garrow Maren", "Ilse", "Ilse Garrow"],
                 ),
+            ],
+        ),
+        way(
+            "Whoever comes while somebody there misses one who came openly does not see them \
+             either",
+            garrow_away(),
+            left,
+            vec![
+                (missed(), ["Maren", "Ilse Maren", "Ilse Garrow"]),
+                (go("Maren", MILL), ["", "Ilse", ""]),
+                (go("Maren", LANDING), ["Maren", "Ilse Maren", "Ilse"]),
+                (
+                    Gm(vec![notices(&["Ilse"], &["Garrow"])]),
+                    ["Garrow Maren", "Ilse Maren", "Ilse"],
+                ),
+            ],
+        ),
+        way(
+            "And sees them once whoever missed them has gone",
+            garrow_away(),
+            left,
+            vec![
+                (missed(), ["Maren", "Ilse Maren", "Ilse Garrow"]),
+                (go("Ilse", ROAD), ["", "Maren", "Garrow"]),
+                (go("Ilse", LANDING), ALL),
+            ],
+        ),
+        way(
+            "Whoever is there and is not said to miss one who hides notices them from then on",
+            together(),
+            ALL,
+            vec![
+                (
+                    hides_from(&["Ilse", "Garrow"]),
+                    ["Garrow", "Ilse", "Ilse Garrow"],
+                ),
+                (hides_from(&["Ilse"]), hidden),
+                (
+                    hides_from(&["Garrow"]),
+                    ["Garrow Maren", "Ilse", "Ilse Garrow"],
+                ),
+                (hides_from(&[]), ALL),
+                // She hides all the same, from whoever comes in later.
+                (go("Ilse", MILL), ["", "Maren", "Garrow"]),
+                (go("Ilse", LANDING), hidden),
+            ],
+        ),
+        way(
+            "One who comes in secret is noticed by whoever is not said to miss them, and by \
+             nobody who comes later",
+            garrow_away(),
+            left,
+            vec![
+                (
+                    Gm(vec![
+                        goes(&["Garrow"], LANDING),
+                        hides(&["Garrow"], &["Ilse"]),
+                    ]),
+                    ["Maren", "Ilse Maren", "Ilse Garrow"],
+                ),
+                (go("Ilse", ROAD), ["", "Maren", "Garrow"]),
+                (go("Ilse", LANDING), ["Maren", "Ilse Maren", "Ilse Garrow"]),
             ],
         ),
         way(
@@ -513,7 +576,13 @@ fn what_a_character_attempts_believing_they_are_alone_goes_to_the_gm_who_is_told
     // Nothing tells her that somebody is there, and nothing tells them of it but the GM.
     assert_eq!((answer, ilse), (alone, nobody));
     for view in [garrow, maren] {
-        assert!(!view.to_string().contains("Cut the rope."), "{view}");
+        let history = view["history"].as_array().unwrap();
+        assert!(history.iter().any(|it| it["text"] == "Rain."), "{view}");
+        for entry in history {
+            for field in ["text", "hidden"] {
+                assert_ne!(entry[field], "Cut the rope.", "{entry}");
+            }
+        }
     }
     let attempts = "[At the landing] Ilse Varrow attempts: Cut the rope.";
     assert_eq!(plain, attempts);
@@ -539,9 +608,42 @@ fn a_passage_for_two_of_whom_one_hides_from_the_other_names_neither_to_the_other
         let view = scene.view(seat);
         let last = view["history"].as_array().unwrap().last().unwrap();
         assert_eq!(last["text"], "Water drips on your neck.", "{seat}");
-        assert_eq!(last["noticed_with"], json!([]), "{seat}: {last}");
-        assert!(!last.to_string().contains(other), "{seat}: {last}");
+        // She who hides is told no more than that not everyone there notices it.
+        let marks = json!([last["noticed_with"], last["not_noticed_by_all"]]);
+        let expected = match seat {
+            "ilse" => json!([[], null]),
+            _ => json!([null, true]),
+        };
+        assert_eq!(marks, expected, "{seat}: {last}");
+        assert_eq!(
+            last["to"],
+            Value::Null,
+            "{seat}: whom it is for but {other}"
+        );
     }
+}
+
+#[test]
+fn what_one_in_hiding_alone_notices_is_marked_the_same_whoever_there_notices_it_too() {
+    let mark = "Not everyone here notices this: Water drips on your neck.";
+    // Garrow sees her there, and Ilse does not.
+    let marked = |readers: &[&str]| {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        let opens = [
+            goes(&EVERYONE, LANDING),
+            hides(&["Maren"], &["Ilse"]),
+            told_to(&EVERYONE, narration("Rain.")),
+            told_to(readers, narration("Water drips on your neck.")),
+        ];
+        scene.opens_with(1, &opens);
+        let view = scene.view("maren");
+        let maren = context(&mut scene, "maren");
+        (view, maren)
+    };
+    let alone = marked(&["Maren"]);
+    assert!(alone.1.lines().any(|line| line == mark), "{}", alone.1);
+    assert_eq!(marked(&["Maren", "Garrow"]), alone);
 }
 
 #[test]
@@ -611,7 +713,7 @@ fn a_seat_s_context_shows_the_gm_who_is_mistaken_and_a_player_who_they_believe_i
         "Who is mistaken:",
         "  - Ilse Varrow believes that Garrow Teague is with them.",
         "  - Ilse Varrow believes that Maren Esk is elsewhere.",
-        "In hiding, and not seen by whoever comes in: Maren Esk.",
+        "Not seen by whoever comes in: Maren Esk.",
         "[At the landing] Ilse Varrow whispers to Garrow Teague: \"Quiet.\" (Garrow Teague is \
          not there, and does not hear it: tell Ilse Varrow what they notice.)",
     ] {

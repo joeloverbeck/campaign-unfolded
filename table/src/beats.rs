@@ -33,11 +33,12 @@
 //!
 //! **What a player can tell of the beat.** The GM's seat is shown the whole of it. A player's
 //! is shown its place, the last beat to open, whether its PC and each companion there have had
-//! their say in it, who is elsewhere, and its own attempt ([`PlayersBeat`]). The beat stays so until the next one opens: whether
-//! others owe a say, the GM resolves the attempts or the next beat waits to open cannot be
-//! told from it, nor from what a request that comes too late, too early or for nothing is
-//! refused with. So the says of the last beat to open are kept until the next one opens
-//! ([`Beat::says`]), and no refusal to a player reads the stage.
+//! their say in it, who is elsewhere, whether its PC hides, and its own attempt
+//! ([`PlayersBeat`]). The beat stays so until the next one opens: whether others owe a say, the
+//! GM resolves the attempts or the next beat waits to open cannot be told from it, nor from
+//! what a request that comes too late, too early or for nothing is refused with. So the says of
+//! the last beat to open are kept until the next one opens ([`Beat::says`]), and no refusal to
+//! a player reads the stage.
 //!
 //! **Waking.** A PC is woken when a beat opens, and when the GM answers its question: one
 //! that asked before its say waits for that answer, not for the say it knows it owes
@@ -1588,10 +1589,10 @@ impl Beat {
         }
         let began = &in_hand.began;
         // Whom the GM told what follows in the place where the attempt began.
-        let there = told.events.iter().filter(|passage| {
-            passage.kind != Kind::Goes
-                && Places::told_where_it_began(scene, began.place.as_deref(), passage)
-        });
+        let there = told
+            .events
+            .iter()
+            .filter(|passage| Places::told_where_it_began(scene, began.place.as_deref(), passage));
         let reached: Vec<String> = there.flat_map(|passage| passage.audience.clone()).collect();
         let outcome = Told::Outcome {
             by: seat,
@@ -1651,6 +1652,7 @@ impl Beat {
                     })
                     .collect(),
                 attempt: self.said(seat).and_then(|said| said.shown(scene)),
+                in_secret: self.places.in_secret(seat),
             });
         }
         // The next beat, which waits to open or never did, has no says yet.
@@ -1794,8 +1796,9 @@ pub struct Goes {
     pub who: Vec<String>,
     /// The place's name. A new one makes a new place.
     pub goes_to: String,
-    /// The PCs who do not notice it, by full or first name: those in the place left go on
-    /// believing that `who` are there, and those in the place reached that they are not.
+    /// The PCs who do not notice it, though `who` do not hide, by full or first name: those in
+    /// the place left go on believing that `who` are there, and those in the place reached that
+    /// they are not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unnoticed_by: Vec<String>,
 }
@@ -1807,7 +1810,7 @@ pub struct Goes {
 pub struct Hides {
     /// The PCs who hide, by full or first name.
     pub who: Vec<String>,
-    /// The PCs there who do not notice where they are. The others there do.
+    /// The PCs there who do not notice where they are. The others there do, from then on.
     pub hides_from: Vec<String>,
 }
 
@@ -2157,7 +2160,8 @@ pub struct WholeBeat {
     /// Each belief of a PC's about who is with them that is not so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mistaken: Vec<Mistaken>,
-    /// The PCs in hiding, whom nobody who comes to their place sees until they notice.
+    /// The PCs whom nobody who comes to their place now sees until they notice: each who hides,
+    /// and each whom somebody there has not noticed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
 }
@@ -2188,9 +2192,8 @@ impl WholeBeat {
 
 /// The beat as a player can tell where it stands. From the player's own say until the next
 /// beat opens, nothing here but who is with the PC and whether they have had their say follows
-/// what others do:
-/// it holds no stage, no order of says and no other PC's attempt, which stands in the seat's
-/// history alone.
+/// what others do: it holds no stage, no order of says and no other PC's attempt, which stands
+/// in the seat's history alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayersBeat {
     /// The last beat to open, or none before the first one does.
@@ -2205,6 +2208,11 @@ pub struct PlayersBeat {
     /// What the PC attempts in it, and what has become of that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<Attempted>,
+    /// Whether the PC hides, as the GM said of them: whoever is there and has not noticed them
+    /// sees nothing of what they do. Who has, or that somebody did not notice them come, it
+    /// never says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_secret: bool,
 }
 
 impl PlayersBeat {
