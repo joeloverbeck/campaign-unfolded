@@ -113,6 +113,23 @@ fn ways() -> Vec<Way> {
     let hidden: Shown = ["Garrow", "Ilse Maren", "Ilse Garrow"];
     let hides_from = |from: &[&str]| Gm(vec![hides(&["Maren"], from)]);
     let go = |who: &'static str, place: &str| Gm(vec![goes(&[who], place)]);
+    let two_hide = || {
+        vec![
+            goes(&["Ilse"], LANDING),
+            goes(&["Garrow", "Maren"], MILL),
+            hides(&["Garrow", "Maren"], &[]),
+        ]
+    };
+    // Garrow comes to where Maren hides, and then does what `then` says.
+    let joins = |then: &[Value]| {
+        let opens = [
+            goes(&["Ilse", "Garrow"], LANDING),
+            goes(&["Maren"], MILL),
+            hides(&["Maren"], &[]),
+            goes(&["Garrow"], MILL),
+        ];
+        [&opens, then].concat()
+    };
     let way = |what, opens, first, then| Way {
         what,
         opens,
@@ -254,17 +271,71 @@ fn ways() -> Vec<Way> {
         way(
             "Two who hide together where nobody else is are found by neither, and by nobody who \
              comes later",
-            vec![
-                goes(&["Ilse"], LANDING),
-                goes(&["Garrow", "Maren"], MILL),
-                hides(&["Garrow", "Maren"], &[]),
-            ],
+            two_hide(),
             ["", "Maren", "Garrow"],
             vec![
                 (go("Ilse", MILL), ["", "Ilse Maren", "Ilse Garrow"]),
                 (Gm(vec![notices(&["Ilse"], &["Garrow", "Maren"])]), ALL),
                 (go("Ilse", LANDING), ["", "Maren", "Garrow"]),
                 (go("Ilse", MILL), ALL),
+            ],
+        ),
+        way(
+            "One who whispers to the only one who missed them is found, as when that is noticed",
+            together(),
+            ALL,
+            vec![
+                (hides_from(&["Ilse"]), hidden),
+                (
+                    Says(
+                        "maren",
+                        json!({"words": "Hush.", "to": "Ilse", "pass": true}),
+                    ),
+                    ALL,
+                ),
+                (go("Ilse", MILL), ["", "Maren", "Garrow"]),
+                (go("Ilse", LANDING), ALL),
+            ],
+        ),
+        way(
+            "Of two who hide together, one who speaks aloud is in the open, and the other is \
+             found",
+            two_hide(),
+            ["", "Maren", "Garrow"],
+            vec![
+                (
+                    Says("garrow", json!({"words": "Hm.", "pass": true})),
+                    ["", "Maren", "Garrow"],
+                ),
+                (go("Ilse", MILL), ALL),
+            ],
+        ),
+        way(
+            "One who joins somebody in hiding and hides too leaves both hidden, noticing the \
+             other first",
+            joins(&[notices(&["Garrow"], &["Maren"]), hides(&["Garrow"], &[])]),
+            ["", "Maren", "Garrow"],
+            vec![(go("Ilse", MILL), ["", "Ilse Maren", "Ilse Garrow"])],
+        ),
+        way(
+            "Or noticing the other afterwards",
+            joins(&[hides(&["Garrow"], &[]), notices(&["Garrow"], &["Maren"])]),
+            ["", "Maren", "Garrow"],
+            vec![(go("Ilse", MILL), ["", "Ilse Maren", "Ilse Garrow"])],
+        ),
+        way(
+            "Words of somebody who knew of them do not end the hiding of one whose deceived \
+             companion has left",
+            together(),
+            ALL,
+            vec![
+                (hides_from(&["Ilse"]), hidden),
+                (go("Ilse", MILL), ["", "Maren", "Garrow"]),
+                (
+                    Says("garrow", json!({"words": "Hm.", "pass": true})),
+                    ["", "Maren", "Garrow"],
+                ),
+                (go("Ilse", LANDING), hidden),
             ],
         ),
         way(

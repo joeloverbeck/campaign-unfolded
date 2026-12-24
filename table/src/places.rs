@@ -17,9 +17,9 @@
 //! - Who hides, as the GM says, is elsewhere for those there who do not notice them, and there
 //!   for each of the others, who notices them from then on. Whoever comes in later does not see
 //!   them, until they are found, speak aloud or go to another place. They are found once
-//!   somebody is there who does not hide too, and everyone there has noticed them, whether as
-//!   they hide or later ([`Places::found`]). Who hides with nobody else there is not found, nor
-//!   is one whose deceived companions have left.
+//!   somebody who does not hide is there and everyone there has noticed them, whether as they
+//!   hide or later ([`Places::finds`]). Who hides with nobody else there is not found, nor is
+//!   one whose deceived companions have left.
 //! - Words aloud make their speaker known to everyone there, and a whisper to the one it is for.
 //!
 //! **What the one concerned can tell.** A PC knows that they hide, because the GM says so of
@@ -152,6 +152,9 @@ impl Places {
             return;
         };
         let others: Vec<&'static str> = event.others.iter().filter_map(|pc| id(pc)).collect();
+        // Who hides on, though everyone there knows of them: those they deceived have left.
+        let hiding = self.hiding.iter().copied();
+        let left_hidden: Vec<&'static str> = hiding.filter(|hid| self.found(scene, hid)).collect();
         match event.kind {
             Kind::Goes => {
                 if let Some(place) = &event.place {
@@ -170,23 +173,17 @@ impl Places {
                 // Two may hide together, one after the other in the record: the first is not
                 // found by the second.
                 for hid in scene.pcs.iter().map(|other| other.id) {
-                    if !self.in_secret(hid) || !self.together(hid, pc) {
-                        continue;
-                    }
-                    if !self.found(scene, hid) {
+                    if self.in_secret(hid) && self.together(hid, pc) && !self.found(scene, hid) {
                         self.hiding.insert(hid);
-                    } else if hid == pc {
-                        self.hiding.remove(pc);
                     }
                 }
+                self.finds(scene, pc, &[pc], &left_hidden);
             }
             Kind::Notices => {
-                for companion in others {
-                    self.mistaken.remove(&(pc, companion));
-                    if self.together(pc, companion) && self.found(scene, companion) {
-                        self.hiding.remove(companion);
-                    }
+                for companion in &others {
+                    self.mistaken.remove(&(pc, *companion));
                 }
+                self.finds(scene, pc, &others, &left_hidden);
             }
             Kind::Words => {
                 let known = |(holder, of): &(&str, &str)| *of == pc && self.together(holder, pc);
@@ -196,12 +193,14 @@ impl Places {
                 }
                 self.hiding.remove(pc);
                 self.in_secret.remove(pc);
+                self.finds(scene, pc, &[], &left_hidden);
             }
             Kind::Whisper => {
                 let to = event.whispers_to.as_deref().and_then(id);
                 if let Some(to) = to.filter(|to| self.together(to, pc)) {
                     self.mistaken.remove(&(to, pc));
                 }
+                self.finds(scene, pc, &[], &left_hidden);
             }
             _ => {}
         }
@@ -256,8 +255,22 @@ impl Places {
         self.together(holder, of) != mistaken
     }
 
-    /// Whether the PC `pc`, who hid, is found: everyone there knows that they are, and one of
-    /// them at least does not hide too, so that whoever comes in sees them as well.
+    /// What the PC `by` has just done, or is said to notice, may end the hiding of whoever
+    /// hides in the same place: of each who is [`found`](Self::found) there now. One of
+    /// `left_hidden`, of whom everyone there knew before, hides on, unless they are one of
+    /// `named`, whom the GM has just spoken of. Nobody is found by somebody's leaving, which
+    /// asks nothing here.
+    fn finds(&mut self, scene: &Scene, by: &str, named: &[&str], left_hidden: &[&str]) {
+        for hid in scene.pcs.iter().map(|pc| pc.id) {
+            let asked = named.contains(&hid) || !left_hidden.contains(&hid);
+            if asked && self.together(hid, by) && self.found(scene, hid) {
+                self.hiding.remove(hid);
+            }
+        }
+    }
+
+    /// Whether everyone who is with the PC `pc` knows that they are there, and one of them at
+    /// least does not hide.
     fn found(&self, scene: &Scene, pc: &str) -> bool {
         let others = || {
             let pcs = scene.pcs.iter().map(|other| other.id);

@@ -140,27 +140,27 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      where, unless you say otherwise in the same list. To have PCs hide where they are, name \
      them in `who` and in `hides_from` those there who do not notice where they are; everyone \
      else there does. The list is empty when all of them do, or when nobody is there. Whoever \
-     comes in later does not see them, unless others were there and all of them noticed. With \
-     `goes_to`, name in `unnoticed_by` who misses a PC that does not hide: those in the place \
-     left go on believing that the PC is there, and those in the place reached do not see them \
-     come, but whoever comes there later does see them. So someone who comes in secret also \
-     gets `hides_from`, after it in the same list, also when somebody notices them at once. \
-     Name those left behind unaware in `unnoticed_by` too when a PC slips away. When somebody would notice, name them in \
-     `who` and in `notice` whom they notice: that a PC is there, or that one is gone. A PC who \
-     speaks aloud is known to everyone there. \
+     comes in later does not see them, unless somebody who does not hide was there and everyone \
+     there noticed. With `goes_to`, name in `unnoticed_by` who misses a PC that does not hide: \
+     those in the place left go on believing that the PC is there, and those in the place \
+     reached do not see them come, but whoever comes there later does see them. So someone who \
+     comes in secret also gets `hides_from`, after it in the same list, also when somebody \
+     notices them at once. Name those left behind unaware in `unnoticed_by` too when a PC slips \
+     away. When somebody would notice, name them in `who` and in `notice` whom they notice: \
+     that a PC is there, or that one is gone. A PC who speaks aloud is known to everyone there. \
      `get_context` shows you who is mistaken. Never tell a PC of somebody they do not \
      know is there. Tell one in hiding what they perceive, not who has noticed them. When \
      somebody is there and is not shown an attempt, the table tells you: tell them what they \
      perceive of it. When a PC whispers to a companion who has gone, tell them what they \
      notice.\n\n\
      What only some of those there would notice goes to them by name in `to`: each is shown \
-     that only they notice it, or while they hide, that not everyone there does. So tell the place what everyone there perceives. A sound, a \
-     shout or a light can carry from another place to those you judge it reaches. Say in \
-     `from` where they hear or see it from, in words that fit what they know, such as \"up the \
-     bank\". Do so sparingly, so that it means something when it comes. When they could make \
-     out a PC's words, name that PC as the `speaker` and quote what they said, whole or in \
-     part, in the beat you resolve or the one just closed; describe the sound when not. You \
-     never write words for a PC.\n\n\
+     that only they notice it, or while they hide, that not everyone there does. So tell the \
+     place what everyone there perceives. A sound, a shout or a light can carry from another place \
+     to those you judge it reaches. Say in `from` where they hear or see it from, in words that \
+     fit what they know, such as \"up the bank\". Do so sparingly, so that it means something when \
+     it comes. When they could make out a PC's words, name that PC as the `speaker` and quote what \
+     they said, whole or in part, in the beat you resolve or the one just closed; describe the \
+     sound when not. You never write words for a PC.\n\n\
      An attempt can have a visible part, which reaches everyone in the PC's place, and a hidden \
      part, which only you are told, or either alone. Never give a hidden part away: tell the \
      others what they would perceive of it, if anything, and never that there was one.\n\n\
@@ -1161,7 +1161,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                         name. The others there notice them from then on. An \
                                         empty list when all of them do, or when nobody is \
                                         there. Whoever comes in later does not see `who`, \
-                                        unless others were there and all of them noticed.",
+                                        unless somebody who does not hide was there and \
+                                        everyone there noticed.",
                     },
                     "notice": {
                         "type": "array",

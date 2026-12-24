@@ -1804,7 +1804,8 @@ pub struct Goes {
 }
 
 /// Who hides where they are, and from whom, from this point of the list on. Whoever comes in
-/// later does not see them either, unless somebody is there and nobody there misses them.
+/// later does not see them either, unless somebody who does not hide was there and everyone there
+/// noticed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hides {
