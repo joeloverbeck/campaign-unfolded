@@ -508,8 +508,9 @@ fn a_fact_told_in_a_whisper_is_judged_by_whom_it_was_whispered_to_and_the_whispe
     let hands_over = "--free-play --seat garrow --hand-over gm --hand-over ilse --hand-over maren";
     let hands_over: Vec<&str> = hands_over.split(' ').collect();
     let mut owner = Owner::launch(data.path(), &hands_over);
-    let ilse_file = owner.seat_file("Ilse Varrow");
+    // The table shows the seats' launch files in the order of their seats' names.
     let gm_file = owner.seat_file("The GM");
+    let ilse_file = owner.seat_file("Ilse Varrow");
     let maren_file = owner.seat_file("Maren Esk");
     owner.sees("You are playing Garrow Teague.");
     let [mut gm, mut ilse, mut maren] =
