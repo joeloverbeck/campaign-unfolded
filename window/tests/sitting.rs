@@ -1245,6 +1245,12 @@ enum Stage {
     /// As `AttemptsResolved`, and the GM called a check on Ilse's attempt and waits for the
     /// owner's roll.
     RollAwaited,
+    /// As `AttemptsResolved`, and the GM asked what Ilse's attempt is and waits for the
+    /// owner's answer.
+    ClarificationAwaited,
+    /// As `AttemptsResolved`, and the GM has told how Ilse's attempt goes too, and owes the
+    /// next beat's opening.
+    NextBeatWaits,
 }
 
 impl Stage {
@@ -1255,7 +1261,10 @@ impl Stage {
             Self::EverySayHad | Self::SayOwed | Self::AnswerOwed => {
                 " Ilse Varrow's say in beat 1 is owed."
             }
-            Self::BeforeTheBeat | Self::AttemptsResolved => "",
+            Self::BeforeTheBeat | Self::AttemptsResolved | Self::NextBeatWaits => "",
+            Self::ClarificationAwaited => {
+                " The GM's clarification of Ilse Varrow's attempt in beat 1 waits for your answer."
+            }
             Self::RollAwaited => {
                 " The GM's check on Ilse Varrow's attempt in beat 1 waits for your roll."
             }
@@ -1264,7 +1273,13 @@ impl Stage {
 
     /// Whether Ilse has had her say, so that the window takes no draft of one.
     fn ilse_has_spoken(self) -> bool {
-        matches!(self, Self::AttemptsResolved | Self::RollAwaited)
+        matches!(
+            self,
+            Self::AttemptsResolved
+                | Self::RollAwaited
+                | Self::ClarificationAwaited
+                | Self::NextBeatWaits
+        )
     }
 }
 
@@ -1449,11 +1464,28 @@ impl MidBeat {
                        "risk": "The bar falls, and the whole yard hears it."}),
             );
         }
+        if stage == Stage::ClarificationAwaited {
+            machine.plays(
+                "gm",
+                "ask_about_attempt",
+                json!({"beat": 1, "pc": "Ilse Varrow", "words": "Quietly, or by force?"}),
+            );
+        }
+        if stage == Stage::NextBeatWaits {
+            machine.plays(
+                "gm",
+                "narrate_outcome",
+                outcome(1, "Ilse Varrow", &[narration("The door gives.")]),
+            );
+        }
         let waiting = match stage {
-            Stage::EverySayHad | Stage::RollAwaited => vec!["gm", "garrow", "maren"],
-            Stage::BeforeTheBeat | Stage::AnswerOwed | Stage::AttemptsResolved => {
-                vec!["garrow", "maren"]
+            Stage::EverySayHad | Stage::RollAwaited | Stage::ClarificationAwaited => {
+                vec!["gm", "garrow", "maren"]
             }
+            Stage::BeforeTheBeat
+            | Stage::AnswerOwed
+            | Stage::AttemptsResolved
+            | Stage::NextBeatWaits => vec!["garrow", "maren"],
             Stage::SayOwed => vec!["gm", "garrow"],
         };
         for seat in &waiting {
@@ -1465,6 +1497,8 @@ impl MidBeat {
             Stage::EverySayHad | Stage::AnswerOwed => Some("I watch the wheel."),
             Stage::AttemptsResolved => Some(WHEEL),
             Stage::RollAwaited => Some("The bar falls"),
+            Stage::ClarificationAwaited => Some("Quietly, or by force?"),
+            Stage::NextBeatWaits => Some("The door gives."),
         };
         if let Some(last) = last {
             window.until("the last entry", |response| {
@@ -1896,6 +1930,27 @@ fn closing_the_window_leaves_while_the_gm_resolves_the_attempts() {
     let scene = mid.machine.scene();
     assert!(scene.contains(WHEEL), "{scene}");
     assert_eq!(mid.window.ask(&json!({"op": "quit"}))["status"], "bye");
+    mid.left(&scene);
+    mid.comes_back();
+}
+
+#[test]
+fn leaving_from_the_panel_while_the_owners_answer_to_the_gm_is_awaited() {
+    let _place = Place::taken();
+    let mut mid = MidBeat::at(Stage::ClarificationAwaited);
+    let scene = mid.machine.scene();
+    assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
+    mid.left(&scene);
+    mid.comes_back();
+}
+
+#[test]
+fn leaving_from_the_panel_while_the_next_beat_waits_to_open() {
+    let _place = Place::taken();
+    let mut mid = MidBeat::at(Stage::NextBeatWaits);
+    let scene = mid.machine.scene();
+    assert!(scene.contains("The door gives."), "{scene}");
+    assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
     mid.left(&scene);
     mid.comes_back();
 }
