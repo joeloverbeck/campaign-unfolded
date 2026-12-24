@@ -195,6 +195,26 @@ fn ways() -> Vec<Way> {
             ],
         ),
         way(
+            "One who notices them leaves them hidden from another who goes and comes back",
+            together(),
+            ALL,
+            vec![
+                (
+                    hides_from(&["Ilse", "Garrow"]),
+                    ["Garrow", "Ilse", "Ilse Garrow"],
+                ),
+                (
+                    Gm(vec![notices(&["Ilse"], &["Maren"])]),
+                    ["Garrow Maren", "Ilse", "Ilse Garrow"],
+                ),
+                (go("Garrow", MILL), ["Maren", "", "Ilse"]),
+                (
+                    go("Garrow", LANDING),
+                    ["Garrow Maren", "Ilse", "Ilse Garrow"],
+                ),
+            ],
+        ),
+        way(
             "Two who come unnoticed together see each other",
             vec![goes(&["Ilse"], LANDING), goes(&["Garrow", "Maren"], MILL)],
             ["", "Maren", "Garrow"],
