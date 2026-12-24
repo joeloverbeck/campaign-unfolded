@@ -445,7 +445,7 @@ fn passages(markdown: &str, place: &str, holder: Option<&'static str>) -> Vec<Pa
 /// `sentence 2`, or in a list, `item 3` or `item 3, sentence 2`. A sentence ends at `.`,
 /// `!` or `?`, with any closing quotes or brackets, before a space; a list item, a
 /// paragraph or a heading ends one too.
-fn sentences(block: &str) -> Vec<(String, String)> {
+pub(crate) fn sentences(block: &str) -> Vec<(String, String)> {
     // The block's runs of text, each with the number of the list item it lies in.
     let mut runs: Vec<(Option<usize>, String)> = Vec::new();
     // The numbers of the list items open around the text now.

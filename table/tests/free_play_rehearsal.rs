@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use support::free::{acts, at, follows, narration, opening, opens, speech, waits};
+use support::free::{acts, at, follows, goes, narration, opening, opens, speech, told_in, waits};
 use support::holds;
 use support::play::{Agent, Owner};
 
@@ -738,4 +738,52 @@ fn a_seat_of_the_rehearsal_in_free_play_is_inspected_for_another_pcs_dossier_and
         gm_found.contains("The archive's gm folder, document 1 by name, passage "),
         "{gm_found}"
     );
+}
+
+#[test]
+fn a_seat_of_the_rehearsal_is_inspected_for_what_the_table_told_others_naming_none_of_it() {
+    let rehearsal = Rehearsal::new();
+    rehearsal.prepares();
+    let mut owner = rehearsal.sits(&["gm", "garrow"]);
+    let garrow_file = owner.seat_file("Garrow Teague");
+    let gm_file = owner.seat_file("The GM");
+    owner.sees("Nothing needs your response now.");
+    let mut gm = Agent::launch(&gm_file);
+    let ashore = "A lantern goes out on the bank, and somebody there drops into the reeds.";
+    let parts = [
+        goes(&["Garrow"], "On the barge"),
+        goes(&["Ilse", "Maren"], "On the bank"),
+        told_in("On the barge", narration("The deck tilts under you.")),
+        told_in("On the bank", narration(ashore)),
+    ];
+    acts(&mut gm, "open_beat", opening(1, &parts));
+    let mut garrow = Agent::launch(&garrow_file);
+    let seen = acts(&mut garrow, "get_context", json!({}));
+    drop((gm, garrow));
+    owner.leaves();
+
+    let (gm_clean, gm_report) = inspect(&gm_file);
+    let (clean, report) = inspect(&garrow_file);
+    told_in_record(&garrow_file, ashore);
+    let (after, found) = inspect(&garrow_file);
+
+    assert!(seen.contains("The deck tilts under you."), "{seen}");
+    assert!(gm_clean, "{gm_report}");
+    assert!(clean, "{report}");
+    assert!(
+        report.contains(
+            "  No passage that the table told others and not this seat was found word for word \
+             in what it was told.\n"
+        ),
+        "{report}"
+    );
+    assert!(!after, "{found}");
+    assert!(
+        found.contains("of the table's history was found word for word in what it was told, at"),
+        "{found}"
+    );
+    assert!(!found.contains("lantern"), "{found}");
+    for name in ["Garrow", "Ilse", "Maren", "On the bank"] {
+        assert!(!found.contains(name), "{name} in:\n{found}");
+    }
 }

@@ -235,9 +235,13 @@ impl Scene {
 
     /// Everything the scene itself gives the seat `id` to read, word for word: what it
     /// tells every seat, the seat's own facts, the common history and the whole of its own
-    /// dossier.
+    /// dossier. In free play the framing is part of the GM's preparation, and a player is told
+    /// of it only what the GM tells them.
     pub fn given(&self, id: &str) -> Vec<&'static str> {
-        let mut given = vec![self.title, self.framing];
+        let mut given = vec![self.title];
+        if id == GM || !self.free() {
+            given.push(self.framing);
+        }
         for step in self.steps() {
             given.push(step.question);
             for option in step.options {
