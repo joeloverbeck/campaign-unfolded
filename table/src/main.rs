@@ -75,7 +75,7 @@ words it did not say because the seat had had its say are idle calls. The runnin
 keeps them beside PATH.
 
 --beats shows the owner's report of free play at that table, beat by beat: everything
-said and done there, private words and questions to the GM among them; each PC's
+said and done there, whispers and questions to the GM among them; each PC's
 questions, the clarifications, withdrawals and checks with their dice; and from the
 diagnostics, what woke each seat in each beat, a seat that waited while it owed a
 response, and each refusal a seat met. It changes nothing at the table, and no seat

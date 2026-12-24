@@ -55,8 +55,11 @@ pub struct Event {
     pub question: Option<u64>,
     /// For an answer, its kind.
     pub reply: Option<Reply>,
-    /// In free play, the place it belongs to when it is for whoever is there, or the place a
-    /// PC goes to. None for what goes to particular seats, and in a table from before places.
+    /// For a whisper, or the table's mark that two whisper, the seat of the companion it is to.
+    pub whispers_to: Option<String>,
+    /// In free play, the place it belongs to when it is for whoever is there or whispered to
+    /// somebody there, or the place a PC goes to. None for what goes to particular seats
+    /// wherever they are, and in a table from before places.
     pub place: Option<String>,
     /// For a passage of the GM's that is heard or seen from another place, where from, in the
     /// GM's words. A PC's `speaker` is then the one it quotes.
@@ -76,6 +79,7 @@ impl Event {
             resolves: None,
             question: None,
             reply: None,
+            whispers_to: None,
             place: None,
             heard_from: None,
         }
@@ -226,7 +230,8 @@ impl Store {
                  question INTEGER,
                  reply TEXT,
                  place TEXT,
-                 heard_from TEXT
+                 heard_from TEXT,
+                 whispers_to TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -456,14 +461,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// What each PC said in beat `beat`, by its seat, aloud or to one companion.
+    /// What each PC said in beat `beat`, by its seat, aloud or in a whisper.
     fn words(&self, beat: u64) -> Result<HashMap<String, String>, StoreError> {
         let mut statement = self
             .connection
-            .prepare("SELECT speaker, text FROM events WHERE kind = ?1 AND beat = ?2")?;
-        let rows = statement.query_map(params![Kind::Words.name(), stored(beat)], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+            .prepare("SELECT speaker, text FROM events WHERE kind IN (?1, ?2) AND beat = ?3")?;
+        let said = params![Kind::Words.name(), Kind::Whisper.name(), stored(beat)];
+        let rows = statement.query_map(said, |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -667,8 +671,8 @@ impl Store {
             transaction.execute(
                 "INSERT INTO events
                  (speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
-                  heard_from)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                  heard_from, whispers_to)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     event.speaker,
                     event.audience.join(","),
@@ -680,7 +684,8 @@ impl Store {
                     event.question.map(stored),
                     event.reply.map(Reply::name),
                     event.place,
-                    event.heard_from
+                    event.heard_from,
+                    event.whispers_to
                 ],
             )?;
         }
@@ -775,7 +780,7 @@ impl Store {
     pub fn events(&self) -> Result<Vec<Event>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
-                    heard_from
+                    heard_from, whispers_to
              FROM events ORDER BY seq",
         )?;
         let events = statement.query_map([], |row| {
@@ -793,6 +798,7 @@ impl Store {
                     reply: None,
                     place: row.get(9)?,
                     heard_from: row.get(10)?,
+                    whispers_to: row.get(11)?,
                 },
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(8)?,
@@ -1018,6 +1024,7 @@ fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
         ("reply", "TEXT"),
         ("place", "TEXT"),
         ("heard_from", "TEXT"),
+        ("whispers_to", "TEXT"),
     ];
     gains(transaction, "events", &events)?;
     gains(transaction, "says", &[("hidden", "TEXT")])

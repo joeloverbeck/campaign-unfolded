@@ -366,7 +366,7 @@ fn an_attempt_is_given_in_either_part_or_both_at_the_console_and_with_a_seat_s_t
 }
 
 #[test]
-fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only_the_say_and_its_attempt()
+fn a_whisper_reaches_the_named_companion_and_the_gm_and_a_third_seat_sees_that_they_whisper_and_the_attempt()
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
@@ -396,18 +396,18 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
     owner.leaves();
 
     assert!(
-        maren_said.contains("Your words were heard privately by Garrow Teague and the GM."),
+        maren_said.contains("Your whisper was heard by Garrow Teague and the GM."),
         "{maren_said}"
     );
     assert!(
-        ilse_said.contains("Your words were heard privately by Maren Esk and the GM."),
+        ilse_said.contains("Your whisper was heard by Maren Esk and the GM."),
         "{ilse_said}"
     );
-    let words_to_garrow = format!("Maren Esk, privately to Garrow Teague: \"{to_garrow}\"");
-    let words_to_maren = format!("Ilse Varrow, privately to Maren Esk: \"{to_maren}\"");
+    let words_to_garrow = format!("Maren Esk whispers to Garrow Teague: \"{to_garrow}\"");
+    let words_to_maren = format!("Ilse Varrow whispers to Maren Esk: \"{to_maren}\"");
     // The companion and the GM hear the words.
-    let garrow_hears = format!("Maren Esk, privately to you: \"{to_garrow}\"");
-    let maren_hears = format!("Ilse Varrow, privately to you: \"{to_maren}\"");
+    let garrow_hears = format!("Maren Esk whispers to you: \"{to_garrow}\"");
+    let maren_hears = format!("Ilse Varrow whispers to you: \"{to_maren}\"");
     assert!(garrow_before.contains(&garrow_hears), "{garrow_before}");
     assert!(maren_after.contains(&maren_hears), "{maren_after}");
     assert!(gm_after.contains(&words_to_garrow), "{gm_after}");
@@ -425,23 +425,30 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
         ilse_saw.contains("Maren Esk attempts: Slip round to the brake lever."),
         "{ilse_saw}"
     );
-    // And nothing else: not the words, nor that there were any.
+    // And that they whispered to a companion, never the words.
+    let cannot = "You cannot make out the words.";
+    for (third, seen, whispers) in [
+        (
+            "Ilse",
+            &ilse_saw,
+            format!("Maren Esk whispers to Garrow Teague. {cannot}"),
+        ),
+        (
+            "Garrow",
+            &garrow_before,
+            format!("Ilse Varrow whispers to Maren Esk. {cannot}"),
+        ),
+    ] {
+        assert!(seen.contains(&whispers), "{third}:\n{seen}");
+    }
     for (third, seen) in [
         ("Ilse", ilse_saw.as_str()),
         ("Garrow", garrow_before.as_str()),
         ("Garrow", garrow_said.as_str()),
         ("Garrow", garrow_after.as_str()),
     ] {
-        let (by, theirs) = if third == "Ilse" {
-            ("Maren Esk", to_garrow)
-        } else {
-            ("Ilse Varrow", to_maren)
-        };
+        let theirs = if third == "Ilse" { to_garrow } else { to_maren };
         assert!(!seen.contains(theirs), "{third} heard {theirs:?}:\n{seen}");
-        assert!(
-            !seen.contains(&format!("{by}, privately")),
-            "{third}:\n{seen}"
-        );
     }
 }
 
@@ -475,7 +482,7 @@ fn the_console_shows_where_the_character_is_and_who_is_elsewhere_whom_no_whisper
     assert!(!shown.contains("Straw and dust."), "{shown}");
     assert!(refused.contains("Maren Esk is elsewhere."), "{refused}");
     assert!(
-        whispered.contains("Your words were heard privately by Garrow Teague and the GM."),
+        whispered.contains("Your whisper was heard by Garrow Teague and the GM."),
         "{whispered}"
     );
     for untold in [MILL, "Come down.", "She is up there."] {
@@ -1155,7 +1162,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
-    // Garrow's words open with straight marks, Maren's with curly ones, privately to Garrow,
+    // Garrow's words open with straight marks, Maren's with curly ones, whispered to Garrow,
     // and Ilse's close with straight marks: each marks its speech itself. Odile's plea
     // carries no marks, and her other lines quote a phrase inside them: speech the table
     // marks.
@@ -1201,7 +1208,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
         for line in [
             &garrow_line,
             &ilse_line,
-            &format!("Maren Esk, privately to Garrow Teague: {maren_words}"),
+            &format!("Maren Esk whispers to Garrow Teague: {maren_words}"),
         ]
         .into_iter()
         .chain(&odile_lines)

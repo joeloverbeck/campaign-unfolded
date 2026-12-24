@@ -681,8 +681,8 @@ impl Beat {
         event(&self.places, scene, told, kind, beat, text)
     }
 
-    /// The PC `seat` has `say` in beat `number`. `companion` finds the companion its words
-    /// are said to privately, wherever that companion is.
+    /// The PC `seat` has `say` in beat `number`. `companion` finds the companion it whispers
+    /// its words to, wherever that companion is.
     pub fn say(
         &self,
         scene: &Scene,
@@ -719,7 +719,7 @@ impl Beat {
         }
         let to = match (filled(say.to.as_deref()), words) {
             (Some(to), None) => {
-                return Err(format!("There are no words to say privately to {to}."));
+                return Err(format!("There are no words to whisper to {to}."));
             }
             (Some(to), Some(_)) => Some(companion(to)?),
             (None, _) => None,
@@ -739,8 +739,7 @@ impl Beat {
                 format!("with you: {}", list(&beside))
             };
             return Err(format!(
-                "{to} is elsewhere. You say words privately only to a companion who is with you, \
-                 and {with}."
+                "{to} is elsewhere. You whisper only to a companion who is with you, and {with}."
             ));
         }
         let alone = beside.is_empty();
@@ -753,15 +752,33 @@ impl Beat {
         let mut events = Vec::new();
         let heard = match (words, to) {
             (Some(words), Some(to)) => {
-                let whisper = Told::Whisper { by: seat, to };
-                events.push(Event {
+                let whispers = |told: Told, kind: Kind, words: &str| Event {
                     speaker: Some(seat.to_owned()),
-                    ..self.event(scene, whisper, Kind::Words, self.number, words)
-                });
-                format!(
-                    " Your words were heard privately by {} and {GM_NAME}.",
+                    whispers_to: Some(to.to_owned()),
+                    ..self.event(scene, told, kind, self.number, words)
+                };
+                let whisper = Told::Whisper { by: seat, to };
+                events.push(whispers(whisper, Kind::Whisper, words));
+                let heard = format!(
+                    " Your whisper was heard by {} and {GM_NAME}.",
                     name(scene, to)
-                )
+                );
+                // Whoever else is there is told in an entry of its own, which has no words to
+                // give away.
+                let seen = whispers(Told::Whispering { by: seat, to }, Kind::Whispering, "");
+                let others = seen.audience.iter().filter(|other| *other != GM);
+                let others: Vec<String> =
+                    others.map(|other| name(scene, other).to_owned()).collect();
+                if others.is_empty() {
+                    heard
+                } else {
+                    events.push(seen);
+                    format!(
+                        "{heard} {} can see that the two of you whisper, and cannot hear the \
+                         words.",
+                        list(&others)
+                    )
+                }
             }
             (Some(words), None) => {
                 events.push(Event {
@@ -1649,6 +1666,7 @@ fn event(places: &Places, scene: &Scene, told: Told, kind: Kind, beat: u64, text
         resolves: None,
         question: None,
         reply: None,
+        whispers_to: None,
         place: places.at(told),
         heard_from: None,
     }
@@ -1878,8 +1896,8 @@ pub struct Say {
     /// What the PC says, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
-    /// The one companion the words are said to privately, by full or first name; the GM
-    /// hears them too. `None` for everyone in the same place.
+    /// The one companion the words are whispered to, by full or first name; the GM hears them
+    /// too. `None` for everyone in the same place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     /// The visible part of what the PC attempts: what everyone in the same place sees them

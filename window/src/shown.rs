@@ -456,6 +456,7 @@ impl Shown {
         let resolves = entry.resolves.as_deref().unwrap_or("someone");
         let asker = entry.asker.as_deref().unwrap_or("someone");
         let check = entry.check.as_ref();
+        let to = entry.to.as_deref().unwrap_or("someone");
         let (words, label, text) = match entry.kind {
             Kind::Said => ("narrates".to_owned(), None, entry.text.clone()),
             Kind::Narration => (
@@ -477,6 +478,14 @@ impl Shown {
                 quoted(&entry.text),
             ),
             Kind::Words => ("says".to_owned(), None, quoted(&entry.text)),
+            Kind::Whisper => (format!("whispers to {to}"), None, quoted(&entry.text)),
+            Kind::Whispering => (
+                format!("whispers to {to}"),
+                None,
+                format!(
+                    "{speaker} and {to} whisper together. You can\u{2019}t make out the words."
+                ),
+            ),
             Kind::Attempt => (
                 "attempts".to_owned(),
                 Some("Attempts".to_owned()),
@@ -579,9 +588,11 @@ impl Shown {
             })
         });
         Line {
+            // Everyone beside the two is told that they whisper.
             sees: entry
                 .to
                 .as_deref()
+                .filter(|_| entry.kind != Kind::Whispering)
                 .map(|to| self.sees(&speaker, entry.kind, to)),
             speaker,
             who,
@@ -613,7 +624,10 @@ impl Shown {
         for name in to.split(", ").flat_map(|part| part.split(" and ")) {
             add(name);
         }
-        if matches!(kind, Kind::Words | Kind::Attempt | Kind::Pass) {
+        if matches!(
+            kind,
+            Kind::Words | Kind::Whisper | Kind::Attempt | Kind::Pass
+        ) {
             add(GM);
         }
         // You first and the GM last, as the table names them.
@@ -784,6 +798,8 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Narration => "narration",
         Kind::Speech => "speech",
         Kind::Words => "words",
+        Kind::Whisper => "whisper",
+        Kind::Whispering => "whispering",
         Kind::Attempt => "attempt",
         Kind::Hidden => "hidden",
         Kind::Pass => "pass",

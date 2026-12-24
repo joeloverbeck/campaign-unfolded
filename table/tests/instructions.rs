@@ -499,6 +499,40 @@ fn the_gm_is_told_when_to_tell_some_of_those_there_and_to_let_a_sound_carry_spar
 }
 
 #[test]
+fn words_to_one_companion_are_a_whisper_to_every_seat_and_each_is_told_who_can_tell_of_one() {
+    let (gm, pcs) = every_seat_told();
+    let (_, pc) = &pcs[0];
+
+    assert!(
+        pc.part.contains(
+            "The GM hears a whisper too, and anyone else there sees that the two whisper, never \
+             what is said."
+        ),
+        "{}",
+        pc.part
+    );
+    assert!(
+        gm.part.contains(
+            "You hear what one PC whispers to another. Other PCs in their place are told that \
+             the two whisper, never what they say"
+        ),
+        "{}",
+        gm.part
+    );
+    let says = pc.tools.iter().find(|tool| tool["name"] == "say").unwrap();
+    let to = says["inputSchema"]["properties"]["to"]["description"].as_str();
+    assert!(
+        to.unwrap().contains("to whisper the words to them"),
+        "{says}"
+    );
+    for told in [&gm, pc] {
+        for text in std::iter::once(told.part.clone()).chain(told.descriptions()) {
+            assert!(!text.contains("privately"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answers_in_its_next_say()
 {
     let (gm, pcs) = every_seat_told();

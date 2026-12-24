@@ -21,8 +21,9 @@ const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one li
                             say, if anything, then `/attempt WHAT` or `/pass`. Everyone in \
                             the same place sees what you attempt; `/hidden WHAT`, after it or \
                             in its place, is what only the GM is told of it. Begin the say with \
-                            `/tell NAME` to say the words privately to one companion who is with \
-                            your PC (the GM hears them too). Before your say and after it, until the next beat \
+                            `/tell NAME` to whisper the words to one companion who is with your \
+                            PC (the GM hears them too, and anyone else there sees that the two \
+                            of you whisper). Before your say and after it, until the next beat \
                             opens, `/ask QUESTION` asks the GM a question out of character, \
                             which only you and the GM see; it is not your say, and you have \
                             three in each beat. When the GM \
@@ -713,7 +714,7 @@ impl Console {
 
 /// The say the owner typed as `line`: what their PC says, if anything, then `/attempt
 /// WHAT` for what others see, `/hidden WHAT` for what only the GM is told, or both, or
-/// `/pass`, all begun with `/tell NAME` for words said privately to one companion. `None` for a
+/// `/pass`, all begun with `/tell NAME` for words whispered to one companion. `None` for a
 /// line that is no say. Whether it is a whole one, with an attempt or a pass and not both, is
 /// the table's to judge.
 fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {

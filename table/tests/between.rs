@@ -388,13 +388,13 @@ fn a_say_ends_with_an_attempt_in_either_part_or_a_pass_and_never_both_or_neither
         assert_eq!(refused["reason"], reason, "{say}");
     }
     assert_eq!(SEATS.map(|seat| scene.view(seat)), before);
-    // Words, spoken to one companion, go with a hidden part as with any say.
+    // Words, whispered to one companion, go with a hidden part as with any say.
     let say = json!({"beat": 1, "words": "Now.", "to": "Maren", "hidden": "Work the pin out."});
     let said = scene.does("garrow", "say", say);
     assert_eq!(
         said,
-        "Said in beat 1. Your words were heard privately by Maren Esk and the GM. Only the GM is \
-         told what you attempt."
+        "Said in beat 1. Your whisper was heard by Maren Esk and the GM. Ilse Varrow can see that \
+         the two of you whisper, and cannot hear the words. Only the GM is told what you attempt."
     );
     // What follows a hidden part can be told to its player alone.
     for seat in ["ilse", "maren"] {
