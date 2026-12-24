@@ -206,13 +206,15 @@ In free play the GM names places, and says where each character is as the first 
 
 Words aloud and the visible part of an attempt, `/attempt WHAT`, reach whoever is in the same place. `/tell NAME` whispers the words to one companion, who must be there: they and the GM hear them, and anyone else there is told only who whispers to whom. What one player told another before whispers reads as it did, "privately to" them. The hidden part of an attempt, `/hidden WHAT`, reaches the GM alone, and nobody else is told that there was one. An attempt has either part or both.
 
+A detail that not everyone beside your character notices stands after `Only you notice this`, or names who else there does, and what carries from another place after `heard from` and where. What the GM tells of an outcome stands under `What follows NAME's attempt:`; a passage after an empty line there is no part of it.
+
 A table from before places opens as it was: everyone is together in no named place until the GM opens the next beat, which says where each character is.
 
 ### Free play's report
 
 `target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, whispers and questions to the GM among them, each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
 
-In the report, each beat's opening names the places and who is in each; what was told, said or attempted in a place stands after its name in brackets, a passage for some characters alone names them, a whisper names the companion it is to, with a line after it that names whoever could see the two whisper, and `goes to` stands where the GM had somebody go.
+In the report, each beat's opening names the places and who is in each; what was told, said or attempted in a place stands after its name in brackets, a passage for some characters alone names them, one that carries from another place says where it is heard from, a whisper names the companion it is to, with a line after it that names whoever could see the two whisper, and `goes to` stands where the GM had somebody go.
 
 ## Sit at the window with one command
 

@@ -467,13 +467,9 @@ impl Console {
 
     /// The lines `view` holds that the owner has not been shown, which they are shown now.
     fn heard(&mut self, view: &crate::table::View) -> String {
-        let mut out = String::new();
-        for entry in view.history.iter().skip(self.shown) {
-            out.push_str(&crate::render::entry(entry));
-            out.push('\n');
-        }
+        let new = view.history.get(self.shown..).unwrap_or_default();
         self.shown = view.history.len();
-        out
+        crate::render::entries(new)
     }
 
     /// What is new at the table since the owner was last shown it, if anything: what

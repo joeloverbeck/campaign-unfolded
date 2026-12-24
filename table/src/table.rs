@@ -282,6 +282,21 @@ pub struct Entry {
     /// For where a beat opens, in the GM's history alone: each place, and who was in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<InPlace>,
+    /// For a passage of the GM's that is heard or seen from another place, where from, in the
+    /// GM's words. When a PC is its speaker, it gives that PC's own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard_from: Option<String>,
+    /// For a passage told to the seat's PC and not to every companion beside it, the
+    /// companions beside it who notice it too: an empty list when the PC alone does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noticed_with: Option<Vec<String>>,
+}
+
+impl Entry {
+    /// Whether it is a passage of what the GM tells in free play.
+    pub(crate) fn passage(&self) -> bool {
+        matches!(self.kind, Kind::Narration | Kind::Speech)
+    }
 }
 
 /// What kind of thing an entry is. A prepared scene's are all [`Kind::Said`].
@@ -917,6 +932,31 @@ impl Play {
         }
     }
 
+    /// Every entry `seat` received, in order, as the PCs stood when each was told.
+    fn received(&self, seat: &'static str) -> Result<Vec<Received>, StoreError> {
+        let mut places = Places::default();
+        let mut received = Vec::new();
+        for event in self.store.events()? {
+            if let (Kind::Goes, Some(pc), Some(place)) = (event.kind, &event.speaker, &event.place)
+                && let Some(pc) = self.seat(pc)
+            {
+                places.puts(pc, place.clone());
+            }
+            if !event.audience.iter().any(|member| member == seat) {
+                continue;
+            }
+            let by_name = matches!(event.kind, Kind::Narration | Kind::Speech)
+                && event.place.is_none()
+                && seat != GM;
+            let noticed = by_name.then(|| places.noticed_with(self.scene, seat, &event.audience));
+            received.push(Received {
+                event,
+                noticed_with: noticed.flatten(),
+            });
+        }
+        Ok(received)
+    }
+
     /// What `seat` may see now.
     fn view(&self, seat: &'static str) -> Result<View, StoreError> {
         let everyone = self.everyone();
@@ -938,11 +978,14 @@ impl Play {
         let mut hidden_parts: HashMap<(Option<u64>, Option<String>), String> = HashMap::new();
         // Who received each attempt, for the GM to be told of one withdrawn.
         let mut attempts: HashMap<(Option<u64>, Option<String>), Vec<String>> = HashMap::new();
-        let history = self
-            .store
-            .events_for(seat)?
+        let mut history: Vec<Entry> = self
+            .received(seat)?
             .into_iter()
-            .map(|event| {
+            .map(|received| {
+                let Received {
+                    event,
+                    noticed_with,
+                } = received;
                 let called = |member: &str| {
                     if member == seat {
                         "you".to_owned()
@@ -998,7 +1041,7 @@ impl Play {
                     _ => Vec::new(),
                 };
                 let speaker = match event.kind {
-                    Kind::Speech => event.npc,
+                    Kind::Speech if event.npc.is_some() => event.npc.clone(),
                     _ => event
                         .speaker
                         .as_deref()
@@ -1061,12 +1104,7 @@ impl Play {
                         || seat == GM
                         || seat == *by
                         || there().is_some_and(|began| {
-                            Places::told_where_it_began(
-                                self.scene,
-                                began.as_deref(),
-                                event.place.as_deref(),
-                                &event.audience,
-                            )
+                            Places::told_where_it_began(self.scene, began.as_deref(), &event)
                         })
                 });
                 let resolves = resolves.map(|seat| self.name(seat).to_owned());
@@ -1092,9 +1130,12 @@ impl Play {
                     seen_by,
                     place,
                     places,
+                    heard_from: event.heard_from,
+                    noticed_with,
                 }
             })
             .collect();
+        heads_what_follows(&mut history);
         let pending = match &self.flow {
             Flow::Prepared(floor) => self.decision(floor, seat),
             Flow::Beats(beat) => beat.pending(self.scene, seat).map(|revision| Decision {
@@ -2852,6 +2893,31 @@ impl Table {
         let recorded = self.play.store.recorded(seat, key).map_err(unavailable)?;
         Ok(recorded
             .ok_or_else(|| Refused("The table lost its answer to that request.".to_owned()))?)
+    }
+}
+
+/// An entry a seat received, and for a passage told to its PC by name, whom it is marked as
+/// noticed with ([`Places::noticed_with`]).
+struct Received {
+    event: Event,
+    noticed_with: Option<Vec<String>>,
+}
+
+/// Have each mark of an outcome in `history` stand right before the first passage that is
+/// shown as following that attempt. A passage told before it to the same seat, which is not,
+/// would read as the outcome where it stood under the mark. What the GM tells in one outcome
+/// is recorded at once, so no entry a seat has been shown changes its place.
+fn heads_what_follows(history: &mut [Entry]) {
+    for mark in 0..history.len() {
+        if history[mark].kind != Kind::Outcome {
+            continue;
+        }
+        let mut told = history[mark + 1..]
+            .iter()
+            .take_while(|entry| entry.passage());
+        if let Some(before) = told.position(|entry| entry.resolves.is_some()) {
+            history[mark..=mark + before].rotate_left(1);
+        }
     }
 }
 

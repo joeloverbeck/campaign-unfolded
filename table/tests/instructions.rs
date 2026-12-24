@@ -474,7 +474,7 @@ fn each_seat_is_told_how_places_and_perspectives_work_and_no_player_s_part_names
         takes.sort();
         assert_eq!(
             takes,
-            ["goes_to", "place", "speaker", "to", "who", "words"],
+            ["from", "goes_to", "place", "speaker", "to", "who", "words"],
             "{tool}"
         );
     }
@@ -495,6 +495,24 @@ fn the_gm_is_told_to_judge_by_the_senses_written_for_each_pc_and_no_player_is_to
         for text in texts {
             assert!(!text.contains("beyond the ordinary"), "{seat}: {text}");
         }
+    }
+}
+
+#[test]
+fn the_gm_is_told_when_to_tell_some_of_those_there_and_to_let_a_sound_carry_sparingly() {
+    let (gm, _) = every_seat_told();
+    for words in [
+        "What only some of those there would notice goes to them by name in `to`",
+        "each is shown that only they notice it",
+        "Say in `from` where they hear or see it from, in words that fit what they know",
+        "Do so sparingly",
+        "name that PC as the `speaker` and quote what they said, whole or in part, in the beat \
+         you resolve or the one just closed",
+        "describe the sound when not",
+        "You never write words for a PC.",
+        "Told by name what an attempt cost them, a PC is not shown whose attempt it was",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
     }
 }
 
