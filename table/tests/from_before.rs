@@ -69,6 +69,31 @@ fn a_scene_that_ended_before_places_reads_as_it_did_to_every_seat() {
 }
 
 #[test]
+fn an_attempt_recorded_before_an_attempt_had_two_parts_is_one_that_others_saw_begin() {
+    let (_dir, store) = store();
+    kept(&store, UNFINISHED[0]);
+    let mut scene = Scene::new(&store, SUCCEEDS);
+
+    let own = scene.view("maren")["beat"]["attempt"].clone();
+    assert!(own["attempt"].is_string(), "{own}");
+    assert!(own["hidden"].is_null(), "{own}");
+    assert_eq!(scene.view("gm")["beat"]["attempts"], json!([own]));
+    scene.gm_answers("Nobody you can see.");
+    for seat in ["garrow", "ilse"] {
+        scene.does(seat, "say", json!({"beat": 2, "pass": true}));
+    }
+    let asks = json!({"beat": 2, "pc": "Maren", "words": "How?"});
+    scene.does("gm", "ask_about_attempt", asks);
+    scene.does("maren", "withdraw_attempt", json!({"beat": 2}));
+    let gm = scene.view("gm");
+    let withdrawn = gm["history"].as_array().unwrap().last().unwrap();
+    assert_eq!(withdrawn["text"], own["attempt"]);
+    assert!(withdrawn["hidden"].is_null(), "{withdrawn}");
+    let saw = json!(["Ilse Varrow", "Garrow Teague"]);
+    assert_eq!(withdrawn["saw_it_begin"], saw);
+}
+
+#[test]
 fn a_scene_left_unfinished_before_places_goes_on_and_its_next_beat_says_where_everyone_is() {
     let [sql, shown] = UNFINISHED;
     let (_dir, store) = store();

@@ -84,9 +84,12 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      Free play goes in beats. The GM opens each beat, and each PC then has one say in it, \
      wherever they are, in any order. Give your say whole with `say`: your PC's words, if any, \
      to everyone in the same place or privately to one companion there, whom the GM hears too, \
-     and then an attempt, which everyone there sees, or a pass, which only the GM is told. A PC \
+     and then an attempt, or a pass, which only the GM is told. A PC \
      who attempts to leave is there until the GM resolves it. A beat may open with nothing new \
      for your PC: go on from what they know. Nothing times out.\n\n\
+     An attempt can have two parts. Its visible part, `attempt`, is what everyone there sees \
+     your PC start to do. Its hidden part, `hidden`, such as an aim or something done on the \
+     sly, only the GM is told, and nobody else learns that there was one. Give either, or both. \
      An attempt has not happened until the GM resolves it, in the order the beat's attempts \
      were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
      after your say is yours to answer in the next beat. When the GM asks your PC by name how \
@@ -124,8 +127,11 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      new name makes a new place. So you can tell the landing that one of them walks off, have \
      them go, and then tell them what they find. Tell each passage to those who perceive it, \
      and to nobody else. Never tell a reader that something is kept from them, or that they \
-     missed something. What a PC says aloud or attempts reaches everyone in their place. A PC \
+     missed something. What a PC says aloud reaches everyone in their place. A PC \
      who attempts to leave is there until you resolve it and say where they go.\n\n\
+     An attempt can have a visible part, which reaches everyone in the PC's place, and a hidden \
+     part, which only you are told, or either alone. Never give a hidden part away: tell the \
+     others what they would perceive of it, if anything, and never that there was one.\n\n\
      Free play goes in beats. Open each beat with `open_beat`. The first beat needs narration, \
      says which place each PC is in, together or apart, and tells each of them something. After \
      that, tell those who have something new to notice, and tell the others nothing. When no PC \
@@ -729,6 +735,7 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
                 "words": optional("words"),
                 "to": optional("to"),
                 "attempt": optional("attempt"),
+                "hidden": optional("hidden"),
                 "pass": pass,
             }))
         }),
@@ -1207,8 +1214,9 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             {
                 "name": "say",
                 "description": "Have your PC's one say in the open beat, whole: its words, if \
-                                any, and then an attempt, which everyone in the same place \
-                                sees, or a pass, which only the GM is told. Name one companion \
+                                any, and then an attempt, with a part everyone in the same \
+                                place sees, a hidden part only the GM is told, or both, or a \
+                                pass, which only the GM is told. Name one companion \
                                 who is there in `to` to say the words to them privately; the GM \
                                 hears them too.",
                 "inputSchema": {
@@ -1222,7 +1230,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                             say the words to them privately; the GM hears them \
                                             too. Leave it out to say them to everyone there.",
                         },
-                        "attempt": {"type": "string", "description": "What your PC attempts. Give this or pass, not both."},
+                        "attempt": {"type": "string", "description": "The visible part of what your PC attempts: what everyone in the same place sees them start to do. Give this, hidden or both, or else pass."},
+                        "hidden": {"type": "string", "description": "The hidden part of what your PC attempts, which only the GM is told: an aim, or something done on the sly. It may be the whole attempt."},
                         "pass": {"type": "boolean", "description": "True when your PC attempts nothing this beat."},
                     },
                     "required": ["beat"],

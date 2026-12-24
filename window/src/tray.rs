@@ -35,7 +35,7 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button as Pressable};
 use bevy::window::RequestRedraw;
 use campaign_table::Kind;
-use campaign_table::beats::Attempted;
+use campaign_table::beats::{Attempted, both_parts};
 use campaign_table::check::Difficulty;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -222,11 +222,11 @@ pub fn called(shown: &Shown) -> Vec<Called> {
         let by = |kind: Kind, at: &&campaign_table::Entry| {
             at.kind == kind && at.beat == Some(beat) && at.speaker.as_deref() == Some(rolls)
         };
-        let attempt = history[..index]
-            .iter()
-            .rev()
-            .find(|at| by(Kind::Attempt, at))
-            .map_or_else(String::new, |at| at.text.clone());
+        let part = |kind: Kind| {
+            let told = history[..index].iter().rev().find(|at| by(kind, at));
+            told.map(|at| at.text.as_str())
+        };
+        let attempt = both_parts(part(Kind::Attempt), part(Kind::Hidden));
         let later = || history.iter().enumerate().skip(index + 1);
         let roll = later()
             .find(|(_, at)| {

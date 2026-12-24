@@ -38,6 +38,9 @@ use std::path::Path;
 /// One attempt of a beat, and what became of it.
 struct Attempted {
     by: String,
+    /// Which of its two parts it has.
+    visible: bool,
+    hidden: bool,
     /// The GM's clarification of it, if it asked one: whether its player answered.
     clarified: Option<bool>,
     check: Option<Check>,
@@ -72,6 +75,25 @@ impl Beat<'_> {
             passes: Vec::new(),
             told: Vec::new(),
         }
+    }
+
+    /// The PC `by` attempted something, of which one part is now told.
+    fn attempted(&mut self, by: Option<&String>) -> &mut Attempted {
+        let by = by.cloned().unwrap_or_default();
+        let at = self.attempts.iter().position(|attempt| attempt.by == by);
+        let at = at.unwrap_or_else(|| {
+            self.attempts.push(Attempted {
+                by,
+                visible: false,
+                hidden: false,
+                clarified: None,
+                check: None,
+                withdrawn: false,
+                resolved: false,
+            });
+            self.attempts.len() - 1
+        });
+        &mut self.attempts[at]
     }
 
     fn attempt(&mut self, by: Option<&String>) -> Option<&mut Attempted> {
@@ -130,13 +152,8 @@ fn beats(history: &[Entry]) -> Vec<Beat<'_>> {
                     .push(entry.speaker.clone().unwrap_or_default());
             }
             Kind::Answer => beat.answered += 1,
-            Kind::Attempt => beat.attempts.push(Attempted {
-                by: entry.speaker.clone().unwrap_or_default(),
-                clarified: None,
-                check: None,
-                withdrawn: false,
-                resolved: false,
-            }),
+            Kind::Attempt => beat.attempted(entry.speaker.as_ref()).visible = true,
+            Kind::Hidden => beat.attempted(entry.speaker.as_ref()).hidden = true,
             Kind::Pass => beat.passes.push(entry.speaker.clone().unwrap_or_default()),
             Kind::Clarification | Kind::Clarified => {
                 let answered = entry.kind == Kind::Clarified;
@@ -317,8 +334,13 @@ fn attempts(beat: &Beat) -> String {
             }
             .to_owned(),
         );
+        let parts = match (attempt.visible, attempt.hidden) {
+            (true, true) => ", in a visible and a hidden part",
+            (false, true) => ", hidden alone",
+            (_, false) => "",
+        };
         out.push_str(&format!(
-            "    {}. {}: {}.\n",
+            "    {}. {}{parts}: {}.\n",
             at + 1,
             attempt.by,
             became.join("; ")

@@ -406,6 +406,38 @@ fn each_seat_is_told_what_stays_between_one_player_and_the_gm_and_asking_offers_
 }
 
 #[test]
+fn each_seat_is_told_of_an_attempt_s_two_parts_and_the_gm_not_to_give_a_hidden_one_away() {
+    let (gm, pcs) = every_seat_told();
+    let (_, pc) = &pcs[0];
+
+    for (told, words) in [
+        (
+            pc,
+            "Its visible part, `attempt`, is what everyone there sees your PC start to do. Its \
+             hidden part, `hidden`, such as an aim or something done on the sly, only the GM is \
+             told, and nobody else learns that there was one. Give either, or both.",
+        ),
+        (
+            &gm,
+            "An attempt can have a visible part, which reaches everyone in the PC's place, and a \
+             hidden part, which only you are told, or either alone.",
+        ),
+        (
+            &gm,
+            "Never give a hidden part away: tell the others what they would perceive of it, if \
+             anything, and never that there was one.",
+        ),
+    ] {
+        assert!(told.part.contains(words), "{words:?} in:\n{}", told.part);
+    }
+    let say = pc.tools.iter().find(|tool| tool["name"] == "say").unwrap();
+    let takes = say["inputSchema"]["properties"].as_object().unwrap();
+    let mut takes: Vec<&String> = takes.keys().collect();
+    takes.sort();
+    assert_eq!(takes, ["attempt", "beat", "hidden", "pass", "to", "words"]);
+}
+
+#[test]
 fn each_seat_is_told_how_places_and_perspectives_work_and_no_player_s_part_names_a_character() {
     let (gm, pcs) = every_seat_told();
 

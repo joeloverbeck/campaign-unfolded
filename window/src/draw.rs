@@ -1221,11 +1221,11 @@ impl Drawing<'_> {
         let palette = self.palette;
         let label = line.label.as_deref().unwrap_or_default();
         match line.kind {
-            Kind::Attempt | Kind::Withdrawal => {
-                let (mark, edge) = if line.kind == Kind::Attempt {
-                    (self.marks.attempt.clone(), palette.accent)
-                } else {
+            Kind::Attempt | Kind::Hidden | Kind::Withdrawal => {
+                let (mark, edge) = if line.kind == Kind::Withdrawal {
                     (self.marks.withdrawal.clone(), palette.soft)
+                } else {
+                    (self.marks.attempt.clone(), palette.accent)
                 };
                 content
                     .spawn((
