@@ -481,6 +481,24 @@ fn each_seat_is_told_how_places_and_perspectives_work_and_no_player_s_part_names
 }
 
 #[test]
+fn the_gm_is_told_to_judge_by_the_senses_written_for_each_pc_and_no_player_is_told_of_them() {
+    let (gm, pcs) = every_seat_told();
+
+    let judges = "Your preparation says what each PC senses beyond the ordinary, or short of it: \
+                  judge by that what each of them perceives. Tell one who sees in the dark what \
+                  they see there, and tell one whose senses are weaker nothing of what they would \
+                  miss. Where nothing is written, a PC's senses are ordinary.";
+    assert!(gm.part.contains(judges), "{}", gm.part);
+    for (seat, pc) in &pcs {
+        let mut texts = pc.descriptions();
+        texts.push(pc.part.clone());
+        for text in texts {
+            assert!(!text.contains("beyond the ordinary"), "{seat}: {text}");
+        }
+    }
+}
+
+#[test]
 fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answers_in_its_next_say()
 {
     let (gm, pcs) = every_seat_told();

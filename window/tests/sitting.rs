@@ -3009,19 +3009,13 @@ fn packs_the_sample(folder: &Path) -> PathBuf {
     situation
 }
 
-#[test]
-fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepared_starts_nothing()
-{
-    let _place = Place::taken();
-    let machine = Machine::new();
-    let situation = packs_the_sample(&machine.path("private"));
-    let archive = situation.with_file_name("party.zip");
-    let store = machine.store();
+/// Prepare the rehearsal of `situation` at `machine`'s store.
+fn prepares(machine: &Machine, situation: &Path) {
     let prepared = Command::new(support::program("campaign-table"))
         .arg("--prepare-rehearsal")
-        .arg(&situation)
+        .arg(situation)
         .arg("--store")
-        .arg(&store)
+        .arg(machine.store())
         .env_clear()
         .envs(machine.env())
         .stdin(Stdio::null())
@@ -3032,22 +3026,34 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
         "{}",
         String::from_utf8_lossy(&prepared.stderr)
     );
-    let situation_text = situation.to_str().unwrap().to_owned();
-    let set_up: Vec<&str> = SET_UP
+}
+
+/// The command that sets up the table `rehearsal` for the rehearsal of `situation`, played
+/// as [`SET_UP`] plays the public scene.
+fn sets_up(situation: &Path) -> Vec<String> {
+    SET_UP
         .iter()
-        .map(|arg| match *arg {
-            "mill" => "rehearsal",
-            "--free-play" => "--rehearsal",
-            arg => arg,
+        .flat_map(|arg| match *arg {
+            "mill" => vec!["rehearsal".to_owned()],
+            "--free-play" => vec![
+                "--rehearsal".to_owned(),
+                situation.to_str().unwrap().to_owned(),
+            ],
+            arg => vec![arg.to_owned()],
         })
-        .flat_map(|arg| {
-            if arg == "--rehearsal" {
-                vec![arg, situation_text.as_str()]
-            } else {
-                vec![arg]
-            }
-        })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepared_starts_nothing()
+{
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let situation = packs_the_sample(&machine.path("private"));
+    let archive = situation.with_file_name("party.zip");
+    prepares(&machine, &situation);
+    let set_up = sets_up(&situation);
+    let set_up: Vec<&str> = set_up.iter().map(String::as_str).collect();
 
     // The situation changed since it was prepared.
     let kept = std::fs::read(&situation).unwrap();
@@ -3099,6 +3105,60 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     assert_eq!(acts_of(&shown), ["leave-for-now", "end-scene"]);
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
     sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
+}
+
+#[test]
+fn with_the_one_command_what_a_character_senses_reaches_the_gm_s_seat_alone_and_it_passes_its_inspection()
+ {
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let situation = packs_the_sample(&machine.path("private"));
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&situation).unwrap()).unwrap();
+    let senses = written["pcs"][2]["senses"].as_str().expect("Maren has one");
+    prepares(&machine, &situation);
+    let set_up = sets_up(&situation);
+    let set_up: Vec<&str> = set_up.iter().map(String::as_str).collect();
+
+    let mut sitting = machine.starts(&set_up);
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    let context = machine.plays("gm", "get_context", json!({}));
+    for seat in ["garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    machine.plays(
+        "gm",
+        "open_beat",
+        opening(1, &[narration("The lock-keeper's lamp is out.")]),
+    );
+    let shown = window.until("the GM's narration", |response| {
+        response["observation"]
+            .to_string()
+            .contains("The lock-keeper's lamp is out.")
+    });
+    let players = ["garrow", "maren"].map(|seat| {
+        machine.plays(seat, "get_context", json!({}));
+        (seat, machine.record(seat))
+    });
+    let gm = machine.record("gm");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.ends();
+
+    assert!(context.contains(senses), "{context}");
+    assert!(gm.contains(senses), "The search finds it in a record");
+    let seen = [
+        ("the window", shown.to_string()),
+        ("the terminal", sitting.everything()),
+    ];
+    for (whose, told) in players.into_iter().chain(seen) {
+        assert!(!told.is_empty(), "Nothing was seen of {whose}");
+        assert!(!told.contains(senses), "It reached {whose}:\n{told}");
+        assert!(!told.contains("beyond the ordinary"), "{whose}:\n{told}");
+    }
     machine.clients_ended(&|| sitting.everything());
 }
 

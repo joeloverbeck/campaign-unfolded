@@ -553,6 +553,291 @@ fn a_situation_gives_decisions_or_the_gms_preparation_for_free_play_and_never_bo
     }
 }
 
+/// What the sample's situation says that its characters sense beyond the ordinary or short
+/// of it, each by seat. The sample must have one.
+fn sensed(situation: &Value) -> Vec<(String, String)> {
+    let found: Vec<(String, String)> = situation["pcs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|pc| {
+            Some((
+                pc["seat"].as_str()?.to_owned(),
+                pc["senses"].as_str()?.into(),
+            ))
+        })
+        .collect();
+    assert!(!found.is_empty(), "No senses in {situation}");
+    found
+}
+
+/// `situation` with `text` as what the character seated at `seat` senses.
+fn senses(situation: &mut Value, seat: &str, text: &str) {
+    let pcs = situation["pcs"].as_array_mut().unwrap();
+    let pc = pcs.iter_mut().find(|pc| pc["seat"] == seat).unwrap();
+    pc["senses"] = json!(text);
+}
+
+/// `situation` with nothing written of what anybody senses.
+fn senses_nothing(situation: &mut Value) {
+    for pc in situation["pcs"].as_array_mut().unwrap() {
+        pc.as_object_mut().unwrap().remove("senses");
+    }
+}
+
+/// Everything the sessions at `seat` were sent, as the record beside its folder keeps it.
+fn sent_to(seat: &Path) -> String {
+    let launch: Value = serde_json::from_str(&std::fs::read_to_string(seat).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    std::fs::read_to_string(&record).unwrap()
+}
+
+#[test]
+fn what_each_character_senses_is_told_to_the_gm_s_seat_and_to_no_other() {
+    let hears = "Garrow hears badly on his left side since the stampede at Orrin's ford.";
+    let rehearsal = Rehearsal::with(|situation| senses(situation, "garrow", hears));
+    let sample = sensed(&situation());
+    assert_eq!(sample.len(), 1, "One of the sample's characters has one");
+    assert_eq!(sample[0].0, "maren");
+    let sees = sample[0].1.as_str();
+    rehearsal.prepares();
+    let mut owner = rehearsal.sits(&["gm", "garrow", "maren"]);
+    let files = ["Garrow Teague", "The GM", "Maren Esk"].map(|name| owner.seat_file(name));
+    let [mut garrow, mut gm, mut maren] = files.each_ref().map(|file| Agent::launch(file));
+
+    let before = acts(&mut gm, "get_context", json!({}));
+    opens(&mut gm, 1, "The barge groans against the gates.");
+    for (number, pc) in (1..).zip([&mut garrow, &mut maren]) {
+        acts(pc, "get_context", json!({}));
+        for section in ["", "Character sheet", "Private history"] {
+            acts(pc, "read_dossier", json!({"section": section}));
+        }
+        let asks = json!({"beat": 1, "words": "What can I sense from here?"});
+        acts(pc, "ask_gm", asks);
+        let answer = json!({"question": number, "kind": "can_tell", "words": "Little."});
+        acts(&mut gm, "answer_question", answer);
+        acts(pc, "say", json!({"beat": 1, "pass": true}));
+    }
+    let later = acts(&mut gm, "get_context", json!({}));
+    owner.sees("Needs your response: Your say in beat 1");
+    let console = owner.everything();
+    owner.leaves();
+
+    // The GM's seat is told each text whole, by its character's name, as the scene waits and
+    // during a beat, and that nothing is written about the one who has none.
+    for context in [&before, &later] {
+        for told in [
+            format!("What Garrow Teague senses beyond the ordinary, or short of it: {hears}"),
+            format!("What Maren Esk senses beyond the ordinary, or short of it: {sees}"),
+            "Nothing beyond the ordinary is written about what Ilse Varrow senses.".to_owned(),
+        ] {
+            assert!(context.contains(&told), "{told:?} in:\n{context}");
+        }
+    }
+    // No other seat is, its own character's text included: neither at the owner's console nor
+    // in anything a session was sent.
+    let [garrow_sent, gm_sent, maren_sent] = files.each_ref().map(|file| sent_to(file));
+    for text in [hears, sees] {
+        assert!(quotes(&gm_sent, text), "The search finds {text:?}");
+        for (seat, told) in [
+            ("ilse", &console),
+            ("garrow", &garrow_sent),
+            ("maren", &maren_sent),
+        ] {
+            assert!(!quotes(told, text), "{text:?} reached {seat}:\n{told}");
+        }
+    }
+    for (seat, told) in [
+        ("ilse", &console),
+        ("garrow", &garrow_sent),
+        ("maren", &maren_sent),
+    ] {
+        assert!(
+            !told.contains("beyond the ordinary"),
+            "{seat} is told that such a text can be written:\n{told}"
+        );
+    }
+}
+
+#[test]
+fn a_situation_that_writes_nothing_of_what_a_character_senses_loads_and_the_gm_is_told_so() {
+    let rehearsal = Rehearsal::with(senses_nothing);
+    rehearsal.prepares();
+    let mut owner = rehearsal.sits(&["gm"]);
+    let gm_file = owner.seat_file("The GM");
+
+    let context = acts(&mut Agent::launch(&gm_file), "get_context", json!({}));
+    owner.leaves();
+
+    let told = "Nothing beyond the ordinary is written about what any PC senses.";
+    assert!(context.contains(told), "{context}");
+    assert!(!context.contains("or short of it: "), "{context}");
+}
+
+#[test]
+fn preparing_a_situation_says_for_how_many_characters_senses_are_written_and_quotes_none() {
+    let ilses = "Ilse sees by starlight as others see by lantern, at any distance.";
+    let garrows = "Garrow hears badly on his left side since the stampede at Orrin's ford.";
+    let sample = sensed(&situation())[0].1.clone();
+    let none = Rehearsal::with(senses_nothing);
+    let one = Rehearsal::new();
+    let all = Rehearsal::with(|situation| {
+        senses(situation, "ilse", ilses);
+        senses(situation, "garrow", garrows);
+    });
+
+    for (rehearsal, count) in [
+        (none, "none of the 3 PCs"),
+        (one, "1 of the 3 PCs"),
+        (all, "3 of the 3 PCs"),
+    ] {
+        let said = rehearsal.prepares();
+
+        let told = format!(
+            "What a PC senses beyond the ordinary, or short of it, is written for {count}."
+        );
+        assert!(said.contains(&told), "{told:?} in:\n{said}");
+        for text in [ilses, garrows, sample.as_str()] {
+            assert!(!quotes(&said, text), "{text:?} was shown:\n{said}");
+        }
+    }
+}
+
+#[test]
+fn senses_with_no_text_or_in_a_situation_of_decisions_are_refused_and_never_quoted() {
+    let blank = Rehearsal::with(|situation| senses(situation, "garrow", " \n"));
+    let decisions = Rehearsal::with(|situation| {
+        situation.as_object_mut().unwrap().remove("preparation");
+        situation["first"] = json!("gates");
+        situation["steps"] = json!([{
+            "id": "gates",
+            "seat": "ilse",
+            "question": "The gates groan. What does Ilse do?",
+            "options": [{"action": "Wade in.", "consequence": "The race is cold.", "next": null}],
+        }]);
+    });
+
+    for (rehearsal, expected) in [
+        (
+            blank,
+            "PC 2 of the situation has senses with no text. Leave senses out where nothing \
+             beyond the ordinary is written.",
+        ),
+        (
+            decisions,
+            "PC 3 of the situation has senses, which only a situation for free play gives.",
+        ),
+    ] {
+        let (prepared, said) = rehearsal.prepare();
+
+        assert!(!prepared, "{said}");
+        assert!(said.contains(expected), "{said}");
+        let sample = &sensed(&situation())[0].1;
+        assert!(!quotes(&said, sample), "{said}");
+        assert!(!said.contains("Maren"), "{said}");
+    }
+}
+
+/// A rehearsal whose situation writes what two characters sense in the words of their own
+/// dossiers, Ilse's a whole passage and Maren's one sentence of one, and Garrow's in words
+/// that hold one the inspection takes for a controller's: the rehearsal, prepared, Maren's
+/// sentence, and the rest of the passage it stands in.
+fn senses_in_the_dossiers_words() -> (Rehearsal, String, String) {
+    let sheet = |seat: &str| {
+        let pcs = SamplePc::all();
+        let pc = pcs.iter().find(|pc| pc.seat == seat).unwrap();
+        section(&pc.dossier, "## Character sheet")[0].clone()
+    };
+    let marens = sheet("maren");
+    let (sentence, rest) = marens.split_once(". ").expect("Two sentences");
+    let (sentence, rest) = (format!("{sentence}."), rest.to_owned());
+    let rehearsal = Rehearsal::with(|situation| {
+        senses(situation, "ilse", &sheet("ilse"));
+        senses(situation, "maren", &sentence);
+        senses(situation, "garrow", "Human, and no sharper than one.");
+        // The sample's own speak of the lock's owner, another such word.
+        situation["preparation"] = json!(["The barge is wedged fast."]);
+        situation["secrets"] = json!([]);
+    });
+    rehearsal.prepares();
+    (rehearsal, sentence, rest)
+}
+
+const NO_PASSAGE: &str = "  No passage of another PC's dossier or of the archive's gm folder was \
+                          found word for word in what it was told, unless one who knew it told \
+                          it.\n";
+
+#[test]
+fn the_gm_s_seat_passes_its_inspection_with_senses_in_a_dossier_s_words_and_no_more_of_it() {
+    let (rehearsal, sentence, rest) = senses_in_the_dossiers_words();
+    let mut owner = rehearsal.sits(&["gm", "garrow"]);
+    let files = ["Garrow Teague", "The GM"].map(|name| owner.seat_file(name));
+    let [garrow_file, gm_file] = &files;
+    owner.sees("Nothing needs your response now.");
+    let gm_told = acts(&mut Agent::launch(gm_file), "get_context", json!({}));
+    acts(&mut Agent::launch(garrow_file), "get_context", json!({}));
+    owner.leaves();
+
+    let (gm_passes, gm_report) = inspect(gm_file);
+    let (garrow_passes, garrow_report) = inspect(garrow_file);
+    // The rest of the same passage, which the situation does not give the GM; a line about a
+    // controller; and Maren's sentence in a seat it was not given to.
+    told_in_record(gm_file, &rest);
+    told_in_record(gm_file, "Garrow is a human's to play tonight.");
+    told_in_record(garrow_file, &sentence);
+    let (gm_after, gm_found) = inspect(gm_file);
+    let (garrow_after, garrow_found) = inspect(garrow_file);
+
+    assert!(gm_told.contains(&sentence), "{gm_told}");
+    assert!(gm_passes, "{gm_report}");
+    assert!(gm_report.contains(NO_PASSAGE), "{gm_report}");
+    assert!(
+        gm_report.contains("Nothing it was told names a client, a provider or who controls"),
+        "{gm_report}"
+    );
+    assert!(garrow_passes, "{garrow_report}");
+    assert!(!gm_after, "{gm_found}");
+    let found: Vec<&str> = gm_found
+        .lines()
+        .filter(|line| line.contains("  ! PC"))
+        .collect();
+    assert_eq!(found.len(), 1, "{gm_found}");
+    assert!(found[0].contains("PC 3's dossier, passage "), "{gm_found}");
+    assert!(found[0].contains(", sentence 2, was found"), "{gm_found}");
+    assert!(
+        gm_found.contains("may name who controls a seat"),
+        "{gm_found}"
+    );
+    assert!(!garrow_after, "{garrow_found}");
+    assert!(
+        garrow_found.contains("though nobody who knew it told it to this seat"),
+        "{garrow_found}"
+    );
+}
+
+#[test]
+fn a_character_the_gm_tells_what_another_senses_was_told_it_by_one_who_knew_it() {
+    let (rehearsal, sentence, _) = senses_in_the_dossiers_words();
+    let mut owner = rehearsal.sits(&["gm", "garrow"]);
+    let files = ["Garrow Teague", "The GM"].map(|name| owner.seat_file(name));
+    let [garrow_file, gm_file] = &files;
+    let mut gm = Agent::launch(gm_file);
+    acts(&mut gm, "get_context", json!({}));
+
+    opens(&mut gm, 1, &sentence);
+    let garrow_told = acts(&mut Agent::launch(garrow_file), "get_context", json!({}));
+    owner.leaves();
+    let (passes, report) = inspect(garrow_file);
+
+    assert!(garrow_told.contains(&sentence), "{garrow_told}");
+    assert!(passes, "{report}");
+    assert!(
+        report
+            .contains("was found word for word in what it was told, after one who knew it told it"),
+        "{report}"
+    );
+}
+
 /// Garrow's launch file at the prepared `rehearsal`, written as the table would name it
 /// though the table has not run, and a record of one session told a passage of Maren's
 /// dossier, which an inspection of the rehearsal finds: the launch file and the passage.

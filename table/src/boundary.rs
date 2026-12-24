@@ -592,6 +592,8 @@ enum Sought {
 /// Looking for passages of others' documents in what `seat` was told.
 struct Seeking<'a> {
     seat: &'a str,
+    /// The words of what is written of each PC's senses, which the GM knows from the start.
+    senses: Vec<Vec<String>>,
     /// The words of what the scene gives the seat itself.
     given: Vec<Vec<String>>,
     /// The words of each text the seat was told, with its line in the record.
@@ -616,13 +618,14 @@ impl Seeking<'_> {
             .filter(|(_, text)| holds(text, &sought))
             .map(|(at, _)| *at)
             .collect();
+        // What is written of a PC's senses may be in the words of its dossier.
+        let gm = self.senses.iter().any(|text| holds(text, &sought));
+        let knew = passage.holder.into_iter().chain(gm.then_some(GM));
         if found.is_empty() {
             Sought::NotFound
-        } else if audience(passage.holder, self.told, |said| {
-            holds(&words(said), &sought)
-        })
-        .iter()
-        .any(|member| member == self.seat)
+        } else if audience(knew, self.told, |said| holds(&words(said), &sought))
+            .iter()
+            .any(|member| member == self.seat)
         {
             Sought::Told
         } else {
@@ -643,8 +646,10 @@ fn passages_reached(
     record: &Path,
     out: &mut String,
 ) -> bool {
+    let senses = rehearsal.scene.senses();
     let seeking = Seeking {
         seat,
+        senses: senses.iter().map(|senses| words(senses.text)).collect(),
         given: rehearsal.scene.given(seat).into_iter().map(words).collect(),
         texts: texts.iter().map(|(at, text)| (*at, words(text))).collect(),
         told,
@@ -750,13 +755,14 @@ fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
 }
 
 /// The lines of what the table's preparation gave the seat `id` to read: the common
-/// history and the whole of its own dossier, samples included, each trimmed. That text is
+/// history and the whole of its own dossier, samples included, or for the GM what is
+/// written of the PCs' senses, as its context lists it, each trimmed. That text is
 /// the party's own and names nobody who controls a seat, though it may hold the controller
 /// words, as a party table holds a PC's kin, "Human". The search skips only a whole line
 /// that repeats one of them word for word, so what other seats say is still searched: its
 /// first line follows the speaker's name. Narration with no speaker, or a later line of
 /// speech over several, is skipped only when it repeats a line of the party's own text.
-fn prepared_lines(scene: &Scene, id: &str) -> HashSet<&'static str> {
+fn prepared_lines(scene: &Scene, id: &str) -> HashSet<String> {
     let common: &'static [String] = scene.common;
     let own = scene.dossier(id).into_iter().flat_map(|dossier| {
         dossier
@@ -766,19 +772,30 @@ fn prepared_lines(scene: &Scene, id: &str) -> HashSet<&'static str> {
             .chain(&dossier.briefing)
             .chain(&dossier.samples)
     });
+    let senses: Vec<String> = if id == GM {
+        let told = scene.told_of_senses();
+        told.iter().map(|told| format!("- {told}")).collect()
+    } else {
+        Vec::new()
+    };
     common
         .iter()
         .chain(own)
+        .chain(&senses)
         .flat_map(|text| text.lines())
-        .map(str::trim)
+        .map(|line| line.trim().to_owned())
         .filter(|line| !line.is_empty())
         .collect()
 }
 
-/// The seats that may know what `says` finds after what was `told` at the table: its
-/// holder, if it has one, and whoever heard one who knew it say it.
-fn audience(holder: Option<&str>, told: &[Event], says: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut audience: Vec<String> = holder.into_iter().map(str::to_owned).collect();
+/// The seats that may know what `says` finds after what was `told` at the table: those that
+/// `knew` it from the start, if any did, and whoever heard one who knew it say it.
+fn audience<'a>(
+    knew: impl IntoIterator<Item = &'a str>,
+    told: &[Event],
+    says: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut audience: Vec<String> = knew.into_iter().map(str::to_owned).collect();
     for event in told {
         // Narration has no speaker: it is the GM's.
         let speaker = event.speaker.as_deref().unwrap_or(GM);

@@ -33,11 +33,12 @@
       "sheet": "Character sheet",
       "relationships": "Relationships",
       "voice": "Voice direction",
-      "samples": ["Restating a bargain"]
+      "samples": ["Restating a bargain"],
+      "senses": "Her eyes are sharper than most: by day or by moonlight she makes out a face, a painted name or a raised hand from the far bank. In full dark she sees no better than anyone."
     }
   ],
   "preparation": [
-    "What Sabe Rook wants: her barge off the gates before the night's water drops and grounds it, for a grounded barge is forfeit to the lock's owner. She offers a share of the salt to whoever helps, and she will not say who cut the rope.",
+    "Where each character starts: Ilse, Garrow and Maren are together on the towpath by the lower gates. What Sabe Rook wants: her barge off the gates before the night's water drops and grounds it, for a grounded barge is forfeit to the lock's owner. She offers a share of the salt to whoever helps, and she will not say who cut the rope.",
     "What happened at noon: the lock-keeper cut the tow rope on the lock owner's word. He is hiding in the gatehouse with the windlass handle that opens the gates.",
     "Uncertain and worth attempting: wading out to the barge through the cold race, forcing the gatehouse door, working the gates by hand without the windlass, and talking the lock-keeper out."
   ],
