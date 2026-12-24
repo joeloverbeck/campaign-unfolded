@@ -957,16 +957,20 @@ fn a_companion_s_withdrawal_shows_nothing_and_the_owner_s_own_clarification_and_
     assert_eq!(beside_the_rail(&after), beside_the_rail(&before));
     assert_eq!(after["observation"], before["observation"]);
 
-    // Ilse's own attempt is in hand: the GM's clarification of it takes the composer, and
-    // the check on it opens the tray.
+    // Ilse's own attempt is in hand: the GM's clarification of it takes the composer, the
+    // check on it opens the tray, and the window waits for her, not for Garrow.
     acts(
         &mut moment.gm,
         "ask_about_attempt",
         json!({"beat": 1, "pc": "Ilse Varrow", "words": "From where do you watch her?"}),
     );
-    seat.until("the GM's clarification", |response| {
+    let asked = seat.until("the GM's clarification", |response| {
         response["observation"]["composer"]["form"] == "clarification"
     });
+    assert_eq!(
+        asked["observation"]["waiting"],
+        json!(["Waiting for Ilse Varrow to answer the GM\u{2019}s question about the attempt."])
+    );
     seat.types(ANSWER, "From the door.");
     seat.activates(SEND);
     seat.until("her answer", |response| {
@@ -984,6 +988,10 @@ fn a_companion_s_withdrawal_shows_nothing_and_the_owner_s_own_clarification_and_
     assert_eq!(
         tray(&called["observation"], "Ilse Varrow")["controls"],
         json!(["Roll the dice", "Withdraw"])
+    );
+    assert_eq!(
+        called["observation"]["waiting"],
+        json!(["Waiting for Ilse Varrow to roll the dice or withdraw the attempt."])
     );
     let _ = &mut moment.owner;
 }
