@@ -3659,6 +3659,136 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
 }
 
 #[test]
+fn the_owner_asks_the_gm_from_the_window_after_the_last_say_until_the_next_beat_opens() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::opening("1280x720");
+    let seat = &moment.seat;
+    let shows = |form: &str| {
+        seat.until(form, |response| {
+            response["observation"]["composer"]["form"] == form
+        })
+    };
+    let answered = |gm: &mut Agent, number: u64| {
+        acts(
+            gm,
+            "answer_question",
+            json!({"question": number, "kind": "can_tell", "words": "As you think."}),
+        );
+        seat.until("the GM's answer", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
+                == Some("The GM (hexagon): answer, private")
+        });
+    };
+    shows("say");
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Climbs to the loft");
+    seat.activates(SEND);
+    shows("had");
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    seat.until("the last say", |response| {
+        response["observation"]["composer"]["line"]
+            == "The GM resolves the attempts in the order they were declared."
+    });
+
+    // While the GM resolves, the owner writes a question. The GM's clarification leaves it its
+    // place, its focus and the keys that follow.
+    seat.presses_in_composer(ASK);
+    seat.types(QUESTION, "Is the loft");
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Ilse Varrow", "words": "Quietly?"}),
+    );
+    seat.until("the way back to the answer", |response| {
+        response["observation"]["composer"]["back"] == "Back to your answer"
+    });
+    let typed = seat.types(QUESTION, " dark");
+    assert_eq!(
+        typed["observation"]["composer"]["words"],
+        "Is the loft dark"
+    );
+    seat.captures(&moment.picture("asking-beside-a-clarification-1280x720.png"));
+    seat.activates(SEND);
+    seat.until("the question asked", |response| {
+        response["observation"]["composer"]["count"] == "1 of 3 asked this beat"
+    });
+    answered(&mut moment.gm, 1);
+    let back = seat.presses_in_composer(BACK);
+    let composer = &back["observation"]["composer"];
+    assert_eq!(composer["form"], "clarification", "{composer:#}");
+    assert_eq!(composer["focus"], ANSWER);
+    assert_eq!(composer["words"], "", "No key of the question is in it");
+    assert_eq!(composer["ask"], "Ask the GM a question");
+    seat.captures(&moment.picture("a-clarification-offers-a-question-1280x720.png"));
+    let asking = seat.presses_in_composer(ASK);
+    assert_eq!(asking["observation"]["composer"]["form"], "question");
+    seat.presses_in_composer(BACK);
+    seat.types(ANSWER, "Quietly");
+    seat.activates(SEND);
+    shows("had");
+
+    // While the check waits for her, the composer offers a question, and the tray her roll.
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+    );
+    shows("check");
+    seat.presses_in_composer(ASK);
+    seat.types(QUESTION, "Does the ladder creak");
+    seat.activates(SEND);
+    seat.until("the question asked", |response| {
+        response["observation"]["composer"]["count"] == "2 of 3 asked this beat"
+    });
+    answered(&mut moment.gm, 2);
+    let back = seat.presses_in_composer(BACK);
+    assert_eq!(back["observation"]["composer"]["form"], "check");
+    seat.activates(ROLL);
+    seat.until("the roll", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    follows(&mut moment.gm, 1, "Ilse Varrow", "The ladder holds.");
+    seat.until("the next beat to wait", |response| {
+        entries(&response["observation"])
+            .last()
+            .is_some_and(|entry| entry.starts_with("The GM"))
+    });
+
+    // While the next beat waits, a question belongs to the beat the owner last saw open.
+    let asking = seat.presses_in_composer(ASK);
+    let composer = &asking["observation"]["composer"];
+    assert_eq!(composer["form"], "question", "{composer:#}");
+    assert_eq!(composer["beat"], 1);
+    assert_eq!(composer["count"], "2 of 3 asked this beat");
+    seat.types(QUESTION, "Who sleeps up here");
+    seat.captures(&moment.picture("asking-while-the-next-beat-waits-1280x720.png"));
+    seat.activates(SEND);
+    seat.until("the question asked", |response| {
+        response["observation"]["composer"]["count"] == "3 of 3 asked this beat"
+    });
+    answered(&mut moment.gm, 3);
+
+    // The next beat opens on a question being written: it stays, and the say keeps no key.
+    seat.types(QUESTION, "Is it");
+    opens(&mut moment.gm, 2, "A lamp gutters.");
+    seat.until("beat 2", |response| {
+        response["observation"]["composer"]["count"] == "0 of 3 asked this beat"
+    });
+    let typed = seat.types(QUESTION, " warm");
+    let composer = &typed["observation"]["composer"];
+    assert_eq!(composer["words"], "Is it warm");
+    assert_eq!(composer["beat"], 2);
+    let back = seat.presses_in_composer(BACK);
+    let composer = &back["observation"]["composer"];
+    assert_eq!(composer["form"], "say");
+    assert_eq!(composer["words"], "");
+    let _ = &mut moment.owner;
+}
+
+#[test]
 fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later_attempt() {
     let _one = ONE_WINDOW
         .lock()

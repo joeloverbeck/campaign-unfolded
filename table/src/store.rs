@@ -341,15 +341,18 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
-        Ok(Beat {
+        let mut beat = Beat {
             revision: revision.unsigned_abs(),
             number,
             stage,
             opened: opened.unsigned_abs(),
             says: self.says(number)?,
-            questions: self.questions(number)?,
+            questions: Vec::new(),
             asked: asked.unsigned_abs(),
-        })
+        };
+        // While the next beat waits to open, questions still belong to the last one.
+        beat.questions = self.questions(beat.asks_in().unwrap_or(number))?;
+        Ok(beat)
     }
 
     /// The questions asked in beat `beat`, and any asked before it that still wait for an

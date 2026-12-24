@@ -60,7 +60,7 @@ Keep the machine awake throughout and leave the client windows alone. Note any s
 Play Ilse as a player would: in character, from what the scene and her dossier give her. Steer no other seat, and do not make the must-be-seen items happen yourself: the report says which of them came from Ilse. The console's help lists the commands of free play:
 
 - a say, whole on one line: Ilse's words, if any, then `/attempt WHAT` or `/pass`; begin it with `/tell NAME` to say the words privately to one companion;
-- `/ask QUESTION`, a question for the GM out of character while the beat is open, which only you and the GM see;
+- `/ask QUESTION`, a question for the GM out of character, before Ilse's say or after it, until the next beat opens, which only you and the GM see;
 - `/answer WORDS` or `/withdraw` when the GM asks about Ilse's attempt, and `/roll` or `/withdraw` when it calls a check on it;
 - `/dossier`, `/seats` and `/stop`. `/seats` wakes nobody.
 

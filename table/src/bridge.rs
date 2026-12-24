@@ -86,9 +86,10 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
      after your say is yours to answer in the next beat. When the GM asks your PC by name how \
      they meet what another's attempt brings on them, answer in your next say.\n\n\
-     While the beat is open, `ask_gm` asks the GM a question out of character: what your PC \
-     perceives or knows, whether something can be done and how hard it looks, or how a rule \
-     works. A question is not your say and attempts nothing. You have three in each beat.\n\n\
+     From a beat's opening until the next beat opens, before your say and after it, `ask_gm` \
+     asks the GM a question out of character: what your PC perceives or knows, whether \
+     something can be done and how hard it looks, or how a rule works. A question is not your \
+     say and attempts nothing. You have three in each beat.\n\n\
      Before resolving your attempt, the GM may ask you one clarification: answer it with \
      `answer_gm`, which makes the attempt exact and adds no other. When the outcome is \
      uncertain, the GM may call a check instead, naming how hard the attempt is and what your \
@@ -112,10 +113,12 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      beat in which an attempt stood; otherwise you may open it without narration, so that the \
      PCs go on talking. Each PC present then has one say: their words, if any, and an attempt or a \
      pass. Nothing times out.\n\n\
-     While a beat is open, your only act is to answer each question a PC asks you out of \
-     character, with `answer_question`: what the character can tell, that they would have to \
-     try it, or that it cannot be done, and your words. Whatever they would have to try is an \
-     attempt, which belongs in their say.\n\n\
+     A PC may ask you a question out of character from a beat's opening until the next beat \
+     opens, also while you wait for a player's clarification or roll. Answer each with \
+     `answer_question` before you do anything else: what the character can tell, that they \
+     would have to try it, or that it cannot be done, and your words. Whatever they would have \
+     to try is an attempt, which belongs in a say. While a beat is open, that is your only \
+     act.\n\n\
      After the last say, answer any question still waiting, then resolve the attempts one at \
      a time, in the order they were declared; a later attempt that opposes an earlier one \
      does not undo it. Before resolving an attempt you may ask its player one clarification \
@@ -1182,15 +1185,20 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             },
             {
                 "name": "ask_gm",
-                "description": "Ask the GM a question out of character while the beat is open, \
-                                before or after your say: what your PC perceives or knows, \
-                                whether something can be done and how hard it looks, or how a \
-                                rule works. It is not your say and attempts nothing. Three in \
-                                each beat. Only you and the GM see it and its answer.",
+                "description": "Ask the GM a question out of character, before or after your \
+                                say, until the next beat opens: what your PC perceives or \
+                                knows, whether something can be done and how hard it looks, or \
+                                how a rule works. It is not your say and attempts nothing. \
+                                Three in each beat. Only you and the GM see it and its answer.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "beat": beat,
+                        "beat": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "The number of the last beat to open, in which \
+                                            `get_context` counts your questions.",
+                        },
                         "words": {"type": "string", "description": "Your question."},
                     },
                     "required": ["beat", "words"],
