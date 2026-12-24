@@ -578,6 +578,8 @@ impl Shown {
                 None,
                 entry.place.clone().unwrap_or_default(),
             ),
+            Kind::Hides => ("hides".to_owned(), None, String::new()),
+            Kind::Notices => (format!("notices {to}"), None, String::new()),
         };
         let roll = check.and_then(|check| {
             check.roll.as_ref().map(|roll| Rolled {
@@ -812,6 +814,8 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Check => "check",
         Kind::Roll => "roll",
         Kind::Goes => "goes",
+        Kind::Hides => "hides",
+        Kind::Notices => "notices",
     }
 }
 

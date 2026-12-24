@@ -11,17 +11,20 @@
 //!
 //! **Places.** [`crate::places`] holds where each PC is, and decides who is told each entry.
 //! A passage reaches whoever is in its place at that point of the list. A PC who attempts to
-//! leave is there until the GM says in such a list where they go.
+//! leave is there until the GM says in such a list where they go. The GM can say there too who
+//! does not notice it, who hides from whom and who notices whom, and a player is shown who
+//! their PC believes is there.
 //!
 //! **The say.** One request: the PC's words, if any, heard by everyone in the same place or
 //! by one companion there, and by the GM, then an attempt, or a pass, which only the GM is
 //! told. It names the beat it belongs to, and the table accepts it while that beat is open and
 //! the PC has not had their say, whatever arrived since its seat last looked.
 //!
-//! **An attempt's two parts.** Everyone in the same place sees the visible part, and only the
-//! GM is told the hidden part ([`Attempt`], PACE-19). Either will do alone. With nobody there to
-//! see it, what a PC attempts is one attempt that the GM alone is told, whichever part it was
-//! given as ([`Told::Alone`]). A clarification, a check, a withdrawal and an outcome are of the
+//! **An attempt's two parts.** Everyone in the same place who knows that the PC is there sees
+//! the visible part, and only the GM is told the hidden part ([`Attempt`], PACE-19). Either will
+//! do alone. What a PC attempts while it believes that nobody is there is one attempt that the
+//! GM alone is told, whichever part it was given as ([`Told::Alone`]). When somebody is there
+//! after all, the GM is told so. A clarification, a check, a withdrawal and an outcome are of the
 //! attempt whole.
 //!
 //! **Between a player and the GM.** The hidden part of an attempt, a question, its answer, a
@@ -629,6 +632,18 @@ impl Beat {
     ) -> Result<Telling, String> {
         let mut places = self.places.clone();
         let mut events = Vec::new();
+        let of = |places: &Places, pc: &str, told: Told, kind: Kind| Event {
+            speaker: Some(pc.to_owned()),
+            resolves: resolves.map(str::to_owned),
+            ..event(places, scene, told, kind, self.number, "")
+        };
+        let notices = |places: &Places, pc: &str, companion: &str| {
+            let there = places.of(pc).filter(|_| places.together(pc, companion));
+            Event {
+                others: vec![companion.to_owned()],
+                ..of(places, pc, Told::Notices(there), Kind::Notices)
+            }
+        };
         for part in parts {
             match part {
                 Part::Goes(goes) => {
@@ -641,17 +656,62 @@ impl Beat {
                                 .to_owned(),
                         );
                     }
-                    let (pcs, place) = goes.read(scene, &places)?;
-                    for pc in pcs {
-                        if places.of(pc) == Some(place.as_str()) {
+                    let (pcs, place, unnoticed_by) = goes.read(scene, &places)?;
+                    for &pc in &pcs {
+                        let from = places.of(pc).map(str::to_owned);
+                        if from.as_deref() == Some(place.as_str()) {
                             continue;
                         }
-                        places.puts(pc, place.clone());
-                        events.push(Event {
-                            speaker: Some(pc.to_owned()),
-                            resolves: resolves.map(str::to_owned),
-                            ..event(&places, scene, Told::Goes(pc), Kind::Goes, self.number, "")
-                        });
+                        // Whoever is in neither place has nothing to notice.
+                        let perceives = |other: &&&str| {
+                            let at = places.of(other);
+                            at == from.as_deref() || at == Some(place.as_str())
+                        };
+                        let others = unnoticed_by.iter().filter(perceives);
+                        let went = Event {
+                            place: Some(place.clone()),
+                            others: others.map(|other| (*other).to_owned()).collect(),
+                            ..of(&places, pc, Told::Goes(pc), Kind::Goes)
+                        };
+                        places.follows(scene, &went);
+                        events.push(went);
+                    }
+                    // Those who go together see each other, whoever does not notice them.
+                    for &pc in &pcs {
+                        let companions = pcs.iter().filter(|other| **other != pc);
+                        for &companion in companions {
+                            if !places.believes_there(pc, companion) {
+                                let noticed = notices(&places, pc, companion);
+                                places.follows(scene, &noticed);
+                                events.push(noticed);
+                            }
+                        }
+                    }
+                }
+                Part::Hides(hides) => {
+                    let (pcs, from) = hides.read(scene, &places)?;
+                    for pc in pcs {
+                        let there = from.iter().filter(|other| places.together(other, pc));
+                        let hid = Event {
+                            others: there.map(|other| (*other).to_owned()).collect(),
+                            ..of(&places, pc, Told::Goes(pc), Kind::Hides)
+                        };
+                        places.follows(scene, &hid);
+                        events.push(hid);
+                    }
+                }
+                Part::Notices(part) => {
+                    let (pcs, noticed) = part.read(scene, &places)?;
+                    for pc in pcs {
+                        for &companion in &noticed {
+                            // Nothing changes for one who knew it.
+                            let there = places.together(pc, companion);
+                            if places.believes_there(pc, companion) != there {
+                                let noticed = notices(&places, pc, companion);
+                                places.follows(scene, &noticed);
+                                events.push(noticed);
+                            }
+                        }
                     }
                 }
                 Part::Passage(passage) => {
@@ -744,11 +804,14 @@ impl Beat {
         }
         let alone = beside.is_empty();
         let attempt = attempt.map(|attempt| if alone { attempt.alone() } else { attempt });
-        // Whoever hears words aloud and sees an attempt: those who are there, and the GM.
+        // Whoever hears words aloud and sees an attempt, as far as the PC can tell: those it
+        // believes are there, and the GM. Who else is, and who is not, the answer never says.
+        let companions = beside.clone();
         let there: Vec<String> = beside
             .into_iter()
             .chain(std::iter::once(GM_NAME.to_owned()))
             .collect();
+        let mut places = self.places.clone();
         let mut events = Vec::new();
         let heard = match (words, to) {
             (Some(words), Some(to)) => {
@@ -766,17 +829,22 @@ impl Beat {
                 // Whoever else is there is told in an entry of its own, which has no words to
                 // give away.
                 let seen = whispers(Told::Whispering { by: seat, to }, Kind::Whispering, "");
-                let others = seen.audience.iter().filter(|other| *other != GM);
-                let others: Vec<String> =
-                    others.map(|other| name(scene, other).to_owned()).collect();
+                if seen.audience.iter().any(|other| other != GM) {
+                    events.push(seen);
+                }
+                let others = companions.iter().filter(|with| *with != name(scene, to));
+                let others: Vec<String> = others.cloned().collect();
+                let who = if places.in_secret(seat) {
+                    "Whoever else there knows that you are there".to_owned()
+                } else {
+                    list(&others)
+                };
                 if others.is_empty() {
                     heard
                 } else {
-                    events.push(seen);
                     format!(
-                        "{heard} {} can see that the two of you whisper, and cannot hear the \
-                         words.",
-                        list(&others)
+                        "{heard} {who} can see that the two of you whisper, and cannot hear the \
+                         words."
                     )
                 }
             }
@@ -789,9 +857,14 @@ impl Beat {
             }
             (None, _) => String::new(),
         };
+        // The words come first: who hears them knows that the PC is there when the attempt
+        // begins.
+        for said in &events {
+            places.follows(scene, said);
+        }
         let by_the_pc = |told: Told, kind: Kind, text: &str| Event {
             speaker: Some(seat.to_owned()),
-            ..self.event(scene, told, kind, self.number, text)
+            ..event(&places, scene, told, kind, self.number, text)
         };
         let mut seen = Vec::new();
         let mut began = Began::default();
@@ -801,6 +874,12 @@ impl Beat {
                     let told = if alone {
                         seen.push(format!("Only {GM_NAME} sees your attempt."));
                         Told::Alone(seat)
+                    } else if places.in_secret(seat) {
+                        seen.push(format!(
+                            "Your attempt is seen by {GM_NAME} and by whoever there knows that \
+                             you are there."
+                        ));
+                        Told::Attempt(seat)
                     } else {
                         seen.push(format!("Your attempt is seen by {}.", list(&there)));
                         Told::Attempt(seat)
@@ -837,6 +916,7 @@ impl Beat {
             check: None,
         };
         let mut beat = self.moved();
+        beat.places = places;
         beat.says.push(said.clone());
         // The last say closes the beat: its attempts are the GM's to resolve, and with none
         // the next beat waits for the GM.
@@ -1589,6 +1669,8 @@ impl Beat {
             owed: self.owed(scene),
             attempts: says.iter().filter_map(|said| said.shown(scene)).collect(),
             places: self.places.each(scene),
+            mistaken: self.places.mistaken(scene),
+            hidden: self.places.hidden(scene),
         })
     }
 
@@ -1667,6 +1749,7 @@ fn event(places: &Places, scene: &Scene, told: Told, kind: Kind, beat: u64, text
         question: None,
         reply: None,
         whispers_to: None,
+        others: Vec::new(),
         place: places.at(told),
         heard_from: None,
     }
@@ -1693,11 +1776,13 @@ fn pcs_named(
 }
 
 /// One part of the list the GM gives as it opens a beat or tells what follows an attempt: a
-/// passage, or who goes where.
+/// passage, who goes where, who hides from whom, or who notices whom.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Part {
     Goes(Goes),
+    Hides(Hides),
+    Notices(Notices),
     Passage(Passage),
 }
 
@@ -1709,11 +1794,113 @@ pub struct Goes {
     pub who: Vec<String>,
     /// The place's name. A new one makes a new place.
     pub goes_to: String,
+    /// The PCs who do not notice it, by full or first name: those in the place left go on
+    /// believing that `who` are there, and those in the place reached that they are not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unnoticed_by: Vec<String>,
+}
+
+/// Who hides where they are, and from whom, from this point of the list on. Whoever comes in
+/// later does not see them either.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hides {
+    /// The PCs who hide, by full or first name.
+    pub who: Vec<String>,
+    /// The PCs there who do not notice where they are. The others there do.
+    pub hides_from: Vec<String>,
+}
+
+/// Who notices whom from this point of the list on: that they are there, or that they are gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notices {
+    /// The PCs who notice, by full or first name.
+    pub who: Vec<String>,
+    /// The companions they notice.
+    pub notice: Vec<String>,
+}
+
+/// Why a PC cannot do what `does` says to one of `others`, if it is one of them, as in "Ilse
+/// Varrow does not hide from Ilse Varrow", or if one of `others` is in no named place yet.
+fn between_others(
+    scene: &Scene,
+    pcs: &[&'static str],
+    does: &str,
+    others: &[&'static str],
+    places: &Places,
+) -> Result<(), String> {
+    if let Some(pc) = pcs.iter().find(|pc| others.contains(pc)) {
+        let pc = name(scene, pc);
+        return Err(format!(
+            "{pc} does not {does} {pc}. {}",
+            places.in_words(scene)
+        ));
+    }
+    all_placed(scene, others, places)
+}
+
+/// Why nothing is said yet of who notices one of `pcs`, or is noticed by them, if one of them
+/// is in no named place yet.
+fn all_placed(scene: &Scene, pcs: &[&'static str], places: &Places) -> Result<(), String> {
+    match pcs.iter().find(|pc| places.of(pc).is_none()) {
+        Some(pc) => Err(format!(
+            "{} is in no named place yet: say first where each PC is, and then who does not \
+             notice whom. {}",
+            name(scene, pc),
+            places.in_words(scene)
+        )),
+        None => Ok(()),
+    }
+}
+
+impl Hides {
+    /// Who hides, and from whom, or why they cannot.
+    fn read(
+        &self,
+        scene: &Scene,
+        places: &Places,
+    ) -> Result<(Vec<&'static str>, Vec<&'static str>), String> {
+        let pcs = pcs_named(scene, &self.who, places)?;
+        if pcs.is_empty() {
+            return Err(format!("Name the PCs who hide. {}", places.in_words(scene)));
+        }
+        let from = pcs_named(scene, &self.hides_from, places)?;
+        all_placed(scene, &pcs, places)?;
+        between_others(scene, &pcs, "hide from", &from, places)?;
+        Ok((pcs, from))
+    }
+}
+
+impl Notices {
+    /// Who notices, and whom, or why they cannot.
+    fn read(
+        &self,
+        scene: &Scene,
+        places: &Places,
+    ) -> Result<(Vec<&'static str>, Vec<&'static str>), String> {
+        let pcs = pcs_named(scene, &self.who, places)?;
+        let noticed = pcs_named(scene, &self.notice, places)?;
+        let missing = match (pcs.is_empty(), noticed.is_empty()) {
+            (true, _) => "Name the PCs who notice.",
+            (false, true) => "Name whom they notice.",
+            (false, false) => {
+                all_placed(scene, &pcs, places)?;
+                between_others(scene, &pcs, "notice", &noticed, places)?;
+                return Ok((pcs, noticed));
+            }
+        };
+        Err(format!("{missing} {}", places.in_words(scene)))
+    }
 }
 
 impl Goes {
-    /// Whom it puts in which place, or why it cannot.
-    fn read(&self, scene: &Scene, places: &Places) -> Result<(Vec<&'static str>, String), String> {
+    /// Whom it puts in which place, and who does not notice, or why it cannot.
+    fn read(
+        &self,
+        scene: &Scene,
+        places: &Places,
+    ) -> Result<(Vec<&'static str>, String, Vec<&'static str>), String> {
         let place = one_line(&self.goes_to);
         if place.is_empty() {
             return Err(format!(
@@ -1729,7 +1916,19 @@ impl Goes {
             ));
         }
         let place = places.named(&place).map_or(place.clone(), str::to_owned);
-        Ok((pcs, place))
+        let unnoticed_by = pcs_named(scene, &self.unnoticed_by, places)?;
+        between_others(scene, &pcs, "go unnoticed by", &unnoticed_by, places)?;
+        // Somebody who is there already goes nowhere, so nobody could fail to notice it.
+        let already = pcs.iter().find(|pc| places.of(pc) == Some(place.as_str()));
+        if let Some(pc) = already.filter(|_| !unnoticed_by.is_empty()) {
+            return Err(format!(
+                "{} is in \"{place}\" already. To have them hide there, say who they hide from \
+                 in `hides_from`, without `goes_to`. {}",
+                name(scene, pc),
+                places.in_words(scene)
+            ));
+        }
+        Ok((pcs, place, unnoticed_by))
     }
 }
 
@@ -1897,7 +2096,7 @@ pub struct Say {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
     /// The one companion the words are whispered to, by full or first name; the GM hears them
-    /// too. `None` for everyone in the same place.
+    /// too. The PC believes that they are there. `None` for everyone in the same place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     /// The visible part of what the PC attempts: what everyone in the same place sees them
@@ -1955,6 +2154,22 @@ pub struct WholeBeat {
     /// Each place, and who is in it: none until the GM has said where each PC is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<InPlace>,
+    /// Each belief of a PC's about who is with them that is not so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mistaken: Vec<Mistaken>,
+    /// The PCs in hiding, whom nobody who comes to their place sees until they notice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+}
+
+/// What a PC believes of a companion that is not so: that they are there, when they are
+/// elsewhere, or that they are elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mistaken {
+    pub pc: String,
+    pub companion: String,
+    /// Whether the PC believes that the companion is with them.
+    pub there: bool,
 }
 
 /// A place, and the names of the PCs in it.

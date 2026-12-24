@@ -80,7 +80,9 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      written about your PC. What your PC knows stays theirs unless they choose to tell it.\n\n\
      What you are given is what your PC perceives. Your companions know only what they \
      perceived or were told, as your PC does. When characters who were apart meet again, nobody \
-     is brought up to date: what one of them missed, the others may tell.\n\n\
+     is brought up to date: what one of them missed, the others may tell. Who is with your PC, \
+     and who is elsewhere, is what your PC believes. One who is elsewhere may be far away or \
+     hidden near by.\n\n\
      Free play goes in beats. The GM opens each beat, and each PC then has one say in it, \
      wherever they are, in any order. Give your say whole with `say`: your PC's words, if any, \
      to everyone in the same place or in a whisper to one companion there, and then an attempt, \
@@ -134,6 +136,19 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      that what each of them perceives. Tell one who sees in the dark what they see there, and \
      tell one whose senses are weaker nothing of what they would miss. Where nothing is \
      written, a PC's senses are ordinary.\n\n\
+     Each player is shown who their PC believes is there. That follows what you tell of who goes \
+     where, unless you say otherwise in the same list. With `goes_to`, name in `unnoticed_by` \
+     who does not notice: those in the place left go on believing that the PC is there, and \
+     those in the place reached do not see them come. To have PCs hide where they are, name \
+     them in `who` and in `hides_from` those there who do not notice where they are, with an \
+     empty list when everyone there does or nobody is there. Whoever comes in later does not \
+     see them. When somebody would notice, name them in `who` and in `notice` whom they notice: \
+     that a PC is there, or that one is gone. A PC who speaks aloud is known to everyone there. \
+     `get_context` shows you who is mistaken. Never tell a PC of somebody they do not \
+     know is there. Tell one in hiding what they perceive, not who has noticed them. When \
+     somebody is there and is not shown an attempt, the table tells you: tell them what they \
+     perceive of it. When a PC whispers to a companion who has gone, tell them what they \
+     notice.\n\n\
      What only some of those there would notice goes to them by name in `to`: each is shown \
      that only they notice it, so tell the place what everyone there perceives. A sound, a \
      shout or a light can carry from another place to those you judge it reaches. Say in \
@@ -175,7 +190,10 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      and that player: no other player is told of them. When others saw a withdrawn attempt \
      begin, the table tells you who: tell them what they see of it the next time you narrate.\n\n\
      When an attempt would bring a consequence on another PC, stop where that PC is affected \
-     and ask them by name. Settle the consequence only after their next say.\n\n\
+     and ask them by name. Settle the consequence only after their next say. Where that PC \
+     would not notice it, such as a picked pocket, asking would give it away: settle it without \
+     asking, tell them nothing, and tell them when they would notice. Whatever they would feel \
+     or notice, ask first.\n\n\
      When every attempt is resolved or withdrawn, open the next beat. When nothing needs you, \
      call `wait_for_event`: it returns when a question is asked, when the last say arrives, \
      when a player answers your clarification, rolls or withdraws, or when the scene ends.";
@@ -729,7 +747,8 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
             format!(
                 "{tool}'s parts are a list, in order. A passage has its words, whom it is for, \
                  a place or PCs in to, and for what a non-player character says, their name as \
-                 its speaker. PCs who go to a place have who and goes_to, and no words."
+                 its speaker. A part without words has who, and one of goes_to, hides_from and \
+                 notice; unnoticed_by goes with goes_to."
             )
         })
     };
@@ -1098,13 +1117,36 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "who": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Instead of a passage: the PCs who go to the place in \
-                                        `goes_to`, by name.",
+                        "description": "Instead of a passage: by name, the PCs who go to the \
+                                        place in `goes_to`, who hide from those in \
+                                        `hides_from`, or who notice those in `notice`. Give \
+                                        one of the three.",
                     },
                     "goes_to": {
                         "type": "string",
                         "description": "The name of the place they go to, or are in as the \
                                         first beat opens. A new name makes a new place.",
+                    },
+                    "unnoticed_by": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "With `goes_to`: the PCs who do not notice, by name. \
+                                        Those in the place left still believe that `who` are \
+                                        there; those in the place reached do not see them.",
+                    },
+                    "hides_from": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "The PCs there who do not notice where `who` hide, by \
+                                        name. The others there do. An empty list when all of \
+                                        them do, or when nobody is there. Whoever comes in \
+                                        later does not see `who`.",
+                    },
+                    "notice": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "The PCs whom `who` notice, by name: that they are \
+                                        there, or that they are gone.",
                     },
                 },
                 "additionalProperties": false,
@@ -1125,7 +1167,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "type": "object",
                     "properties": {
                         "beat": beat,
-                        "parts": parts("In order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place."),
+                        "parts": parts("In order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place, hides or notices somebody."),
                     },
                     "required": ["beat", "parts"],
                     "additionalProperties": false,
@@ -1212,7 +1254,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "properties": {
                         "beat": beat,
                         "pc": {"type": "string", "description": "The PC whose attempt this resolves, by name."},
-                        "parts": parts("What follows the attempt, in order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place."),
+                        "parts": parts("What follows the attempt, in order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place, hides or notices somebody."),
                     },
                     "required": ["beat", "pc", "parts"],
                     "additionalProperties": false,

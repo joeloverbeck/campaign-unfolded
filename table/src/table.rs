@@ -290,6 +290,18 @@ pub struct Entry {
     /// companions beside it who notice it too: an empty list when the PC alone does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noticed_with: Option<Vec<String>>,
+    /// For a PC who goes to a place or hides, in the GM's history alone, the PCs who do not
+    /// notice it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unnoticed_by: Vec<String>,
+    /// For an attempt, in the GM's history alone, the PCs who are there and are not shown it:
+    /// they do not know that its PC is there, or its PC does not know that they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed_by: Vec<String>,
+    /// For a whisper, in the GM's history alone, that the companion it is for is not there,
+    /// and does not hear it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unheard: bool,
 }
 
 impl Entry {
@@ -345,10 +357,15 @@ pub enum Kind {
     Roll,
     /// A PC goes to a place, as the GM says. Only the GM's history holds it.
     Goes,
+    /// A PC hides where they are, as the GM says. Only the GM's history holds it.
+    Hides,
+    /// A PC notices that a companion is there, or is gone, as the GM says. Only the GM's
+    /// history holds it.
+    Notices,
 }
 
 impl Kind {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 21] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
@@ -368,6 +385,8 @@ impl Kind {
         Self::Check,
         Self::Roll,
         Self::Goes,
+        Self::Hides,
+        Self::Notices,
     ];
 
     fn said(&self) -> bool {
@@ -396,6 +415,8 @@ impl Kind {
             Self::Check => "check",
             Self::Roll => "roll",
             Self::Goes => "goes",
+            Self::Hides => "hides",
+            Self::Notices => "notices",
         }
     }
 
@@ -633,7 +654,7 @@ impl Play {
     }
 
     /// The names of those who hear what `seat` says aloud: everyone else at the table, or in
-    /// free play, for a PC, everyone else in its place.
+    /// free play, for a PC, everyone else it believes is in its place.
     fn hearers(&self, seat: &str) -> Vec<String> {
         let others = match &self.flow {
             Flow::Beats(beat) if seat != GM => beat.places.beside(self.scene, seat),
@@ -937,21 +958,24 @@ impl Play {
         let mut places = Places::default();
         let mut received = Vec::new();
         for event in self.store.events()? {
-            if let (Kind::Goes, Some(pc), Some(place)) = (event.kind, &event.speaker, &event.place)
-                && let Some(pc) = self.seat(pc)
-            {
-                places.puts(pc, place.clone());
-            }
             if !event.audience.iter().any(|member| member == seat) {
+                places.follows(self.scene, &event);
                 continue;
             }
             let by_name = matches!(event.kind, Kind::Narration | Kind::Speech)
                 && event.place.is_none()
                 && seat != GM;
             let noticed = by_name.then(|| places.noticed_with(self.scene, seat, &event.audience));
+            let missed_by = if seat == GM && event.kind == Kind::Attempt {
+                places.missed_by(self.scene, &event)
+            } else {
+                Vec::new()
+            };
+            places.follows(self.scene, &event);
             received.push(Received {
                 event,
                 noticed_with: noticed.flatten(),
+                missed_by,
             });
         }
         Ok(received)
@@ -985,6 +1009,7 @@ impl Play {
                 let Received {
                     event,
                     noticed_with,
+                    missed_by,
                 } = received;
                 let called = |member: &str| {
                     if member == seat {
@@ -1031,8 +1056,22 @@ impl Play {
                         .collect();
                     crate::render::list(&named)
                 });
-                // A whisper, and the mark of one, name the companion it is to.
+                // A whisper, and the mark of one, name the companion it is to, and who notices
+                // somebody names them.
                 let to = event.whispers_to.as_deref().map(called).or(to);
+                let names = |seats: &[String]| -> Vec<String> {
+                    seats.iter().map(|it| self.name(it).to_owned()).collect()
+                };
+                let (to, unnoticed_by) = match event.kind {
+                    Kind::Notices => (Some(crate::render::list(&names(&event.others))), vec![]),
+                    _ => (to, names(&event.others)),
+                };
+                let unheard = event.kind == Kind::Whisper
+                    && seat == GM
+                    && !event
+                        .audience
+                        .iter()
+                        .any(|told| Some(told) == event.whispers_to.as_ref());
                 let seen_by = match event.kind {
                     Kind::Whispering if seat == GM => {
                         let others = event.audience.iter().filter(|member| *member != GM);
@@ -1132,6 +1171,9 @@ impl Play {
                     places,
                     heard_from: event.heard_from,
                     noticed_with,
+                    unnoticed_by,
+                    missed_by,
+                    unheard,
                 }
             })
             .collect();
@@ -2896,11 +2938,13 @@ impl Table {
     }
 }
 
-/// An entry a seat received, and for a passage told to its PC by name, whom it is marked as
-/// noticed with ([`Places::noticed_with`]).
+/// An entry a seat received. For a passage told to its PC by name, whom it is marked as
+/// noticed with ([`Places::noticed_with`]), and for an attempt the GM is told, who there is not
+/// shown it ([`Places::missed_by`]).
 struct Received {
     event: Event,
     noticed_with: Option<Vec<String>>,
+    missed_by: Vec<String>,
 }
 
 /// Have each mark of an outcome in `history` stand right before the first passage that is

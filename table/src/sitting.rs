@@ -24,7 +24,9 @@
 //! judge them.
 //!
 //! **Places.** Each beat's opening names the places and who is in each, each entry the place
-//! it was told, said or attempted in, and who goes where stands where the GM said so.
+//! it was told, said or attempted in, and who goes where, hides, does not notice it or notices
+//! somebody stands where the GM said so. An attempt that somebody there was not shown says so,
+//! and so does a whisper to a companion who had gone.
 
 use crate::Clock;
 use crate::beats::QUESTIONS;
@@ -141,8 +143,10 @@ fn beats(history: &[Entry]) -> Vec<Beat<'_>> {
         };
         beat.record.push(entry);
         // The opening's parts follow it, before anything a PC does.
-        let part = matches!(entry.kind, Kind::Narration | Kind::Speech | Kind::Goes)
-            && entry.resolves.is_none();
+        let part = matches!(
+            entry.kind,
+            Kind::Narration | Kind::Speech | Kind::Goes | Kind::Hides | Kind::Notices
+        ) && entry.resolves.is_none();
         opening = entry.kind == Kind::Opening || (opening && part);
         let whose = entry.resolves.as_ref().or(entry.speaker.as_ref());
         match entry.kind {

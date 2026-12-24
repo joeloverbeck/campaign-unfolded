@@ -57,6 +57,9 @@ pub struct Event {
     pub reply: Option<Reply>,
     /// For a whisper, or the table's mark that two whisper, the seat of the companion it is to.
     pub whispers_to: Option<String>,
+    /// For a PC who goes to a place or hides, the seats of the PCs who do not notice it. For
+    /// one who notices, those of the companions they notice.
+    pub others: Vec<String>,
     /// In free play, the place it belongs to when it is for whoever is there or whispered to
     /// somebody there, or the place a PC goes to. None for what goes to particular seats
     /// wherever they are, and in a table from before places.
@@ -80,6 +83,7 @@ impl Event {
             question: None,
             reply: None,
             whispers_to: None,
+            others: Vec::new(),
             place: None,
             heard_from: None,
         }
@@ -231,7 +235,8 @@ impl Store {
                  reply TEXT,
                  place TEXT,
                  heard_from TEXT,
-                 whispers_to TEXT
+                 whispers_to TEXT,
+                 others TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -372,7 +377,7 @@ impl Store {
             says: self.says(last)?,
             questions: self.questions(last)?,
             asked: asked.unsigned_abs(),
-            places: Places::after(&self.went()?),
+            places: Places::standing(self.scene, &self.events()?),
         })
     }
 
@@ -671,8 +676,8 @@ impl Store {
             transaction.execute(
                 "INSERT INTO events
                  (speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
-                  heard_from, whispers_to)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                  heard_from, whispers_to, others)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     event.speaker,
                     event.audience.join(","),
@@ -685,7 +690,8 @@ impl Store {
                     event.reply.map(Reply::name),
                     event.place,
                     event.heard_from,
-                    event.whispers_to
+                    event.whispers_to,
+                    (!event.others.is_empty()).then(|| event.others.join(","))
                 ],
             )?;
         }
@@ -780,7 +786,7 @@ impl Store {
     pub fn events(&self) -> Result<Vec<Event>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
-                    heard_from, whispers_to
+                    heard_from, whispers_to, others
              FROM events ORDER BY seq",
         )?;
         let events = statement.query_map([], |row| {
@@ -799,6 +805,10 @@ impl Store {
                     place: row.get(9)?,
                     heard_from: row.get(10)?,
                     whispers_to: row.get(11)?,
+                    others: row
+                        .get::<_, Option<String>>(12)?
+                        .map(|others| others.split(',').map(str::to_owned).collect())
+                        .unwrap_or_default(),
                 },
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(8)?,
@@ -1025,6 +1035,7 @@ fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
         ("place", "TEXT"),
         ("heard_from", "TEXT"),
         ("whispers_to", "TEXT"),
+        ("others", "TEXT"),
     ];
     gains(transaction, "events", &events)?;
     gains(transaction, "says", &[("hidden", "TEXT")])
