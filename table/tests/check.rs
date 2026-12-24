@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, NEEDS, Wakes, acts, after, args, at, number_in, opens, refused, seated, stands_in,
-    until_sessions_wait, woke_for, work,
+    ENDED, MILL, NEEDS, Wakes, acts, after, args, at, follows, narration, number_in, opens,
+    outcome, refused, seated, stands_in, until_sessions_wait, woke_for, work,
 };
 use support::play::{Agent, Owner};
 
@@ -109,7 +109,7 @@ fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_everyone_present_s
     let narrated_first = refused(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The wheel lifts."}]}),
+        outcome(1, "Maren Esk", &[narration("The wheel lifts.")]),
     );
     let maren_is_called = acts(&mut maren, "get_context", json!({}));
     let garrow_before = acts(&mut garrow, "get_context", json!({}));
@@ -119,11 +119,7 @@ fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_everyone_present_s
     let garrow_after = acts(&mut garrow, "get_context", json!({}));
     let ilse_after = owner.sees(" against 8 or more: a ");
     let ilse_after = ilse_after + &owner.sees("\n");
-    let resolved = acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The post holds, or it does not."}]}),
-    );
+    let resolved = follows(&mut gm, 1, "Maren Esk", "The post holds, or it does not.");
     let after = files(data.path());
     owner.leaves();
 
@@ -272,7 +268,7 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
     let not_made = refused(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The wheel lifts."}]}),
+        outcome(1, "Maren Esk", &[narration("The wheel lifts.")]),
     );
     // Garrow's attempt: a clarification first, then the check and the roll.
     acts(&mut gm, "ask_about_attempt", ask("Garrow Teague"));
@@ -291,11 +287,7 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
     let gm_sees = acts(&mut gm, "get_context", json!({}));
     let ilse_sees = ilse_first + &owner.sees("Garrow Teague rolls ");
     let ilse_sees = ilse_sees + &owner.sees("\n");
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "The bar groans."}]}),
-    );
+    follows(&mut gm, 1, "Garrow Teague", "The bar groans.");
     // In beat 2, Ilse rolls at the console, twice, and cannot withdraw after.
     opens(&mut gm, 2, "The mule kicks at its traces.");
     acts(&mut maren, "say", json!({"beat": 2, "pass": true}));
@@ -527,11 +519,7 @@ fn a_roll_asked_again_after_a_lost_answer_or_a_crash_tells_the_same_dice_and_wai
     let again = acts(&mut maren, "roll_dice", json!({"beat": 1}));
     let gm_again = acts(&mut gm, "get_context", json!({}));
     let garrow_again = acts(&mut garrow, "get_context", json!({}));
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "What follows, follows."}]}),
-    );
+    follows(&mut gm, 1, "Maren Esk", "What follows, follows.");
     let ilse_narrated = owner.sees("What follows, follows.");
     owner.leaves();
 
@@ -583,9 +571,7 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
                 let pc = work["Resolve ".len()..at(work, "'s attempt in beat ")].to_owned();
                 let beat = number_in(after(work, "'s attempt in beat "));
                 if work.contains(" from its roll.") {
-                    let parts = json!([{"words": format!("{pc}'s roll decides it.")}]);
-                    let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                    acts(agent, "narrate_outcome", resolved);
+                    follows(agent, beat, &pc, &format!("{pc}'s roll decides it."));
                 } else {
                     let risk = format!("{pc} may slip in the mud.");
                     let call =
@@ -711,6 +697,7 @@ fn a_check_wakes_its_player_alone_and_the_roll_or_withdrawal_the_gm_and_the_tabl
 /// A table of free play in this process, whose dice come from named seeds, and stopped and
 /// started again on its store.
 mod named {
+    use super::support::free::{narration, opening, outcome, request};
     use super::{LEVER, MILL, RISK};
     use campaign_table::admission::Client;
     use campaign_table::beats::Say;
@@ -824,8 +811,12 @@ mod named {
     fn attempts(table: &mut Table, [gm, garrow, maren]: &[String; 3], beat: u64) {
         accepts(
             table,
-            json!({"op": "open_beat", "identity": gm, "key": format!("open-{beat}"),
-                "beat": beat, "parts": [{"words": MILL}]}),
+            request(
+                "open_beat",
+                gm,
+                &format!("open-{beat}"),
+                opening(beat, &[narration(MILL)]),
+            ),
         );
         for (pc, attempt) in [(garrow, "Shoulder the barred door."), (maren, LEVER)] {
             accepts(
@@ -911,8 +902,12 @@ mod named {
                 });
                 accepts(
                     &mut table,
-                    json!({"op": "resolve", "identity": gm, "key": format!("outcome-{beat}-{pc}"),
-                        "beat": beat, "pc": pc, "parts": [{"words": "What follows, follows."}]}),
+                    request(
+                        "resolve",
+                        &gm,
+                        &format!("outcome-{beat}-{pc}"),
+                        outcome(beat, pc, &[narration("What follows, follows.")]),
+                    ),
                 );
             }
         }
@@ -976,8 +971,7 @@ mod named {
         let [gm, garrow, maren] = sessions.clone();
         accepts(
             &mut table,
-            json!({"op": "open_beat", "identity": gm, "key": "open", "beat": 1,
-                "parts": [{"words": MILL}]}),
+            request("open_beat", &gm, "open", opening(1, &[narration(MILL)])),
         );
         for (pc, attempt) in [(&garrow, "Shoulder the barred door."), (&maren, LEVER)] {
             accepts(

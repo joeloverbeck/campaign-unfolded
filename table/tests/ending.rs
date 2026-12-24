@@ -3,11 +3,14 @@
 //! answered its session's wait with it; a seat whose session is not at the table, because
 //! it never joined, left or stopped waiting, is missing, and nothing waits for it.
 
+mod support;
+
 use campaign_table::admission::Client;
 use campaign_table::scene::FREE_PLAY;
 use campaign_table::{Answer, Caller, Clock, Table};
 use serde_json::{Value, json};
 use std::sync::mpsc::{Receiver, channel};
+use support::free::{narration, opening, request};
 
 const ILSE: Caller = Caller::Owner { seat: "ilse" };
 
@@ -53,8 +56,12 @@ fn the_end_waits_only_for_the_seats_at_the_table_that_have_not_read_it() {
     table.sit("ilse");
     let opened = ask(
         &mut table,
-        json!({"op": "open_beat", "identity": gm, "key": "open-1", "beat": 1,
-            "parts": [{"words": "Rain drums on the yard of Sallow Mill."}]}),
+        request(
+            "open_beat",
+            &gm,
+            "open-1",
+            opening(1, &[narration("Rain drums on the yard of Sallow Mill.")]),
+        ),
     );
     assert_eq!(opened["status"], "accepted", "{opened}");
     let said = ask(

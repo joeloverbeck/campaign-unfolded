@@ -30,7 +30,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::free::{MILL, SEATED, acts, args, opens};
+use support::free::{
+    MILL, SEATED, acts, args, follows, narration, opening, opens, outcome, speech,
+};
 use support::holds;
 use support::play::{Agent, Owner};
 use unfolded_seat_client::Connection;
@@ -416,15 +418,6 @@ fn owner_says(owner: &mut Owner, beat: u64, line: &str) {
     owner.sees(&format!("Said in beat {beat}."));
 }
 
-/// The GM tells what follows `pc`'s attempt in `beat`.
-fn follows(gm: &mut Agent, beat: u64, pc: &str, parts: Value) {
-    acts(
-        gm,
-        "narrate_outcome",
-        json!({"beat": beat, "pc": pc, "parts": parts}),
-    );
-}
-
 impl Moment {
     /// Beat 3 has finished and beat 4 is open, as the studies' moment has it, at Sallow
     /// Mill: in beat 3 the GM narrated and Odile Fenn spoke in the GM's voice; Ilse asked
@@ -464,7 +457,7 @@ impl Moment {
             gm,
             2,
             "Maren Esk",
-            json!([{"words": "From the loft Maren sees one lamp lit, in the miller\u{2019}s house."}]),
+            "From the loft Maren sees one lamp lit, in the miller\u{2019}s house.",
         );
         acts(
             gm,
@@ -488,10 +481,15 @@ impl Moment {
         acts(
             gm,
             "open_beat",
-            json!({"beat": 3, "parts": [
-                {"words": "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; her sleeve is wet to the elbow."},
-                {"words": "Whatever you want, it can wait for daylight.", "speaker": "Odile Fenn"},
-            ]}),
+            opening(
+                3,
+                &[
+                    narration(
+                        "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; her sleeve is wet to the elbow.",
+                    ),
+                    speech("Odile Fenn", "Whatever you want, it can wait for daylight."),
+                ],
+            ),
         );
         owner.sees("Needs your response: Your say in beat 3");
         owner.types("/ask Is her sleeve wet from the rain, or from the race?");
@@ -523,7 +521,7 @@ impl Moment {
             gm,
             3,
             "Garrow Teague",
-            json!([{"words": "Behind her, the great wheel turns though the sluice should be shut."}]),
+            "Behind her, the great wheel turns though the sluice should be shut.",
         );
         acts(
             gm,
@@ -534,14 +532,17 @@ impl Moment {
         owner.sees("Needs your response: Roll the dice for your attempt in beat 3");
         owner.types("/roll");
         owner.sees("the GM tells what follows.");
-        follows(
+        acts(
             gm,
-            3,
-            "Ilse Varrow",
-            json!([
-                {"words": "She answers too quickly, and her eyes go to the wheel and back."},
-                {"words": "No one. My brother sleeps like the dead.", "speaker": "Odile Fenn"},
-            ]),
+            "narrate_outcome",
+            outcome(
+                3,
+                "Ilse Varrow",
+                &[
+                    narration("She answers too quickly, and her eyes go to the wheel and back."),
+                    speech("Odile Fenn", "No one. My brother sleeps like the dead."),
+                ],
+            ),
         );
 
         // Beat 4: the GM has spoken and Maren has had her say.
@@ -3626,7 +3627,7 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
         &mut moment.gm,
         1,
         "Ilse Varrow",
-        json!([{"words": "The rungs hold, and the loft is dark and empty."}]),
+        "The rungs hold, and the loft is dark and empty.",
     );
     opens(&mut moment.gm, 2, "Below, the wheel slows, and stops.");
     let seat = &moment.seat;
@@ -4626,7 +4627,7 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         &mut moment.gm,
         1,
         "Ilse Varrow",
-        json!([{"words": "Odile looks back at the wheel before she answers."}]),
+        "Odile looks back at the wheel before she answers.",
     );
     opens(&mut moment.gm, 2, "The wheel turns on in the dark.");
     says(&mut moment.garrow, 2, json!({"pass": true}));
@@ -4718,12 +4719,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
                    "risk": "The bar splits loudly and wakes the house."}),
         );
         acts(garrow, "roll_dice", json!({"beat": 1}));
-        follows(
-            gm,
-            1,
-            "Garrow Teague",
-            json!([{"words": "The door gives a hand's width."}]),
-        );
+        follows(gm, 1, "Garrow Teague", "The door gives a hand's width.");
     });
     let seat = &moment.seat;
     let opened = seat.until("Garrow's roll", |response| {
@@ -4812,12 +4808,7 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     seat.captures(&moment.picture("a-companion-s-roll-settled-dark-1280x720.png"));
 
     // In beat 2 the reader is scrolled back when Garrow rolls: the roll is shown settled.
-    follows(
-        &mut moment.gm,
-        1,
-        "Maren Esk",
-        json!([{"words": "Maren reaches the loft."}]),
-    );
+    follows(&mut moment.gm, 1, "Maren Esk", "Maren reaches the loft.");
     opens(
         &mut moment.gm,
         2,
