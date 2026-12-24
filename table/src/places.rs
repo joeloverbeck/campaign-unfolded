@@ -45,10 +45,13 @@ pub(crate) enum Told<'a> {
     Aloud(&'a str),
     /// A PC's words to one companion.
     Whisper { by: &'a str, to: &'a str },
-    /// What a PC attempts.
+    /// The visible part of what a PC attempts: what the companions there see them start to do.
     Attempt(&'a str),
-    /// What stays between one player and the GM: a pass, a question and its answer, a
-    /// clarification and its answer, a check, its roll and a withdrawal.
+    /// What a PC attempts while they believe that nobody is there: the GM alone is told it.
+    Alone(&'a str),
+    /// What stays between one player and the GM: the hidden part of an attempt, a pass, a
+    /// question and its answer, a clarification and its answer, a check, its roll and a
+    /// withdrawal.
     Between(&'a str),
     /// The table marks that what follows is the outcome of the attempt of the PC `by`. It is
     /// for that player, and for whoever `saw` the attempt begin and is `reached` by what the
@@ -95,7 +98,7 @@ impl Places {
             Told::Passage(Readers::Named(pcs)) => pcs.contains(&pc),
             Told::Aloud(by) | Told::Attempt(by) => self.together(by, pc),
             Told::Whisper { by, to } => pc == by || (pc == to && self.together(by, to)),
-            Told::Between(player) => pc == player,
+            Told::Alone(player) | Told::Between(player) => pc == player,
             Told::Outcome { by, saw, reached } => {
                 pc == by || (holds(saw, pc) && holds(reached, pc))
             }
@@ -113,7 +116,9 @@ impl Places {
     pub fn at(&self, told: Told) -> Option<String> {
         match told {
             Told::Passage(Readers::Place(place)) => Some(place.clone()),
-            Told::Aloud(by) | Told::Attempt(by) | Told::Goes(by) => self.of(by).map(str::to_owned),
+            Told::Aloud(by) | Told::Attempt(by) | Told::Alone(by) | Told::Goes(by) => {
+                self.of(by).map(str::to_owned)
+            }
             _ => None,
         }
     }

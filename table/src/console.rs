@@ -18,7 +18,9 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
                        or `/quit` to leave the table.";
 
 const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
-                            say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
+                            say, if anything, then `/attempt WHAT` or `/pass`. Everyone in \
+                            the same place sees what you attempt; `/hidden WHAT`, after it or \
+                            in its place, is what only the GM is told of it. Begin the say with \
                             `/tell NAME` to say the words privately to one companion who is with \
                             your PC (the GM hears them too). Before your say and after it, until the next beat \
                             opens, `/ask QUESTION` asks the GM a question out of character, \
@@ -714,9 +716,10 @@ impl Console {
 }
 
 /// The say the owner typed as `line`: what their PC says, if anything, then `/attempt
-/// WHAT` or `/pass`, all begun with `/tell NAME` for words said privately to one
-/// companion. `None` for a line that is no say. Whether it is a whole one, with an attempt
-/// or a pass and not both, is the table's to judge.
+/// WHAT` for what others see, `/hidden WHAT` for what only the GM is told, or both, or
+/// `/pass`, all begun with `/tell NAME` for words said privately to one companion. `None` for a
+/// line that is no say. Whether it is a whole one, with an attempt or a pass and not both, is
+/// the table's to judge.
 fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
     let (to, line) = match line.strip_prefix("/tell ") {
         Some(named) => {
@@ -730,26 +733,32 @@ fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
         ..Say::default()
     };
     let mut words = Vec::new();
-    let mut attempt: Option<Vec<&str>> = None;
+    // The attempt's parts, each once, in the order they were typed.
+    let mut parts: Vec<(&str, Vec<&str>)> = Vec::new();
     for word in line.split(' ') {
         match word {
-            "/attempt" => {
-                if attempt.is_some() {
+            "/attempt" | "/hidden" => {
+                if parts.iter().any(|(part, _)| *part == word) {
                     return None;
                 }
-                attempt = Some(Vec::new());
+                parts.push((word, Vec::new()));
             }
             "/pass" => say.pass = true,
             command if command.starts_with('/') => return None,
-            word => match &mut attempt {
-                Some(attempt) => attempt.push(word),
+            word => match parts.last_mut() {
+                Some((_, part)) => part.push(word),
                 None if say.pass => return None,
                 None => words.push(word),
             },
         }
     }
+    let part = |named: &str| {
+        let part = parts.iter().find(|(part, _)| *part == named);
+        part.and_then(|(_, words)| joined(words))
+    };
     say.words = joined(&words);
-    say.attempt = attempt.as_deref().and_then(joined);
+    say.attempt = part("/attempt");
+    say.hidden = part("/hidden");
     Some(say)
 }
 

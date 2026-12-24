@@ -44,7 +44,8 @@ pub use window::{Presence, SeatPresence};
 
 use crate::admission::Client;
 use crate::beats::{
-    Awaited, Beat, BeatView, InPlace, Next, Part, Questions, Reply, Say, Stage, Unanswered,
+    Attempt, Awaited, Beat, BeatView, InPlace, Next, Part, Questions, Reply, Said, Say, Stage,
+    Unanswered,
 };
 use crate::check::{Check, Dice};
 use crate::clock::Clock;
@@ -262,6 +263,10 @@ pub struct Entry {
     /// For a check, the check as the GM called it; for a roll, with its dice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    /// For a withdrawal, the hidden part of the attempt, if it had one: `text` is the visible
+    /// part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
     /// For a withdrawal, in the GM's history alone, the other PCs who saw the attempt begin
     /// and are not told that it was withdrawn: the GM tells them what they see of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -290,8 +295,11 @@ pub enum Kind {
     Speech,
     /// A PC's words in its say.
     Words,
-    /// What a PC attempts in its say.
+    /// The visible part of what a PC attempts in its say.
     Attempt,
+    /// The hidden part of what a PC attempts in its say. Its player and the GM alone are told
+    /// it.
+    Hidden,
     /// A PC's pass in its say.
     Pass,
     /// The table marks where the GM tells what follows an attempt.
@@ -315,13 +323,14 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
         Self::Speech,
         Self::Words,
         Self::Attempt,
+        Self::Hidden,
         Self::Pass,
         Self::Outcome,
         Self::Question,
@@ -347,6 +356,7 @@ impl Kind {
             Self::Speech => "speech",
             Self::Words => "words",
             Self::Attempt => "attempt",
+            Self::Hidden => "hidden",
             Self::Pass => "pass",
             Self::Outcome => "outcome",
             Self::Question => "question",
@@ -910,6 +920,8 @@ impl Play {
         };
         // Where each attempt the seat saw begin began.
         let mut began: HashMap<(Option<u64>, Option<String>), Option<String>> = HashMap::new();
+        // The hidden part of each attempt the seat was told one of, for one withdrawn.
+        let mut hidden_parts: HashMap<(Option<u64>, Option<String>), String> = HashMap::new();
         // Who received each attempt, for the GM to be told of one withdrawn.
         let mut attempts: HashMap<(Option<u64>, Option<String>), Vec<String>> = HashMap::new();
         let history = self
@@ -942,6 +954,7 @@ impl Play {
                             | Kind::Clarified
                             | Kind::Withdrawal
                             | Kind::Roll
+                            | Kind::Hidden
                             | Kind::Pass => true,
                             Kind::Answer
                             | Kind::Clarification
@@ -976,6 +989,14 @@ impl Play {
                     _ => None,
                 };
                 let declared = (event.beat, event.speaker.clone());
+                let hidden = match event.kind {
+                    Kind::Hidden => {
+                        hidden_parts.insert(declared.clone(), event.text.clone());
+                        None
+                    }
+                    Kind::Withdrawal => hidden_parts.get(&declared).cloned(),
+                    _ => None,
+                };
                 let saw_it_begin = match event.kind {
                     Kind::Attempt if seat == GM => {
                         attempts.insert(declared, event.audience.clone());
@@ -1042,6 +1063,7 @@ impl Play {
                     asker,
                     reply: event.reply,
                     check,
+                    hidden,
                     saw_it_begin,
                     place,
                     places,
@@ -1140,6 +1162,10 @@ impl Play {
                 question.words
             );
         }
+        let attempt = |said: &Said| {
+            let attempt = said.attempt.as_ref();
+            attempt.map(Attempt::in_words).unwrap_or_default()
+        };
         match beat.stage {
             Stage::Open => format!(
                 "Your say in beat {}: your words, if any, then an attempt or a pass.",
@@ -1166,13 +1192,13 @@ impl Play {
                         self.name(said.seat),
                         beat.number,
                         check.outcome(),
-                        said.attempt.as_deref().unwrap_or_default()
+                        attempt(said)
                     ),
                     _ => format!(
                         "Resolve {}'s attempt in beat {}: {}",
                         self.name(said.seat),
                         beat.number,
-                        said.attempt.as_deref().unwrap_or_default()
+                        attempt(said)
                     ),
                 },
                 None => format!("Open beat {}.", beat.number + 1),
@@ -1349,6 +1375,8 @@ enum Request {
         to: Option<String>,
         #[serde(default)]
         attempt: Option<String>,
+        #[serde(default)]
+        hidden: Option<String>,
         #[serde(default)]
         pass: bool,
     },
@@ -2063,12 +2091,14 @@ impl Table {
                 words,
                 to,
                 attempt,
+                hidden,
                 pass,
             } => {
                 let say = Say {
                     words,
                     to,
                     attempt,
+                    hidden,
                     pass,
                 };
                 accepted(self.have_say(session(&identity), &key, beat, &say))

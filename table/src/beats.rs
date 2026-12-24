@@ -14,14 +14,19 @@
 //! leave is there until the GM says in such a list where they go.
 //!
 //! **The say.** One request: the PC's words, if any, heard by everyone in the same place or
-//! by one companion there, and by the GM, then an attempt, which everyone in the same place
-//! sees, or a pass, which only the GM is told. It names the beat it belongs to, and the table
-//! accepts it while that beat is open and the PC has not had their say, whatever arrived
-//! since its seat last looked.
+//! by one companion there, and by the GM, then an attempt, or a pass, which only the GM is
+//! told. It names the beat it belongs to, and the table accepts it while that beat is open and
+//! the PC has not had their say, whatever arrived since its seat last looked.
 //!
-//! **Between a player and the GM.** A question, its answer, a clarification, its answer, a
-//! check, its roll, a withdrawal and a pass reach that player and the GM alone
-//! ([`Told::Between`]), and nothing tells another seat that something was left out.
+//! **An attempt's two parts.** Everyone in the same place sees the visible part, and only the
+//! GM is told the hidden part ([`Attempt`], PACE-19). Either will do alone. With nobody there to
+//! see it, what a PC attempts is one attempt that the GM alone is told, whichever part it was
+//! given as ([`Told::Alone`]). A clarification, a check, a withdrawal and an outcome are of the
+//! attempt whole.
+//!
+//! **Between a player and the GM.** The hidden part of an attempt, a question, its answer, a
+//! clarification, its answer, a check, its roll, a withdrawal and a pass reach that player and
+//! the GM alone ([`Told::Between`]), and nothing tells another seat that something was left out.
 //!
 //! **What a player can tell of the beat.** The GM's seat is shown the whole of it. A player's
 //! is shown its place, the last beat to open, whether its PC and each companion there have had
@@ -113,7 +118,7 @@ pub(crate) struct Said {
     /// Its place in the beat, from 1: the order its attempt is resolved in.
     pub declared: u64,
     /// What the PC attempts, or `None` for a pass.
-    pub attempt: Option<String>,
+    pub attempt: Option<Attempt>,
     /// Where the attempt began, and who saw it begin.
     pub began: Began,
     /// Where its attempt stands.
@@ -124,7 +129,46 @@ pub(crate) struct Said {
     pub check: Option<Check>,
 }
 
-/// Where an attempt began and who saw it begin, as its entry in the record says.
+/// What a PC attempts, in its two parts (PACE-19). One of them at least is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Attempt {
+    /// What whoever is there sees the PC start to do.
+    pub visible: Option<String>,
+    /// What only the GM is told: an aim, or something done on the sly.
+    pub hidden: Option<String>,
+}
+
+impl Attempt {
+    /// The attempt that has these parts, or `None` for a pass, which has neither.
+    pub fn of(visible: Option<String>, hidden: Option<String>) -> Option<Self> {
+        (visible.is_some() || hidden.is_some()).then_some(Self { visible, hidden })
+    }
+
+    /// What a PC attempts with nobody there to see it: one attempt, whichever part it was
+    /// given as.
+    fn alone(self) -> Self {
+        let parts: Vec<String> = self.visible.into_iter().chain(self.hidden).collect();
+        Self {
+            visible: Some(parts.join("\n")),
+            hidden: None,
+        }
+    }
+
+    /// Both parts, as the GM is told them.
+    pub fn in_words(&self) -> String {
+        both_parts(self.visible.as_deref(), self.hidden.as_deref())
+    }
+}
+
+/// The parts of an attempt in words, for its player and the GM alone.
+pub fn both_parts(visible: Option<&str>, hidden: Option<&str>) -> String {
+    let hidden = hidden.map(|hidden| format!("(hidden part: {hidden})"));
+    let parts = visible.map(str::to_owned).into_iter().chain(hidden);
+    parts.collect::<Vec<_>>().join(" ")
+}
+
+/// Where an attempt began and who saw it begin, as the entry of its visible part in the record
+/// says: nowhere and nobody for one that has none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Began {
     /// The place, or `None` where the PCs were together in no named one.
@@ -190,9 +234,11 @@ impl Said {
 
     /// Its attempt, if it has one, as the GM and its own player are shown it.
     fn shown(&self, scene: &Scene) -> Option<Attempted> {
+        let Attempt { visible, hidden } = self.attempt.clone()?;
         Some(Attempted {
             by: name(scene, self.seat).to_owned(),
-            attempt: self.attempt.clone()?,
+            attempt: visible,
+            hidden,
             resolved: self.standing == Standing::Resolved,
             withdrawn: self.standing == Standing::Withdrawn,
             clarification: self.clarification.clone(),
@@ -656,7 +702,8 @@ impl Beat {
         }
         let pc = name(scene, seat);
         let words = filled(say.words.as_deref());
-        let attempt = filled(say.attempt.as_deref());
+        let part = |part: &Option<String>| filled(part.as_deref()).map(str::to_owned);
+        let attempt = Attempt::of(part(&say.attempt), part(&say.hidden));
         match (&attempt, say.pass) {
             (None, false) => {
                 return Err(format!(
@@ -692,6 +739,8 @@ impl Beat {
                  and {with}."
             ));
         }
+        let alone = beside.is_empty();
+        let attempt = attempt.map(|attempt| if alone { attempt.alone() } else { attempt });
         // Whoever hears words aloud and sees an attempt: those who are there, and the GM.
         let there: Vec<String> = beside
             .into_iter()
@@ -719,40 +768,47 @@ impl Beat {
             }
             (None, _) => String::new(),
         };
-        let (seen, told) = match &attempt {
-            Some(attempt) => (
-                match there.as_slice() {
-                    [gm] => format!("Only {gm} sees your attempt."),
-                    there => format!("Your attempt is seen by {}.", list(there)),
-                },
-                self.event(
-                    scene,
-                    Told::Attempt(seat),
-                    Kind::Attempt,
-                    self.number,
-                    attempt,
-                ),
-            ),
-            None => (
-                "Only the GM is told that you pass.".to_owned(),
-                self.event(scene, Told::Between(seat), Kind::Pass, self.number, ""),
-            ),
-        };
-        let began = match attempt {
-            Some(_) => Began {
-                place: told.place.clone(),
-                seen: told.audience.clone(),
-            },
-            None => Began::default(),
-        };
-        events.push(Event {
+        let by_the_pc = |told: Told, kind: Kind, text: &str| Event {
             speaker: Some(seat.to_owned()),
-            ..told
-        });
+            ..self.event(scene, told, kind, self.number, text)
+        };
+        let mut seen = Vec::new();
+        let mut began = Began::default();
+        match &attempt {
+            Some(attempt) => {
+                if let Some(visible) = &attempt.visible {
+                    let told = if alone {
+                        seen.push(format!("Only {GM_NAME} sees your attempt."));
+                        Told::Alone(seat)
+                    } else {
+                        seen.push(format!("Your attempt is seen by {}.", list(&there)));
+                        Told::Attempt(seat)
+                    };
+                    let told = by_the_pc(told, Kind::Attempt, visible);
+                    began = Began {
+                        place: told.place.clone(),
+                        seen: told.audience.clone(),
+                    };
+                    events.push(told);
+                }
+                if let Some(hidden) = &attempt.hidden {
+                    seen.push(if attempt.visible.is_some() {
+                        "Only the GM is told its hidden part.".to_owned()
+                    } else {
+                        "Only the GM is told what you attempt.".to_owned()
+                    });
+                    events.push(by_the_pc(Told::Between(seat), Kind::Hidden, hidden));
+                }
+            }
+            None => {
+                seen.push("Only the GM is told that you pass.".to_owned());
+                events.push(by_the_pc(Told::Between(seat), Kind::Pass, ""));
+            }
+        }
         let said = Said {
             seat,
             declared: self.says.len() as u64 + 1,
-            attempt: attempt.map(str::to_owned),
+            attempt,
             began,
             standing: Standing::Declared,
             clarification: None,
@@ -774,7 +830,7 @@ impl Beat {
             events,
             says: vec![(self.number, said)],
             questions: Vec::new(),
-            answer: format!("Said in beat {}.{heard} {seen}", self.number),
+            answer: format!("Said in beat {}.{heard} {}", self.number, seen.join(" ")),
         })
     }
 
@@ -1314,7 +1370,9 @@ impl Beat {
                 self.nothing_awaits(seat, number)
             ));
         };
-        let attempt = said.attempt.as_deref().unwrap_or_default();
+        // The seat's history gives the hidden part beside it.
+        let visible = said.attempt.as_ref();
+        let visible = visible.and_then(|attempt| attempt.visible.as_deref());
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
             ..self.event(
@@ -1322,7 +1380,7 @@ impl Beat {
                 Told::Between(seat),
                 Kind::Withdrawal,
                 self.number,
-                attempt,
+                visible.unwrap_or_default(),
             )
         }];
         let withdrawn = Said {
@@ -1729,9 +1787,13 @@ pub struct Say {
     /// hears them too. `None` for everyone in the same place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
-    /// What the PC attempts.
+    /// The visible part of what the PC attempts: what everyone in the same place sees them
+    /// start to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<String>,
+    /// The hidden part of what the PC attempts, which only the GM is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
     /// Whether the PC passes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pass: bool,
@@ -1857,7 +1919,12 @@ pub struct Companion {
 pub struct Attempted {
     /// The PC who attempts it.
     pub by: String,
-    pub attempt: String,
+    /// Its visible part, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<String>,
+    /// Its hidden part, if it has one, which no other player is told of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
     pub resolved: bool,
     /// Whether its player withdrew it: it is not made.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1871,6 +1938,11 @@ pub struct Attempted {
 }
 
 impl Attempted {
+    /// Both its parts, for the GM and its own player.
+    pub fn in_words(&self) -> String {
+        both_parts(self.attempt.as_deref(), self.hidden.as_deref())
+    }
+
     /// Whether the GM's clarification of it waits for its player's answer or withdrawal.
     pub fn awaits_answer(&self) -> bool {
         let asked = self.clarification.as_ref();
