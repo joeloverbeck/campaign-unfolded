@@ -890,6 +890,18 @@ pub fn instructions(role: Role) -> &'static str {
     }
 }
 
+/// The words a seat that plays `role` is told whatever happens at the table: its instructions,
+/// what its tools say of themselves, and what it is told to do when it can't act.
+pub(crate) fn stock(role: Role) -> Vec<String> {
+    let mut stock = vec![
+        instructions(role).to_owned(),
+        STOP.to_owned(),
+        MEANWHILE.to_owned(),
+    ];
+    crate::boundary::strings(&tools(role), &mut stock);
+    stock
+}
+
 /// The names of the tools a seat that plays `role` has.
 pub fn tool_names(role: Role) -> Vec<String> {
     tools(role)

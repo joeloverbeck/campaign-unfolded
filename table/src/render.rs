@@ -387,7 +387,7 @@ fn players_beat(view: &View, beat: &PlayersBeat) -> String {
     } else if view.pending.is_some() {
         format!("You have had your say in beat {number}.\n")
     } else {
-        format!("You have had your say in beat {number}. The table waits for the others.\n")
+        waits_for_the_others(number)
     };
     out.push_str(&says(&beat.those_who(true), &beat.those_who(false)));
     out
@@ -399,6 +399,17 @@ fn open_beat(number: u64) -> String {
         "Beat {number} is open: each PC present has one say, their words if any and then an \
          attempt or a pass.\n"
     )
+}
+
+/// What a player is told of beat `number` once it has had its say, while nothing needs it.
+fn waits_for_the_others(number: u64) -> String {
+    format!("You have had your say in beat {number}. The table waits for the others.\n")
+}
+
+/// The words of a seat's status that stand in it whatever happens at the table, in beat
+/// `number`, and are long enough to be taken for somebody's passage.
+pub fn stock(number: u64) -> String {
+    open_beat(number) + &waits_for_the_others(number)
 }
 
 /// Who has had their say and whose say is owed.
