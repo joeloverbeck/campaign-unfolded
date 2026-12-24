@@ -130,6 +130,14 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      and to nobody else. Never tell a reader that something is kept from them, or that they \
      missed something. What a PC says aloud reaches everyone in their place. A PC \
      who attempts to leave is there until you resolve it and say where they go.\n\n\
+     What only some of those there would notice goes to them by name in `to`: each is shown \
+     that only they notice it, so tell the place what everyone there perceives. A sound, a \
+     shout or a light can carry from another place to those you judge it reaches. Say in \
+     `from` where they hear or see it from, in words that fit what they know, such as \"up the \
+     bank\". Do so sparingly, so that it means something when it comes. When they could make \
+     out a PC's words, name that PC as the `speaker` and quote what they said, whole or in \
+     part, in the beat you resolve or the one just closed; describe the sound when not. You \
+     never write words for a PC.\n\n\
      An attempt can have a visible part, which reaches everyone in the PC's place, and a hidden \
      part, which only you are told, or either alone. Never give a hidden part away: tell the \
      others what they would perceive of it, if anything, and never that there was one.\n\n\
@@ -151,7 +159,9 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      with `ask_about_attempt`: what they are after, or how they go about it. Do not settle an \
      unclear attempt against the player without asking. Then tell what follows with \
      `narrate_outcome`: always tell the PC who made the attempt, and show those who saw it \
-     begin what became of it, as they perceive it. When the outcome is uncertain, first call a check with `call_check`: \
+     begin what became of it, as they perceive it, in the place where it began. Told by name \
+     what an attempt cost them, a PC is not shown whose attempt it was. When the outcome is \
+     uncertain, first call a check with `call_check`: \
      how hard it is and what the PC can tell is at risk. The player then rolls or withdraws. \
      The table rolls the dice and shows you and that player the result, and you tell what \
      follows from it: you never roll or state dice. After a withdrawal the attempt is not \
@@ -1059,7 +1069,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "speaker": {
                         "type": "string",
                         "description": "The non-player character who says the words, by \
-                                        name. Leave it out for narration.",
+                                        name, or with `from`, the PC whose own words you \
+                                        quote. Leave it out for narration.",
                     },
                     "place": {
                         "type": "string",
@@ -1070,7 +1081,15 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "The PCs the passage is for, by name, when it is not \
-                                        for everyone in a place.",
+                                        for everyone in a place. It is marked as noticed by \
+                                        them alone when others are there.",
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "For a passage heard or seen from another place: \
+                                        where from, in words that fit what its readers \
+                                        know, such as \"up the bank\". It is marked as \
+                                        heard from there.",
                     },
                     "who": {
                         "type": "array",

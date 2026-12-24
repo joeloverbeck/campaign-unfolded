@@ -1306,6 +1306,10 @@ impl Drawing<'_> {
             | Kind::Whisper
             | Kind::Whispering
             | Kind::Goes => {
+                // What only some of those there notice says so. #217 draws it.
+                if !label.is_empty() {
+                    self.label(content, self.marks.private.clone(), palette.soft, label);
+                }
                 self.said(content, SAID, palette.ink, index, &line.text);
             }
         }

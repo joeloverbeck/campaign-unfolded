@@ -11,15 +11,16 @@ use campaign_table::scene::FREE_PLAY;
 use campaign_table::sitting;
 use scene::{SEATS, SUCCEEDS, Scene, store};
 use serde_json::{Value, json};
-use support::free::{goes, narration, opening, outcome, speech, told_in, told_to};
+use support::free::{goes, heard, narration, opening, outcome, speech, told_in, told_to};
 
 const LANDING: &str = "At the landing";
 const MILL: &str = "In the mill";
 const EVERYONE: [&str; 3] = ["Ilse", "Garrow", "Maren"];
 
 /// The history of `view` as this test writes it: who, what kind and the words, then whom it
-/// is shown as being for, whose attempt it is shown to follow, the place it names, and who the
-/// GM is told sees two whisper.
+/// is shown as being for, whose attempt it is shown to follow, the place it names, where it
+/// is shown to be heard from, who of those there is shown to notice it, and who the GM is
+/// told sees two whisper.
 fn told(view: &Value) -> Vec<String> {
     let history = view["history"].as_array().unwrap();
     let entry = |entry: &Value| {
@@ -30,7 +31,12 @@ fn told(view: &Value) -> Vec<String> {
             text("kind").unwrap(),
             text("text").unwrap()
         );
-        for (before, field) in [(" > ", "to"), (" of ", "resolves"), (" @ ", "place")] {
+        for (before, field) in [
+            (" > ", "to"),
+            (" of ", "resolves"),
+            (" @ ", "place"),
+            (" ~ ", "heard_from"),
+        ] {
             if let Some(said) = text(field) {
                 told += &format!("{before}{said}");
             }
@@ -43,6 +49,12 @@ fn told(view: &Value) -> Vec<String> {
                 .flat_map(Value::as_str)
                 .collect();
             told += &format!(" @ {} {}", there["place"].as_str().unwrap(), pcs.join(", "));
+        }
+        if let Some(others) = entry["noticed_with"].as_array() {
+            told += " ! only you";
+            for other in others {
+                told += &format!(" and {}", other.as_str().unwrap());
+            }
         }
         for seen_by in entry["seen_by"].as_array().into_iter().flatten() {
             told += &format!(" seen by {}", seen_by.as_str().unwrap());
@@ -225,7 +237,8 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- opening:  @ At the landing",
         "Ilse Varrow attempt: Haul the rope.",
         "- outcome:  of Ilse Varrow",
-        "- narration: Your arms give out. of Ilse Varrow",
+        // Maren is beside her, and is not told it.
+        "- narration: Your arms give out. of Ilse Varrow ! only you",
     ];
     let garrow = [
         "- opening:  @ At the landing",
@@ -240,7 +253,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- outcome:  of Ilse Varrow",
         "- narration: The knot parts. of Ilse Varrow",
         // Told to him alone, it does not say whose attempt it followed.
-        "- narration: Your purse is lighter.",
+        "- narration: Your purse is lighter. ! only you",
         "- outcome:  of Maren Esk",
         "- narration: Maren walks up the path. of Maren Esk",
         "- narration: The rain closes behind her. of Maren Esk",
@@ -262,7 +275,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- opening:  @ At the landing",
         "- narration: Rain on the river.",
         "Odile Fenn speech: Mind the ropes.",
-        "- narration: The mule's eye is dull.",
+        "- narration: The mule's eye is dull. ! only you",
         "Ilse Varrow words: Hold it steady.",
         "Ilse Varrow attempt: Untie the raft.",
         "Garrow Teague whisper: She drinks. > you",
@@ -370,6 +383,266 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
     drop(scene);
     let mut scene = Scene::new(&store, SUCCEEDS);
     assert_eq!(SEATS.map(|seat| scene.view(seat)), before);
+}
+
+const BANK: &str = "On the bank";
+
+/// Garrow's words, or some of them, as the GM gives them to be heard at the landing.
+fn shouted(words: &str) -> Value {
+    heard("up the bank", told_in(LANDING, speech("Garrow", words)))
+}
+
+/// The scene whose every seat's history is written out below: what some of those in a place
+/// notice, what is heard from another place, and what follows an attempt. Garrow goes from the
+/// landing up the bank in beat 1, and is heard from there in beats 2 and 3.
+fn noticed_and_heard(scene: &mut Scene, again: impl Fn() -> Scene) {
+    let pair = ["Ilse", "Garrow"];
+    scene.opens_with(
+        1,
+        &[
+            goes(&EVERYONE, LANDING),
+            landing("Rain."),
+            told_to(&pair, narration("A coil under his coat.")),
+            told_to(&EVERYONE, narration("It is cold.")),
+            told_to(&["Maren"], speech("Odile Fenn", "Psst.")),
+        ],
+    );
+    let say = |beat: u64, mut say: Value| {
+        say["beat"] = json!(beat);
+        say
+    };
+    let climbs = json!({"words": "Hold the rope.", "attempt": "Walk up the bank."});
+    scene.does("garrow", "say", say(1, climbs));
+    scene.does(
+        "ilse",
+        "say",
+        say(1, json!({"attempt": "Count the silver."})),
+    );
+    scene.does("maren", "say", say(1, json!({"pass": true})));
+    resolves(
+        scene,
+        1,
+        "Garrow",
+        &[
+            told_to(&["Maren"], narration("Your purse is gone.")),
+            landing("He climbs."),
+            goes(&["Garrow"], BANK),
+            told_in(BANK, narration("Riders below.")),
+            told_to(&pair, narration("A horn.")),
+            told_to(&["Garrow"], narration("Your knee aches.")),
+        ],
+    );
+    resolves(
+        scene,
+        1,
+        "Ilse",
+        &[
+            heard("the far shore", landing("A bell.")),
+            landing("Two coins short."),
+        ],
+    );
+
+    scene.opens_with(2, &[]);
+    let riders = "Riders! Two, with a lamp. It's the reeve\u{2019}s men!";
+    let shouts = json!({"words": riders, "attempt": "Lie flat."});
+    scene.does("garrow", "say", say(2, shouts));
+    for seat in ["ilse", "maren"] {
+        scene.does(seat, "say", say(2, json!({"pass": true})));
+    }
+    // What he said is there also for a table that starts again.
+    *scene = again();
+    resolves(
+        scene,
+        2,
+        "Garrow",
+        &[
+            told_in(BANK, narration("They pass.")),
+            shouted("\u{201c}\u{2026}two, with a LAMP\u{2026}\u{201d}"),
+        ],
+    );
+    scene.opens_with(
+        3,
+        &[
+            heard(
+                "from  up the bank",
+                told_to(&["Ilse"], speech("garrow teague", "The reeve's men")),
+            ),
+            heard("the road", told_to(&["Maren"], narration("Hooves."))),
+            heard("the road", landing("A shout.")),
+        ],
+    );
+}
+
+#[test]
+fn what_some_notice_what_is_heard_and_what_follows_an_attempt_is_marked_for_those_it_may_be() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    noticed_and_heard(&mut scene, || Scene::new(&store, SUCCEEDS));
+
+    let ilse = [
+        "- opening:  @ At the landing",
+        "- narration: Rain.",
+        "- narration: A coil under his coat. ! only you and Garrow Teague",
+        "- narration: It is cold.",
+        "Garrow Teague words: Hold the rope.",
+        "Garrow Teague attempt: Walk up the bank.",
+        "Ilse Varrow attempt: Count the silver.",
+        "- outcome:  of Garrow Teague",
+        "- narration: He climbs. of Garrow Teague",
+        // Garrow is told it too, and is not there any more.
+        "- narration: A horn. ! only you",
+        "- outcome:  of Ilse Varrow",
+        "- narration: A bell. of Ilse Varrow ~ the far shore",
+        "- narration: Two coins short. of Ilse Varrow",
+        "- opening:  @ At the landing",
+        "Ilse Varrow pass:  > the GM",
+        "Garrow Teague speech: Two, with a lamp. ~ up the bank",
+        "- opening:  @ At the landing",
+        "Garrow Teague speech: the reeve\u{2019}s men! ~ up the bank ! only you",
+        "- narration: A shout. ~ the road",
+    ];
+    let garrow = [
+        "- opening:  @ At the landing",
+        "- narration: Rain.",
+        "- narration: A coil under his coat. ! only you and Ilse Varrow",
+        "- narration: It is cold.",
+        "Garrow Teague words: Hold the rope.",
+        "Garrow Teague attempt: Walk up the bank.",
+        "Ilse Varrow attempt: Count the silver.",
+        "- outcome:  of Garrow Teague",
+        "- narration: He climbs. of Garrow Teague",
+        "- narration: Riders below. of Garrow Teague",
+        // Nobody is beside him, so nobody there misses it.
+        "- narration: A horn. of Garrow Teague",
+        "- narration: Your knee aches. of Garrow Teague",
+        "- opening:  @ On the bank",
+        "Garrow Teague words: Riders! Two, with a lamp. It's the reeve\u{2019}s men!",
+        "Garrow Teague attempt: Lie flat.",
+        "- outcome:  of Garrow Teague",
+        "- narration: They pass. of Garrow Teague",
+        "- opening:  @ On the bank",
+    ];
+    let maren = [
+        "- opening:  @ At the landing",
+        "- narration: Rain.",
+        "- narration: It is cold.",
+        "Odile Fenn speech: Psst. ! only you",
+        "Garrow Teague words: Hold the rope.",
+        "Garrow Teague attempt: Walk up the bank.",
+        "Ilse Varrow attempt: Count the silver.",
+        "Maren Esk pass:  > the GM",
+        // The GM told her of the purse first. It says nothing of whose attempt it followed,
+        // and does not stand under what says so.
+        "- narration: Your purse is gone. ! only you",
+        "- outcome:  of Garrow Teague",
+        "- narration: He climbs. of Garrow Teague",
+        "- narration: A bell. ~ the far shore",
+        "- outcome:  of Ilse Varrow",
+        "- narration: Two coins short. of Ilse Varrow",
+        "- opening:  @ At the landing",
+        "Maren Esk pass:  > the GM",
+        "Garrow Teague speech: Two, with a lamp. ~ up the bank",
+        "- opening:  @ At the landing",
+        "- narration: Hooves. ~ the road ! only you",
+        "- narration: A shout. ~ the road",
+    ];
+    let expected: [(&str, &[&str]); 3] = [("ilse", &ilse), ("garrow", &garrow), ("maren", &maren)];
+    for (seat, expected) in expected {
+        assert_eq!(told(&scene.view(seat)), expected, "{seat}");
+    }
+
+    // The owner's report has each mark, and says who alone was told what.
+    drop(scene);
+    let report = sitting::report(&store, &FREE_PLAY, None).unwrap();
+    for line in [
+        "    To Ilse Varrow and Garrow Teague alone: A coil under his coat.",
+        "    What follows Garrow Teague's attempt:",
+        "    [At the landing] Heard from the far shore: A bell.",
+        "    [At the landing] Garrow Teague, heard from up the bank: \"Two, with a lamp.\"",
+        "    Garrow Teague, heard from up the bank by Ilse Varrow alone: \"the reeve\u{2019}s men!\"",
+        "    To Maren Esk alone, heard from the road: Hooves.",
+    ] {
+        let held = report.lines().any(|held| held == line);
+        assert!(held, "{line:?} in:\n{report}");
+    }
+}
+
+#[test]
+fn a_player_character_is_quoted_only_in_words_they_said_in_the_beat_resolved_or_just_closed() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    let place = [goes(&EVERYONE, LANDING), landing("Rain.")];
+    let refused = |scene: &mut Scene, op: &str, beat: u64, part: Value, says: &[&str]| {
+        let arguments = if op == "resolve" {
+            outcome(beat, "Garrow", &[landing("Mud."), part])
+        } else {
+            opening(beat, &[&place[..], &[part]].concat())
+        };
+        refuses(scene, op, arguments, says);
+    };
+    let not_yours = "Garrow Teague is a PC: only their player says what they say.";
+    let nothing = [not_yours, "They have said nothing"];
+    refused(&mut scene, "open_beat", 1, shouted("Riders!"), &nothing);
+    scene.opens_with(1, &place);
+    let garrow = json!({"beat": 1, "words": "Riders! Two of them.", "attempt": "Run."});
+    scene.does("garrow", "say", garrow);
+    let ilse = json!({"beat": 1, "words": "Where?", "to": "Maren", "pass": true});
+    scene.does("ilse", "say", ilse);
+    scene.does("maren", "say", json!({"beat": 1, "pass": true}));
+
+    // Words nobody said, words another said, words put together, part of a word, and none.
+    let said = "What they said in beat 1: \"Riders! Two of them.\"";
+    for words in ["Run!", "Where?", "Riders of them", "Rider", "\u{2026}!"] {
+        refused(&mut scene, "resolve", 1, shouted(words), &[not_yours, said]);
+    }
+    let silent = heard("the landing", told_in(LANDING, speech("Maren", "Hm.")));
+    let hers = [
+        "Maren Esk is a PC: only their player says what they say.",
+        "They have said nothing in beat 1.",
+    ];
+    refused(&mut scene, "resolve", 1, silent, &hers);
+    // The words stand in front of nobody they were not said to: they come from somewhere.
+    let from_nowhere = told_in(LANDING, speech("Garrow", "Riders!"));
+    let from = [not_yours, "say in `from` where they are heard from"];
+    refused(&mut scene, "resolve", 1, from_nowhere, &from);
+    refused(
+        &mut scene,
+        "resolve",
+        1,
+        heard("  ", told_in(LANDING, speech("Garrow", "Riders!"))),
+        &from,
+    );
+
+    scene.does(
+        "gm",
+        "resolve",
+        outcome(1, "Garrow", &[landing("Mud."), shouted("riders")]),
+    );
+    // The beat just closed is quoted as the next opens, and not after that one closes.
+    scene.opens_with(2, &[shouted("Two of them")]);
+    let whisper = json!({"beat": 2, "words": "Come away.", "to": "Maren", "pass": true});
+    scene.does("ilse", "say", whisper);
+    for seat in ["garrow", "maren"] {
+        scene.does(seat, "say", json!({"beat": 2, "pass": true}));
+    }
+    drop(scene);
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    refused(&mut scene, "open_beat", 3, shouted("Riders!"), &nothing);
+    // What a character whispered they said too, also to a table that starts again.
+    let whispered = told_in(LANDING, speech("Ilse", "come away"));
+    scene.opens_with(3, &[heard("the trees", whispered)]);
+    let heard: Vec<String> = told(&scene.view("maren"))
+        .into_iter()
+        .filter(|told| told.contains(" ~ "))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            "Garrow Teague speech: Riders! ~ up the bank",
+            "Garrow Teague speech: Two of them. ~ up the bank",
+            "Ilse Varrow speech: Come away. ~ the trees",
+        ]
+    );
 }
 
 #[test]
