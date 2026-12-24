@@ -140,11 +140,19 @@ for signal in TERM HUP INT; do
 done
 
 # A part can be a pair itself, as the workspace's tests are beside the Codex check. The signal
-# ends its two parts too, and a fault in one of them is the outer part's.
+# ends its two parts too, with a process in them that ignores a TERM, and a fault in one of
+# them is the outer part's.
 rm -f "$work"/pid.*
 mkdir "$work/inner"
-inner="$work/pair $work/inner 'echo \$\$ >$work/pid.inner-back; sleep 60; true' 'echo \$\$ >$work/pid.inner-front; sleep 60; true'"
-"$work/pair" "$work" "echo \$\$ >$work/pid.back; sleep 60; true" "$inner; true" >"$work/printed" 2>&1 &
+cat >"$work/stubborn" <<EOF
+#!/usr/bin/env bash
+(trap '' TERM; echo \$BASHPID >"$work/pid.stubborn"; while :; do sleep 1; done) &
+echo \$\$ >"$work/pid.inner-front"
+wait
+EOF
+chmod +x "$work/stubborn"
+"$work/pair" "$work" "sleep 60; true" \
+  "$work/pair $work/inner 'echo \$\$ >$work/pid.inner-back; sleep 60; true' $work/stubborn; true" >"$work/printed" 2>&1 &
 pair=$!
 await_pids
 status=0

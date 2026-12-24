@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Run two commands at once and report both. Sourced by scripts/check-workspace, which runs
-# the Codex check when this file changes; scripts/test-side-by-side holds its cases.
+# the Codex check when this file changes, and by scripts/lib/sitting-beside-others;
+# scripts/test-side-by-side holds its cases.
 
 # The processes started below process $1, each on a line.
 descendants() {

@@ -25,6 +25,16 @@ git -C "$work/main" init -q -b main
 git -C "$work/main" -c user.name=test -c user.email=test@localhost commit -q --allow-empty -m scratch
 git -C "$work/main" worktree add -q "$work/other"
 in_turn=$PWD/scripts/in-turn
+# The cases see only the Cargo commands they start themselves: an agent's `cargo fmt` in
+# another worktree would hold one up.
+cat >"$work/bin/pgrep" <<EOF
+#!/usr/bin/env bash
+for pid in \$($(command -v pgrep) "\$@"); do
+  [[ \$(readlink "/proc/\$pid/exe") != "$work"/* ]] || echo "\$pid"
+done
+EOF
+chmod +x "$work/bin/pgrep"
+export PATH=$work/bin:$PATH
 # Wait up to 10 seconds until $1 is a file that holds something.
 until_written() {
   local tries=0
@@ -77,38 +87,57 @@ left+=("$(<"$work/left")")
 kill -0 "${left[0]}" || wrong "left nothing running, so the next line shows nothing"
 (cd "$work/main" && timeout 10 "$in_turn" true) || wrong "waits for what an ended command left"
 
-# A Cargo command started without it is waited for in this repository, and neither `cargo
-# run` nor another repository's is.
+# A Cargo command started without it is waited for in this repository, and in another one
+# when it shares this script's control group. `cargo run` is not.
 git init -q "$work/elsewhere"
-cat >"$work/bin/cargo.c" <<'C'
+mkdir "$work/cargo" "$work/apart"
+cat >"$work/cargo/cargo.c" <<'C'
 #include <unistd.h>
-int main(void) { sleep(3); return 0; }
+int main(void) { sleep(60); return 0; }
 C
-cc -o "$work/bin/cargo" "$work/bin/cargo.c"
-# How many tenths of a second a command waits for its turn.
-seconds_for() {
-  local began=$EPOCHREALTIME
-  (cd "$work/main" && "$in_turn" true) 2>"$work/said"
-  awk -v a="$began" -v b="$EPOCHREALTIME" 'BEGIN { print int((b - a) * 10) }'
-}
-for of in "main test yes" "other build yes" "main run no" "main +nightly no" "elsewhere test no"; do
-  read -r folder word waits <<<"$of"
-  words=("$word")
-  [[ $word != +nightly ]] || words=("$word" run)
-  (cd "$work/$folder" && exec "$work/bin/cargo" "${words[@]}" --locked) &
+cc -o "$work/cargo/cargo" "$work/cargo/cargo.c"
+# All that runs here shares one control group. This `cat` gives each other process one of its
+# own, for the cases that are `apart`.
+cat >"$work/apart/cat" <<EOF
+#!/usr/bin/env bash
+[[ \$1 != /proc/*/cgroup ]] || { echo 0::/another; exit; }
+exec $(command -v cat) "\$@"
+EOF
+chmod +x "$work/apart/cat"
+while read -r folder group waits words; do
+  read -ra words <<<"$words"
+  about="Cargo's ${words[*]} in $folder, $group"
+  (cd "$work/$folder" && exec "$work/cargo/cargo" "${words[@]}" --locked) &
   cargo=$!
   until [[ $(cat "/proc/$cargo/comm" 2>/dev/null) == cargo ]]; do sleep 0.01; done
-  tenths=$(seconds_for)
-  if [[ $waits == yes ]]; then
-    ((tenths >= 15)) || wrong "does not wait for cargo ${words[*]} in $folder"
-    grep -q "^in-turn: waiting for a build outside the turn: .*cargo $word --locked" "$work/said" \
-      || wrong "does not name cargo $word in $folder: $(<"$work/said")"
+  tools=$PATH
+  [[ $group == shared ]] || tools=$work/apart:$PATH
+  rm -f "$work/saw"
+  : >"$work/said"
+  (cd "$work/main" && PATH=$tools exec timeout 20 "$in_turn" bash -c \
+    "if kill -0 $cargo 2>/dev/null; then echo runs; else echo ended; fi >'$work/saw'") 2>"$work/said" &
+  turn=$!
+  if [[ $waits == waits ]]; then
+    until_written "$work/said"
+    grep -qE "^in-turn: waiting for a build outside the turn: .*/cargo[ ]${words[*]} --locked" "$work/said" \
+      || wrong "does not say that it waits for $about: $(<"$work/said")"
+    kill "$cargo" 2>/dev/null || true
+    wait "$cargo" 2>/dev/null || true
+    wait "$turn" || wrong "fails after $about has ended"
+    [[ $(<"$work/saw") == ended ]] || wrong "runs its command beside $about"
   else
-    ((tenths < 15)) || wrong "waits for cargo ${words[*]} in $folder"
+    wait "$turn" || wrong "waits for $about: $(<"$work/said")"
+    kill "$cargo" 2>/dev/null || true
+    wait "$cargo" 2>/dev/null || true
   fi
-  kill "$cargo" 2>/dev/null || true
-  wait "$cargo" 2>/dev/null || true
-done
+done <<'CASES'
+main apart waits test
+other apart waits build
+elsewhere shared waits test
+elsewhere apart passes test
+main shared passes run
+main shared passes +nightly run
+CASES
 
 if $failed; then exit 1; fi
 echo "test-in-turn: passed"

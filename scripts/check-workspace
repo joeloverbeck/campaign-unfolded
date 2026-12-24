@@ -15,6 +15,11 @@ trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 cd "$(git rev-parse --show-toplevel)"
 # One check, build or probe of this repository at a time, its worktrees included.
 [[ -n ${CAMPAIGN_TURN:-} ]] || exec scripts/in-turn scripts/check-workspace "$@"
+# During a run on 2026-12-24 at most 153 MiB more of /tmp was in use than at its start. Three
+# times that is asked for, since other sessions write there too.
+# shellcheck source=SCRIPTDIR/lib/tmp-room.sh
+source scripts/lib/tmp-room.sh
+needs_room /tmp 500 || exit 1
 # How long each step took, for the line before the last: the first figures on #162 had to be
 # worked out from the times of a log. `step NAME` ends the step before it.
 steps='' step_name='' step_start=0
@@ -105,11 +110,14 @@ scripts/test-pins
 scripts/test-side-by-side
 scripts/test-set-apart
 scripts/test-left-windows
-# The cases of the one turn that builds take (#205's session).
+# The cases of the one turn that builds take, and of the room the tests need in /tmp
+# (#205's session).
 scripts/test-in-turn
+scripts/test-tmp-room
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
-# ignore their response, client checks that use a support module left out above.
+# ignore their response, client checks that use a support module they are not run for, and
+# comments past the line's end.
 scripts/check-tests
 
 step 'rustfmt and Clippy'

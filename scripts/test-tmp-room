@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Cases for scripts/lib/tmp-room.sh: that the smaller of the disk's free space and the
+# account's own limit counts, that too little room is refused with the folder and both
+# figures, and that a limit that cannot be read is no room. The limit itself comes from the
+# kernel, so `perl`, which asks for it, and `df` are stand-ins here, but for one real reading
+# of /tmp. scripts/check-workspace runs it.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=SCRIPTDIR/lib/tmp-room.sh
+source scripts/lib/tmp-room.sh
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+failed=false
+wrong() {
+  echo "error: tmp-room $1" >&2
+  failed=true
+}
+
+real=$(room_in /tmp)
+[[ $real =~ ^[0-9]+$ ]] || wrong "reads '$real' for /tmp"
+free=$(($(df --output=avail -k /tmp | tail -n 1) / 1024))
+# Others write there meanwhile.
+((real <= free + 64)) || wrong "gives $real MiB for /tmp, where the disk has $free"
+
+# What each program prints or does: KiB free on the disk, and KiB left of the limit.
+on_disk='' of_limit=''
+df() { printf 'Avail\n%s\n' "$on_disk"; }
+perl() { eval "$of_limit"; }
+# The disk's KiB, what `perl` does, and the MiB left.
+while IFS='|' read -r on_disk of_limit want; do
+  got=$(room_in "$work" 2>/dev/null) || got=refused
+  [[ $got == "$want" ]] || wrong "gives $got and not $want for a disk with $on_disk KiB and '$of_limit'"
+done <<'CASES'
+2048000|echo 102400|100
+102400|echo 2048000|100
+2048000|true|2000
+2048000|echo -4096|-4
+2048000|return 1|refused
+CASES
+
+on_disk=2048000 of_limit='echo 102400'
+needs_room "$work" 100 2>"$work/said" || wrong "refuses what is just enough"
+[[ ! -s $work/said ]] || wrong "speaks though there is room: $(<"$work/said")"
+if needs_room "$work" 101 2>"$work/said"; then wrong "passes with too little room"; fi
+grep -qF "error: this account can write 100 MiB more in $work, and a check may need 101." "$work/said" \
+  || wrong "does not say what is missing where: $(<"$work/said")"
+# shellcheck disable=SC2034
+of_limit='return 1'
+if needs_room "$work" 1 2>/dev/null; then wrong "passes when the limit cannot be read"; fi
+
+if $failed; then exit 1; fi
+echo "test-tmp-room: passed"
