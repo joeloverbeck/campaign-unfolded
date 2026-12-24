@@ -550,6 +550,12 @@ impl Play {
         matches!(&self.flow, Flow::Beats(beat) if beat.asks_before_its_say(self.scene, seat))
     }
 
+    /// Whether, in free play, the PC `seat` owes a response and waits for the GM's answer to
+    /// a question of its own: a wait of its is for that answer, not for what it knows it owes.
+    fn waits_for_its_answer(&self, seat: &str) -> bool {
+        matches!(&self.flow, Flow::Beats(beat) if beat.waits_for_its_answer(self.scene, seat))
+    }
+
     /// The number the open work of `seat` is told by, if it has open work of its own.
     fn pending(&self, seat: &str) -> Option<u64> {
         match &self.flow {
@@ -1018,6 +1024,7 @@ impl Play {
         };
         let gm = seat == GM;
         Some(Questions {
+            beat: beat.asks_in().filter(|_| !gm),
             asked: if gm { 0 } else { beat.asked_by(seat) },
             waiting: beat
                 .waiting()
@@ -2107,11 +2114,12 @@ impl Table {
             reply.send(json!({"status": "ended", "view": view}).to_string());
             return;
         }
-        // In free play, a PC that asked the GM a question before its say waits for the
-        // answer: the wait is for everything but the say it owes, which it knows of.
+        // In free play, a PC that asked the GM a question while it owes its say, or an answer
+        // or a roll for its attempt, waits for the answer: the wait is for everything but
+        // what it owes, which it knows of.
         let pending = match &view.pending {
             _ if news => Pending::Other,
-            Some(pending) if self.play.asks_before_its_say(seat) => {
+            Some(pending) if self.play.waits_for_its_answer(seat) => {
                 Pending::Before(pending.revision)
             }
             Some(pending) => Pending::Decision(pending.revision),
@@ -2558,9 +2566,9 @@ impl Table {
     }
 
     /// `caller`'s PC asks the GM `words` in beat `beat`, out of character: only that seat and
-    /// the GM's see the question and its answer. The table accepts it while that beat is
-    /// open, up to [`QUESTIONS`](crate::beats::QUESTIONS) from each PC in a beat, and it does
-    /// not use the PC's say. The same `key` again asks nothing more.
+    /// the GM's see the question and its answer. The table accepts it from that beat's opening
+    /// until the next one opens, up to [`QUESTIONS`](crate::beats::QUESTIONS) from each PC in a
+    /// beat, and it does not use the PC's say. The same `key` again asks nothing more.
     pub fn ask_gm(
         &mut self,
         caller: Caller,

@@ -120,6 +120,9 @@ enum Garrow {
     Plain,
     /// He asks two questions before his say, and one after it.
     Asks,
+    /// He asks once everyone has had their say: while his attempt is in hand, once it is
+    /// resolved, and while the next beat waits to open.
+    AsksLate,
     /// The GM asks a clarification, which he answers.
     Clarifies,
     /// The GM calls a check, and his roll succeeds or fails.
@@ -230,7 +233,7 @@ fn scene(garrow: Garrow) -> Others {
     let clarification = on_garrow(json!({"words": "To break it, or to test it?"}));
     let check = on_garrow(json!({"difficulty": "uncertain", "risk": "The bar cracks."}));
     let steps: Vec<(&str, &str, Value)> = match garrow {
-        Garrow::Plain | Garrow::Asks => vec![],
+        Garrow::Plain | Garrow::Asks | Garrow::AsksLate => vec![],
         Garrow::Clarifies => vec![
             ("gm", "ask_about_attempt", clarification),
             (
@@ -259,6 +262,12 @@ fn scene(garrow: Garrow) -> Others {
             assert!(wait.try_recv().is_err(), "{garrow:?}: {op} woke {whose}");
         }
     }
+    if garrow == Garrow::AsksLate {
+        assert_eq!(question(&mut scene, "Does the bar give?"), before);
+        for (whose, wait) in [("Maren", &maren_waits), ("Ilse", &ilse_waits)] {
+            assert!(wait.try_recv().is_err(), "A late question woke {whose}");
+        }
+    }
     note("Garrow's attempt in hand", before, &mut given);
 
     if !matches!(
@@ -267,10 +276,19 @@ fn scene(garrow: Garrow) -> Others {
     ) {
         scene.resolves("Garrow Teague", "The door holds.");
     }
-    note("After Garrow's attempt", look(&mut scene), &mut given);
+    let resolved = look(&mut scene);
+    if garrow == Garrow::AsksLate {
+        assert_eq!(question(&mut scene, "Is it cracked?"), resolved);
+    }
+    note("After Garrow's attempt", resolved, &mut given);
     scene.resolves("Maren Esk", "The wheel lifts.");
     note("After Maren's attempt", look(&mut scene), &mut given);
     scene.resolves("Ilse Varrow", "The paddles are slick.");
+    let next_waits = look(&mut scene);
+    if garrow == Garrow::AsksLate {
+        assert_eq!(question(&mut scene, "Who is up there?"), next_waits);
+    }
+    note("The next beat waits", next_waits, &mut given);
     scene.opens(2, "The shutter bangs.");
     note("The next beat opens", look(&mut scene), &mut given);
     for (whose, wait) in [("Maren", maren_waits), ("Ilse", ilse_waits)] {
@@ -305,9 +323,10 @@ fn kinds(view: &Value) -> Vec<String> {
 fn two_scenes_that_differ_only_in_what_passes_between_one_player_and_the_gm_are_the_same_to_every_other_player()
  {
     let plain = scene(Garrow::Plain);
-    assert_eq!(plain.given.len(), 6 * 5 + 1 + 2 + 5);
+    assert_eq!(plain.given.len(), 7 * 5 + 1 + 2 + 5);
     for (garrow, kind, times) in [
         (Garrow::Asks, "question", 3),
+        (Garrow::AsksLate, "question", 3),
         (Garrow::Clarifies, "clarified", 1),
         (Garrow::Rolls { succeeds: true }, "roll", 1),
         (Garrow::Rolls { succeeds: false }, "roll", 1),
@@ -648,4 +667,373 @@ fn a_table_from_before_keeps_every_entry_with_those_it_was_told_to_and_goes_on_b
         });
         assert_eq!(told(&scene.view(seat)), expected, "{seat}");
     }
+}
+
+/// Where the scene stands in beat 1 of [`stages`], each with its player's work, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// The beat is open and nobody has had their say.
+    BeforeTheSays,
+    /// Garrow alone has had his say.
+    OthersOwe,
+    /// Everyone has had their say, and Garrow's attempt is in hand.
+    Resolving,
+    /// The GM's clarification waits for Garrow.
+    Clarification,
+    /// The GM's check waits for Garrow.
+    Check,
+    /// Garrow has rolled, and the GM is to tell what follows.
+    Rolled,
+    /// The beat's last attempt is resolved, and beat 2 waits for the GM to open it.
+    NextWaits,
+}
+
+/// Play beat 1 to the opening of beat 2, stopping at each of its stages for `at`, which
+/// leaves the scene as it found it but for questions and their answers.
+fn stages(scene: &mut Scene, mut at: impl FnMut(&mut Scene, Stage)) {
+    let attempts = |attempt: &str| json!({"beat": 1, "attempt": attempt});
+    let check =
+        json!({"beat": 1, "pc": "Garrow", "difficulty": "uncertain", "risk": "The bar cracks."});
+    scene.opens(1, "Rain drums on the yard.");
+    at(scene, Stage::BeforeTheSays);
+    scene.does("garrow", "say", attempts("Shoulder the door."));
+    at(scene, Stage::OthersOwe);
+    scene.does("maren", "say", attempts("Free the wheel."));
+    scene.does("ilse", "say", json!({"beat": 1, "pass": true}));
+    at(scene, Stage::Resolving);
+    scene.does(
+        "gm",
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Garrow", "words": "Break it?"}),
+    );
+    at(scene, Stage::Clarification);
+    scene.does("garrow", "answer_gm", json!({"beat": 1, "words": "Yes."}));
+    scene.does("gm", "call_check", check);
+    at(scene, Stage::Check);
+    scene.does("garrow", "roll_dice", json!({"beat": 1}));
+    at(scene, Stage::Rolled);
+    scene.resolves("Garrow Teague", "The bar splits.");
+    scene.resolves("Maren Esk", "The wheel lifts.");
+    at(scene, Stage::NextWaits);
+}
+
+/// The PCs' seats.
+const PCS: [&str; 3] = ["garrow", "maren", "ilse"];
+
+/// Each act of the GM that is its next at some stage of beat 1.
+fn gm_acts() -> [(&'static str, Value); 4] {
+    [
+        ("open_beat", opening(2, &[narration("The shutter bangs.")])),
+        (
+            "resolve",
+            outcome(1, "Garrow Teague", &[narration("It holds.")]),
+        ),
+        (
+            "ask_about_attempt",
+            json!({"beat": 1, "pc": "Garrow", "words": "With a shoulder?"}),
+        ),
+        (
+            "call_check",
+            json!({"beat": 1, "pc": "Garrow", "difficulty": "likely", "risk": "It creaks."}),
+        ),
+    ]
+}
+
+/// The GM answers question `number`.
+fn gm_answers(scene: &mut Scene, number: u64) {
+    scene.does(
+        "gm",
+        "answer_question",
+        json!({"question": number, "kind": "can_tell", "words": "As you think."}),
+    );
+}
+
+#[test]
+fn a_question_is_accepted_until_the_next_beat_opens_and_holds_every_act_of_the_gm() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    // Who asks at each stage, and how many that makes for them in the beat.
+    let asks = [
+        (Stage::BeforeTheSays, "garrow", "Garrow Teague", 1),
+        (Stage::OthersOwe, "garrow", "Garrow Teague", 2),
+        (Stage::Resolving, "ilse", "Ilse Varrow", 1),
+        // Garrow asks while the GM waits for him, and Maren while it waits for Garrow.
+        (Stage::Clarification, "garrow", "Garrow Teague", 3),
+        (Stage::Check, "maren", "Maren Esk", 1),
+        (Stage::Rolled, "maren", "Maren Esk", 2),
+        (Stage::NextWaits, "maren", "Maren Esk", 3),
+    ];
+    let mut asked = Vec::new();
+    stages(&mut scene, |scene, stage| {
+        let (_, seat, pc, count) = asks[asked.len()];
+        let number = asked.len() + 1;
+        let others: Vec<&str> = PCS.into_iter().filter(|pc| *pc != seat).collect();
+        let before: Vec<Value> = others.iter().map(|other| scene.view(other)).collect();
+        let answer = scene.does(
+            seat,
+            "ask",
+            json!({"beat": 1, "words": format!("Question {number}?")}),
+        );
+        assert!(
+            answer.ends_with(&format!(
+                "You have asked {count} of your 3 questions in beat 1."
+            )),
+            "{stage:?}: {answer}"
+        );
+        let gm = scene.view("gm");
+        assert_eq!(
+            gm["pending"]["question"],
+            format!("Answer question {number} from {pc}: Question {number}?"),
+            "{stage:?}"
+        );
+        for (op, arguments) in gm_acts() {
+            let refusal = scene.asks("gm", op, arguments);
+            assert_eq!(refusal["status"], "refused", "{stage:?}, {op}: {refusal}");
+            let reason = refusal["reason"].as_str().unwrap();
+            if matches!(stage, Stage::BeforeTheSays | Stage::OthersOwe) {
+                assert!(reason.starts_with("Beat 1 is open"), "{op}: {reason}");
+            } else {
+                assert!(
+                    reason.starts_with(&format!("Question {number} from {pc} waits for your")),
+                    "{stage:?}, {op}: {reason}"
+                );
+            }
+        }
+        assert_eq!(scene.view("gm"), gm, "{stage:?}: a refused act changed it");
+        let while_it_waits: Vec<Value> = others.iter().map(|other| scene.view(other)).collect();
+        gm_answers(scene, number as u64);
+        let after: Vec<Value> = others.iter().map(|other| scene.view(other)).collect();
+        // Nothing another player is shown tells them, the number of their own work included.
+        assert_eq!(
+            while_it_waits, before,
+            "{stage:?}: a question reached others"
+        );
+        assert_eq!(after, before, "{stage:?}: an answer reached others");
+        asked.push(stage);
+    });
+
+    assert_eq!(asked, asks.map(|(stage, ..)| stage));
+    // Each question answered, the GM opens the next beat, and the last one's are over.
+    scene.opens(2, "The shutter bangs.");
+    let late = scene.asks("ilse", "ask", json!({"beat": 1, "words": "Who is there?"}));
+    assert_eq!(
+        late,
+        json!({"status": "refused", "reason": "Beat 1 has closed. Ask in beat 2, the last to open."})
+    );
+}
+
+#[test]
+fn while_a_question_waits_a_player_still_answers_rolls_or_withdraws() {
+    for (gm_asks, op, arguments) in [
+        (
+            "ask_about_attempt",
+            "answer_gm",
+            json!({"beat": 1, "words": "Yes."}),
+        ),
+        ("ask_about_attempt", "withdraw_attempt", json!({"beat": 1})),
+        ("call_check", "roll_dice", json!({"beat": 1})),
+        ("call_check", "withdraw_attempt", json!({"beat": 1})),
+    ] {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        scene.opens(1, "Rain drums on the yard.");
+        scene.does(
+            "garrow",
+            "say",
+            json!({"beat": 1, "attempt": "Shoulder it."}),
+        );
+        scene.does("maren", "say", json!({"beat": 1, "pass": true}));
+        scene.does("ilse", "say", json!({"beat": 1, "pass": true}));
+        let (_, asked) = gm_acts()
+            .into_iter()
+            .find(|(act, _)| *act == gm_asks)
+            .unwrap();
+        scene.does("gm", gm_asks, asked);
+        for (seat, words) in [("garrow", "Is it oak?"), ("ilse", "Is it lit?")] {
+            scene.does(seat, "ask", json!({"beat": 1, "words": words}));
+        }
+        scene.does("garrow", op, arguments);
+        // Both questions still hold the GM's next act, whichever that now is.
+        for (number, pc) in [(1, "Garrow Teague"), (2, "Ilse Varrow")] {
+            for (act, arguments) in gm_acts() {
+                let refusal = scene.asks("gm", act, arguments);
+                let reason = refusal["reason"].as_str().unwrap_or_default();
+                assert!(
+                    reason.starts_with(&format!("Question {number} from {pc} waits")),
+                    "After {op}, {act}: {refusal}"
+                );
+            }
+            gm_answers(&mut scene, number);
+        }
+        if op != "withdraw_attempt" {
+            scene.resolves("Garrow Teague", "It holds.");
+        }
+        scene.opens(2, "The shutter bangs.");
+    }
+}
+
+#[test]
+fn a_question_while_the_next_beat_waits_counts_for_the_last_one_and_is_kept_by_a_restart_and_a_new_controller()
+ {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    let counted = |view: &Value| view["questions"]["asked"].clone();
+    stages(&mut scene, |scene, stage| {
+        if stage == Stage::BeforeTheSays {
+            scene.does("garrow", "ask", json!({"beat": 1, "words": "Is it oak?"}));
+            gm_answers(scene, 1);
+        }
+    });
+    assert_eq!(counted(&scene.view("garrow")), 1, "The beat's still count");
+    // One late question is answered, and one still waits.
+    scene.does("garrow", "ask", json!({"beat": 1, "words": "Is it lit?"}));
+    gm_answers(&mut scene, 2);
+    scene.does(
+        "garrow",
+        "ask",
+        json!({"beat": 1, "words": "Who is up there?"}),
+    );
+    let before = SEATS.map(|seat| scene.view(seat));
+    let fourth = json!({"beat": 1, "words": "Is the moon up?"});
+    let refusal = scene.asks("garrow", "ask", fourth.clone());
+    assert_eq!(
+        refusal["reason"],
+        "You have asked the GM 3 questions in beat 1, as many as a PC may ask in a beat. Ask \
+         again once beat 2 opens."
+    );
+    assert_eq!(
+        before[1]["questions"],
+        json!({"beat": 1, "asked": 3, "waiting": [{"by": "Garrow Teague", "words": "Who is up there?"}]})
+    );
+
+    // The table starts again with a new controller for every seat.
+    drop(scene);
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    for (seat, before) in SEATS.iter().zip(&before) {
+        assert_eq!(scene.view(seat), *before, "{seat}");
+    }
+    assert_eq!(scene.asks("garrow", "ask", fourth), refusal);
+    let held = scene.asks("gm", "open_beat", opening(2, &[narration("Dawn.")]));
+    assert!(
+        held["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Question 3 from Garrow Teague waits for your answer."),
+        "{held}"
+    );
+    gm_answers(&mut scene, 3);
+    assert_eq!(counted(&scene.view("garrow")), 3);
+    scene.opens(2, "The shutter bangs.");
+    let garrow = scene.view("garrow");
+    assert_eq!(
+        garrow["questions"],
+        json!({"beat": 2, "asked": 0, "waiting": []})
+    );
+}
+
+#[test]
+fn a_refused_question_is_refused_in_the_same_words_at_every_stage_of_the_beat() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    let unopened = scene.asks("maren", "ask", json!({"beat": 1, "words": "Is it lit?"}));
+    assert_eq!(
+        unopened["reason"],
+        "Beat 1 is not open yet. Wait for the GM to open beat 1, and ask then."
+    );
+    let mut refusals: Vec<(Stage, Vec<Value>)> = Vec::new();
+    stages(&mut scene, |scene, stage| {
+        if stage == Stage::BeforeTheSays {
+            for number in 1..=3 {
+                scene.does(
+                    "maren",
+                    "ask",
+                    json!({"beat": 1, "words": format!("Question {number}?")}),
+                );
+                gm_answers(scene, number);
+            }
+        }
+        let refused = [
+            json!({"beat": 1, "words": "A fourth?"}),
+            json!({"beat": 1, "words": " "}),
+            json!({"beat": 2, "words": "In the next?"}),
+            json!({"beat": 3, "words": "After it?"}),
+        ]
+        .map(|question| scene.asks("maren", "ask", question));
+        refusals.push((stage, refused.to_vec()));
+    });
+
+    assert_eq!(refusals.len(), 7);
+    let (_, first) = &refusals[0];
+    assert_eq!(
+        first[2]["reason"],
+        "Beat 2 is not open yet. Ask in beat 1, the last to open."
+    );
+    for (stage, refused) in &refusals {
+        for refusal in refused {
+            assert_eq!(refusal["status"], "refused", "{stage:?}: {refusal}");
+        }
+        assert_eq!(refused, first, "{stage:?}");
+    }
+}
+
+#[test]
+fn a_late_question_wakes_the_gm_and_its_answer_the_player_who_asked_and_nobody_else() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    let mut tried = Vec::new();
+    stages(&mut scene, |scene, stage| {
+        // The GM waits while its only work is to be asked, or while a player has the
+        // attempt in hand.
+        if !matches!(
+            stage,
+            Stage::OthersOwe | Stage::Clarification | Stage::Check
+        ) {
+            return;
+        }
+        tried.push(stage);
+        // Garrow has had his say, and asks; at a clarification and a check he owes the
+        // answer or the roll, and his wait is for the answer to his question alone.
+        for asker in ["garrow", "maren"] {
+            let asks = json!({"beat": 1, "words": format!("{asker}, {stage:?}?")});
+            let other = if asker == "garrow" { "maren" } else { "garrow" };
+            let gm_waits = scene.request("gm", "wait", json!({}));
+            assert!(
+                gm_waits.try_recv().is_err(),
+                "{stage:?}: the GM has no work"
+            );
+            // Whoever owes nothing waits: a seat with work of its own is answered at once.
+            let other_waits = (scene.view(other)["pending"].is_null())
+                .then(|| scene.request(other, "wait", json!({})));
+            scene.view(asker);
+            scene.does(asker, "ask", asks);
+            let woken: Value =
+                serde_json::from_str(&gm_waits.try_recv().expect("The question wakes the GM"))
+                    .unwrap();
+            let number = woken["view"]["questions"]["waiting"][0]["number"]
+                .as_u64()
+                .unwrap();
+            let asker_waits = scene.request(asker, "wait", json!({}));
+            assert!(
+                asker_waits.try_recv().is_err(),
+                "{stage:?}: {asker} waits for the answer"
+            );
+            gm_answers(scene, number);
+            let answered: Value =
+                serde_json::from_str(&asker_waits.try_recv().expect("The answer wakes them"))
+                    .unwrap();
+            assert_eq!(answered["status"], "woken");
+            assert_eq!(answered["new"].as_array().unwrap().len(), 1);
+            assert_eq!(answered["new"][0]["kind"], "answer");
+            if let Some(waits) = &other_waits {
+                assert!(waits.try_recv().is_err(), "{stage:?}: {other} was woken");
+            }
+            // Nothing is left for the GM: it waits again.
+            let quiet = scene.request("gm", "wait", json!({}));
+            assert!(quiet.try_recv().is_err(), "{stage:?}: the GM woke again");
+        }
+    });
+    assert_eq!(
+        tried,
+        [Stage::OthersOwe, Stage::Clarification, Stage::Check]
+    );
 }

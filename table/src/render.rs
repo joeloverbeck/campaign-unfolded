@@ -257,7 +257,7 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
         }
     }
     if let Some(questions) = &view.questions {
-        out.push_str(&questions_status(view, beat, questions));
+        out.push_str(&questions_status(view, questions));
     }
     if view.gm && beat.stage == Stage::Resolving {
         out.push_str("Attempts, in the order they were declared:\n");
@@ -325,18 +325,14 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
     out
 }
 
-/// A PC's count of its questions in the open beat, and the questions that wait for the
-/// GM's answer that the seat may see.
-fn questions_status(
-    view: &View,
-    beat: &crate::beats::BeatView,
-    questions: &crate::beats::Questions,
-) -> String {
+/// A PC's count of its questions in the beat it may ask in, and the questions that wait for
+/// the GM's answer that the seat may see.
+fn questions_status(view: &View, questions: &crate::beats::Questions) -> String {
     let mut out = String::new();
-    if !view.gm && beat.stage == Stage::Open {
+    if let Some(beat) = questions.beat {
         out.push_str(&format!(
-            "Questions you have asked the GM in beat {}: {} of {QUESTIONS}.\n",
-            beat.number, questions.asked
+            "Questions you have asked the GM in beat {beat}: {} of {QUESTIONS}.\n",
+            questions.asked
         ));
     }
     for waiting in &questions.waiting {

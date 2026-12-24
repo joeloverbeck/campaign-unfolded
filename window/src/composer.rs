@@ -3,10 +3,12 @@
 //! table asks of the seat. While the say is owed it takes the words, for everyone present
 //! or for one companion, and then an attempt or a pass, showing who will hear the words and
 //! that everyone will see the attempt, or only the GM be told of the pass; it cannot be sent
-//! until an attempt or a pass is chosen. While the beat is open, before the say or after it,
-//! the owner can turn it to a question, which only they and the GM will see. It shows how many
-//! of the seat's three questions in the beat it has asked. Ctrl+G turns it either way. When
-//! the GM asks about the seat's attempt, it takes the answer, with the withdrawal beside it.
+//! until an attempt or a pass is chosen. For as long as the table takes a question, from a
+//! beat's opening until the next one opens, the owner can turn it to one, from every form,
+//! which only they and the GM will see. It shows how many of the seat's three questions in the
+//! beat it has asked. Ctrl+G turns it either way. When the GM asks about the seat's attempt, it
+//! takes the answer, with the withdrawal beside it. Neither that form nor the next beat's say
+//! takes the place of a question the owner is writing: they turn back to it.
 //! Enter makes a new line; Ctrl+Enter or the send control sends, as the same request a
 //! seat's tool sends, and the table decides. Once the seat has had its say, the composer
 //! says so and what the table waits for.
@@ -51,9 +53,9 @@ pub const PASS: &str = "composer:pass";
 pub const ATTEMPT_WORDS: &str = "composer:attempt-words";
 /// The send control of whichever form shows: the say, the question or the answer.
 pub const SEND: &str = "composer:send";
-/// Turns the composer to a question, from the say or once the say is had.
+/// Turns the composer to a question, from any other form.
 pub const ASK: &str = "composer:ask";
-/// Turns the question back to the say.
+/// Turns the question back to the form it was turned from.
 pub const BACK: &str = "composer:back";
 pub const QUESTION: &str = "composer:question";
 pub const ANSWER: &str = "composer:answer";
@@ -73,11 +75,13 @@ const ANSWERS: &str = "Your answer makes the attempt exact and adds no second at
                        Ctrl+Enter or \u{201c}Answer\u{201d} sends.";
 /// What the question's field says it is, and who will see it.
 const QUESTION_LABEL: &str = "Your question \u{b7} only you and the GM will see it";
-/// The chord that turns the composer between the say and a question, as the window shows it.
+/// The chord that turns the composer to a question and back, as the window shows it.
 pub const SWITCH_KEY: &str = "Ctrl+G";
 /// The words of the controls that turn it.
 const TO_QUESTION: &str = "Ask the GM a question";
 const TO_SAY: &str = "Back to your say";
+const TO_ANSWER: &str = "Back to your answer";
+const TO_CHECK: &str = "Back to your check";
 
 /// A control or field the owner, or an agent seat, can reach by name.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -95,7 +99,7 @@ pub enum Form {
     Closed,
     Say(SayForm),
     Had(Had),
-    /// A question for the GM, while the beat is open and the owner turned the composer to it.
+    /// A question for the GM, while the table takes one and the owner turned the composer to it.
     Question(QuestionForm),
     /// The answer to the GM's clarification of the seat's attempt, or its withdrawal.
     Clarification(ClarificationForm),
@@ -106,15 +110,66 @@ pub enum Form {
     Asked(Asked),
 }
 
+/// What the seat's own attempt asks of the owner, which the composer shows in place of what
+/// it otherwise would.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfAttempt {
+    Nothing,
+    /// The answer to the GM's clarification, or the withdrawal.
+    Clarification,
+    /// The roll or the withdrawal, at the tray.
+    Check,
+}
+
+impl OfAttempt {
+    fn now(shown: &Shown) -> Self {
+        if shown.clarification().is_some() {
+            Self::Clarification
+        } else if shown.awaits_roll() {
+            Self::Check
+        } else {
+            Self::Nothing
+        }
+    }
+
+    /// The words of the control that turns a question back.
+    fn back(self) -> &'static str {
+        match self {
+            Self::Nothing => TO_SAY,
+            Self::Clarification => TO_ANSWER,
+            Self::Check => TO_CHECK,
+        }
+    }
+}
+
+/// The beat in which the table takes the seat's question now, if it takes one.
+fn asks_in(shown: &Shown) -> Option<u64> {
+    shown.view()?.questions.as_ref()?.beat
+}
+
+/// The owner turned the composer to a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asking {
+    /// The beat it is asked in: once the next one opens, the composer shows the say again,
+    /// unless the owner is writing the question.
+    beat: u64,
+    /// What the attempt asked of the owner as they turned to the question or wrote it. When it
+    /// asks something else, that takes the question's place.
+    over: OfAttempt,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuestionForm {
     pub pc: String,
+    /// The beat the question belongs to: the last to open.
     pub beat: u64,
     /// How many questions the seat has asked in the beat, of the three it may.
     pub asked: u64,
     /// What the table waits for once the seat has had its say, as the say had shows it;
-    /// while the say is owed, the stream shows it.
+    /// while the say or an answer to the GM is owed, the stream shows it.
     pub waits: Vec<String>,
+    /// The words of the control that turns back to the form the question was turned from.
+    pub back: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,8 +201,8 @@ pub struct Had {
     pub waits: Vec<String>,
     /// The beat's attempts, in the order they were declared.
     pub queue: Vec<Queued>,
-    /// Whether the seat can still ask the GM a question: the beat is open.
-    pub ask: bool,
+    /// The beat in which the seat can still ask the GM a question, if it can.
+    pub ask: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,9 +221,9 @@ pub struct Asked {
 }
 
 impl Form {
-    /// The form for what `shown` asks of the seat, a question when the owner turned the
-    /// composer to one in the open beat `asking`.
-    pub fn of(shown: &Shown, asking: Option<u64>) -> Self {
+    /// The form for what `shown` asks of the seat, or a question when the owner turned the
+    /// composer to one, as `asking` says.
+    pub fn of(shown: &Shown, asking: Option<Asking>) -> Self {
         let (State::Playing, Some(view)) = (shown.state(), shown.view()) else {
             return Self::Closed;
         };
@@ -181,10 +236,33 @@ impl Form {
                 line: None,
                 waits: shown.waiting(),
                 queue: Vec::new(),
-                ask: false,
+                ask: None,
             });
         };
         let number = beat.number;
+        let of_attempt = OfAttempt::now(shown);
+        let asks_in = asks_in(shown);
+        let turned = asking.filter(|asking| {
+            Some(asking.beat) == asks_in
+                && (of_attempt == OfAttempt::Nothing || asking.over == of_attempt)
+        });
+        if let Some(asking) = turned.filter(|_| shown.asked().is_none()) {
+            let in_stream = shown.owes_say() || of_attempt == OfAttempt::Clarification;
+            return Self::Question(QuestionForm {
+                pc,
+                beat: asking.beat,
+                asked: view
+                    .questions
+                    .as_ref()
+                    .map_or(0, |questions| questions.asked),
+                waits: if in_stream {
+                    Vec::new()
+                } else {
+                    shown.waiting()
+                },
+                back: of_attempt.back(),
+            });
+        }
         if let Some((asks, attempt)) = shown.clarification() {
             return Self::Clarification(ClarificationForm {
                 pc,
@@ -198,22 +276,6 @@ impl Form {
                 pc,
                 beat: number,
                 text,
-            });
-        }
-        let open = beat.stage == Stage::Open;
-        if open && asking == Some(number) {
-            return Self::Question(QuestionForm {
-                pc,
-                beat: number,
-                asked: view
-                    .questions
-                    .as_ref()
-                    .map_or(0, |questions| questions.asked),
-                waits: if shown.owes_say() {
-                    Vec::new()
-                } else {
-                    shown.waiting()
-                },
             });
         }
         if shown.owes_say() {
@@ -263,7 +325,7 @@ impl Form {
                 ),
                 waits: Vec::new(),
                 queue,
-                ask: false,
+                ask: asks_in,
             });
         }
         let said = beat.said.contains(&pc);
@@ -290,17 +352,20 @@ impl Form {
             line,
             waits: shown.waiting(),
             queue,
-            ask: open,
+            ask: asks_in,
         })
     }
 
-    /// The beat in which the composer can turn from this form to a question.
-    fn asks_in(&self) -> Option<u64> {
-        match self {
-            Self::Say(say) => Some(say.beat),
-            Self::Had(had) if had.ask => had.beat,
-            _ => None,
-        }
+    /// The question the composer can turn to from this form, if it can.
+    fn turns_to(&self) -> Option<Asking> {
+        let (beat, over) = match self {
+            Self::Say(say) => (say.beat, OfAttempt::Nothing),
+            Self::Had(had) => (had.ask?, OfAttempt::Nothing),
+            Self::Clarification(form) => (form.beat, OfAttempt::Clarification),
+            Self::Check(had) => (had.ask?, OfAttempt::Check),
+            Self::Closed | Self::Question(_) | Self::Asked(_) => return None,
+        };
+        Some(Asking { beat, over })
     }
 }
 
@@ -356,8 +421,8 @@ pub struct Composer {
     pub answer: Option<Answer>,
     /// The drafts as they were last kept.
     kept: Seat,
-    /// The open beat in which the owner turned the composer to a question.
-    asking: Option<u64>,
+    /// Whether the owner turned the composer to a question, and where.
+    asking: Option<Asking>,
     sending: Option<Sending>,
     /// The question's draft as it was last sent: once the table accepts it, these words are
     /// taken off the front of the draft, and what was typed after them stays.
@@ -450,20 +515,32 @@ impl Composer {
         self.sending.map(|sending| sending.act.on_its_way())
     }
 
-    /// Turn the composer from `form` to a question, or from a question back to the say,
-    /// when the beat is open. Each form keeps its draft.
+    /// Turn the composer from `form` to a question while the table takes one, or from a
+    /// question back to the form it was turned from. Each form keeps its draft. While an answer
+    /// or a withdrawal is on its way no field takes keys, so the composer stays as it is.
     pub fn switch(&mut self, form: &Form) {
-        match form {
-            Form::Question(_) => {
-                self.asking = None;
-                self.focus_next = Some(WORDS.to_owned());
-            }
-            form => {
-                if let Some(beat) = form.asks_in() {
-                    self.asking = Some(beat);
-                    self.focus_next = Some(QUESTION.to_owned());
-                }
-            }
+        if let Form::Question(_) = form {
+            let over = self.asking.take().map(|asking| asking.over);
+            let field = match over {
+                Some(OfAttempt::Clarification) => ANSWER,
+                _ => WORDS,
+            };
+            self.focus_next = Some(field.to_owned());
+        } else if let Some(asking) = form.turns_to().filter(|_| !self.answer_held()) {
+            self.asking = Some(asking);
+            self.focus_next = Some(QUESTION.to_owned());
+        }
+    }
+
+    /// Keep the question the owner is writing where it is when `shown` asks something of their
+    /// attempt, or the next beat opens: the form for that would take the keys meant for the
+    /// question, which might then be sent in a say for everyone to hear.
+    fn keep_asking(&mut self, shown: &Shown) {
+        if let (Some(asking), Some(beat)) = (&mut self.asking, asks_in(shown))
+            && !self.question.words.trim().is_empty()
+        {
+            let over = OfAttempt::now(shown);
+            *asking = Asking { beat, over };
         }
     }
 
@@ -845,7 +922,7 @@ impl Composer {
                 "words": self.question.words,
                 "count": count(question.asked),
                 "waits": question.waits,
-                "back": TO_SAY,
+                "back": question.back,
                 "switch": SWITCH_KEY,
                 "send": send,
                 "ready": ready,
@@ -863,6 +940,8 @@ impl Composer {
                 "attempt": clarification.attempt,
                 "words": self.answer_words(clarification),
                 "withdraw": "Withdraw the attempt",
+                "ask": TO_QUESTION,
+                "switch": SWITCH_KEY,
                 "send": send,
                 "ready": ready,
                 "status": status,
@@ -880,8 +959,8 @@ impl Composer {
                 "queue": had.queue.iter().map(|queued| json!({
                     "by": queued.by, "attempt": queued.attempt, "state": queued.state,
                 })).collect::<Vec<_>>(),
-                "ask": had.ask.then_some(TO_QUESTION),
-                "switch": had.ask.then_some(SWITCH_KEY),
+                "ask": had.ask.map(|_| TO_QUESTION),
+                "switch": had.ask.map(|_| SWITCH_KEY),
             }),
             Form::Asked(asked) => json!({
                 "form": "asked",
@@ -946,7 +1025,7 @@ enum Press {
     To(String),
     Attempt,
     Pass,
-    /// Turns the composer to a question, or back to the say.
+    /// Turns the composer to a question, or back from it.
     Turn,
     Withdraw,
     Send,
@@ -1004,7 +1083,7 @@ fn sends_on_ctrl_enter(
     }
 }
 
-/// Ctrl+G turns the composer from the say to a question while the beat is open, and back.
+/// Ctrl+G turns the composer to a question while the table takes one, and back.
 /// The composer shows it from the next frame.
 fn switches_on_ctrl_g(
     mut chords: Chords,
@@ -1122,6 +1201,7 @@ pub fn compose(
     mut focus: ResMut<InputFocus>,
     mut drawn: Local<Option<Shape>>,
 ) {
+    composer.keep_asking(&shown);
     let form = composer.form(&shown);
     composer.settle(&form);
     let now = Shape {
@@ -1743,7 +1823,10 @@ impl Drawing<'_> {
                 Node {
                     align_items: AlignItems::Center,
                     column_gap: self.px(6),
-                    padding: UiRect::axes(self.px(10), self.px(5)),
+                    // One length, which grows by the text size's factor. A height added up from
+                    // the text, the padding and the outline, each laid on whole pixels, does not.
+                    height: self.px(29),
+                    padding: UiRect::horizontal(self.px(10)),
                     border: UiRect::all(self.px(1.5)),
                     border_radius: BorderRadius::all(self.px(7)),
                     flex_shrink: 0.0,
@@ -1845,7 +1928,7 @@ impl Drawing<'_> {
     }
 
     /// A question for the GM: its words, the count of the seat's questions in the beat and the
-    /// way back to the say.
+    /// way back to the form it was turned from.
     fn question(
         &self,
         dock: &mut ChildSpawnerCommands,
@@ -1878,7 +1961,7 @@ impl Drawing<'_> {
                         Press::Turn,
                         palette.soft,
                         None,
-                        TO_SAY,
+                        form.back,
                         controls,
                     );
                 },
@@ -1900,7 +1983,9 @@ impl Drawing<'_> {
         self.card(dock, palette.open).with_children(|card| {
             let token = self.marks.token(Who::Pc(0));
             let title = "The GM asks about your attempt";
-            self.head(card, token, title, &form.pc, Some(form.beat), |_| {});
+            self.head(card, token, title, &form.pc, Some(form.beat), |head| {
+                self.to_question(head, controls);
+            });
             card.spawn(Node {
                 align_items: AlignItems::FlexStart,
                 column_gap: self.px(6),
@@ -1959,7 +2044,7 @@ impl Drawing<'_> {
         self.card(dock, edge).with_children(|card| {
             let token = self.marks.token(Who::Pc(0));
             self.head(card, token, &had.title, &had.pc, had.beat, |head| {
-                if had.ask {
+                if had.ask.is_some() {
                     self.to_question(head, controls);
                 }
             });
@@ -2063,6 +2148,7 @@ mod tests {
             "ended": false,
             "notes": [],
             "beat": {"number": 4, "stage": stage, "said": said, "owed": owed, "attempts": attempts},
+            "questions": {"beat": 4, "asked": 0, "waiting": []},
         })
     }
 
@@ -2321,7 +2407,7 @@ mod tests {
             json!([]),
             true,
         );
-        view["questions"] = json!({"asked": asked, "waiting": []});
+        view["questions"] = json!({"beat": 4, "asked": asked, "waiting": []});
         shown_of(view)
     }
 
@@ -2403,9 +2489,10 @@ mod tests {
         );
         assert_eq!(kept.question, composer.question);
 
-        // The next beat opens on the say.
+        // The next beat opens on the say, unless a question is being written as it opens.
         let mut next = view("open", &[], &["Ilse Varrow"], json!([]), true);
         next["beat"]["number"] = json!(5);
+        next["questions"]["beat"] = json!(5);
         let next = shown_of(next);
         assert!(matches!(composer.form(&next), Form::Say(say) if say.beat == 5));
     }
@@ -2467,6 +2554,7 @@ mod tests {
             beat: 4,
             asked: 0,
             waits: Vec::new(),
+            back: TO_SAY,
         };
         let arguments = json!({"beat": 4, "words": "Is the far bank in reach? "});
         assert_eq!(
@@ -2509,47 +2597,160 @@ mod tests {
         );
     }
 
+    /// Beat 4 at `stage` once everyone has had their say, with `ilse`'s attempt among others,
+    /// which waits for her when `pending`.
+    fn after_the_says(stage: &str, ilse: Value, pending: bool) -> Shown {
+        shown(
+            stage,
+            &["Garrow Teague", "Ilse Varrow", "Maren Esk"],
+            &[],
+            json!([{"by": "Garrow Teague", "attempt": "Tests the rope.", "resolved": true}, ilse]),
+            pending,
+        )
+    }
+
+    /// Ilse's attempt while the GM's clarification of it waits for her.
+    fn clarified() -> Shown {
+        let ilse = json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
+            "clarification": {"asked": "Whether he lies?"}});
+        after_the_says("resolving", ilse, true)
+    }
+
+    /// Ilse's attempt while a check on it waits for her.
+    fn checking() -> Shown {
+        let ilse = json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
+            "check": {"difficulty": "uncertain", "needs": 8, "risk": "He sees you."}});
+        after_the_says("resolving", ilse, true)
+    }
+
+    /// Ilse's attempt while the GM resolves it.
+    fn resolving() -> Shown {
+        let ilse =
+            json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false});
+        after_the_says("resolving", ilse, false)
+    }
+
+    /// Beat 5 waiting for the GM to open it, when a question still belongs to beat 4.
+    fn next_waits() -> Shown {
+        let mut view = view("opening", &[], &[], json!([]), false);
+        view["beat"]["number"] = json!(5);
+        view["questions"] = json!({"beat": 4, "asked": 2, "waiting": []});
+        shown_of(view)
+    }
+
     #[test]
-    fn after_its_say_the_composer_still_offers_a_question_while_the_beat_is_open() {
+    fn every_form_offers_a_question_until_the_next_beat_opens() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut composer = composer(folder.path());
+        for (seat, form, back) in [
+            (asking_shown(0), "say", "Back to your say"),
+            (shown_had(), "had", "Back to your say"),
+            (resolving(), "had", "Back to your say"),
+            (clarified(), "clarification", "Back to your answer"),
+            (checking(), "check", "Back to your check"),
+            (next_waits(), "had", "Back to your say"),
+        ] {
+            let turns_from = composer.form(&seat);
+            let report = composer.report(&turns_from, None);
+            assert_eq!(report["form"], form);
+            assert_eq!(report["ask"], "Ask the GM a question", "{form}");
+            assert_eq!(report["switch"], "Ctrl+G", "{form}");
+            composer.switch(&turns_from);
+            let question = question_form(composer.form(&seat));
+            assert_eq!(question.beat, 4, "{form}: the last beat to open");
+            let question = Form::Question(question);
+            let report = composer.report(&question, None);
+            assert_eq!(report["back"], back, "{form}");
+            composer.switch(&question);
+            assert_eq!(composer.form(&seat), turns_from, "Back to the {form}");
+        }
+
+        // Before the first beat opens the table takes no question, and none is offered.
+        let mut view = view("opening", &[], &[], json!([]), false);
+        view["questions"] = json!({"asked": 0, "waiting": []});
+        let waiting = shown_of(view);
+        let form = composer.form(&waiting);
+        assert_eq!(composer.report(&form, None)["ask"], Value::Null);
+        composer.switch(&form);
+        assert!(matches!(composer.form(&waiting), Form::Had(_)));
+    }
+
+    #[test]
+    fn a_question_once_the_say_is_had_shows_what_the_table_waits_for_and_stays_until_the_next_beat()
+    {
         let folder = tempfile::tempdir().unwrap();
         let mut composer = composer(folder.path());
         let had = shown_had();
-        let form = composer.form(&had);
-        let Form::Had(said) = &form else {
-            panic!("{form:?}");
-        };
-        assert!(said.ask, "The beat is open");
-        let report = composer.report(&form, None);
-        assert_eq!(report["ask"], "Ask the GM a question");
-        assert_eq!(report["switch"], "Ctrl+G");
-        composer.switch(&form);
+        composer.switch(&composer.form(&had));
         let question = composer.form(&had);
-        assert!(matches!(question, Form::Question(_)), "{question:?}");
         assert_eq!(
             composer.report(&question, None)["waits"],
             json!(["Waiting for the say of Garrow Teague."]),
             "The question shows what the table waits for, as the say had did"
         );
-        composer.switch(&question);
-        assert_eq!(composer.form(&had), form, "Back to the say had");
+        for later in [resolving(), next_waits()] {
+            let form = composer.form(&later);
+            assert_eq!(question_form(form).beat, 4, "The question stays");
+        }
+        let mut next = view("open", &[], &["Ilse Varrow"], json!([]), true);
+        next["beat"]["number"] = json!(5);
+        next["questions"] = json!({"beat": 5, "asked": 0, "waiting": []});
+        let next = shown_of(next);
+        composer.keep_asking(&next);
+        assert!(matches!(composer.form(&next), Form::Say(_)));
 
-        // After the beat's last say no question is offered, and a question turned to gives way.
+        // One being written goes on in the beat that opened, and turns back to its say.
+        composer.question.words = "Is he armed".to_owned();
+        composer.keep_asking(&next);
+        let question = composer.form(&next);
+        assert_eq!(question_form(question.clone()).beat, 5);
+        composer.switch(&question);
+        assert!(matches!(composer.form(&next), Form::Say(_)));
+    }
+
+    #[test]
+    fn what_the_gm_asks_of_the_attempt_takes_the_place_of_an_empty_question_and_of_none_being_written()
+     {
+        let folder = tempfile::tempdir().unwrap();
+        for (asks, takes) in [(clarified(), "clarification"), (checking(), "check")] {
+            let mut composer = composer(folder.path());
+            composer.switch(&composer.form(&resolving()));
+            composer.keep_asking(&asks);
+            let form = composer.form(&asks);
+            assert_eq!(composer.report(&form, None)["form"], takes);
+
+            composer.question.words = "Is he armed".to_owned();
+            composer.switch(&composer.form(&resolving()));
+            composer.switch(&composer.form(&resolving()));
+            composer.keep_asking(&asks);
+            assert!(
+                matches!(composer.form(&asks), Form::Question(_)),
+                "The {takes} took the keys of a question being written"
+            );
+            // Sent, it leaves the form for the next; the owner turns back to what was asked.
+            composer.question.words.clear();
+            composer.keep_asking(&asks);
+            let question = composer.form(&asks);
+            assert!(matches!(question, Form::Question(_)));
+            composer.switch(&question);
+            assert_eq!(composer.report(&composer.form(&asks), None)["form"], takes);
+        }
+    }
+
+    #[test]
+    fn the_composer_does_not_turn_to_a_question_while_an_answer_is_on_its_way() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut composer = composer(folder.path());
+        let asks = clarified();
+        let form = composer.form(&asks);
+        for act in [Act::Answer, Act::Withdraw] {
+            composer.sending = Some(sent(act));
+            composer.switch(&form);
+            assert_eq!(composer.form(&asks), form, "{act:?}");
+        }
+        composer.sending = None;
         composer.switch(&form);
-        let resolving = shown(
-            "resolving",
-            &["Maren Esk", "Ilse Varrow", "Garrow Teague"],
-            &[],
-            json!([{"by": "Garrow Teague", "attempt": "Tests the rope.", "resolved": false}]),
-            false,
-        );
-        let form = composer.form(&resolving);
-        let Form::Had(resolves) = &form else {
-            panic!("{form:?}");
-        };
-        assert!(!resolves.ask);
-        assert_eq!(composer.report(&form, None)["ask"], Value::Null);
-        composer.switch(&form);
-        assert!(matches!(composer.form(&resolving), Form::Had(_)));
+        assert!(matches!(composer.form(&asks), Form::Question(_)));
     }
 
     #[test]

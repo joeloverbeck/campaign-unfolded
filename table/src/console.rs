@@ -20,9 +20,10 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
 const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
                             say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
                             `/tell NAME` to say the words privately to one companion (the GM \
-                            hears them too). While the beat is open, `/ask QUESTION` asks the \
-                            GM a question out of character, which only you and the GM see; it \
-                            is not your say, and you have three in each beat. When the GM \
+                            hears them too). Before your say and after it, until the next beat \
+                            opens, `/ask QUESTION` asks the GM a question out of character, \
+                            which only you and the GM see; it is not your say, and you have \
+                            three in each beat. When the GM \
                             asks about your attempt, `/answer WORDS` answers it and \
                             `/withdraw` withdraws the attempt; when it calls a check on your \
                             attempt, `/roll` rolls the dice and `/withdraw` withdraws the \
@@ -127,6 +128,8 @@ pub struct Console {
     had_its_say: Option<Again>,
     /// In free play, the beat the owner was last shown.
     beat: Option<u64>,
+    /// In free play, the beat the owner's question belonged to when they were last shown it.
+    asks_in: Option<u64>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
@@ -296,6 +299,7 @@ impl Console {
             revision: None,
             had_its_say: None,
             beat: None,
+            asks_in: None,
             handing: None,
             resumes: HashMap::new(),
             windowing: None,
@@ -456,6 +460,7 @@ impl Console {
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
         self.had_its_say = view.had_its_say;
         self.beat = view.beat.as_ref().map(|beat| beat.number);
+        self.asks_in = view.questions.as_ref().and_then(|questions| questions.beat);
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         if table.waits_for_gm() {
@@ -541,7 +546,9 @@ impl Console {
             .filter(|_| !line.is_empty() && !admin.contains(&command))
         {
             if let ("/ask", question) = (command, rest) {
-                return Some(match table.ask_gm(caller, &key, beat, question) {
+                // Before the first beat opens there is none to ask in: the table says so.
+                let asks_in = self.asks_in.unwrap_or(beat);
+                return Some(match table.ask_gm(caller, &key, asks_in, question) {
                     Ok(text) => format!("{text}\n"),
                     Err(refused) => format!("{}\n", refused.0),
                 });

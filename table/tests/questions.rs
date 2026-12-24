@@ -1,14 +1,16 @@
 //! Questions to the GM in free play, at the running table as the owner and the seats'
 //! tools reach it: the `campaign-table` process on the public scene of free play, with the
 //! owner typing at its console as Ilse, and the real `campaign-seat` bridge driven by
-//! scripted MCP clients for the GM, Garrow and Maren. While a beat is open a PC may ask
-//! the GM a question out of character, which stays between them, three in a beat; the GM
-//! answers each before it resolves an attempt or opens a beat
+//! scripted MCP clients for the GM, Garrow and Maren. From a beat's opening until the next
+//! beat opens a PC may ask the GM a question out of character, which stays between them, three
+//! in a beat; the GM answers each before its next act
 //! (docs/foundation/time-and-recovery.md, PACE-14 and PACE-15; spec #205, "Who is told").
 
 mod support;
 
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -390,7 +392,7 @@ fn control_words(text: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_the_gm_until_answered()
+fn a_question_is_asked_until_the_next_beat_opens_leaves_the_say_unused_and_holds_the_gm_until_answered()
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
@@ -416,7 +418,7 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
     owner.types("/attempt Climb the wet mill wheel.");
     owner.sees("Said in beat 1.");
     acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
-    let after_last_say = refuse(
+    let after_last_say = acts(
         &mut garrow,
         "ask_gm",
         json!({"beat": 1, "words": "Is the wheel slick?"}),
@@ -437,6 +439,16 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         "answer_question",
         json!({"question": 1, "kind": "can_tell", "words": "Once more."}),
     );
+    let resolving_the_second = refuse(
+        &mut gm,
+        "narrate_outcome",
+        outcome(1, "Maren Esk", &[narration("The cart shifts.")]),
+    );
+    let answered_second = acts(
+        &mut gm,
+        "answer_question",
+        json!({"question": 2, "kind": "can_tell", "words": "Slick, and turning."}),
+    );
     for pc in ["Maren Esk", "Ilse Varrow"] {
         follows(&mut gm, 1, pc, "It goes as hoped.");
     }
@@ -456,7 +468,7 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
     let answered_last = acts(
         &mut gm,
         "answer_question",
-        json!({"question": 2, "kind": "can_tell", "words": "Two men, arguing about money."}),
+        json!({"question": 3, "kind": "can_tell", "words": "Two men, arguing about money."}),
     );
     let opened = opens(&mut gm, 3, "The voices stop.");
     let maren_after = acts(&mut maren, "get_context", json!({}));
@@ -482,11 +494,12 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         "{garrow_after_asking}"
     );
     assert!(
-        after_last_say.contains(
-            "Beat 1 has had its last say, and a question is asked only while its beat is \
-             open. Beat 1 is being resolved: ask once beat 2 opens."
-        ),
+        after_last_say.contains("You have asked 2 of your 3 questions in beat 1."),
         "{after_last_say}"
+    );
+    assert!(
+        resolving_the_second.contains("Question 2 from Garrow Teague waits for your answer."),
+        "{resolving_the_second}"
     );
     for held in [&resolving, &opening_unresolved] {
         assert!(
@@ -499,20 +512,24 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         "{resolving}"
     );
     assert!(
-        answered.contains("Answered question 1, from Garrow Teague. Only Garrow Teague and you see the answer. Resolve Maren Esk's attempt next."),
+        answered.contains("Answered question 1, from Garrow Teague. Only Garrow Teague and you see the answer. Answer question 2 from Garrow Teague next."),
         "{answered}"
+    );
+    assert!(
+        answered_second.ends_with("Resolve Maren Esk's attempt next."),
+        "{answered_second}"
     );
     assert!(again.contains("Question 1 is answered already."), "{again}");
     assert!(
         gm_holds.contains(
-            "Needs your response: Answer question 2 from Maren Esk: Do I hear \
+            "Needs your response: Answer question 3 from Maren Esk: Do I hear \
              voices in the loft?"
         ),
         "{gm_holds}"
     );
     assert!(
         opening.contains(
-            "Question 2 from Maren Esk waits for your answer. Answer every question before you \
+            "Question 3 from Maren Esk waits for your answer. Answer every question before you \
              open the next beat."
         ),
         "{opening}"
@@ -807,6 +824,16 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
     );
 }
 
+/// The GM's act `tool`, which the table refuses when a question has come since the GM last
+/// read its seat: the GM then reads it again.
+fn acts_unless_asked(gm: &mut Agent, tool: &str, arguments: Value) {
+    let (answer, refused) = gm.calls(tool, arguments);
+    assert!(
+        !refused || answer.contains("waits for your answer. Answer every question before you"),
+        "{tool}: {answer}"
+    );
+}
+
 /// What the stand-in seat `name` does with what it reads of its seat, `seen`: the GM
 /// answers each question it is asked, opens each beat with narration and resolves each
 /// attempt. In each beat Garrow asks the GM, then attempts something; Maren passes, then
@@ -822,16 +849,14 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
             }
             Some(work) if work.starts_with("Open beat ") => {
                 let beat = number_in(&work["Open beat ".len()..]);
-                opens(
-                    agent,
-                    beat,
-                    &format!("Beat {beat}: the rain does not let up."),
-                );
+                let words = narration(&format!("Beat {beat}: the rain does not let up."));
+                acts_unless_asked(agent, "open_beat", opening(beat, &[words]));
             }
             Some(work) if work.starts_with("Resolve ") => {
                 let pc = &work["Resolve ".len()..work.find("'s attempt in beat ").unwrap()];
                 let beat = number_in(after(work, "'s attempt in beat "));
-                follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
+                let words = narration(&format!("{pc}'s attempt goes as hoped."));
+                acts_unless_asked(agent, "narrate_outcome", outcome(beat, pc, &[words]));
             }
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
@@ -848,7 +873,7 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
             _ if name == "Maren" && asking && seen.contains("is open: each PC present") => {
                 let beat = number_in(after(seen, "Questions you have asked the GM in beat "));
                 let question = json!({"beat": beat, "words": "Does the mule stand still?"});
-                // The beat may close before the question arrives: the table says so.
+                // The next beat may open before the question arrives: the table says so.
                 let _ = agent.calls("ask_gm", question);
             }
             _ => return false,
@@ -1346,5 +1371,240 @@ fn stand_ins_that_ask_before_their_say_and_wait_for_the_answer_are_woken_once_by
             work.starts_with("Answer question ") || work.starts_with("Resolve "),
             "The GM was woken by a question or a beat's last say alone: {gm_woke:?}"
         );
+    }
+}
+
+/// How far the owner lets a beat go on for the stand-ins that [`asks_late`] plays.
+#[derive(Default)]
+struct Going {
+    /// How many says the stand-ins have had.
+    said: AtomicU64,
+    /// The last beat whose late question Maren may ask: its last say is in.
+    late: AtomicU64,
+}
+
+/// Wait until `count` holds.
+fn until(what: &str, holds: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !holds() {
+        assert!(started.elapsed() < PATIENCE, "Never {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What the stand-in seat `name` does with what it reads of its seat, `seen`, when the PCs
+/// ask after the beat's last say. In each beat before the last, `held`, the GM asks about
+/// Garrow's attempt, and in the one before `held` about Ilse's too. Garrow asks a question
+/// of his own before he answers, and waits for its answer first. Maren passes, and asks once
+/// `going` says that the beat's last say is in; the GM opens no beat before she has. In
+/// `held`, which stays open, she asks at once. Whether it did anything.
+fn asks_late(
+    name: &'static str,
+    going: Arc<Going>,
+    held: u64,
+) -> impl FnMut(&mut Agent, &str) -> bool + Send + 'static {
+    move |agent, seen| {
+        match work(seen) {
+            Some(work) if work.starts_with("Answer question ") => {
+                // Its asker is waiting when the answer comes.
+                std::thread::sleep(Duration::from_millis(200));
+                let question = number_in(&work["Answer question ".len()..]);
+                let answer = json!({"question": question, "kind": "can_tell", "words": "Nothing more than you see."});
+                acts(agent, "answer_question", answer);
+            }
+            Some(work) if work.starts_with("Open beat ") => {
+                let beat = number_in(&work["Open beat ".len()..]);
+                if beat > 1 && !seen.contains(&format!("After the says of beat {}?", beat - 1)) {
+                    std::thread::sleep(Duration::from_millis(200));
+                } else {
+                    let words = narration("The rain does not let up.");
+                    acts_unless_asked(agent, "open_beat", opening(beat, &[words]));
+                }
+            }
+            Some(work) if work.starts_with("Resolve ") => {
+                let pc = &work["Resolve ".len()..work.find("'s attempt in beat ").unwrap()];
+                let beat = number_in(after(work, "'s attempt in beat "));
+                let asks = format!("What is {pc} after in beat {beat}?");
+                if (pc == "Garrow Teague" || beat + 1 == held) && !seen.contains(&asks) {
+                    let asks = json!({"beat": beat, "pc": pc, "words": asks});
+                    acts_unless_asked(agent, "ask_about_attempt", asks);
+                } else {
+                    let words = narration("It goes as hoped.");
+                    acts_unless_asked(agent, "narrate_outcome", outcome(beat, pc, &[words]));
+                }
+            }
+            Some(work) if work.starts_with("Your say in beat ") => {
+                let beat = number_in(&work["Your say in beat ".len()..]);
+                let say = match name {
+                    "Garrow" => json!({"beat": beat, "attempt": "Try the barred door again."}),
+                    _ => json!({"beat": beat, "pass": true}),
+                };
+                acts(agent, "say", say);
+                going.said.fetch_add(1, Ordering::SeqCst);
+                if name == "Maren" {
+                    if beat < held {
+                        let late = || going.late.load(Ordering::SeqCst) >= beat;
+                        until("the beat's last say", late);
+                    }
+                    let words = format!("After the says of beat {beat}?");
+                    acts(agent, "ask_gm", json!({"beat": beat, "words": words}));
+                }
+            }
+            Some(work) if work.starts_with("Answer the GM about your attempt in beat ") => {
+                let beat = number_in(after(work, "your attempt in beat "));
+                let words = format!("Does beat {beat}'s door give?");
+                if !seen.contains(&words) {
+                    acts(agent, "ask_gm", json!({"beat": beat, "words": words}));
+                } else if seen.contains("Your question ") {
+                    // His question waits for the GM's answer: he waits for the answer.
+                    return false;
+                } else {
+                    let answer = json!({"beat": beat, "words": "To get in."});
+                    acts(agent, "answer_gm", answer);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[test]
+fn the_console_asks_the_gm_until_the_next_beat_opens() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &args(SEATED));
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    let (mut gm, mut garrow, mut maren) = (
+        Agent::launch(&gm),
+        Agent::launch(&garrow),
+        Agent::launch(&maren),
+    );
+    opens(&mut gm, 1, MILL);
+    owner.sees("Needs your response: Your say in beat 1");
+    owner.types("/help");
+    let help = owner.sees("three in each beat");
+    assert!(
+        help.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("until the next beat opens, `/ask QUESTION` asks the GM"),
+        "{help}"
+    );
+    for agent in [&mut garrow, &mut maren] {
+        acts(agent, "say", json!({"beat": 1, "pass": true}));
+    }
+    owner.types("/pass");
+    let waits = owner.sees("Beat 2 waits for the GM to open it.");
+    let waits = waits + &owner.sees("in beat 1: 0 of 3.");
+    assert!(waits.contains("Questions you have asked the GM in beat 1: 0 of 3."));
+    owner.types("/ask Who is up there?");
+    owner.sees("You have asked 1 of your 3 questions in beat 1.");
+    acts(
+        &mut gm,
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "Nobody you know."}),
+    );
+    owner.sees("Nobody you know.");
+    opens(&mut gm, 2, "The rain stops.");
+    owner.sees("in beat 2: 0 of 3.");
+    owner.leaves();
+}
+
+#[test]
+fn stand_ins_that_ask_after_the_last_say_are_woken_once_by_each_answer_and_fall_quiet_while_the_owner_thinks()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &args(SEATED));
+    let garrow = owner.seat_file("Garrow Teague");
+    let gm = owner.seat_file("The GM");
+    let maren = owner.seat_file("Maren Esk");
+    let wakes = Wakes::default();
+    let going = Arc::new(Going::default());
+    let plays = |name| asks_late(name, going.clone(), 4);
+    let garrow = stands_in(&garrow, "Garrow", &wakes, plays("Garrow"));
+    let maren = stands_in(&maren, "Maren", &wakes, plays("Maren"));
+    until_sessions_wait(&mut owner, 2);
+    let gm = stands_in(&gm, "GM", &wakes, plays("GM"));
+    // Every seat waits, and nothing wakes one while the owner thinks.
+    let quiet = |owner: &mut Owner, thinks: &str| {
+        until_sessions_wait(owner, 3);
+        let before = wakes.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(500));
+        until_sessions_wait(owner, 3);
+        assert_eq!(wakes.lock().unwrap().len(), before, "Woken {thinks}");
+    };
+    for beat in 1..=3 {
+        owner.sees(&format!("Needs your response: Your say in beat {beat}"));
+        // Ilse's say is the beat's last.
+        until("both says", || {
+            going.said.load(Ordering::SeqCst) == 2 * beat
+        });
+        owner.types("/attempt Look for another way up.");
+        owner.sees(&format!("Said in beat {beat}."));
+        if beat == 3 {
+            // The GM asks about Ilse's attempt, and waits for her, as Garrow waits for the
+            // next beat. Only then does Maren ask.
+            owner.sees("Needs your response: Answer the GM about your attempt in beat 3");
+            until_sessions_wait(&mut owner, 2);
+        }
+        going.late.store(beat, Ordering::SeqCst);
+    }
+    // The owner thinks over the GM's clarification: Maren's question was asked and answered
+    // meanwhile. So is one of the owner's own, and they answer the GM after it.
+    let asked = "Maren Esk asks the GM: After the says of beat 3?";
+    let gm_woken = |words: &str| {
+        let wakes = wakes.lock().unwrap();
+        wakes
+            .iter()
+            .any(|(who, woke)| *who == "GM" && woke.contains(words))
+    };
+    until("Maren's late question woke the GM", || gm_woken(asked));
+    quiet(&mut owner, "while the owner owes the GM an answer");
+    owner.types("/ask Is the hatch barred?");
+    owner.sees("The GM answers Ilse Varrow. What Ilse Varrow can tell: Nothing more");
+    assert!(gm_woken("Ilse Varrow asks the GM: Is the hatch barred?"));
+    quiet(&mut owner, "after the owner's own question");
+    owner.types("/answer To get out of the rain.");
+    // Ilse holds her say in beat 4, and every seat falls quiet.
+    owner.sees("Needs your response: Your say in beat 4");
+    until("both says", || going.said.load(Ordering::SeqCst) == 8);
+    until("Maren's question in beat 4 woke the GM", || {
+        gm_woken("After the says of beat 4?")
+    });
+    quiet(&mut owner, "while Ilse held her say");
+    owner.types("/stop");
+    owner.sees(ENDED);
+    for seat in [garrow, maren, gm] {
+        seat.join().expect("Each seat played to the end");
+    }
+    owner.leaves();
+
+    // Each PC was woken once by each thing that was its own, and by nothing else: one that is
+    // already there when a seat reads its context wakes no wait.
+    for (pc, own) in [
+        (
+            "Garrow",
+            vec![
+                "Your say in beat ",
+                "Answer the GM about your attempt in beat ",
+            ],
+        ),
+        ("Maren", vec!["Your say in beat "]),
+    ] {
+        let woke = woke_for(&wakes, pc);
+        assert_eq!(woke.last().map(String::as_str), Some(ENDED), "{woke:?}");
+        let (answers, work): (Vec<&String>, Vec<&String>) = woke[..woke.len() - 1]
+            .iter()
+            .partition(|wake| *wake == ITS_ANSWER);
+        assert!(
+            (1..=4).contains(&answers.len()),
+            "{pc} asked at most once in each beat: {woke:?}"
+        );
+        for (index, wake) in work.iter().enumerate() {
+            assert!(own.iter().any(|own| wake.starts_with(own)), "{woke:?}");
+            assert!(!work[..index].contains(wake), "{pc} woke twice: {woke:?}");
+        }
     }
 }
