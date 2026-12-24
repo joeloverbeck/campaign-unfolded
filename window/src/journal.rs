@@ -191,7 +191,9 @@ impl Note {
             .collect();
         let kind = |kinds: &[Kind]| kinds.iter().any(|kind| source.kind == kind_name(*kind));
         let placed = source.place.is_some();
-        Some(if !others.is_empty() {
+        Some(if placed && kind(&BETWEEN) {
+            decapitalized(BETWEEN_YOU)
+        } else if !others.is_empty() {
             let how = if kind(&[Kind::Whisper]) {
                 "whispered"
             } else {
@@ -200,8 +202,6 @@ impl Note {
             format!("{how} to {}", listed(&others))
         } else if kind(&[Kind::Hidden]) || placed && kind(&[Kind::Pass]) {
             decapitalized(TOLD_THE_GM)
-        } else if placed && kind(&BETWEEN) {
-            decapitalized(BETWEEN_YOU)
         } else if placed && kind(&[Kind::Roll]) {
             decapitalized(crate::tray::ONLY_YOU_SEE)
         } else {
@@ -2595,7 +2595,6 @@ mod tests {
             ("hidden", "only the GM is told"),
             ("pass", "only the GM is told"),
             ("question", "between you and the GM"),
-            ("answer", "between you and the GM"),
             ("roll", "only you and the GM see this roll"),
             ("withdrawal", "privately to the GM"),
         ] {
@@ -2605,6 +2604,12 @@ mod tests {
                 "{kind}"
             );
         }
+        // The table says of an answer whom it is for, and not who gives it.
+        let to_you = |source: &mut Source| source.private = Some(vec!["you".to_owned()]);
+        assert_eq!(
+            with("answer", GM, &to_you),
+            (words("between you and the GM"), None)
+        );
         // A beat from before places: the label it had.
         for kind in ["pass", "question"] {
             let old = with(kind, "Ilse Varrow", &|it| {

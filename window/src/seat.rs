@@ -257,6 +257,9 @@ impl Game for Seated {
                     for x in [0.1, 0.5, 0.9] {
                         places.push(at.min + at.size() * Vec2::new(x, y));
                     }
+                    // An answer in its question's outline is words all through but for its mark,
+                    // at its left.
+                    places.push(Vec2::new(at.min.x + 2.0, at.min.y + at.height() * y));
                 }
                 Ok(places)
             }

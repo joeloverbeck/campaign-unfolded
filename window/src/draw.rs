@@ -475,6 +475,15 @@ pub fn edge(
     });
 }
 
+/// Which part of one say an entry is.
+#[derive(Clone, Copy)]
+struct Part {
+    /// It stands under the entry before it, without a margin of its own.
+    joins: bool,
+    /// No entry after it joins it.
+    last: bool,
+}
+
 /// What the window is drawn with: its faces, the theme's marks and colours, and the scale
 /// of the text size.
 #[derive(Clone, Copy)]
@@ -1020,7 +1029,14 @@ impl Drawing<'_> {
                         Item::Line(answer) => Some(answer),
                         Item::Beat { .. } => None,
                     });
-                    self.line(stream, entry, line, goes_on(item, index), answer);
+                    let last = !items
+                        .get(index + 1)
+                        .is_some_and(|next| !answers(next) && goes_on(next, index + 1));
+                    let part = Part {
+                        joins: goes_on(item, index),
+                        last,
+                    };
+                    self.line(stream, entry, line, part, answer);
                 }
             }
         }
@@ -1229,15 +1245,17 @@ impl Drawing<'_> {
     }
 
     /// An entry: who and what kind of thing in the margin, and beside it what was said, or under
-    /// the entry before it if it `joins` that one. The `answer` to a question stands with it.
+    /// the entry before it if its `part` joins that one. The `answer` to a question stands with
+    /// it.
     fn line(
         &self,
         stream: &mut ChildSpawnerCommands,
         entry: Entry,
         line: &Line,
-        joins: bool,
+        part: Part,
         answer: Option<&Line>,
     ) {
+        let Part { joins, last } = part;
         // The table's mark over an outcome stands close over the outcome's first passage, and
         // the parts of a say close under each other.
         let closer = self.px(TOGETHER - APART);
@@ -1272,7 +1290,7 @@ impl Drawing<'_> {
                     })
                     .with_children(|row| {
                         if !joins && !heads {
-                            self.margin(row, line);
+                            self.margin(row, line, last);
                         }
                         row.spawn(Node {
                             flex_grow: 1.0,
@@ -1287,12 +1305,14 @@ impl Drawing<'_> {
     }
 
     /// Who an entry is from, in its margin, with what stands under the name, and the token. The
-    /// token of somebody heard from another place is faded.
-    fn margin(&self, row: &mut ChildSpawnerCommands, line: &Line) {
+    /// token of somebody heard from another place is faded. What stands under the name reaches
+    /// down beside the parts that follow, unless this is the `last`.
+    fn margin(&self, row: &mut ChildSpawnerCommands, line: &Line, last: bool) {
         let palette = self.palette;
         let asks = line.kind == Kind::Question && line.stands.between;
         row.spawn(Node {
             width: self.px(150.0),
+            height: if last { Val::Auto } else { px(0) },
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,

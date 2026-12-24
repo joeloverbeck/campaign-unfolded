@@ -1050,6 +1050,8 @@ fn what_the_character_perceives_stands_in_the_conversation_and_the_journal_as_su
         above("Odile does not turn round."),
         "What follows Garrow Teague\u{2019}s attempt"
     );
+    // The words kept last have landed in the journal.
+    moment.seat.advances(45);
     in_both_themes(&moment.seat, &moment.pictures, "every-new-entry");
 
     moment.seat.closes(&mut moment.owner);

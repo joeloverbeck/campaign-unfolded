@@ -4382,7 +4382,10 @@ fn notes_lead_to_their_moments(window: &Window, labels: &[(&str, Value, usize)])
         let there = window.activated(&format!("journal:label:{place}"));
         let shown = &there["observation"];
         assert_eq!(shown["visiting"]["entry"], *entry, "{shown:#}");
-        let moment = &shown["stream"][entry];
+        // The mark before the unread is no entry of hers.
+        let stream = shown["stream"].as_array().unwrap().iter();
+        let mut entries = stream.filter(|item| item["mark"].is_null());
+        let moment = entries.nth(*entry).unwrap();
         assert_eq!(moment["text"], note["text"], "{moment:#}");
         assert_eq!(window.presses("back")["status"], "activated");
         assert!(window.settled()["observation"]["visiting"].is_null());
@@ -5714,16 +5717,19 @@ fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both
             composer["form"] == "say" && composer["beat"] == beat
         });
     };
-    // Ilse's say in the open beat, with the parts of her attempt, or a pass.
+    // Ilse's say in the open beat, with the parts of her attempt, or a pass. Alone, she has the
+    // one field that only the GM is told of.
     let ilse = |window: &Window, words: &str, [seen, hidden]: [&str; 2]| {
         if !words.is_empty() {
             window.types(WORDS, words);
         }
-        window.activated(if seen.is_empty() { PASS } else { ATTEMPT });
+        let passes = seen.is_empty() && hidden.is_empty();
+        window.activated(if passes { PASS } else { ATTEMPT });
         if !seen.is_empty() {
             window.types(ATTEMPT_WORDS, seen);
         }
         if !hidden.is_empty() {
+            window.activated(HIDDEN_WORDS);
             window.types(HIDDEN_WORDS, hidden);
         }
         window.activated(SEND);
@@ -5940,7 +5946,7 @@ fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both
         &window,
         "Let him listen first.",
         [
-            "Crouches at the mooring post and turns the rope\u{2019}s end to the light.",
+            "Crouches at the mooring post and turns the rope's end to the light.",
             "Keeps a hand on the silver. The ferryman is standing too close to it.",
         ],
     );
@@ -5974,6 +5980,7 @@ fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both
     window.activated(ATTEMPT);
     window.types(ATTEMPT_WORDS, "Walk up to the ferryman, hands open.");
     let from_him = "Get close enough to pull that coil from under his oilskin.";
+    window.activated(HIDDEN_WORDS);
     window.types(HIDDEN_WORDS, from_him);
     let says_and_does = |frame: Value| json!(["attempt", frame]);
     assert_eq!(
@@ -6030,8 +6037,8 @@ fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both
         &window,
         "Take me over. Now, and only me.",
         [
-            "Steps onto the raft and holds the silver where he can see it.",
             "",
+            "Steps onto the raft and holds the silver where he can see it.",
         ],
     );
     follows(7, "Ilse", &[here("He takes it, and he pushes off.")]);
@@ -6058,7 +6065,7 @@ fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both
     ilse(
         &window,
         "You cut your own rope. Why?",
-        ["Sits down between him and the pole.", ""],
+        ["", "Sits down between him and the pole."],
     );
     follows(
         8,
