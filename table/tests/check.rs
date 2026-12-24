@@ -5,9 +5,10 @@
 //! how hard it is and what is at risk; the player rolls or withdraws; the table rolls two
 //! six-sided dice, records them, and shows that player and the GM alone the dice, the number
 //! needed and the result (docs/foundation/time-and-recovery.md, PACE-17; spec #40, "The
-//! stand-in check", and spec #205, "Who is told"). A running table seeds each roll from the operating system, so what these tests
-//! know of its dice is the rule: two dice from 1 to 6, their total, and the number each
-//! difficulty needs. Named seeds, and the dice they give, are tried in this process.
+//! stand-in check", and spec #205, "Who is told"). A running table seeds each roll from the
+//! operating system, so what these tests know of its dice is the rule: two dice from 1 to
+//! 6, their total, and the number each difficulty needs. Named seeds, and the dice they
+//! give, are tried in this process.
 
 mod support;
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Search the tests' sources for forms that once let a check pass unseen or spread one helper
-# into copies. `scripts/check-workspace` runs it before any build. Alone it took 0.01 s of
+# into copies, and every Rust source for comments past the line's end. `scripts/check-workspace` runs it before any build. Alone it took 0.01 s of
 # wall time on the owner's machine (#137's retro), so a probe of one search is
 # `scripts/mutate FILE 'LINE' 'MUTANT' -- scripts/check-tests`.
 # Each finding names its file, its line and what to do instead.
@@ -84,6 +84,14 @@ if ((${#unused_by_client_checks[@]})); then
     echo "error: scripts/check-workspace would miss a change that a client check depends on" >&2
     failed=true
   fi
+fi
+
+# rustfmt lets a comment run past 100 characters, and reviewers had to point at seven of them
+# in #205's session. A line that holds a link may, since a link cannot be wrapped.
+if git ls-files -z --cached --others --exclude-standard -- '*.rs' \
+  | LC_ALL=C.UTF-8 xargs -0 grep -nP '^(?=\s*//)(?!.*://).{101,}$'; then
+  echo "error: wrap the comments above at 100 characters" >&2
+  failed=true
 fi
 
 if $failed; then

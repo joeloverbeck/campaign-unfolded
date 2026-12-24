@@ -1,7 +1,7 @@
 //! The live check of a Codex seat's profile: the pinned Codex, started with the exact
 //! profile and environment the launcher gives a PC seat and then a GM seat at one table,
-//! against a stand-in model on 127.0.0.1 and a stand-in seat server. It runs only when asked, since it needs the pinned
-//! Codex installed, which CI has not:
+//! against a stand-in model on 127.0.0.1 and a stand-in seat server. It runs only when
+//! asked, since it needs the pinned Codex installed, which CI has not:
 //!
 //! ```text
 //! CAMPAIGN_CODEX_LIVE=1 cargo test -p campaign-table --test codex_live

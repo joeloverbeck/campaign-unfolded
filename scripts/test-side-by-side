@@ -139,5 +139,29 @@ for signal in TERM HUP INT; do
   fi
 done
 
+# A part can be a pair itself, as the workspace's tests are beside the Codex check. The signal
+# ends its two parts too, and a fault in one of them is the outer part's.
+rm -f "$work"/pid.*
+mkdir "$work/inner"
+inner="$work/pair $work/inner 'echo \$\$ >$work/pid.inner-back; sleep 60; true' 'echo \$\$ >$work/pid.inner-front; sleep 60; true'"
+"$work/pair" "$work" "echo \$\$ >$work/pid.back; sleep 60; true" "$inner; true" >"$work/printed" 2>&1 &
+pair=$!
+await_pids
+status=0
+kill -TERM "$pair"
+wait "$pair" || status=$?
+[[ $status -eq 130 ]] || wrong "exited $status, not 130, with a pair for a part"
+left=$(alive)
+if [[ -n $left ]]; then
+  wrong "left processes of a pair within it running"
+  # shellcheck disable=SC2086
+  kill -KILL $left 2>/dev/null || true
+fi
+status=0
+"$work/pair" "$work" true "$work/pair $work/inner 'exit 4' true" >"$work/printed" 2>&1 || status=$?
+if [[ $status -ne 1 ]] || ! grep -qE '^error: the front failed after [0-9]+ s \(exit 1\)$' "$work/printed"; then
+  wrong "does not fail for a pair within it that fails"
+fi
+
 if $failed; then exit 1; fi
 echo "test-side-by-side: passed"

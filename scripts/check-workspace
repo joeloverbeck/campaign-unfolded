@@ -13,6 +13,8 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
+# One check, build or probe of this repository at a time, its worktrees included.
+[[ -n ${CAMPAIGN_TURN:-} ]] || exec scripts/in-turn scripts/check-workspace "$@"
 # How long each step took, for the line before the last: the first figures on #162 had to be
 # worked out from the times of a log. `step NAME` ends the step before it.
 steps='' step_name='' step_start=0
@@ -36,22 +38,13 @@ fi
 # tool names are written into each profile. A client past its pin is checked with the pinned
 # release's program while its installer still keeps it, put first on PATH here for all that
 # follows. When that is gone the client would fail its check after every test had run, so it
-# is refused here, first. scripts/check-clients, pins.sh and side-by-side.sh are sources too:
-# #162 changed the first and the last, and its merged head never ran the Codex check. This
-# file, which changes often, is not.
+# is refused here, first. A check that has passed for the same sources is not run again:
+# scripts/check-clients says so at once. A ticket of a spec whose earlier tickets changed them
+# repeats no check so: eight runs did in #205's session, though their tickets changed none.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
-profile_sources=(table/src/admission.rs table/src/bridge.rs table/src/runtime.rs table/src/bin/campaign-seat.rs)
 # shellcheck source=SCRIPTDIR/lib/client-support.sh
 source scripts/lib/client-support.sh
-support_sources=(table/tests/support)
-for module in "${unused_by_client_checks[@]}"; do
-  support_sources+=(":(exclude)table/tests/support/$module.rs")
-done
-claude_sources=("${profile_sources[@]}" table/tests/pinned_claude.rs "${support_sources[@]}"
-  scripts/check-clients scripts/lib/pins.sh)
-codex_sources=("${profile_sources[@]}" table/tests/codex_live.rs "${support_sources[@]}"
-  scripts/check-clients scripts/lib/pins.sh scripts/lib/side-by-side.sh)
 changed=()
 # A change to the window runs its real X11 route too. Its keyboard test had broken at #108,
 # when the journal took a Tab stop, and no check ran it until two merges later (#105's retro).
@@ -112,6 +105,8 @@ scripts/test-pins
 scripts/test-side-by-side
 scripts/test-set-apart
 scripts/test-left-windows
+# The cases of the one turn that builds take (#205's session).
+scripts/test-in-turn
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module left out above.
@@ -155,23 +150,20 @@ exit_for_failed_parts() {
 if [[ " ${changed[*]} " == *" codex "* ]]; then
   # The Codex check holds one wait for five minutes, so it runs beside the tests: on
   # 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
-  # (#162). The tests stay one part here: they end before the Codex check even so, and a
-  # third part would save nothing (#183).
+  # (#162). The tests were one part here until they took longer than the Codex check, in 13
+  # of 18 runs of #205's session.
   step 'tests beside the Codex check'
   echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
-    scripts/check-clients codex --no-record -- cargo test --locked "${packages[@]}" || exit_for_failed_parts
+    scripts/check-clients codex --no-record -- scripts/lib/sitting-beside-others "${packages[@]}" \
+    || exit_for_failed_parts
 elif [[ -z ${CI:-} ]]; then
-  # The sitting's tests are the longest program, though two of them run at once (`AT_ONCE`
-  # in window/tests/sitting.rs), so they run beside the others (#183). On 2026-12-22 the
-  # whole check took about 3 minutes so, and about 4 with one sitting at a time (#186). CI
-  # has no window.
   step "the sitting's tests beside the others"
-  # shellcheck source=SCRIPTDIR/lib/set-apart.sh
-  source scripts/lib/set-apart.sh
-  set_apart sitting --locked "${packages[@]}"
-  side_by_side target/tmp/check-workspace/sitting.log "the sitting's tests" "the other tests" \
-    "${apart[@]}" -- "${rest[@]}" || exit_for_failed_parts
+  # It names the part that failed itself.
+  scripts/lib/sitting-beside-others "${packages[@]}" || {
+    failed_parts=("the workspace's tests")
+    exit_for_failed_parts
+  }
 else
   step tests
   cargo test --locked "${packages[@]}"

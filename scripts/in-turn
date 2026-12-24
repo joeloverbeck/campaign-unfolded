@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Run a command that builds, once no other build of this repository runs, and keep the turn
+# until it ends. Every worktree of the repository shares the one turn, so that several agents
+# queue for it instead of asking again and again: in #205's session they were refused a build
+# 148 times, and three times two whole checks still started within 15 seconds of each other.
+# Both checks of the last pair failed.
+#
+# usage: scripts/in-turn COMMAND [ARGUMENTS...]
+#
+# Run it in the background: it can wait for as long as the others build, and says for whom. A
+# time limit goes inside, as `scripts/in-turn timeout 900 cargo test …`, or it counts the wait
+# too. COMMAND takes this script's place, so its exit status and the signals sent to it are its
+# own. Inside a command that has the turn it runs its own at once. scripts/check-workspace,
+# scripts/check-clients, scripts/real-window and scripts/measure-check take their turn by
+# themselves.
+#
+# It also waits for a Cargo command of this repository that was started without it, but not
+# for `cargo run`, which may be a sitting's window. scripts/test-in-turn holds its cases.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+if (($# == 0)); then
+  echo "usage: scripts/in-turn COMMAND [ARGUMENTS...]" >&2
+  exit 2
+fi
+[[ -z ${CAMPAIGN_TURN:-} ]] || exec "$@"
+
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+lock=$common/in-turn.lock
+began=$SECONDS waited=false
+waits_for() {
+  waited=true
+  echo "in-turn: waiting for $1" >&2
+}
+
+# Opened without emptying it: it says who has the turn.
+exec 9<>"$lock"
+if ! flock -n 9; then
+  waits_for "$(head -n 1 "$lock")"
+  flock 9
+fi
+printf '%s, in %s, since %s\n' "$(tr '\n' ' ' <<<"$*" | cut -c1-120 | sed 's/ *$//')" \
+  "$(git rev-parse --show-toplevel)" "$(date +%H:%M)" >"$lock"
+
+# The processes above this one: a Cargo that runs this script is not waited for.
+above=' ' pid=$$
+while ((pid > 1)); do
+  above+="$pid "
+  pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status")
+done
+# The Cargo commands of this repository's checkouts that build outside the turn.
+outside() {
+  local pid folder words
+  for pid in $(pgrep -x cargo || true); do
+    [[ $above != *" $pid "* ]] || continue
+    folder=$(readlink "/proc/$pid/cwd") || continue
+    [[ $(git -C "$folder" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) == "$common" ]] || continue
+    words=$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") || continue
+    [[ ! $words =~ ^[^\ ]+\ (\+[^\ ]+\ )?(run|r)\  ]] || continue
+    echo "$words"
+  done
+}
+while running=$(outside) && [[ -n $running ]]; do
+  $waited || waits_for "a build outside the turn: $(head -n 1 <<<"$running" | cut -c1-120)"
+  sleep 1
+done
+if $waited; then echo "in-turn: the turn came after $((SECONDS - began)) s" >&2; fi
+
+# COMMAND takes this process, and the lock stays with a watcher that ends with it: a window
+# that a stopped test leaves would otherwise keep the lock it inherited. The watcher has a
+# session of its own, so that a signal to the command's group leaves it.
+setsid tail --pid=$$ -f /dev/null </dev/null >/dev/null 2>&1 &
+export CAMPAIGN_TURN=$$
+exec "$@" 9>&-

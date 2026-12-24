@@ -27,6 +27,8 @@ if [[ ! ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] || (($# > 1)) && [[ ${2:-} != in-its-scop
   exit 2
 fi
 cd "$(git rev-parse --show-toplevel)"
+# Taken here, so that the figures leave out the wait for other builds.
+[[ -n ${CAMPAIGN_TURN:-} ]] || exec scripts/in-turn scripts/measure-check "$@"
 name=$1 out=target/tmp/measure-check
 if [[ ${2:-} != in-its-scope ]]; then
   for tool in nvidia-smi systemd-run; do
