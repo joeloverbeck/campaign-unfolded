@@ -83,10 +83,11 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      is brought up to date: what one of them missed, the others may tell.\n\n\
      Free play goes in beats. The GM opens each beat, and each PC then has one say in it, \
      wherever they are, in any order. Give your say whole with `say`: your PC's words, if any, \
-     to everyone in the same place or privately to one companion there, whom the GM hears too, \
-     and then an attempt, which everyone there sees, or a pass, which only the GM is told. A PC \
-     who attempts to leave is there until the GM resolves it. A beat may open with nothing new \
-     for your PC: go on from what they know. Nothing times out.\n\n\
+     to everyone in the same place or in a whisper to one companion there, and then an attempt, \
+     which everyone there sees, or a pass, which only the GM is told. The GM hears a whisper \
+     too, and anyone else there sees that the two whisper, never what is said. A PC who \
+     attempts to leave is there until the GM resolves it. A beat may open with nothing new for \
+     your PC: go on from what they know. Nothing times out.\n\n\
      An attempt has not happened until the GM resolves it, in the order the beat's attempts \
      were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
      after your say is yours to answer in the next beat. When the GM asks your PC by name how \
@@ -113,9 +114,9 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
 const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. \
      `get_context` shows the scene, your preparation, who is where, the beat and what needs \
      your response. \
-     The PCs' players decide what their PCs say and attempt. You hear what one PC tells \
-     another privately; the other PCs do not, and the world's people know it only if the \
-     fiction lets them.\n\n\
+     The PCs' players decide what their PCs say and attempt. You hear what one PC whispers to \
+     another. Other PCs in their place are told that the two whisper, never what they say, and \
+     the world's people know it only if the fiction lets them.\n\n\
      Every PC is in exactly one place: where characters can ordinarily see and hear each other. \
      You name the places. What you tell and who goes where is one list, in order, as you open a \
      beat and as you tell an outcome. Each passage, your narration or what one of the world's \
@@ -1209,8 +1210,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "description": "Have your PC's one say in the open beat, whole: its words, if \
                                 any, and then an attempt, which everyone in the same place \
                                 sees, or a pass, which only the GM is told. Name one companion \
-                                who is there in `to` to say the words to them privately; the GM \
-                                hears them too.",
+                                who is there in `to` to whisper the words to them: the GM hears \
+                                them too, and anyone else there sees that the two whisper.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1219,8 +1220,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "to": {
                             "type": "string",
                             "description": "The name of one companion in the same place, to \
-                                            say the words to them privately; the GM hears them \
-                                            too. Leave it out to say them to everyone there.",
+                                            whisper the words to them. Leave it out to say them \
+                                            to everyone there.",
                         },
                         "attempt": {"type": "string", "description": "What your PC attempts. Give this or pass, not both."},
                         "pass": {"type": "boolean", "description": "True when your PC attempts nothing this beat."},

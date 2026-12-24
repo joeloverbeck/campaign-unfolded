@@ -420,7 +420,7 @@ fn owner_says(owner: &mut Owner, beat: u64, line: &str) {
 impl Moment {
     /// Beat 3 has finished and beat 4 is open, as the studies' moment has it, at Sallow
     /// Mill: in beat 3 the GM narrated and Odile Fenn spoke in the GM's voice; Ilse asked
-    /// the GM a question and was answered; Maren spoke and passed; Garrow spoke privately
+    /// the GM a question and was answered; Maren spoke and passed; Garrow whispered
     /// to Ilse and declared an attempt; Ilse spoke aloud and declared an attempt, the GM
     /// called a check on it, the table rolled, and the GM told what followed. In beat 4 the
     /// GM has spoken and Maren has had her say; the table waits for Garrow's and Ilse's.
@@ -720,7 +720,7 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
             "Ilse Varrow (circle): question, private",
             "The GM (hexagon): answer, private",
             "Maren Esk (triangle): words",
-            "Garrow Teague (rounded square): words, private",
+            "Garrow Teague (rounded square): whisper, private",
             "Garrow Teague (rounded square): attempt",
             "Ilse Varrow (circle): words",
             "Ilse Varrow (circle): attempt",
@@ -744,8 +744,9 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["kind"] == "words" && !item["sees"].is_null())
+        .find(|item| item["kind"] == "whisper")
         .unwrap();
+    assert_eq!(private["words"], "whispers to you");
     assert_eq!(private["sees"], json!(["you", "Garrow Teague", "the GM"]));
     assert_eq!(
         private["text"],
@@ -791,6 +792,46 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
             == Some("Garrow Teague (rounded square): words")
     });
     assert_eq!(said["table"]["follows_newest"], true);
+}
+
+#[test]
+fn a_whisper_between_two_companions_shows_who_whispers_to_whom_and_none_of_the_words() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::rebuilt("1280x720");
+    let whisper = json!({"words": "Teodric knows my face.", "to": "Maren Esk",
+        "attempt": "Pulls his hood up."});
+    says(&mut moment.garrow, 4, whisper);
+    let seen = moment.seat.until("Garrow's say", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Garrow Teague (rounded square): attempt")
+    });
+    let report = &seen["observation"];
+    let entry = by_entry(report).len() - 2;
+    let whispers = &by_entry(report)[entry];
+    assert_eq!(whispers["speaker"], "Garrow Teague");
+    assert_eq!(whispers["kind"], "whispering");
+    assert_eq!(whispers["words"], "whispers to Maren Esk");
+    let told = "Garrow Teague and Maren Esk whisper together. You can\u{2019}t make out the words.";
+    assert_eq!(whispers["text"], told);
+    assert_eq!(
+        whispers["sees"],
+        Value::Null,
+        "It is no secret of the owner's"
+    );
+    // The GM hears the words, and nothing the window holds does.
+    assert!(context(&mut moment.gm).contains("Teodric knows my face."));
+    assert!(!seen.to_string().contains("knows my face"), "{seen:#}");
+    moment
+        .seat
+        .captures(&moment.picture("a-whisper-beside-you-1280x720.png"));
+
+    let kept = moment.seat.keeps(entry);
+    let note = notes(&kept).last().unwrap().clone();
+    assert_eq!(note["label"], "Garrow Teague \u{b7} beat 4");
+    assert_eq!(note["text"], told);
+    assert_eq!(note["privately"], Value::Null, "{note:#}");
 }
 
 /// The stream of a report, and what the composer and the waiting line say.
@@ -1540,14 +1581,14 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
         "The table heard nothing of the say"
     );
 
-    // Privately to Garrow, with an attempt.
+    // In a whisper to Garrow, with an attempt.
     let composer = seat.presses_in_composer(PRIVATELY)["observation"]["composer"].clone();
     assert_eq!(composer["for"], "privately");
     assert_eq!(
         composer["companions"],
         json!(["Garrow Teague", "Maren Esk"])
     );
-    assert_eq!(composer["hears"], "Choose who hears your words privately.");
+    assert_eq!(composer["hears"], "Choose whom you whisper to.");
     let composer =
         seat.presses_in_composer("composer:to:Garrow Teague")["observation"]["composer"].clone();
     assert_eq!(composer["to"], "Garrow Teague");
@@ -1592,14 +1633,14 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     assert_eq!(
         entries(&had["observation"])[2..],
         [
-            "Ilse Varrow (circle): words, private",
+            "Ilse Varrow (circle): whisper, private",
             "Ilse Varrow (circle): attempt"
         ]
     );
     seat.captures(&moment.picture("the-say-had-1280x720.png"));
     let garrow = context(&mut moment.garrow);
     assert!(
-        garrow.contains(&format!("Ilse Varrow, privately to you: \"{words}\"")),
+        garrow.contains(&format!("Ilse Varrow whispers to you: \"{words}\"")),
         "Garrow hears the words as typed:\n{garrow}"
     );
     assert!(
@@ -1609,7 +1650,11 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     let maren = context(&mut moment.maren);
     assert!(
         !holds(&maren, "keeps a lamp lit"),
-        "Maren does not hear words said to Garrow:\n{maren}"
+        "Maren does not hear words whispered to Garrow:\n{maren}"
+    );
+    assert!(
+        maren.contains("Ilse Varrow whispers to Garrow Teague. You cannot make out the words."),
+        "Maren sees that they whisper:\n{maren}"
     );
     assert!(
         maren.contains(&format!("Ilse Varrow attempts: {attempt}")),
@@ -2016,6 +2061,7 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
         "narration",
         "speech",
         "words",
+        "whisper",
         "attempt",
         "pass",
         "outcome",
@@ -2032,7 +2078,7 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
             "No {kind} was kept: {kinds:?}"
         );
     }
-    // Words said privately say to whom.
+    // A whisper says to whom.
     let privately = |speaker: &str, kind: &str| {
         let response = seat.settled();
         let index = by_entry(&response["observation"])
@@ -2044,7 +2090,7 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
         let kept = seat.keeps(index);
         notes(&kept).last().unwrap()["privately"].clone()
     };
-    assert_eq!(privately("Garrow Teague", "words"), "privately to you");
+    assert_eq!(privately("Garrow Teague", "whisper"), "whispered to you");
     let kept = notes(&seat.settled());
     seat.captures(&pictures.join("every-kind-kept-1280x3400.png"));
 

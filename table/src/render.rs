@@ -4,6 +4,18 @@ use crate::beats::{BeatView, InPlace, PlayersBeat, QUESTIONS, Reply, Stage, Whol
 use crate::scene::Part;
 use crate::table::{Entry, Kind, View};
 
+/// What stands between the names of a PC who whispers and the companion they whisper to.
+const WHISPERS: &str = "whispers to ";
+
+/// Whether `line`, one a seat was told, is where a whisper to that seat begins, from one of
+/// the PCs named `pcs`, as [`entry`] prints it. Words that only speak of a whisper are not:
+/// their own speaker's name stands before them.
+pub fn whispered_to_you<'a>(line: &str, pcs: impl IntoIterator<Item = &'a str>) -> bool {
+    let to_you = format!(" {WHISPERS}you: ");
+    let mut rests = pcs.into_iter().filter_map(|pc| line.strip_prefix(pc));
+    rests.any(|rest| rest.starts_with(&to_you))
+}
+
 /// One entry of a seat's history. The GM's says in brackets which place it was told, said or
 /// attempted in.
 pub fn entry(entry: &Entry) -> String {
@@ -25,6 +37,20 @@ fn words_of(entry: &Entry) -> String {
                 Some(place) => format!("{opens} Where you are: {place}."),
                 None if entry.places.is_empty() => opens,
                 None => format!("{opens} The places: {}.", in_each(&entry.places)),
+            }
+        }
+        Kind::Whisper => format!(
+            "{speaker} {WHISPERS}{}: {}",
+            entry.to.as_deref().unwrap_or("someone"),
+            quoted(&entry.text)
+        ),
+        Kind::Whispering => {
+            let to = entry.to.as_deref().unwrap_or("someone");
+            let whispers = format!("{speaker} {WHISPERS}{to}.");
+            if entry.seen_by.is_empty() {
+                format!("{whispers} You cannot make out the words.")
+            } else {
+                format!("{} can see that {whispers}", list(&entry.seen_by))
             }
         }
         Kind::Goes => format!(

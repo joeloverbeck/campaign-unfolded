@@ -238,8 +238,8 @@ pub struct Entry {
     /// The PC who spoke, the non-player character whose speech it is, or `None` for
     /// narration and what the table marks.
     pub speaker: Option<String>,
-    /// Whom it was said or told to, when not to everyone at the table: `you` for the seat
-    /// that sees it.
+    /// Whom it was said, whispered or told to, when not to everyone at the table: `you` for
+    /// the seat that sees it. Where the table marks that two whisper, the one whispered to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     pub text: String,
@@ -266,6 +266,10 @@ pub struct Entry {
     /// and are not told that it was withdrawn: the GM tells them what they see of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saw_it_begin: Vec<String>,
+    /// Where the table marks that two whisper, in the GM's history alone, the PCs beside them,
+    /// who are told that they do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_by: Vec<String>,
     /// For where a beat opens, the place the seat's PC was in as it opened. In the GM's
     /// history, the place whose PCs received the entry, or the place a PC goes to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -288,8 +292,14 @@ pub enum Kind {
     Narration,
     /// A non-player character's speech, which the GM gives.
     Speech,
-    /// A PC's words in its say.
+    /// A PC's words in its say, aloud. One recorded before a whisper had a kind of its own may
+    /// be to one companion.
     Words,
+    /// A PC's words in its say, whispered to one companion.
+    Whisper,
+    /// The table marks that a PC whispers to a companion, for whoever else is there: who
+    /// whispers to whom, with no words.
+    Whispering,
     /// What a PC attempts in its say.
     Attempt,
     /// A PC's pass in its say.
@@ -315,12 +325,14 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 18] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
         Self::Speech,
         Self::Words,
+        Self::Whisper,
+        Self::Whispering,
         Self::Attempt,
         Self::Pass,
         Self::Outcome,
@@ -346,6 +358,8 @@ impl Kind {
             Self::Narration => "narration",
             Self::Speech => "speech",
             Self::Words => "words",
+            Self::Whisper => "whisper",
+            Self::Whispering => "whispering",
             Self::Attempt => "attempt",
             Self::Pass => "pass",
             Self::Outcome => "outcome",
@@ -917,6 +931,13 @@ impl Play {
             .events_for(seat)?
             .into_iter()
             .map(|event| {
+                let called = |member: &str| {
+                    if member == seat {
+                        "you".to_owned()
+                    } else {
+                        self.name(member).to_owned()
+                    }
+                };
                 // What everyone in a place received is private to nobody, whoever was
                 // elsewhere; and only the GM is told whom a passage was for.
                 let to_whoever_was_there = event.place.is_some()
@@ -950,16 +971,19 @@ impl Play {
                             | Kind::Speech => member.as_str() != GM,
                             _ => event.speaker.is_none() || member.as_str() != GM,
                         })
-                        .map(|member| {
-                            if member == seat {
-                                "you".to_owned()
-                            } else {
-                                self.name(member).to_owned()
-                            }
-                        })
+                        .map(|member| called(member))
                         .collect();
                     crate::render::list(&named)
                 });
+                // A whisper, and the mark of one, name the companion it is to.
+                let to = event.whispers_to.as_deref().map(called).or(to);
+                let seen_by = match event.kind {
+                    Kind::Whispering if seat == GM => {
+                        let others = event.audience.iter().filter(|member| *member != GM);
+                        others.map(|member| self.name(member).to_owned()).collect()
+                    }
+                    _ => Vec::new(),
+                };
                 let speaker = match event.kind {
                     Kind::Speech => event.npc,
                     _ => event
@@ -1043,6 +1067,7 @@ impl Play {
                     reply: event.reply,
                     check,
                     saw_it_begin,
+                    seen_by,
                     place,
                     places,
                 }

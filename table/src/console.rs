@@ -19,8 +19,9 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
 
 const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
                             say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
-                            `/tell NAME` to say the words privately to one companion who is with \
-                            your PC (the GM hears them too). Before your say and after it, until the next beat \
+                            `/tell NAME` to whisper the words to one companion who is with your \
+                            PC (the GM hears them too, and anyone else there sees that the two \
+                            of you whisper). Before your say and after it, until the next beat \
                             opens, `/ask QUESTION` asks the GM a question out of character, \
                             which only you and the GM see; it is not your say, and you have \
                             three in each beat. When the GM \
@@ -714,8 +715,7 @@ impl Console {
 }
 
 /// The say the owner typed as `line`: what their PC says, if anything, then `/attempt
-/// WHAT` or `/pass`, all begun with `/tell NAME` for words said privately to one
-/// companion. `None` for a line that is no say. Whether it is a whole one, with an attempt
+/// WHAT` or `/pass`, all begun with `/tell NAME` for words whispered to one companion. `None` for a line that is no say. Whether it is a whole one, with an attempt
 /// or a pass and not both, is the table's to judge.
 fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
     let (to, line) = match line.strip_prefix("/tell ") {

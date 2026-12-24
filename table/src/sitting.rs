@@ -3,7 +3,7 @@
 //! seat and what each seat was refused, from the owner's diagnostics of the seats' calls
 //! ([`crate::waits`]).
 //!
-//! **The owner's alone.** It holds every seat's private words and every question to the
+//! **The owner's alone.** It holds every whisper and every question to the
 //! GM. It is printed for the owner and reaches no seat: it reads the table's store and
 //! the diagnostics kept beside it, and changes neither.
 //!
@@ -188,8 +188,8 @@ pub fn report(
     let placed = placed(calls.unwrap_or_default(), &beats);
 
     let mut out = format!(
-        "The owner's report of {}, kept in {}. Only you see it: it holds every seat's private \
-         words and every question to the GM. Times are UTC.\n",
+        "The owner's report of {}, kept in {}. Only you see it: it holds every whisper and \
+         every question to the GM. Times are UTC.\n",
         record.scene,
         store.display()
     );

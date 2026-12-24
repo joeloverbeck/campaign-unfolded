@@ -645,6 +645,75 @@ fn two_scenes_that_differ_only_in_another_place_are_the_same_to_every_seat_that_
     });
 }
 
+/// A beat in which Garrow whispers `words` to the companion of `seat`, which watches from the
+/// same place, then the opening of the next, a new controller and a table that starts again:
+/// what `seat` was given throughout, and the GM's view.
+fn beside_a_whisper(seat: &'static str, words: &str) -> (Watched, Value) {
+    let (_dir, store) = store();
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    let mut watched = Watched::new(seat);
+    let to = if seat == "ilse" { "maren" } else { "ilse" };
+    let whisper = json!({"beat": 1, "words": words, "to": scene_name(to),
+        "attempt": "Shoulder the barred door."});
+    scene.opens(1, "Rain drums on the yard.");
+    watched.waits(&mut scene);
+    watched.notes(&mut scene, "the beat opens", 1);
+    scene.does("garrow", "say", whisper);
+    watched.notes(&mut scene, "the whisper", 1);
+    watched.does(&mut scene, "say", json!({"beat": 1, "pass": true}));
+    watched.waits(&mut scene);
+    scene.does(to, "say", json!({"beat": 1, "pass": true}));
+    watched.notes(&mut scene, "the last say", 1);
+    scene.resolves("Garrow", "The door holds.");
+    scene.opens(2, "The shutter bangs.");
+    watched.notes(&mut scene, "the next beat opens", 2);
+    let gm = scene.view("gm");
+    if seat != "ilse" {
+        scene.hands_over(seat);
+        watched.notes(&mut scene, "a new controller", 2);
+    }
+    drop(scene);
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    watched.notes(&mut scene, "a table that started again", 2);
+    (watched, gm)
+}
+
+#[test]
+fn two_whispers_beside_a_character_that_differ_only_in_their_words_are_the_same_to_that_character()
+{
+    let short = "She drinks.";
+    let long = "The one by the door is Teodric's man. Don't look at him, and don't\nrun.";
+    for (seat, to) in [("ilse", "Maren Esk"), ("maren", "Ilse Varrow")] {
+        let [one, other] = [short, long].map(|words| {
+            let (watched, gm) = beside_a_whisper(seat, words);
+            let history = gm["history"].as_array().unwrap();
+            let whispered = history.iter().any(|entry| entry["text"] == words);
+            assert!(whispered, "The GM hears {words:?}: {gm}");
+            watched
+        });
+        same(&format!("A whisper beside {seat}"), &one, &other);
+        // They see that the two whisper, and that is all.
+        let (_, last) = one
+            .given
+            .iter()
+            .rfind(|(at, _)| at.ends_with("context"))
+            .unwrap();
+        let history = last["view"]["history"].as_array().unwrap();
+        let seen: Vec<&Value> = history
+            .iter()
+            .filter(|entry| entry["speaker"] == "Garrow Teague")
+            .collect();
+        assert_eq!(
+            json!(seen),
+            json!([
+                {"speaker": "Garrow Teague", "to": to, "text": "", "kind": "whispering", "beat": 1},
+                {"speaker": "Garrow Teague", "text": "Shoulder the barred door.",
+                    "kind": "attempt", "beat": 1},
+            ])
+        );
+    }
+}
+
 /// Everything Maren's session was answered, in order: what it called, and the whole answer.
 type Answers = Vec<(String, String, bool)>;
 

@@ -61,7 +61,10 @@ pub const QUESTION: &str = "composer:question";
 pub const ANSWER: &str = "composer:answer";
 pub const WITHDRAW: &str = "composer:withdraw";
 
-/// The name of the control that makes the words private to `companion`.
+/// What the composer says while words are to be whispered and nobody is chosen for them.
+const CHOOSE_WHOM: &str = "Choose whom you whisper to.";
+
+/// The name of the control that whispers the words to `companion`.
 pub fn to(companion: &str) -> String {
     format!("composer:to:{companion}")
 }
@@ -187,7 +190,7 @@ pub struct SayForm {
     pub beat: u64,
     /// Who hears the PC's words when they are said aloud.
     pub hearers: Vec<String>,
-    /// The companions the words can be said to privately.
+    /// The companions the words can be whispered to.
     pub companions: Vec<String>,
 }
 
@@ -520,7 +523,7 @@ impl Composer {
             _ => {}
         }
         if !self.draft.words.trim().is_empty() && self.draft.private && self.to(form).is_none() {
-            return Some("Choose who hears your words privately.".to_owned());
+            return Some(CHOOSE_WHOM.to_owned());
         }
         None
     }
@@ -538,7 +541,7 @@ impl Composer {
         }
         match self.to(form) {
             Some(to) => format!("Heard by {to} and the GM alone."),
-            None => "Choose who hears your words privately.".to_owned(),
+            None => CHOOSE_WHOM.to_owned(),
         }
     }
 
@@ -1624,7 +1627,7 @@ impl Drawing<'_> {
                     (ALOUD.to_owned(), "Aloud", Press::Aloud, !draft.private),
                     (
                         PRIVATELY.to_owned(),
-                        "Privately to\u{2026}",
+                        "Whisper to\u{2026}",
                         Press::Privately,
                         draft.private,
                     ),
@@ -2161,13 +2164,10 @@ mod tests {
         composer.press(&Press::Privately);
         assert_eq!(
             composer.unready(&form).as_deref(),
-            Some("Choose who hears your words privately."),
-            "Private words wait for the companion they are for"
+            Some("Choose whom you whisper to."),
+            "A whisper waits for the companion it is for"
         );
-        assert_eq!(
-            composer.hears(&form),
-            "Choose who hears your words privately."
-        );
+        assert_eq!(composer.hears(&form), "Choose whom you whisper to.");
         composer.press(&Press::To("Garrow Teague".to_owned()));
         assert_eq!(composer.unready(&form), None);
         assert_eq!(
@@ -2179,7 +2179,7 @@ mod tests {
         composer.draft.to = Some("Odile Fenn".to_owned());
         assert_eq!(
             composer.unready(&form).as_deref(),
-            Some("Choose who hears your words privately.")
+            Some("Choose whom you whisper to.")
         );
         composer.press(&Press::Pass);
         composer.press(&Press::To("Garrow Teague".to_owned()));
