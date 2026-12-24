@@ -13,7 +13,7 @@ use campaign_table::signals::catch_signals;
 use campaign_table::supervisor::{Seat, Supervisor};
 use campaign_table::{
     Caller, Clock, Controller, Controls, Running, Table, Unclaimed, Windowing, capitalized,
-    rehearsal,
+    rehearsal, transcript,
 };
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
@@ -26,6 +26,7 @@ fn usage() -> String {
        campaign --set-up NAME (--free-play | --rehearsal SITUATION) --play SEAT
                 --hand-over SEAT=claude|codex... [--store PATH]
        campaign [NAME] --take-back SEAT
+       campaign [NAME] --transcript
 
 Starts a sitting at the window: the table, then your window, then each other seat's client,
 every one through the launcher with its checks, each in a terminal of the table's own tmux
@@ -48,6 +49,12 @@ scene for everyone.
 --take-back takes a seat you handed over back while no sitting of the table runs, and starts
 nothing: the last table you opened, or the table NAME. The next start opens a character you
 hold at the window, so take one back when you handed every character over.
+
+--transcript writes the whole scene of the last table you opened, or of the table NAME, as a
+Markdown document beside the table's store, readable by you alone, and says where it is. It
+shows everything your character missed, so it is refused until the scene has ended, also for
+a scene you only left for now. The window may be open or closed. The table's store stays as
+it is, and a new transcript takes the place of the last.
 
 To leave for now, press Leave for now in the window's panel, or close the window: the
 window and every client close, the table stops, and everything is kept as it stands.
@@ -97,6 +104,9 @@ enum Asked {
     /// A seat to take back, at the table of that name or else the one opened last, while
     /// no sitting of it runs.
     TakeBack { table: Option<String>, seat: String },
+    /// The transcript of the scene that ended at the table of that name or else the one
+    /// opened last.
+    Transcript { table: Option<String> },
 }
 
 fn asked(args: Vec<String>) -> Result<Option<Asked>, String> {
@@ -111,10 +121,12 @@ fn asked(args: Vec<String>) -> Result<Option<Asked>, String> {
         }
         "--set-up" => {}
         "--take-back" => return taking_back(None, args),
+        "--transcript" => return transcript_of(None, args),
         name if !name.starts_with('-') => {
             return match args.next().as_deref() {
                 None => Ok(Some(Asked::Named(name.to_owned()))),
                 Some("--take-back") => taking_back(Some(name.to_owned()), args),
+                Some("--transcript") => transcript_of(Some(name.to_owned()), args),
                 Some(_) => Err(usage()),
             };
         }
@@ -180,6 +192,17 @@ fn taking_back(
         return Err(usage());
     }
     Ok(Some(Asked::TakeBack { table, seat }))
+}
+
+/// The transcript that `--transcript` asks for, of `table`, with nothing after it.
+fn transcript_of(
+    table: Option<String>,
+    mut args: std::vec::IntoIter<String>,
+) -> Result<Option<Asked>, String> {
+    match args.next() {
+        None => Ok(Some(Asked::Transcript { table })),
+        Some(_) => Err(usage()),
+    }
 }
 
 /// The table of that `name`, or else the one opened last, as the arrangement has it.
@@ -435,6 +458,17 @@ fn sit(args: Vec<String>) -> Result<(), String> {
             let again = start_command(table.as_deref());
             let (name, arranged) = arranged_table(&arrangement, table)?;
             print!("{}", take_back(&name, &arranged, &seat, &again)?);
+            return Ok(());
+        }
+        // It reads the table's store alone, so the table may run or not.
+        Asked::Transcript { table } => {
+            let (name, arranged) = arranged_table(&arrangement, table)?;
+            let written = transcript::write(&name, &arranged.store, scene_of(&arranged)?)?;
+            println!(
+                "The transcript of the table {name} is written: {}\nIt shows everything your \
+                 character missed, and only you can read it.",
+                written.display()
+            );
             return Ok(());
         }
         Asked::SetUp(set_up) => {
