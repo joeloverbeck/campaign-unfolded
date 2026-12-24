@@ -322,14 +322,13 @@ impl Store {
         })
     }
 
-    /// The beat a scene of free play holds, with the says given in it.
+    /// The beat a scene of free play holds, with the says given in the last one to open.
     pub fn beat(&self) -> Result<Beat, StoreError> {
-        let (revision, number, stage, opened): (i64, i64, String, i64) =
-            self.connection.query_row(
-                "SELECT revision, number, stage, opened FROM beat",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )?;
+        let (revision, number, stage): (i64, i64, String) =
+            self.connection
+                .query_row("SELECT revision, number, stage FROM beat", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
         let stage = Stage::named(&stage).ok_or_else(|| {
             StoreError(format!(
                 "the store's beat stage {stage} is not one this table knows"
@@ -341,18 +340,23 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
-        let mut beat = Beat {
+        // The next beat may wait to open, or never have: the last to open is the last that the
+        // record marks.
+        let last: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(beat), 0) FROM events WHERE kind = ?1",
+            [Kind::Opening.name()],
+            |row| row.get(0),
+        )?;
+        let last = last.unsigned_abs();
+        Ok(Beat {
             revision: revision.unsigned_abs(),
             number,
             stage,
-            opened: opened.unsigned_abs(),
-            says: self.says(number)?,
-            questions: Vec::new(),
+            last,
+            says: self.says(last)?,
+            questions: self.questions(last)?,
             asked: asked.unsigned_abs(),
-        };
-        // While the next beat waits to open, questions still belong to the last one.
-        beat.questions = self.questions(beat.asks_in().unwrap_or(number))?;
-        Ok(beat)
+        })
     }
 
     /// The questions asked in beat `beat`, and any asked before it that still wait for an
@@ -617,12 +621,11 @@ impl Store {
         if let Some(moved) = &change.beat {
             let beat = moved.beat;
             transaction.execute(
-                "UPDATE beat SET revision = ?1, number = ?2, stage = ?3, opened = ?4",
+                "UPDATE beat SET revision = ?1, number = ?2, stage = ?3",
                 params![
                     stored(beat.revision),
                     stored(beat.number),
-                    beat.stage.name(),
-                    stored(beat.opened)
+                    beat.stage.name()
                 ],
             )?;
             for (at, said) in &moved.says {
@@ -776,12 +779,11 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
         None => {
             let first = Beat::first();
             transaction.execute(
-                "INSERT INTO beat (id, revision, number, stage, opened) VALUES (1, ?1, ?2, ?3, ?4)",
+                "INSERT INTO beat (id, revision, number, stage, opened) VALUES (1, ?1, ?2, ?3, 0)",
                 params![
                     stored(first.revision),
                     stored(first.number),
-                    first.stage.name(),
-                    stored(first.opened)
+                    first.stage.name()
                 ],
             )?
         }
@@ -885,7 +887,9 @@ impl Checked {
 /// The tables a scene of free play keeps its beat, says and questions in: one row for the
 /// beat the table holds; one for each say in each beat, with the GM's clarification of its
 /// attempt and the player's answer, and the check called on it with its dice; and one for
-/// each question asked, with the kind of its answer once the GM answers.
+/// each question asked, with the kind of its answer once the GM answers. Nothing reads the
+/// beat's `opened` since #209: the record says which beat opened last. The column stays, so
+/// that a table kept before opens as it is.
 fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS beat (

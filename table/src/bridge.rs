@@ -101,7 +101,9 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      or what the GM narrates.\n\n\
      When nothing needs you, call `wait_for_event`: it returns when the next beat opens, when \
      the GM answers your question, asks about your attempt or calls a check on it, or when the \
-     scene ends.";
+     scene ends. From your say until something reaches your PC, the table tells you which \
+     companions have had theirs and that it waits for the others, and nothing of how far they \
+     or the GM have come.";
 
 const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. \
      `get_context` shows the scene, your preparation, the beat and what needs your response. \
@@ -866,8 +868,8 @@ fn tools(role: Role) -> Value {
             Role::Gm => "Your seat at the table: everything that has happened, who hears you, \
                          what needs your response and your preparation for it.",
             Role::FreePc => "Your seat at the table: the PC you play, who hears you, what has \
-                             happened in your hearing, the beat and its stage, who has had \
-                             their say, whose say is owed and what needs your response.",
+                             happened in your hearing, the last beat to open, which PCs have \
+                             had their say in it and what needs your response.",
             Role::FreeGm => "Your seat at the table: everything that has happened, the beat \
                              and its stage, who has had their say, whose say is owed, the \
                              attempts in the order they were declared, what needs your \

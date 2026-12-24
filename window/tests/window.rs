@@ -1048,9 +1048,10 @@ fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_t
     seat.closes(&mut owner);
     owner_says(&mut owner, 4, "/pass");
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let gm_waited = json!(["Waiting for the GM to resolve Maren Esk\u{2019}s attempt."]);
+    // From the say on, the window waits for the others and names none of them.
+    let others = json!(["Waiting for the others."]);
     let gm_held = seat.until("the GM awaited", |response| {
-        response["observation"]["waiting"] == gm_waited
+        response["observation"]["waiting"] == others
     });
     let pictured = seat.captures(&picture("the-gm-held-by-a-session.png"));
     support::free::ends(gm);
@@ -1585,7 +1586,7 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     );
     assert_eq!(
         composer["waits"],
-        json!(["Waiting for the say of Garrow Teague and Maren Esk."]),
+        json!(["Waiting for the others."]),
         "The composer says what the table waits for"
     );
     assert_eq!(
@@ -3592,7 +3593,7 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     );
     assert_eq!(
         asking["observation"]["composer"]["waits"],
-        json!(["Waiting for the say of Garrow Teague."]),
+        json!(["Waiting for the others."]),
         "Once the say is had, the question shows what the table waits for"
     );
     for (number, question, kind, told, label) in [
@@ -3659,6 +3660,132 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
 }
 
 #[test]
+fn from_the_owner_s_say_to_the_next_beat_the_window_waits_for_the_others_and_nothing_else_changes()
+{
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::played("3072x1728", |owner, gm, garrow, _maren| {
+        opens(gm, 1, MILL);
+        says(garrow, 1, json!({"attempt": "Tries the barred door."}));
+        owner_says(owner, 1, &format!("/attempt {HER_ATTEMPT}"));
+    });
+    let settled = |seat: &Seat| {
+        std::thread::sleep(Duration::from_millis(500));
+        seat.until("what the table told it", |_| true)["observation"].clone()
+    };
+    moment.seat.until("Ilse's say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    let had = settled(&moment.seat);
+    assert_eq!(
+        had["composer"],
+        json!({"form": "had", "title": "You have had your say", "plays": "Ilse Varrow", "beat": 1,
+            "line": "One say each beat: your next is in beat 2.",
+            "waits": ["Waiting for the others."], "ask": "Ask the GM a question",
+            "switch": "Ctrl+G"})
+    );
+    assert_eq!(had["waiting"], json!(["Waiting for the others."]));
+    let rail = |observation: &Value| -> Vec<String> {
+        let cards = observation["rail"].as_array().unwrap();
+        cards
+            .iter()
+            .map(|card| card["status"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let said = "has had their say";
+    assert_eq!(rail(&had), ["opened beat 1", said, said, "say owed"]);
+    moment
+        .seat
+        .captures(&moment.picture("waiting-for-the-others-dark-3072x1728.png"));
+    moment.seat.looks("theme-light");
+    moment
+        .seat
+        .captures(&moment.picture("waiting-for-the-others-light-3072x1728.png"));
+    moment.seat.looks("theme-dark");
+
+    // The last say changes Maren's card, and nothing else of what waits.
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    moment.seat.until("Maren's card", |response| {
+        rail(&response["observation"])[3] == said
+    });
+    let resolving = settled(&moment.seat);
+    assert_eq!(rail(&resolving), ["opened beat 1", said, said, said]);
+    let but_her_card = |observation: &Value| {
+        let mut rest = observation.clone();
+        rest["rail"].as_array_mut().unwrap().truncate(3);
+        rest
+    };
+    assert_eq!(but_her_card(&resolving), but_her_card(&had));
+    let pictured = moment
+        .seat
+        .captures(&moment.picture("the-others-resolved-before-3072x1728.png"));
+
+    // The GM works through Garrow's attempt, and answers him.
+    let garrows = |more: Value| {
+        let mut arguments = json!({"beat": 1, "pc": "Garrow Teague"});
+        for (name, value) in more.as_object().unwrap() {
+            arguments[name] = value.clone();
+        }
+        arguments
+    };
+    acts(
+        &mut moment.garrow,
+        "ask_gm",
+        json!({"beat": 1, "words": "Is the bar new?"}),
+    );
+    acts(
+        &mut moment.gm,
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "New oak."}),
+    );
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        garrows(json!({"words": "Break it, or ease it?"})),
+    );
+    acts(
+        &mut moment.garrow,
+        "answer_gm",
+        json!({"beat": 1, "words": "Ease it."}),
+    );
+    acts(
+        &mut moment.gm,
+        "call_check",
+        garrows(json!({"difficulty": "likely", "risk": "It creaks."})),
+    );
+    acts(&mut moment.garrow, "roll_dice", json!({"beat": 1}));
+    assert_eq!(settled(&moment.seat), resolving);
+    assert!(
+        moment
+            .seat
+            .captures(&moment.picture("the-others-resolved-after-3072x1728.png"))
+            == pictured,
+        "What the others did is in the window's picture"
+    );
+
+    // Once her own attempt is resolved the next beat waits for the GM: the outcomes are told,
+    // and the composer and the rail are what they were.
+    follows(&mut moment.gm, 1, "Garrow Teague", "The bar lifts.");
+    follows(&mut moment.gm, 1, "Ilse Varrow", "She sees the yard whole.");
+    moment
+        .seat
+        .until("what follows Ilse's attempt", |response| {
+            stream_text(&response["observation"]).contains("She sees the yard whole.")
+        });
+    let next_waits = settled(&moment.seat);
+    for part in ["composer", "waiting", "rail"] {
+        assert_eq!(next_waits[part], resolving[part], "{part}");
+    }
+    opens(&mut moment.gm, 2, "A shutter bangs.");
+    moment.seat.until("beat 2", |response| {
+        response["observation"]["composer"]["form"] == "say"
+            && response["observation"]["rail"][0]["status"] == "opened beat 2"
+    });
+    let _ = &mut moment.owner;
+}
+
+#[test]
 fn the_owner_asks_the_gm_from_the_window_after_the_last_say_until_the_next_beat_opens() {
     let _one = ONE_WINDOW
         .lock()
@@ -3689,8 +3816,10 @@ fn the_owner_asks_the_gm_from_the_window_after_the_last_say_until_the_next_beat_
     says(&mut moment.garrow, 1, json!({"pass": true}));
     says(&mut moment.maren, 1, json!({"pass": true}));
     seat.until("the last say", |response| {
-        response["observation"]["composer"]["line"]
-            == "The GM resolves the attempts in the order they were declared."
+        let rail = response["observation"]["rail"].as_array().unwrap();
+        rail[1..]
+            .iter()
+            .all(|card| card["status"] == "has had their say")
     });
 
     // While the GM resolves, the owner writes a question. The GM's clarification leaves it its

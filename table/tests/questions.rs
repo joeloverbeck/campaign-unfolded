@@ -1496,7 +1496,7 @@ fn the_console_asks_the_gm_until_the_next_beat_opens() {
         acts(agent, "say", json!({"beat": 1, "pass": true}));
     }
     owner.types("/pass");
-    let waits = owner.sees("Beat 2 waits for the GM to open it.");
+    let waits = owner.sees("You have had your say in beat 1. The table waits for the others.");
     let waits = waits + &owner.sees("in beat 1: 0 of 3.");
     assert!(waits.contains("Questions you have asked the GM in beat 1: 0 of 3."));
     owner.types("/ask Who is up there?");

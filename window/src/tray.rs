@@ -35,7 +35,7 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button as Pressable};
 use bevy::window::RequestRedraw;
 use campaign_table::Kind;
-use campaign_table::beats::Stage;
+use campaign_table::beats::Attempted;
 use campaign_table::check::Difficulty;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -252,16 +252,13 @@ pub fn called(shown: &Shown) -> Vec<Called> {
         let waiting = yours
             && roll.is_none()
             && withdrawal.is_none()
-            && view.beat.as_ref().is_some_and(|open| {
-                open.number == beat
-                    && open.stage == Stage::Resolving
-                    && open.attempts.iter().any(|attempt| {
-                        attempt.by == *rolls
-                            && !attempt.withdrawn
-                            && !attempt.resolved
-                            && attempt.check.as_ref().is_some_and(|it| it.roll.is_none())
-                    })
-            });
+            && view
+                .beat
+                .as_ref()
+                .and_then(|shown| shown.players())
+                .filter(|shown| shown.number == Some(beat))
+                .and_then(|shown| shown.attempt.as_ref())
+                .is_some_and(Attempted::awaits_roll);
         called.push(Called {
             check: index,
             roll,
@@ -1325,11 +1322,8 @@ mod tests {
             "pending": null,
             "ended": false,
             "notes": [],
-            "beat": {"number": 1, "stage": "resolving", "said": [], "owed": [], "attempts": [
-                {"by": "Garrow Teague", "attempt": "Puts his shoulder to the barred door.",
-                 "resolved": false,
-                 "check": {"difficulty": "uncertain", "needs": 8, "risk": "The bar splits loudly."}},
-            ]},
+            "beat": {"number": 1, "party": [
+                {"name": "Ilse Varrow", "said": true}, {"name": "Garrow Teague", "said": true}]},
         })
     }
 
@@ -1346,7 +1340,11 @@ mod tests {
     /// `view` with the check on the attempt of the window's own PC.
     fn own(view: &Value) -> Value {
         let own = view.to_string().replace("Garrow Teague", "Ilse Varrow");
-        serde_json::from_str(&own).unwrap()
+        let mut own: Value = serde_json::from_str(&own).unwrap();
+        own["beat"] = json!({"number": 1, "party": [{"name": "Ilse Varrow", "said": true}],
+            "attempt": {"by": "Ilse Varrow", "attempt": "Puts his shoulder to the barred door.",
+                "resolved": false, "check": own["history"][1]["check"]}});
+        own
     }
 
     /// Whether the window plays the owner's own roll when its record arrives while the check's

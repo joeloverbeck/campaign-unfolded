@@ -388,10 +388,6 @@ pub enum Lapse {
     /// In free play, its client ended after the scene had ended, as one is expected to:
     /// nothing at the table waits for it.
     EndedAfterTheScene,
-    /// In free play, it waited for the table while it owed a response it had been told
-    /// of: its say in the beat `say`, or other work of its own when `say` is `None`. The
-    /// table answered the wait at once with that work.
-    WaitedOwing { say: Option<u64> },
 }
 
 /// Who controls a seat, for the owner's eyes only.
@@ -461,6 +457,9 @@ pub enum Controller {
         /// In free play, its PC owes its say and has asked the GM a question it waits to
         /// hear answered, so a wait it holds is for that answer.
         for_its_answer: bool,
+        /// In free play, it waited for the table while its seat owed the response it owes
+        /// now, and had been told of: the table answered that wait at once with it.
+        waited_owing: bool,
         silent_seconds: Option<u64>,
     },
 }
@@ -1451,24 +1450,15 @@ pub struct Table {
     log: Log,
     /// Sessions that stopped listening since the owner was last told.
     lapses: Vec<(&'static str, Lapse)>,
-    /// In free play, the response each seat was last told to the owner to owe while its
-    /// session waited: the owner hears once of each, however often the session waits.
-    told_owing: HashMap<&'static str, Owed>,
+    /// In free play, the number of the open work each seat last owed while its session
+    /// waited, which the owner is shown when they ask who holds the beat.
+    waited_owing: HashMap<&'static str, u64>,
     /// The owner's window for the seat they play: [`window`].
     windows: window::Windows,
     /// The sessions whose waits were answered with the end of the scene.
     told_the_end: HashSet<String>,
     /// The sessions whose clients stopped waiting and have not called since.
     stopped_waiting: HashSet<String>,
-}
-
-/// A response a seat owes in free play, as the owner is told of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Owed {
-    /// Its say in the beat of this number.
-    Say(u64),
-    /// Other work of its own, at this revision of the beat.
-    Work(u64),
 }
 
 impl Table {
@@ -1534,7 +1524,7 @@ impl Table {
             clock,
             log: Log::default(),
             lapses: Vec::new(),
-            told_owing: HashMap::new(),
+            waited_owing: HashMap::new(),
             windows: window::Windows::default(),
             told_the_end: HashSet::new(),
             stopped_waiting: HashSet::new(),
@@ -1636,6 +1626,10 @@ impl Table {
                         client,
                         waiting: self.seats.waits(&identity),
                         for_its_answer: self.play.asks_before_its_say(seat),
+                        waited_owing: self
+                            .waited_owing
+                            .get(seat)
+                            .is_some_and(|owed| self.pending_revision(seat) == Some(*owed)),
                         silent_seconds: self
                             .seats
                             .silence(&seat, self.pending_revision(seat), now)
@@ -1703,6 +1697,11 @@ impl Table {
         }
         // A store that cannot be written leaves the work open, for the next request.
         let _ = self.play.stand_in_now();
+        // Every change comes here before anything is answered, so the owner's diagnostics know
+        // where the beat stands when a seat is answered, which no player's answer shows.
+        if let Flow::Beats(beat) = &self.play.flow {
+            self.log.stands(beat.last, beat.owed(self.play.scene));
+        }
         let mut views = HashMap::new();
         let frame = self.seats.frame(
             |reply| reply.hung_up(),
@@ -2138,15 +2137,11 @@ impl Table {
                 }
             }
             // It would wait for nothing but the response it owes. In free play the owner is
-            // told, once for each response, for a seat that waits while it owes its work may
-            // be stuck; the diagnostics count every such wait.
+            // shown so when they ask who holds the beat, for a seat that waits while it owes
+            // its work may be stuck; the diagnostics count every such wait.
             Waiting::Refused(reply) => {
-                if let Flow::Beats(beat) = &self.play.flow {
-                    let say = beat.owes(self.play.scene, seat).then_some(beat.number);
-                    let owed = say.map_or(Owed::Work(beat.revision), Owed::Say);
-                    if self.told_owing.insert(seat, owed) != Some(owed) {
-                        self.lapses.push((seat, Lapse::WaitedOwing { say }));
-                    }
+                if let (Flow::Beats(_), Some(owed)) = (&self.play.flow, &view.pending) {
+                    self.waited_owing.insert(seat, owed.revision);
                 }
                 let _ = self.seats.read(identity, None);
                 let shown = self.shows(identity, view.history.len());
@@ -2506,6 +2501,17 @@ impl Table {
             Flow::Beats(beat) => Some(beat.held(self.play.scene)),
             Flow::Prepared(_) => None,
         }
+    }
+
+    /// In free play, what the PC the owner plays owes the table, in words for them: nothing
+    /// of any other seat's, and nothing when it owes nothing.
+    pub fn owed_by_the_owner(&self) -> Option<String> {
+        let Flow::Beats(beat) = &self.play.flow else {
+            return None;
+        };
+        self.owners_pcs()
+            .into_iter()
+            .find_map(|pc| beat.owed_by(self.play.scene, pc))
     }
 
     /// `caller`'s PC has its say, `say`, in beat `beat`. The table accepts it while that

@@ -8,7 +8,7 @@
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
-use campaign_table::beats::{BeatView, Reply, Stage};
+use campaign_table::beats::{Attempted, PlayersBeat, Reply};
 use campaign_table::{Entry, Kind, Presence, SeatPresence, View};
 use serde_json::{Value, json};
 
@@ -232,13 +232,26 @@ impl Shown {
         self.view.as_ref()
     }
 
+    /// The beat as the table shows it to the PC the window plays.
+    fn players_beat(&self) -> Option<&PlayersBeat> {
+        self.view.as_ref()?.beat.as_ref()?.players()
+    }
+
+    /// The attempt in the last beat to open of the PC the window plays, while the window plays
+    /// it.
+    fn own_attempt(&self) -> Option<&Attempted> {
+        self.players_beat()
+            .filter(|_| self.gone.is_none())?
+            .attempt
+            .as_ref()
+    }
+
     /// Whether the open beat waits for the say of the PC the window plays.
     pub fn owes_say(&self) -> bool {
-        self.view.as_ref().is_some_and(|view| {
-            view.beat
-                .as_ref()
-                .is_some_and(|beat| beat.stage == Stage::Open && beat.owed.contains(&view.pc))
-        })
+        let (Some(view), Some(beat)) = (&self.view, self.players_beat()) else {
+            return false;
+        };
+        !view.ended && beat.said(&view.pc) == Some(false)
     }
 
     /// The PC the window plays.
@@ -246,8 +259,9 @@ impl Shown {
         self.view.as_ref().map_or("", |view| view.pc.as_str())
     }
 
+    /// In free play, the last beat to open, or the first while none has.
     pub fn beat(&self) -> Option<u64> {
-        self.view.as_ref()?.beat.as_ref().map(|beat| beat.number)
+        self.players_beat().map(|beat| beat.number.unwrap_or(1))
     }
 
     /// How many entries the seat's history holds, once the table has sent its view: the
@@ -279,23 +293,10 @@ impl Shown {
     /// Whether the table waits for the PC the window plays to roll the dice or withdraw the
     /// attempt, at a check the GM called on it: the tray takes that choice.
     pub fn awaits_roll(&self) -> bool {
-        let Some(view) = &self.view else {
-            return false;
-        };
-        self.gone.is_none()
-            && view.pending.is_some()
-            && view.beat.as_ref().is_some_and(|beat| {
-                beat.stage == Stage::Resolving
-                    && beat.attempts.iter().any(|attempt| {
-                        attempt.by == view.pc
-                            && !attempt.resolved
-                            && !attempt.withdrawn
-                            && attempt
-                                .check
-                                .as_ref()
-                                .is_some_and(|check| check.roll.is_none())
-                    })
-            })
+        self.view
+            .as_ref()
+            .is_some_and(|view| view.pending.is_some())
+            && self.own_attempt().is_some_and(Attempted::awaits_roll)
     }
 
     fn who(&self, pcs: &[String], speaker: Option<&str>, kind: Kind) -> (String, Who) {
@@ -339,20 +340,27 @@ impl Shown {
 
     /// The rail's seats: the GM, then each PC.
     pub fn rail(&self) -> Vec<Card> {
-        let Some(view) = &self.view else {
+        if self.view.is_none() {
             return Vec::new();
-        };
-        let beat = view.beat.as_ref();
+        }
+        let beat = self.players_beat();
         let over = self.state() == State::Ended;
+        // The GM's card does not change from a beat's opening until the next one's: how far the
+        // GM has come with the beat is not the player's to know.
+        let first_waits = !over && beat.is_some_and(|beat| beat.number.is_none());
         let gm = Card {
             name: GM.to_owned(),
             who: Who::Gm,
             you: false,
-            status: beat.map_or_else(String::new, gm_status),
-            mark: match beat.map(|beat| beat.stage) {
-                Some(Stage::Opening | Stage::Resolving) => Mark::Owed,
-                _ => Mark::None,
+            status: match beat {
+                Some(_) if over => SCENE_ENDED.to_owned(),
+                Some(beat) => beat.number.map_or_else(
+                    || "to open beat 1".to_owned(),
+                    |number| format!("opened beat {number}"),
+                ),
+                None => String::new(),
             },
+            mark: if first_waits { Mark::Owed } else { Mark::None },
             away: None,
         };
         let pcs = self.pcs();
@@ -361,8 +369,8 @@ impl Shown {
             // Once the window no longer plays its seat, it shows the seat as no longer its own.
             let gone = index == 0 && self.gone.is_some();
             let asked = !gone && !over;
-            let said = asked && beat.is_some_and(|beat| beat.said.contains(pc));
-            let owed = asked && beat.is_some_and(|beat| beat.owed.contains(pc));
+            let had = beat.filter(|_| asked).and_then(|beat| beat.said(pc));
+            let (said, owed) = (had == Some(true), had == Some(false));
             cards.push(Card {
                 name: pc.clone(),
                 who: Who::Pc(index),
@@ -584,8 +592,8 @@ impl Shown {
             return Vec::new();
         }
         let mut waiting = Vec::new();
-        if let Some(beat) = &view.beat {
-            waiting.extend(beat_waits(beat));
+        if let Some(beat) = self.players_beat() {
+            waiting.push(self.beat_waits(view, beat));
         }
         if let Some(questions) = &view.questions {
             for question in &questions.waiting {
@@ -598,24 +606,35 @@ impl Shown {
         waiting
     }
 
+    /// What the beat waits for, as far as the PC the window plays can tell. From their say
+    /// until something reaches them it is the others, in the same words whatever those do.
+    fn beat_waits(&self, view: &View, beat: &PlayersBeat) -> String {
+        let pc = &view.pc;
+        if beat.number.is_none() {
+            return "Waiting for the GM to open beat 1.".to_owned();
+        }
+        if beat.said(pc) == Some(false) {
+            let owed = beat.those_who(false);
+            return format!("Waiting for the say of {}.", listed(&owed));
+        }
+        if self.clarification().is_some() {
+            return format!(
+                "Waiting for {pc} to answer the GM\u{2019}s question about the attempt."
+            );
+        }
+        if self.awaits_roll() {
+            return format!("Waiting for {pc} to roll the dice or withdraw the attempt.");
+        }
+        "Waiting for the others.".to_owned()
+    }
+
     /// What the GM asks about the attempt of the PC the window plays, while the answer or the
     /// withdrawal waits for the window's seat: the GM's words and the attempt. Nothing once it
     /// is answered.
     pub fn clarification(&self) -> Option<(String, String)> {
-        let view = self.view.as_ref().filter(|_| self.gone.is_none())?;
-        let beat = view
-            .beat
-            .as_ref()
-            .filter(|beat| beat.stage == Stage::Resolving)?;
-        let own = beat
-            .attempts
-            .iter()
-            .find(|attempt| attempt.by == view.pc && !attempt.resolved && !attempt.withdrawn)?;
         // The table calls no check on an attempt while its clarification waits.
-        let clarification = own
-            .clarification
-            .as_ref()
-            .filter(|clarification| clarification.answer.is_none())?;
+        let own = self.own_attempt().filter(|own| own.awaits_answer())?;
+        let clarification = own.clarification.as_ref()?;
         Some((clarification.asked.clone(), own.attempt.clone()))
     }
 
@@ -741,56 +760,6 @@ pub(crate) fn first_name(pc: &str) -> &str {
 
 /// The status of every seat once the scene has ended, as the study of that moment draws it.
 const SCENE_ENDED: &str = "scene ended";
-
-fn gm_status(beat: &BeatView) -> String {
-    match beat.stage {
-        Stage::Opening => format!("to open beat {}", beat.number),
-        Stage::Open => format!("opened beat {}", beat.number),
-        Stage::Resolving => "resolving the attempts".to_owned(),
-        Stage::Ended => SCENE_ENDED.to_owned(),
-    }
-}
-
-/// What the beat waits for.
-fn beat_waits(beat: &BeatView) -> Vec<String> {
-    match beat.stage {
-        Stage::Opening => vec![format!("Waiting for the GM to open beat {}.", beat.number)],
-        Stage::Open if beat.owed.is_empty() => Vec::new(),
-        Stage::Open => vec![format!("Waiting for the say of {}.", listed(&beat.owed))],
-        Stage::Resolving => {
-            vec![match beat.in_hand() {
-                Some(attempt)
-                    if attempt
-                        .clarification
-                        .as_ref()
-                        .is_some_and(|clarification| clarification.answer.is_none()) =>
-                {
-                    format!(
-                        "Waiting for {} to answer the GM\u{2019}s question about the attempt.",
-                        attempt.by
-                    )
-                }
-                Some(attempt)
-                    if attempt
-                        .check
-                        .as_ref()
-                        .is_some_and(|check| check.roll.is_none()) =>
-                {
-                    format!(
-                        "Waiting for {} to roll the dice or withdraw the attempt.",
-                        attempt.by
-                    )
-                }
-                Some(attempt) => format!(
-                    "Waiting for the GM to resolve {}\u{2019}s attempt.",
-                    attempt.by
-                ),
-                None => "Waiting for the GM to resolve the attempts.".to_owned(),
-            }]
-        }
-        Stage::Ended => Vec::new(),
-    }
-}
 
 /// Names in a list: `A`, `A and B`, `A, B and C`.
 pub fn listed(names: &[String]) -> String {

@@ -40,7 +40,7 @@ use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextEdit, TextReadWr
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button as Pressable, TextInput};
 use bevy::window::RequestRedraw;
-use campaign_table::beats::{QUESTIONS, Stage};
+use campaign_table::beats::QUESTIONS;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -197,20 +197,10 @@ pub struct Had {
     pub beat: Option<u64>,
     pub title: String,
     pub line: Option<String>,
-    /// What the table waits for.
+    /// What the table waits for, as far as the seat is told.
     pub waits: Vec<String>,
-    /// The beat's attempts, in the order they were declared.
-    pub queue: Vec<Queued>,
     /// The beat in which the seat can still ask the GM a question, if it can.
     pub ask: Option<u64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Queued {
-    pub by: String,
-    pub attempt: String,
-    /// Where it stands while the GM resolves the attempts: done, withdrawn or now.
-    pub state: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,18 +218,16 @@ impl Form {
             return Self::Closed;
         };
         let pc = view.pc.clone();
-        let Some(beat) = &view.beat else {
+        let Some(number) = shown.beat() else {
             return Self::Had(Had {
                 pc,
                 beat: None,
                 title: "Waiting for the table".to_owned(),
                 line: None,
                 waits: shown.waiting(),
-                queue: Vec::new(),
                 ask: None,
             });
         };
-        let number = beat.number;
         let of_attempt = OfAttempt::now(shown);
         let asks_in = asks_in(shown);
         let turned = asking.filter(|asking| {
@@ -292,27 +280,6 @@ impl Form {
                 companions,
             });
         }
-        let resolving = beat.stage == Stage::Resolving;
-        let now = beat.in_hand();
-        let queue = beat
-            .attempts
-            .iter()
-            .map(|attempt| Queued {
-                by: attempt.by.clone(),
-                attempt: attempt.attempt.clone(),
-                state: if !resolving {
-                    None
-                } else if attempt.withdrawn {
-                    Some("withdrawn")
-                } else if attempt.resolved {
-                    Some("done")
-                } else if now == Some(attempt) {
-                    Some("now")
-                } else {
-                    None
-                },
-            })
-            .collect();
         if shown.awaits_roll() {
             return Self::Check(Had {
                 pc,
@@ -324,26 +291,22 @@ impl Form {
                         .to_owned(),
                 ),
                 waits: Vec::new(),
-                queue,
                 ask: asks_in,
             });
         }
-        let said = beat.said.contains(&pc);
-        let (title, line) = match beat.stage {
-            Stage::Ended => return Self::Closed,
-            Stage::Opening => (format!("Beat {number} opens next"), None),
-            Stage::Resolving => (
-                "You have had your say".to_owned(),
-                Some("The GM resolves the attempts in the order they were declared.".to_owned()),
-            ),
-            Stage::Open if said => (
+        // The owner's say is had, or no beat has opened. What stands here from the say on is the
+        // same until something reaches their PC or the next beat opens.
+        let opened = asks_in.is_some();
+        let (title, line) = if opened {
+            (
                 "You have had your say".to_owned(),
                 Some(format!(
                     "One say each beat: your next is in beat {}.",
                     number + 1
                 )),
-            ),
-            Stage::Open => ("Waiting".to_owned(), None),
+            )
+        } else {
+            (format!("Beat {number} opens next"), None)
         };
         Self::Had(Had {
             pc,
@@ -351,7 +314,6 @@ impl Form {
             title,
             line,
             waits: shown.waiting(),
-            queue,
             ask: asks_in,
         })
     }
@@ -956,9 +918,6 @@ impl Composer {
                 "beat": had.beat,
                 "line": had.line,
                 "waits": had.waits,
-                "queue": had.queue.iter().map(|queued| json!({
-                    "by": queued.by, "attempt": queued.attempt, "state": queued.state,
-                })).collect::<Vec<_>>(),
                 "ask": had.ask.map(|_| TO_QUESTION),
                 "switch": had.ask.map(|_| SWITCH_KEY),
             }),
@@ -2048,54 +2007,34 @@ impl Drawing<'_> {
                     self.to_question(head, controls);
                 }
             });
-            if let Some(line) = &had.line {
-                self.text(card, NOTE, palette.soft, line);
-            }
-            for wait in &had.waits {
+            // What the table waits for stands first and strongest, with what follows for the
+            // owner beside it, as the board draws them.
+            let mut waits = had.waits.iter();
+            card.spawn(Node {
+                align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: self.px(8),
+                row_gap: self.px(4),
+                ..default()
+            })
+            .with_children(|row| {
+                if let Some(first) = waits.next() {
+                    row.spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: self.px(6),
+                        ..default()
+                    })
+                    .with_children(|first_wait| {
+                        self.image(first_wait, self.marks.waiting.clone(), 11.0);
+                        self.text(first_wait, CHOSEN, palette.ink, first);
+                    });
+                }
+                if let Some(line) = &had.line {
+                    self.text(row, NOTE, palette.soft, line);
+                }
+            });
+            for wait in waits {
                 self.note(card, self.marks.waiting.clone(), wait);
-            }
-            if !had.queue.is_empty() {
-                card.spawn(Node {
-                    flex_wrap: FlexWrap::Wrap,
-                    column_gap: self.px(8),
-                    row_gap: self.px(6),
-                    ..default()
-                })
-                .with_children(|queue| {
-                    for (index, queued) in had.queue.iter().enumerate() {
-                        let now = queued.state == Some("now");
-                        queue
-                            .spawn((
-                                Node {
-                                    align_items: AlignItems::Center,
-                                    column_gap: self.px(8),
-                                    padding: UiRect::axes(self.px(10), self.px(4)),
-                                    border: UiRect::all(self.px(1)),
-                                    border_radius: BorderRadius::all(self.px(6)),
-                                    ..default()
-                                },
-                                BorderColor::all(if now { palette.accent } else { palette.line }),
-                            ))
-                            .with_children(|item| {
-                                self.text(item, CHOSEN, palette.soft, &(index + 1).to_string());
-                                let ink = if now { palette.ink } else { palette.soft };
-                                self.text(
-                                    item,
-                                    OPTION,
-                                    ink,
-                                    &format!(
-                                        "{} \u{2014} {}",
-                                        first_name(&queued.by),
-                                        queued.attempt
-                                    ),
-                                );
-                                if let Some(state) = queued.state {
-                                    let tone = if now { palette.accent } else { palette.soft };
-                                    self.text(item, CHOSEN, tone, state);
-                                }
-                            });
-                    }
-                });
             }
         });
     }
@@ -2123,10 +2062,17 @@ mod tests {
     use crate::table::Heard;
     use bevy::input::keyboard::KeyboardInput;
 
-    /// The window's seat, Ilse, as the table shows it in beat 4 at `stage`, with `said`
-    /// having had their say, `owed` owing it and `attempts` declared.
-    fn shown(stage: &str, said: &[&str], owed: &[&str], attempts: Value, pending: bool) -> Shown {
-        shown_of(view(stage, said, owed, attempts, pending))
+    /// The window's seat, Ilse, as the table shows it in beat 4 with `said` having had their
+    /// say, her attempt `ilse` in it, if any, and something of hers owed when `pending`.
+    fn shown(said: &[&str], ilse: Value, pending: bool) -> Shown {
+        shown_of(view(said, ilse, pending))
+    }
+
+    /// What Ilse is shown of beat `number` with `said` having had their say.
+    fn beat(number: u64, said: &[&str]) -> Value {
+        let party = ["Ilse Varrow", "Garrow Teague", "Maren Esk"]
+            .map(|pc| json!({"name": pc, "said": said.contains(&pc)}));
+        json!({"number": number, "party": party})
     }
 
     /// What `view` shows the window.
@@ -2137,7 +2083,11 @@ mod tests {
     }
 
     /// The view `shown` gives the window.
-    fn view(stage: &str, said: &[&str], owed: &[&str], attempts: Value, pending: bool) -> Value {
+    fn view(said: &[&str], ilse: Value, pending: bool) -> Value {
+        let mut beat = beat(4, said);
+        if !ilse.is_null() {
+            beat["attempt"] = ilse;
+        }
         json!({
             "scene": "The Night at Sallow Mill",
             "pc": "Ilse Varrow",
@@ -2147,7 +2097,7 @@ mod tests {
             "pending": pending.then(|| json!({"revision": 7, "question": "Your say in beat 4: your words, if any, then an attempt or a pass.", "options": []})),
             "ended": false,
             "notes": [],
-            "beat": {"number": 4, "stage": stage, "said": said, "owed": owed, "attempts": attempts},
+            "beat": beat,
             "questions": {"beat": 4, "asked": 0, "waiting": []},
         })
     }
@@ -2166,13 +2116,7 @@ mod tests {
     #[test]
     fn the_say_cannot_be_sent_until_an_attempt_or_a_pass_is_chosen_and_says_who_hears_the_words() {
         let folder = tempfile::tempdir().unwrap();
-        let shown = shown(
-            "open",
-            &["Maren Esk"],
-            &["Ilse Varrow", "Garrow Teague"],
-            json!([]),
-            true,
-        );
+        let shown = shown(&["Maren Esk"], Value::Null, true);
         let form = say_form(&shown);
         assert_eq!(form.companions, ["Garrow Teague", "Maren Esk"]);
         let mut composer = composer(folder.path());
@@ -2235,7 +2179,7 @@ mod tests {
     #[test]
     fn the_window_sends_the_request_a_seat_s_say_tool_sends() {
         let folder = tempfile::tempdir().unwrap();
-        let shown = shown("open", &[], &["Ilse Varrow"], json!([]), true);
+        let shown = shown(&["Garrow Teague", "Maren Esk"], Value::Null, true);
         let form = say_form(&shown);
         let mut composer = composer(folder.path());
         composer.draft = Say {
@@ -2267,7 +2211,7 @@ mod tests {
     #[test]
     fn a_refusal_is_shown_in_the_table_s_words_and_keeps_the_draft_and_an_accepted_say_spends_it() {
         let folder = tempfile::tempdir().unwrap();
-        let shown = shown("open", &[], &["Ilse Varrow"], json!([]), true);
+        let shown = shown(&["Garrow Teague", "Maren Esk"], Value::Null, true);
         let form = say_form(&shown);
         let mut composer = composer(folder.path());
         composer.draft = Say {
@@ -2336,77 +2280,48 @@ mod tests {
     }
 
     fn shown_had() -> Shown {
-        shown(
-            "open",
-            &["Ilse Varrow"],
-            &["Garrow Teague"],
-            json!([]),
-            false,
-        )
+        shown(&["Ilse Varrow", "Maren Esk"], Value::Null, false)
     }
 
     #[test]
-    fn once_the_seat_has_had_its_say_the_composer_says_so_and_what_the_table_waits_for() {
+    fn from_the_say_until_the_next_beat_opens_the_composer_says_that_the_table_waits_for_the_others()
+     {
+        let folder = tempfile::tempdir().unwrap();
         let had = match Form::of(&shown_had(), None) {
             Form::Had(had) => had,
             other => panic!("{other:?}"),
         };
         assert_eq!(had.title, "You have had your say");
+        assert_eq!(had.waits, ["Waiting for the others."]);
         assert_eq!(
             had.line.as_deref(),
             Some("One say each beat: your next is in beat 5.")
         );
-        assert_eq!(had.waits, ["Waiting for the say of Garrow Teague."]);
-
-        let attempts = json!([
-            {"by": "Garrow Teague", "attempt": "Tests the guide rope.", "resolved": true},
-            {"by": "Maren Esk", "attempt": "Bars the stair.", "resolved": false, "withdrawn": true},
-            {"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false},
-            {"by": "Hobb", "attempt": "Waits.", "resolved": false},
-        ]);
-        let resolving = shown(
-            "resolving",
-            &["Garrow Teague", "Maren Esk", "Ilse Varrow"],
-            &[],
-            attempts,
-            false,
-        );
-        let Form::Had(had) = Form::of(&resolving, None) else {
-            panic!("The resolving beat's form");
-        };
+        // The same once every companion has had theirs, while her attempt waits for the GM and
+        // once it is resolved or withdrawn: nothing of it tells how far the others have come.
+        let everyone = &["Garrow Teague", "Ilse Varrow", "Maren Esk"];
+        for later in [
+            shown(everyone, Value::Null, false),
+            resolving(),
+            resolved(),
+            shown(everyone, withdrawn(), false),
+        ] {
+            assert_eq!(Form::of(&later, None), Form::Had(had.clone()));
+        }
+        let report = composer(folder.path()).report(&Form::Had(had), None);
         assert_eq!(
-            had.line.as_deref(),
-            Some("The GM resolves the attempts in the order they were declared.")
-        );
-        let states: Vec<_> = had
-            .queue
-            .iter()
-            .map(|queued| (queued.by.as_str(), queued.state))
-            .collect();
-        assert_eq!(
-            states,
-            [
-                ("Garrow Teague", Some("done")),
-                ("Maren Esk", Some("withdrawn")),
-                ("Ilse Varrow", Some("now")),
-                ("Hobb", None),
-            ]
-        );
-        assert_eq!(
-            had.waits,
-            ["Waiting for the GM to resolve Ilse Varrow\u{2019}s attempt."]
+            report,
+            json!({"form": "had", "title": "You have had your say", "plays": "Ilse Varrow",
+                "beat": 4, "line": "One say each beat: your next is in beat 5.",
+                "waits": ["Waiting for the others."], "ask": "Ask the GM a question",
+                "switch": "Ctrl+G"}),
+            "No list of the beat's attempts"
         );
     }
 
     /// The open beat 4, in which Ilse owes her say and has asked `asked` questions.
     fn asking_shown(asked: u64) -> Shown {
-        let mut view = view(
-            "open",
-            &["Maren Esk"],
-            &["Ilse Varrow", "Garrow Teague"],
-            json!([]),
-            true,
-        );
+        let mut view = view(&["Maren Esk"], Value::Null, true);
         view["questions"] = json!({"beat": 4, "asked": asked, "waiting": []});
         shown_of(view)
     }
@@ -2490,8 +2405,8 @@ mod tests {
         assert_eq!(kept.question, composer.question);
 
         // The next beat opens on the say, unless a question is being written as it opens.
-        let mut next = view("open", &[], &["Ilse Varrow"], json!([]), true);
-        next["beat"]["number"] = json!(5);
+        let mut next = view(&[], Value::Null, true);
+        next["beat"] = beat(5, &[]);
         next["questions"]["beat"] = json!(5);
         let next = shown_of(next);
         assert!(matches!(composer.form(&next), Form::Say(say) if say.beat == 5));
@@ -2597,14 +2512,12 @@ mod tests {
         );
     }
 
-    /// Beat 4 at `stage` once everyone has had their say, with `ilse`'s attempt among others,
-    /// which waits for her when `pending`.
-    fn after_the_says(stage: &str, ilse: Value, pending: bool) -> Shown {
+    /// Beat 4 once everyone has had their say, with Ilse's attempt `ilse`, which waits for her
+    /// when `pending`.
+    fn after_the_says(ilse: Value, pending: bool) -> Shown {
         shown(
-            stage,
             &["Garrow Teague", "Ilse Varrow", "Maren Esk"],
-            &[],
-            json!([{"by": "Garrow Teague", "attempt": "Tests the rope.", "resolved": true}, ilse]),
+            ilse,
             pending,
         )
     }
@@ -2613,29 +2526,33 @@ mod tests {
     fn clarified() -> Shown {
         let ilse = json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
             "clarification": {"asked": "Whether he lies?"}});
-        after_the_says("resolving", ilse, true)
+        after_the_says(ilse, true)
     }
 
     /// Ilse's attempt while a check on it waits for her.
     fn checking() -> Shown {
         let ilse = json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
             "check": {"difficulty": "uncertain", "needs": 8, "risk": "He sees you."}});
-        after_the_says("resolving", ilse, true)
+        after_the_says(ilse, true)
     }
 
     /// Ilse's attempt while the GM resolves it.
     fn resolving() -> Shown {
         let ilse =
             json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false});
-        after_the_says("resolving", ilse, false)
+        after_the_says(ilse, false)
     }
 
-    /// Beat 5 waiting for the GM to open it, when a question still belongs to beat 4.
-    fn next_waits() -> Shown {
-        let mut view = view("opening", &[], &[], json!([]), false);
-        view["beat"]["number"] = json!(5);
-        view["questions"] = json!({"beat": 4, "asked": 2, "waiting": []});
-        shown_of(view)
+    /// Ilse's attempt once the GM has told what follows it, until the next beat opens.
+    fn resolved() -> Shown {
+        let ilse = json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": true});
+        after_the_says(ilse, false)
+    }
+
+    /// Ilse's attempt withdrawn.
+    fn withdrawn() -> Value {
+        json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
+               "withdrawn": true})
     }
 
     #[test]
@@ -2648,7 +2565,7 @@ mod tests {
             (resolving(), "had", "Back to your say"),
             (clarified(), "clarification", "Back to your answer"),
             (checking(), "check", "Back to your check"),
-            (next_waits(), "had", "Back to your say"),
+            (resolved(), "had", "Back to your say"),
         ] {
             let turns_from = composer.form(&seat);
             let report = composer.report(&turns_from, None);
@@ -2666,13 +2583,19 @@ mod tests {
         }
 
         // Before the first beat opens the table takes no question, and none is offered.
-        let mut view = view("opening", &[], &[], json!([]), false);
+        let mut view = view(&[], Value::Null, false);
+        view["beat"].as_object_mut().unwrap().remove("number");
         view["questions"] = json!({"asked": 0, "waiting": []});
         let waiting = shown_of(view);
         let form = composer.form(&waiting);
         assert_eq!(composer.report(&form, None)["ask"], Value::Null);
         composer.switch(&form);
-        assert!(matches!(composer.form(&waiting), Form::Had(_)));
+        let Form::Had(had) = composer.form(&waiting) else {
+            panic!("The first beat waits to open");
+        };
+        assert_eq!(had.title, "Beat 1 opens next");
+        assert_eq!(had.waits, ["Waiting for the GM to open beat 1."]);
+        assert_eq!(had.line, None);
     }
 
     #[test]
@@ -2685,15 +2608,15 @@ mod tests {
         let question = composer.form(&had);
         assert_eq!(
             composer.report(&question, None)["waits"],
-            json!(["Waiting for the say of Garrow Teague."]),
+            json!(["Waiting for the others."]),
             "The question shows what the table waits for, as the say had did"
         );
-        for later in [resolving(), next_waits()] {
+        for later in [resolving(), resolved()] {
             let form = composer.form(&later);
             assert_eq!(question_form(form).beat, 4, "The question stays");
         }
-        let mut next = view("open", &[], &["Ilse Varrow"], json!([]), true);
-        next["beat"]["number"] = json!(5);
+        let mut next = view(&[], Value::Null, true);
+        next["beat"] = beat(5, &[]);
         next["questions"] = json!({"beat": 5, "asked": 0, "waiting": []});
         let next = shown_of(next);
         composer.keep_asking(&next);
@@ -2757,22 +2680,9 @@ mod tests {
     fn the_gm_s_clarification_of_the_seat_s_attempt_takes_its_answer_beside_the_withdrawal() {
         let folder = tempfile::tempdir().unwrap();
         let mut composer = composer(folder.path());
-        let said = ["Garrow Teague", "Ilse Varrow", "Maren Esk"];
         // The table asks Ilse for her answer while the clarification waits, and nothing once
         // it is answered.
-        let clarified = |ilse: Value, pending: bool| {
-            shown(
-                "resolving",
-                &said,
-                &[],
-                json!([
-                    {"by": "Garrow Teague", "attempt": "Tests the rope.", "resolved": true},
-                    ilse,
-                    {"by": "Maren Esk", "attempt": "Bars the stair.", "resolved": false},
-                ]),
-                pending,
-            )
-        };
+        let clarified = after_the_says;
         let asks = "Whether he lies, or what he fears?";
         let asking = clarified(
             json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.",
@@ -2826,8 +2736,7 @@ mod tests {
         composer.settle(&moved);
         assert!(!composer.sending());
 
-        // A check called once it is answered waits for the dice; another's clarification is
-        // not Ilse's.
+        // A check called once it is answered waits for the dice.
         let checked = clarified(
             json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.",
             "resolved": false, "clarification": {"asked": asks, "answer": "Whether he lies."},
@@ -2835,16 +2744,6 @@ mod tests {
             true,
         );
         assert!(matches!(composer.form(&checked), Form::Check(_)));
-        let garrows = shown(
-            "resolving",
-            &said,
-            &[],
-            json!([{"by": "Garrow Teague", "attempt": "Tests the rope.", "resolved": false,
-                    "clarification": {"asked": "Break it, or test it?"}},
-                   {"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false}]),
-            false,
-        );
-        assert!(matches!(composer.form(&garrows), Form::Had(_)));
     }
 
     /// The app of the composer's chord that turns it, with Ilse's say open in beat 4.
@@ -3072,20 +2971,17 @@ mod tests {
             text.value().to_string()
         };
         let said = ["Garrow Teague", "Ilse Varrow", "Maren Esk"];
-        let attempt = json!([{"by": "Ilse Varrow", "attempt": "Reads the ferryman.",
-                              "resolved": false, "check": {"difficulty": "uncertain",
-                              "needs": 8, "risk": "He sees you."}}]);
-        let mut next = view("open", &[], &["Ilse Varrow"], json!([]), true);
-        next["beat"]["number"] = json!(5);
-        let mut ended = view("resolving", &said, &[], json!([]), false);
+        let mut next = view(&[], Value::Null, true);
+        next["beat"] = beat(5, &[]);
+        let mut ended = view(&said, Value::Null, false);
         ended["ended"] = json!(true);
         let mut text = "she ".to_owned();
         let changes = [
-            ("the say had", shown("open", &said, &[], json!([]), false)),
+            ("the say had", shown(&said, Value::Null, false)),
             ("the next beat's opening", shown_of(next)),
             ("the GM's question", clarified_shown(None)),
             ("its answer", clarified_shown(Some("Whether he lies."))),
-            ("a check", shown("resolving", &said, &[], attempt, true)),
+            ("a check", checking()),
             ("the scene's end", shown_of(ended)),
         ];
         let mut before = std::mem::discriminant(&shown_form(&app));
@@ -3141,7 +3037,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<InputFocus>()
             .set(note, FocusCause::Navigated);
-        app.insert_resource(shown("open", &said, &[], json!([]), false));
+        app.insert_resource(shown(&said, Value::Null, false));
         frame(&mut app, keys_typing("lied "));
         frame(&mut app, keys_typing("now "));
         let written = app.world().get::<EditableText>(note).unwrap().value();
@@ -3383,12 +3279,9 @@ mod tests {
         if let Some(answer) = answer {
             clarification["answer"] = json!(answer);
         }
-        shown(
-            "resolving",
-            &["Garrow Teague", "Ilse Varrow", "Maren Esk"],
-            &[],
-            json!([{"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
-                    "clarification": clarification}]),
+        after_the_says(
+            json!({"by": "Ilse Varrow", "attempt": "Reads the ferryman.", "resolved": false,
+                   "clarification": clarification}),
             answer.is_none(),
         )
     }

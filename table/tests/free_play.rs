@@ -271,7 +271,9 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         "{after_one_stood}"
     );
     assert!(
-        closed_before_opening.contains("Beat 1 has closed. Wait for the GM to open beat 2."),
+        closed_before_opening.contains(
+            "You have had your say in beat 1. Each PC has one say in a beat: wait for the next."
+        ),
         "{closed_before_opening}"
     );
     assert!(
@@ -336,7 +338,7 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
     assert!(gm_after.contains(&words_to_maren), "{gm_after}");
     // A third seat sees that the character had their say and what they attempted.
     assert!(
-        garrow_before.contains("Had their say: Maren Esk and Ilse Varrow."),
+        garrow_before.contains("Had their say: Ilse Varrow and Maren Esk."),
         "{garrow_before}"
     );
     assert!(
@@ -470,14 +472,24 @@ fn a_pcs_view_of_a_beat_waiting_for_another_seat_is_the_same_whether_the_owner_o
         ("Maren", &maren_context),
         ("GM", &gm_context),
     ] {
-        assert!(
-            context.contains("Beat 1 is open: each PC present has one say"),
-            "{whose}: {context}"
-        );
-        assert!(
-            context.contains("Had their say: Garrow Teague and Ilse Varrow."),
-            "{whose}: {context}"
-        );
+        // A player whose PC has had their say is told that and no more; the GM is told the
+        // order of the says, and a player the party's.
+        let (stands, had) = match whose {
+            "Ilse" => (
+                "You have had your say in beat 1. The table waits for the others.",
+                "Had their say: Ilse Varrow and Garrow Teague.",
+            ),
+            "Maren" => (
+                "Beat 1 is open: each PC present has one say",
+                "Had their say: Ilse Varrow and Garrow Teague.",
+            ),
+            _ => (
+                "Beat 1 is open: each PC present has one say",
+                "Had their say: Garrow Teague and Ilse Varrow.",
+            ),
+        };
+        assert!(context.contains(stands), "{whose}: {context}");
+        assert!(context.contains(had), "{whose}: {context}");
         assert!(
             context.contains("Say owed: Maren Esk."),
             "{whose}: {context}"
@@ -781,8 +793,12 @@ mod in_hours {
             let work = view["pending"]["question"].as_str().unwrap_or("");
             assert!(work.starts_with("Your say in beat 1"), "{view}");
             assert_eq!(
-                view["beat"]["owed"],
-                json!(["Ilse Varrow", "Maren Esk"]),
+                view["beat"]["party"],
+                json!([
+                    {"name": "Ilse Varrow", "said": false},
+                    {"name": "Garrow Teague", "said": true},
+                    {"name": "Maren Esk", "said": false},
+                ]),
                 "{view}"
             );
         }

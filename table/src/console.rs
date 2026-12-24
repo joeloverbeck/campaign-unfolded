@@ -126,10 +126,9 @@ pub struct Console {
     /// Whether the owner's seat had had its say when they were last shown it, and what
     /// would give its line back.
     had_its_say: Option<Again>,
-    /// In free play, the beat the owner was last shown.
+    /// In free play, the beat the owner was last shown: the last to open, or the first while
+    /// none has.
     beat: Option<u64>,
-    /// In free play, the beat the owner's question belonged to when they were last shown it.
-    asks_in: Option<u64>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
     /// How the owner brings each handed-over seat's session back.
@@ -299,7 +298,6 @@ impl Console {
             revision: None,
             had_its_say: None,
             beat: None,
-            asks_in: None,
             handing: None,
             resumes: HashMap::new(),
             windowing: None,
@@ -344,8 +342,8 @@ impl Console {
     }
 
     /// The owner's notices of seats whose sessions stopped listening since the last, with
-    /// how to bring each back, and of seats whose sessions waited in free play while they
-    /// owed a response: nothing when none did.
+    /// how to bring each back: nothing when none did. That a session waited while its seat
+    /// owes a response, which tells how far the others have come, is shown by `/seats` alone.
     pub fn lapses(&self, table: &mut Table) -> String {
         let lapses = table.lapses();
         let controls = table.controls();
@@ -405,14 +403,6 @@ impl Console {
                     "{who}'s session has ended after the scene ended, as expected. Nothing at \
                      the table waits for it.\n"
                 )),
-                Lapse::WaitedOwing { say: Some(beat) } => out.push_str(&format!(
-                    "{who}'s session waited for the table while its say in beat {beat} is \
-                     owed. The table answered it at once with that say.\n"
-                )),
-                Lapse::WaitedOwing { say: None } => out.push_str(&format!(
-                    "{who}'s session waited for the table while a response of its own is owed. \
-                     The table answered it at once with that response.\n"
-                )),
             }
         }
         out
@@ -459,8 +449,11 @@ impl Console {
         out.push_str(&self.heard(&view));
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
         self.had_its_say = view.had_its_say;
-        self.beat = view.beat.as_ref().map(|beat| beat.number);
-        self.asks_in = view.questions.as_ref().and_then(|questions| questions.beat);
+        // Before the first beat opens, the table says so of what is sent for it.
+        self.beat = view
+            .beat
+            .as_ref()
+            .map(|beat| beat.players().and_then(|beat| beat.number).unwrap_or(1));
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         if table.waits_for_gm() {
@@ -546,9 +539,7 @@ impl Console {
             .filter(|_| !line.is_empty() && !admin.contains(&command))
         {
             if let ("/ask", question) = (command, rest) {
-                // Before the first beat opens there is none to ask in: the table says so.
-                let asks_in = self.asks_in.unwrap_or(beat);
-                return Some(match table.ask_gm(caller, &key, asks_in, question) {
+                return Some(match table.ask_gm(caller, &key, beat, question) {
                     Ok(text) => format!("{text}\n"),
                     Err(refused) => format!("{}\n", refused.0),
                 });
@@ -816,9 +807,10 @@ fn seats(table: &Table) -> String {
                 client,
                 waiting,
                 for_its_answer,
+                waited_owing,
                 silent_seconds,
             } => {
-                let state = match (waiting, silent_seconds) {
+                let mut state = match (waiting, silent_seconds) {
                     (true, _) if for_its_answer => {
                         "waiting for the answer to its question; its say is owed".to_owned()
                     }
@@ -826,6 +818,12 @@ fn seats(table: &Table) -> String {
                     (false, Some(0) | None) => "connected".to_owned(),
                     (false, Some(seconds)) => format!("connected, silent for {seconds}s"),
                 };
+                if waited_owing {
+                    state.push_str(
+                        "; it waited for the table while its response is owed, and was told so \
+                         at once",
+                    );
+                }
                 format!(
                     "handed over{}, held by a session: {state}",
                     client_name(client)

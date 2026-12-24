@@ -12,7 +12,7 @@
 //! say.
 //!
 //! **Sanitized.** A line holds seats, clients, request names, times and counts, and in free
-//! play the beat the answer showed, the PCs whose say it still waited for, and whether a
+//! play the last beat to open, the PCs whose say it still waited for, and whether a
 //! PC's wait was for the answer to its own question while its say was owed. It holds no
 //! words of the fiction, no credential and no session identity: sessions are numbered in
 //! the order they first called. A request's name, and the wait it woke, can show that
@@ -24,7 +24,6 @@
 //! itself, as one missing an argument, never reaches the table either.
 
 use crate::admission::Client;
-use crate::beats::{BeatView, Stage};
 use crate::clock::Clock;
 use crate::render::count;
 use crate::table::{Answer, LATER, LEFT, SUPERSEDED};
@@ -75,17 +74,18 @@ pub struct Call {
     /// it, because the seat had had its say.
     #[serde(default)]
     pub withheld: usize,
-    /// In free play, the last beat the GM had opened when the call was answered, as the
-    /// answer showed it: the beat it showed, or the one before while that beat waited for
-    /// the GM to open it. None when the answer showed no beat.
+    /// In free play, the last beat the GM had opened when the table answered the call with its
+    /// seat's view. None when the answer held no view. Kept before #209, it was read from the
+    /// view, which showed every seat the beat's stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat: Option<u64>,
-    /// In free play, the PCs whose say that beat still waited for, by name, as the answer
-    /// showed them.
+    /// In free play, the PCs whose say that beat still waited for then, by name. A player's
+    /// own answer never holds all of them: the table knows them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub says_owed: Vec<String>,
-    /// Whether the answer showed a beat these diagnostics could not read: then neither the
-    /// beat nor whose say it waited for is known, and the owner's report says so.
+    /// Whether the answer showed a beat these diagnostics could not read, in calls kept before
+    /// #209, when they read it from there: then neither the beat nor whose say it waited for
+    /// is known, and the owner's report says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
     /// In free play, whether this was a wait of a PC that owed its say and had asked the GM
@@ -319,6 +319,9 @@ struct Book {
     sessions: HashMap<String, u64>,
     /// Whose move the table is answering now.
     cause: Option<Cause>,
+    /// In free play, the last beat to open, 0 before the first, and the PCs whose say it
+    /// waits for.
+    stands: Option<(u64, Vec<String>)>,
     /// The request the table is receiving now, by its place in arrival order.
     receiving: Option<u64>,
     arrived: u64,
@@ -336,6 +339,7 @@ impl Log {
             file,
             sessions: HashMap::new(),
             cause: None,
+            stands: None,
             receiving: None,
             arrived: 0,
             withheld: HashMap::new(),
@@ -362,6 +366,14 @@ impl Log {
     pub fn cause(&self, cause: Cause) {
         if let Some(book) = &self.0 {
             book.lock().expect("Not poisoned").cause = Some(cause);
+        }
+    }
+
+    /// In free play, `last` is the last beat to open now, 0 before the first, and it waits for
+    /// the say of the PCs `owed`.
+    pub fn stands(&self, last: u64, owed: Vec<String>) {
+        if let Some(book) = &self.0 {
+            book.lock().expect("Not poisoned").stands = Some((last, owed));
         }
     }
 
@@ -446,17 +458,9 @@ impl Noted {
                 }
                 .to_owned();
                 call.decision = answer["view"]["pending"]["revision"].as_u64();
-                // The beat as the table shows it to every seat, read as the table wrote it.
-                match serde_json::from_value::<Option<BeatView>>(answer["view"]["beat"].clone()) {
-                    Ok(Some(beat)) => {
-                        call.beat = Some(match beat.stage {
-                            Stage::Opening => beat.number.saturating_sub(1).max(1),
-                            _ => beat.number,
-                        });
-                        call.says_owed = beat.owed;
-                    }
-                    Ok(None) => {}
-                    Err(_) => call.unread = true,
+                if let (Some((last, owed)), false) = (&book.stands, answer["view"].is_null()) {
+                    call.beat = Some((*last).max(1));
+                    call.says_owed.clone_from(owed);
                 }
                 if status == outcome::WOKEN {
                     call.new = answer["new"].as_array().map_or(0, Vec::len);
@@ -766,11 +770,15 @@ mod tests {
         assert_eq!(minutes(30 * 60_000), "30 minutes");
     }
 
-    /// What the diagnostics keep of one wait the table answered with `answer`.
-    fn kept(answer: &Value) -> super::Call {
+    /// What the diagnostics keep of one wait the table answered with `answer`, while the beat
+    /// stands as `stands` says.
+    fn kept(stands: Option<(u64, &[&str])>, answer: &Value) -> super::Call {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("waits.jsonl");
         let log = Log::open(&path).unwrap();
+        if let Some((last, owed)) = stands {
+            log.stands(last, owed.iter().map(|&pc| pc.to_owned()).collect());
+        }
         let asked = Asked {
             seat: "garrow",
             client: None,
@@ -790,27 +798,26 @@ mod tests {
     }
 
     #[test]
-    fn a_beat_the_diagnostics_cannot_read_is_marked_unread_rather_than_owing_no_one() {
-        let beat = json!({"number": 2, "stage": "open", "said": ["Ilse Varrow"],
-            "owed": ["Garrow Teague", "Maren Esk"], "attempts": []});
-        let mut renamed = beat.clone();
-        renamed["owing"] = renamed["owed"].take();
-        renamed.as_object_mut().unwrap().remove("owed");
-        let woken = |beat: Value| json!({"status": "woken", "new": [], "view": {"beat": beat}});
+    fn a_call_keeps_whose_say_the_beat_waits_for_though_its_answer_does_not_hold_it() {
+        let owed = ["Garrow Teague", "Maren Esk"];
+        let woken = json!({"status": "woken", "new": [], "view": {"beat": {"number": 2}}});
 
-        let read = kept(&woken(beat));
-        let unread = kept(&woken(renamed));
-        let no_beat = kept(&json!({"status": "woken", "new": [], "view": {}}));
+        let open = kept(Some((2, &owed)), &woken);
+        let first = kept(Some((0, &[])), &woken);
+        let no_view = kept(Some((2, &owed)), &json!({"status": "left"}));
+        let prepared = kept(None, &woken);
 
-        assert_eq!(read.beat, Some(2));
-        assert_eq!(read.says_owed, ["Garrow Teague", "Maren Esk"]);
-        assert!(!read.unread);
-        assert_eq!(unread.beat, None);
-        assert!(unread.says_owed.is_empty());
+        assert_eq!(open.beat, Some(2));
+        assert_eq!(open.says_owed, owed);
+        assert_eq!(first.beat, Some(1), "Before the first beat opens");
+        for call in [&no_view, &prepared] {
+            assert_eq!(call.beat, None);
+            assert!(call.says_owed.is_empty());
+        }
         assert!(
-            unread.unread,
-            "A beat with no `owed` was read as owing no one"
+            [&open, &first, &no_view, &prepared]
+                .iter()
+                .all(|it| !it.unread)
         );
-        assert_eq!((no_beat.beat, no_beat.unread), (None, false));
     }
 }
