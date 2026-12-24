@@ -36,7 +36,8 @@ pub const SUCCEEDS: u64 = 1;
 pub const FAILS: u64 = 7;
 
 /// A table of the public scene of free play whose every seat a session holds, or every seat
-/// but the one the owner plays in the window.
+/// but the one the owner plays in the window. Each PC's rolls come from seeds of its own, of
+/// which Garrow's first is the `seed` it is made with.
 pub struct Scene {
     pub table: Table,
     sessions: HashMap<&'static str, String>,
@@ -55,7 +56,11 @@ impl Scene {
 
     fn seated(store: &Path, seed: u64, window: Option<&'static str>) -> Self {
         let mut scene = Self {
-            table: opened(store).with_dice(Dice::named([seed])),
+            table: opened(store).with_dice(Dice::named([
+                ("garrow", [seed, SUCCEEDS]),
+                ("maren", [SUCCEEDS, FAILS]),
+                ("ilse", [SUCCEEDS, FAILS]),
+            ])),
             sessions: HashMap::new(),
             window,
         };
@@ -121,7 +126,12 @@ impl Scene {
     }
 
     pub fn opens(&mut self, beat: u64, words: &str) {
-        self.does("gm", "open_beat", opening(beat, &[narration(words)]));
+        self.opens_with(beat, &[narration(words)]);
+    }
+
+    /// The GM opens beat `beat` with `parts`: what it tells and who goes where, in order.
+    pub fn opens_with(&mut self, beat: u64, parts: &[Value]) {
+        self.does("gm", "open_beat", opening(beat, parts));
     }
 
     pub fn resolves(&mut self, pc: &str, words: &str) {

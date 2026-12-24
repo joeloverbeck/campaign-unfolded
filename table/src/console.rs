@@ -19,8 +19,8 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
 
 const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
                             say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
-                            `/tell NAME` to say the words privately to one companion (the GM \
-                            hears them too). Before your say and after it, until the next beat \
+                            `/tell NAME` to say the words privately to one companion who is with \
+                            your PC (the GM hears them too). Before your say and after it, until the next beat \
                             opens, `/ask QUESTION` asks the GM a question out of character, \
                             which only you and the GM see; it is not your say, and you have \
                             three in each beat. When the GM \
@@ -771,11 +771,13 @@ fn joined(words: &[&str]) -> Option<String> {
 }
 
 /// The companion `named` begins with, by full or first name as the seat hears them, and
-/// the words that follow.
+/// the words that follow. One who is elsewhere is found too, for the table to say so.
 fn companion(table: &Table, seat: &str, named: &str) -> Option<(String, String)> {
     let view = table.view(Caller::Owner { seat }).ok()?;
     let lower = named.to_lowercase();
-    view.hearers.iter().find_map(|name| {
+    let beat = view.beat.as_ref().and_then(|beat| beat.players());
+    let elsewhere = beat.map(|beat| beat.elsewhere()).unwrap_or_default();
+    view.hearers.iter().chain(&elsewhere).find_map(|name| {
         let first = name.split_whitespace().next().unwrap_or(name);
         [name.as_str(), first].into_iter().find_map(|called| {
             let rest = lower.strip_prefix(&called.to_lowercase())?;

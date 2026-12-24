@@ -13,7 +13,7 @@
 //! If the operating system gives no seed, nothing is rolled.
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex};
 use unfolded_random::{SeededRandom, fresh_seed};
@@ -137,7 +137,10 @@ pub struct Roll {
 
 /// Where the table's dice get their seeds.
 #[derive(Clone, Debug, Default)]
-pub struct Dice(Option<Arc<Mutex<VecDeque<u64>>>>);
+pub struct Dice(Option<Arc<Mutex<SeedsOfEach>>>);
+
+/// The seeds named for each PC's rolls, by its seat.
+type SeedsOfEach = HashMap<&'static str, VecDeque<u64>>;
 
 impl Dice {
     /// A fresh seed from the operating system for each roll: the owner's table.
@@ -145,22 +148,28 @@ impl Dice {
         Self(None)
     }
 
-    /// Seeds named in advance, for the repository's tests alone, as a manual clock is:
-    /// each roll takes the next of `seeds`. When none is left, a roll finds no seed, as
-    /// when the operating system gives none.
-    pub fn named(seeds: impl IntoIterator<Item = u64>) -> Self {
-        Self(Some(Arc::new(Mutex::new(seeds.into_iter().collect()))))
+    /// Seeds named in advance, for the repository's tests alone, as a manual clock is: `seeds`
+    /// holds a list for each PC's seat, and each roll for a PC takes the next of its own, so
+    /// that nobody else's roll changes it. When none is left, a roll finds no seed, as when the
+    /// operating system gives none.
+    pub fn named<Seeds: IntoIterator<Item = u64>>(
+        seeds: impl IntoIterator<Item = (&'static str, Seeds)>,
+    ) -> Self {
+        let seeds = seeds.into_iter();
+        let seeds = seeds.map(|(seat, seeds)| (seat, seeds.into_iter().collect()));
+        Self(Some(Arc::new(Mutex::new(seeds.collect()))))
     }
 
-    /// Two six-sided dice from one fresh seed, drawn in order from one generator, or why
-    /// there was no seed to draw them from.
-    pub(crate) fn roll(&self) -> io::Result<[u8; 2]> {
+    /// Two six-sided dice for the PC `seat` from one fresh seed, drawn in order from one
+    /// generator, or why there was no seed to draw them from.
+    pub(crate) fn roll(&self, seat: &str) -> io::Result<[u8; 2]> {
         let seed = match &self.0 {
             None => fresh_seed()?,
             Some(named) => named
                 .lock()
                 .expect("Not poisoned")
-                .pop_front()
+                .get_mut(seat)
+                .and_then(VecDeque::pop_front)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no named seed is left"))?,
         };
         let mut random = SeededRandom::new(seed);

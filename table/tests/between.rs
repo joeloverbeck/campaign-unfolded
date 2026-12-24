@@ -14,12 +14,14 @@ use serde_json::{Value, json};
 use std::path::Path;
 use support::free::{narration, opening, outcome};
 
-/// The history of `view` as the test writes it: who, what kind, to whom, and the words.
+/// The history of `view` as the test writes it: who, what kind, to whom, and the words. That
+/// everyone went to the one place this file plays in, which the GM is shown, is left out.
 fn told(view: &Value) -> Vec<String> {
     let text = |value: &Value| value.as_str().unwrap_or("-").to_owned();
     let history = view["history"].as_array().unwrap();
     history
         .iter()
+        .filter(|entry| entry["kind"] != "goes")
         .map(|entry| {
             let [speaker, kind, to, words] =
                 ["speaker", "kind", "to", "text"].map(|field| text(&entry[field]));

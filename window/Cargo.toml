@@ -32,6 +32,7 @@ skrifa = "=0.44.0"
 [dev-dependencies]
 # The window's pictures, compared pixel for pixel.
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
 sha2 = "0.10"
 tempfile = "3"
 # The window's tests drive its held seat as an agent does.

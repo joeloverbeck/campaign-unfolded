@@ -1,25 +1,31 @@
 //! Free play's beats, as the table holds them: one beat at a time, at one stage
 //! (docs/foundation/time-and-recovery.md, PACE-10 to PACE-13, in the glossary's words).
 //!
-//! **The beat.** The GM opens a beat, with narration and any non-player character's
-//! speech in order. The first beat needs narration, and so does one after a beat in which
-//! an attempt stood. The beat is then open until its last say: each PC present has one,
-//! in any order. Then the GM resolves the beat's attempts one at a time, in the order
-//! they were declared, and when none is left it opens the next beat.
+//! **The beat.** The GM opens a beat with one list: what it tells and who goes where, in
+//! order ([`Part`]). The first beat puts every PC in a place, needs narration and tells each
+//! PC something. A later one may tell some PCs nothing, or nobody anything, when nothing
+//! changed for them (PACE-10, PACE-18). The beat is then open until its last say: each PC in
+//! the scene has one, wherever they are, in any order. Then the GM resolves the beat's
+//! attempts one at a time, in the order they were declared, each with such a list, which
+//! must reach the PC who made the attempt. When none is left it opens the next beat.
 //!
-//! **The say.** One request: the PC's words, if any, heard by everyone present or by one
-//! named companion and the GM, then an attempt, which everyone present sees, or a pass,
-//! which only the GM is told. It names the beat it belongs to, and the table accepts it
-//! while that beat is open and the PC has not had their say, whatever arrived since its
-//! seat last looked.
+//! **Places.** [`crate::places`] holds where each PC is, and decides who is told each entry.
+//! A passage reaches whoever is in its place at that point of the list. A PC who attempts to
+//! leave is there until the GM says in such a list where they go.
+//!
+//! **The say.** One request: the PC's words, if any, heard by everyone in the same place or
+//! by one companion there, and by the GM, then an attempt, which everyone in the same place
+//! sees, or a pass, which only the GM is told. It names the beat it belongs to, and the table
+//! accepts it while that beat is open and the PC has not had their say, whatever arrived
+//! since its seat last looked.
 //!
 //! **Between a player and the GM.** A question, its answer, a clarification, its answer, a
 //! check, its roll, a withdrawal and a pass reach that player and the GM alone
-//! ([`between`]), and nothing tells another seat that something was left out.
+//! ([`Told::Between`]), and nothing tells another seat that something was left out.
 //!
 //! **What a player can tell of the beat.** The GM's seat is shown the whole of it. A player's
-//! is shown the last beat to open, whether its PC and each companion have had their say in it,
-//! and its own attempt ([`PlayersBeat`]). The beat stays so until the next one opens: whether
+//! is shown its place, the last beat to open, whether its PC and each companion there have had
+//! their say in it, who is elsewhere, and its own attempt ([`PlayersBeat`]). The beat stays so until the next one opens: whether
 //! others owe a say, the GM resolves the attempts or the next beat waits to open cannot be
 //! told from it, nor from what a request that comes too late, too early or for nothing is
 //! refused with. So the says of the last beat to open are kept until the next one opens
@@ -62,6 +68,7 @@
 //! the beat where it was.
 
 use crate::check::{Check, Difficulty};
+use crate::places::{Places, Readers, Told};
 use crate::render::list;
 use crate::scene::{GM, GM_NAME, Scene};
 use crate::store::Event;
@@ -74,7 +81,7 @@ use serde::{Deserialize, Serialize};
 pub enum Stage {
     /// The beat waits for the GM to open it.
     Opening,
-    /// The beat is open: the PCs present have their say.
+    /// The beat is open: the PCs have their say.
     Open,
     /// Every PC has had their say, and the GM resolves the attempts.
     Resolving,
@@ -107,12 +114,23 @@ pub(crate) struct Said {
     pub declared: u64,
     /// What the PC attempts, or `None` for a pass.
     pub attempt: Option<String>,
+    /// Where the attempt began, and who saw it begin.
+    pub began: Began,
     /// Where its attempt stands.
     pub standing: Standing,
     /// The GM's one clarification of its attempt, with the player's answer once given.
     pub clarification: Option<Clarification>,
     /// The check the GM called on its attempt, with the roll once made.
     pub check: Option<Check>,
+}
+
+/// Where an attempt began and who saw it begin, as its entry in the record says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Began {
+    /// The place, or `None` where the PCs were together in no named one.
+    pub place: Option<String>,
+    /// The seats that were told it.
+    pub seen: Vec<String>,
 }
 
 /// Where a say's attempt stands.
@@ -259,6 +277,8 @@ pub(crate) struct Beat {
     pub questions: Vec<Question>,
     /// How many questions have been asked in the scene.
     pub asked: u64,
+    /// Where each PC is.
+    pub places: Places,
 }
 
 impl Beat {
@@ -272,6 +292,7 @@ impl Beat {
             says: Vec::new(),
             questions: Vec::new(),
             asked: 0,
+            places: Places::default(),
         }
     }
 
@@ -464,15 +485,8 @@ impl Beat {
         }
     }
 
-    /// The GM opens beat `number` with `parts`. `stood` says whether an attempt stood in
-    /// the beat before it.
-    pub fn open(
-        &self,
-        scene: &Scene,
-        number: u64,
-        parts: &[Part],
-        stood: bool,
-    ) -> Result<Next, String> {
+    /// The GM opens beat `number` with `parts`: what it tells and who goes where, in order.
+    pub fn open(&self, scene: &Scene, number: u64, parts: &[Part]) -> Result<Next, String> {
         match self.stage {
             Stage::Ended => return Err(SCENE_ENDED.to_owned()),
             Stage::Open => {
@@ -496,29 +510,46 @@ impl Beat {
         if number != self.number {
             return Err(format!("Beat {} is the one to open.", self.number));
         }
-        let parts = told(scene, parts)?;
-        let narrated = parts.iter().any(|part| part.speaker.is_none());
-        if !narrated && self.number == 1 {
-            return Err(
-                "The first beat opens with narration: tell the scene before anyone \
-                        has their say."
-                    .to_owned(),
-            );
-        }
-        if !narrated && stood {
+        let told = self.tell(scene, parts, None)?;
+        let unplaced = told.places.unplaced(scene);
+        if !unplaced.is_empty() {
             return Err(format!(
-                "An attempt stood in beat {}: open beat {} with narration of what follows.",
-                self.number - 1,
-                self.number
+                "Say where each PC is as beat {number} opens: {} {} in no named place yet.",
+                list(&unplaced),
+                if unplaced.len() == 1 { "is" } else { "are" }
             ));
         }
-        let mut events = vec![event(scene, Kind::Opening, self.number, None, "")];
-        events.extend(
-            parts
-                .iter()
-                .map(|part| part.event(scene, self.number, None)),
+        if self.number == 1 {
+            if !told.events.iter().any(|told| told.kind == Kind::Narration) {
+                return Err(
+                    "The first beat opens with narration: tell the scene before anyone \
+                            has their say."
+                        .to_owned(),
+                );
+            }
+            let left_out = scene.pcs.iter().filter(|pc| !told.reaches(pc.id));
+            let left_out: Vec<String> = left_out.map(|pc| pc.name.to_owned()).collect();
+            if !left_out.is_empty() {
+                return Err(format!(
+                    "The first beat's opening tells each PC something, and nothing in this one \
+                     is for {}. {}",
+                    list(&left_out),
+                    told.places.in_words(scene)
+                ));
+            }
+        }
+        let opens = event(
+            &told.places,
+            scene,
+            Told::Opening,
+            Kind::Opening,
+            self.number,
+            "",
         );
+        let mut events = vec![opens];
+        events.extend(told.events);
         let mut beat = self.moved();
+        beat.places = told.places;
         beat.stage = Stage::Open;
         beat.last = self.number;
         beat.says = Vec::new();
@@ -539,8 +570,69 @@ impl Beat {
         })
     }
 
+    /// What the GM tells and who goes where, `parts`, worked out one after the other: each
+    /// passage goes to whoever it is for at that point of the list. Or why the list cannot be
+    /// told. `resolves` is the seat whose attempt it is the outcome of, if it is one.
+    fn tell(
+        &self,
+        scene: &Scene,
+        parts: &[Part],
+        resolves: Option<&'static str>,
+    ) -> Result<Telling, String> {
+        let mut places = self.places.clone();
+        let mut events = Vec::new();
+        for part in parts {
+            match part {
+                Part::Goes(goes) => {
+                    // Until the GM opens the next beat of a table from before places, saying
+                    // where everyone is, nobody is apart from the others.
+                    if resolves.is_some() && !places.unplaced(scene).is_empty() {
+                        return Err(
+                            "The PCs are in no named place yet: say who goes where when \
+                                    you open the next beat."
+                                .to_owned(),
+                        );
+                    }
+                    let (pcs, place) = goes.read(scene, &places)?;
+                    for pc in pcs {
+                        if places.of(pc) == Some(place.as_str()) {
+                            continue;
+                        }
+                        places.puts(pc, place.clone());
+                        events.push(Event {
+                            speaker: Some(pc.to_owned()),
+                            resolves: resolves.map(str::to_owned),
+                            ..event(&places, scene, Told::Goes(pc), Kind::Goes, self.number, "")
+                        });
+                    }
+                }
+                Part::Passage(passage) => {
+                    let (words, npc) = passage.read(scene)?;
+                    let readers = passage.readers(scene, &places)?;
+                    let kind = if npc.is_some() {
+                        Kind::Speech
+                    } else {
+                        Kind::Narration
+                    };
+                    let told = Told::Passage(&readers);
+                    events.push(Event {
+                        npc,
+                        resolves: resolves.map(str::to_owned),
+                        ..event(&places, scene, told, kind, self.number, words)
+                    });
+                }
+            }
+        }
+        Ok(Telling { events, places })
+    }
+
+    /// An entry of `kind` in beat `beat` that is told to whoever `told` says, as the PCs stand.
+    fn event(&self, scene: &Scene, told: Told, kind: Kind, beat: u64, text: &str) -> Event {
+        event(&self.places, scene, told, kind, beat, text)
+    }
+
     /// The PC `seat` has `say` in beat `number`. `companion` finds the companion its words
-    /// are said to privately.
+    /// are said to privately, wherever that companion is.
     pub fn say(
         &self,
         scene: &Scene,
@@ -581,14 +673,37 @@ impl Beat {
             (Some(to), Some(_)) => Some(companion(to)?),
             (None, _) => None,
         };
+        let beside: Vec<String> = self
+            .places
+            .beside(scene, seat)
+            .iter()
+            .map(|pc| pc.name.to_owned())
+            .collect();
+        if let Some(to) = to.map(|to| name(scene, to))
+            && !beside.iter().any(|with| with == to)
+        {
+            let with = if beside.is_empty() {
+                "nobody is with you".to_owned()
+            } else {
+                format!("with you: {}", list(&beside))
+            };
+            return Err(format!(
+                "{to} is elsewhere. You say words privately only to a companion who is with you, \
+                 and {with}."
+            ));
+        }
+        // Whoever hears words aloud and sees an attempt: those who are there, and the GM.
+        let there: Vec<String> = beside
+            .into_iter()
+            .chain(std::iter::once(GM_NAME.to_owned()))
+            .collect();
         let mut events = Vec::new();
         let heard = match (words, to) {
             (Some(words), Some(to)) => {
-                let audience = vec![seat.to_owned(), to.to_owned(), GM.to_owned()];
+                let whisper = Told::Whisper { by: seat, to };
                 events.push(Event {
                     speaker: Some(seat.to_owned()),
-                    audience,
-                    ..event(scene, Kind::Words, self.number, None, words)
+                    ..self.event(scene, whisper, Kind::Words, self.number, words)
                 });
                 format!(
                     " Your words were heard privately by {} and {GM_NAME}.",
@@ -598,28 +713,37 @@ impl Beat {
             (Some(words), None) => {
                 events.push(Event {
                     speaker: Some(seat.to_owned()),
-                    ..event(scene, Kind::Words, self.number, None, words)
+                    ..self.event(scene, Told::Aloud(seat), Kind::Words, self.number, words)
                 });
-                let hearers: Vec<String> = scene
-                    .pcs
-                    .iter()
-                    .filter(|other| other.id != seat)
-                    .map(|other| other.name.to_owned())
-                    .chain(std::iter::once(GM_NAME.to_owned()))
-                    .collect();
-                format!(" Your words were heard by {}.", list(&hearers))
+                format!(" Your words were heard by {}.", list(&there))
             }
             (None, _) => String::new(),
         };
         let (seen, told) = match &attempt {
             Some(attempt) => (
-                "Everyone present sees your attempt.",
-                event(scene, Kind::Attempt, self.number, None, attempt),
+                match there.as_slice() {
+                    [gm] => format!("Only {gm} sees your attempt."),
+                    there => format!("Your attempt is seen by {}.", list(there)),
+                },
+                self.event(
+                    scene,
+                    Told::Attempt(seat),
+                    Kind::Attempt,
+                    self.number,
+                    attempt,
+                ),
             ),
             None => (
-                "Only the GM is told that you pass.",
-                between(seat, Kind::Pass, self.number, ""),
+                "Only the GM is told that you pass.".to_owned(),
+                self.event(scene, Told::Between(seat), Kind::Pass, self.number, ""),
             ),
+        };
+        let began = match attempt {
+            Some(_) => Began {
+                place: told.place.clone(),
+                seen: told.audience.clone(),
+            },
+            None => Began::default(),
         };
         events.push(Event {
             speaker: Some(seat.to_owned()),
@@ -629,6 +753,7 @@ impl Beat {
             seat,
             declared: self.says.len() as u64 + 1,
             attempt: attempt.map(str::to_owned),
+            began,
             standing: Standing::Declared,
             clarification: None,
             check: None,
@@ -725,7 +850,7 @@ impl Beat {
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
             question: Some(question.number),
-            ..between(seat, Kind::Question, beat, words)
+            ..self.event(scene, Told::Between(seat), Kind::Question, beat, words)
         }];
         let mut next = self.clone();
         next.asked = question.number;
@@ -792,7 +917,13 @@ impl Beat {
         let events = vec![Event {
             question: Some(number),
             reply: Some(reply),
-            ..between(question.seat, Kind::Answer, question.beat, words)
+            ..self.event(
+                scene,
+                Told::Between(question.seat),
+                Kind::Answer,
+                question.beat,
+                words,
+            )
         }];
         let mut beat = self.clone();
         for asked in &mut beat.questions {
@@ -950,7 +1081,13 @@ impl Beat {
         let seat = in_hand.seat;
         let events = vec![Event {
             resolves: Some(seat.to_owned()),
-            ..between(seat, Kind::Clarification, self.number, &words)
+            ..self.event(
+                scene,
+                Told::Between(seat),
+                Kind::Clarification,
+                self.number,
+                &words,
+            )
         }];
         let asked = Said {
             clarification: Some(Clarification {
@@ -1011,7 +1148,7 @@ impl Beat {
         let seat = in_hand.seat;
         let events = vec![Event {
             resolves: Some(seat.to_owned()),
-            ..between(seat, Kind::Check, self.number, risk)
+            ..self.event(scene, Told::Between(seat), Kind::Check, self.number, risk)
         }];
         let answer = format!(
             "You called a check on {named}'s attempt: {}. The table waits for {named} to roll \
@@ -1091,7 +1228,7 @@ impl Beat {
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
             resolves: Some(seat.to_owned()),
-            ..between(seat, Kind::Roll, self.number, "")
+            ..self.event(scene, Told::Between(seat), Kind::Roll, self.number, "")
         }];
         let made = Said {
             check: Some(check),
@@ -1132,7 +1269,13 @@ impl Beat {
             .to_owned();
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
-            ..between(seat, Kind::Clarified, self.number, &words)
+            ..self.event(
+                scene,
+                Told::Between(seat),
+                Kind::Clarified,
+                self.number,
+                &words,
+            )
         }];
         let answered = Said {
             clarification: said
@@ -1174,7 +1317,13 @@ impl Beat {
         let attempt = said.attempt.as_deref().unwrap_or_default();
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
-            ..between(seat, Kind::Withdrawal, self.number, attempt)
+            ..self.event(
+                scene,
+                Told::Between(seat),
+                Kind::Withdrawal,
+                self.number,
+                attempt,
+            )
         }];
         let withdrawn = Said {
             standing: Standing::Withdrawn,
@@ -1265,26 +1414,46 @@ impl Beat {
             return Err(format!("{} Resolve it after that.", awaited.waits(named)));
         }
         let seat = in_hand.seat;
-        let parts = told(scene, parts)?;
         if parts.is_empty() {
             return Err(
                 "Tell what follows the attempt: an outcome has at least one part.".to_owned(),
             );
         }
+        let told = self.tell(scene, parts, Some(seat))?;
+        if !told.reaches(seat) {
+            return Err(format!(
+                "Tell {named} what follows the attempt: nothing in this outcome is for them. {}",
+                told.places.in_words(scene)
+            ));
+        }
+        let began = &in_hand.began;
+        // Whom the GM told what follows in the place where the attempt began.
+        let there = told.events.iter().filter(|passage| {
+            passage.kind != Kind::Goes
+                && Places::told_where_it_began(
+                    scene,
+                    began.place.as_deref(),
+                    passage.place.as_deref(),
+                    &passage.audience,
+                )
+        });
+        let reached: Vec<String> = there.flat_map(|passage| passage.audience.clone()).collect();
+        let outcome = Told::Outcome {
+            by: seat,
+            saw: &began.seen,
+            reached: &reached,
+        };
         let mut events = vec![Event {
             resolves: Some(seat.to_owned()),
-            ..event(scene, Kind::Outcome, self.number, None, "")
+            ..self.event(scene, outcome, Kind::Outcome, self.number, "")
         }];
-        events.extend(
-            parts
-                .iter()
-                .map(|part| part.event(scene, self.number, Some(seat))),
-        );
+        events.extend(told.events);
         let resolved = Said {
             standing: Standing::Resolved,
             ..in_hand.clone()
         };
         let mut beat = self.moved().with(&resolved);
+        beat.places = told.places;
         let answer = match beat.in_hand() {
             Some(next) => format!(
                 "{named}'s attempt is resolved. Resolve {}'s attempt next.",
@@ -1313,14 +1482,17 @@ impl Beat {
     /// last to open, as its player can tell where it stands.
     pub fn shown_to(&self, scene: &Scene, seat: &str) -> BeatView {
         if seat != GM {
+            let beside = self.places.beside(scene, seat);
+            let here = |pc: &str| pc == seat || beside.iter().any(|with| with.id == pc);
             return BeatView::Players(PlayersBeat {
                 number: (self.last > 0).then_some(self.last),
+                place: self.places.of(seat).map(str::to_owned),
                 party: scene
                     .pcs
                     .iter()
-                    .map(|pc| Present {
+                    .map(|pc| Companion {
                         name: pc.name.to_owned(),
-                        said: self.said(pc.id).is_some(),
+                        said: here(pc.id).then(|| self.said(pc.id).is_some()),
                     })
                     .collect(),
                 attempt: self.said(seat).and_then(|said| said.shown(scene)),
@@ -1341,6 +1513,7 @@ impl Beat {
                 .collect(),
             owed: self.owed(scene),
             attempts: says.iter().filter_map(|said| said.shown(scene)).collect(),
+            places: self.places.each(scene),
         })
     }
 
@@ -1352,6 +1525,21 @@ impl Beat {
             }
         }
         self
+    }
+}
+
+/// What a list of the GM's tells, and where it leaves each PC.
+struct Telling {
+    /// Its passages and who goes where, in the list's order.
+    events: Vec<Event>,
+    places: Places,
+}
+
+impl Telling {
+    /// Whether one of its passages is for the PC `seat`.
+    fn reaches(&self, seat: &str) -> bool {
+        let mut readers = self.events.iter().flat_map(|event| &event.audience);
+        readers.any(|reader| reader == seat)
     }
 }
 
@@ -1390,28 +1578,12 @@ fn filled(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
 }
 
-/// An event of `kind` in beat `beat` that everyone present receives: the GM's, or the
-/// table's, unless a PC's `speaker` is set.
-fn event(scene: &Scene, kind: Kind, beat: u64, npc: Option<&str>, text: &str) -> Event {
+/// An event of `kind` in beat `beat` that is told to whoever `told` says, while the PCs are in
+/// `places`: the GM's, or the table's, unless a PC's `speaker` is set.
+fn event(places: &Places, scene: &Scene, told: Told, kind: Kind, beat: u64, text: &str) -> Event {
     Event {
         speaker: None,
-        audience: scene.seats().map(|seat| seat.id.to_owned()).collect(),
-        text: text.trim().to_owned(),
-        kind,
-        beat: Some(beat),
-        npc: npc.map(str::to_owned),
-        resolves: None,
-        question: None,
-        reply: None,
-    }
-}
-
-/// An event of `kind` in beat `beat` that stays between the player of the PC `seat` and the
-/// GM: no other seat receives it, or is told that there was one.
-fn between(seat: &str, kind: Kind, beat: u64, text: &str) -> Event {
-    Event {
-        speaker: None,
-        audience: vec![seat.to_owned(), GM.to_owned()],
+        audience: places.told(scene, told),
         text: text.trim().to_owned(),
         kind,
         beat: Some(beat),
@@ -1419,57 +1591,131 @@ fn between(seat: &str, kind: Kind, beat: u64, text: &str) -> Event {
         resolves: None,
         question: None,
         reply: None,
+        place: places.at(told),
     }
 }
 
-/// `parts` as the GM tells them, trimmed, or why they cannot be told: a part needs words,
-/// and no part is a PC's speech, which is its player's alone.
-fn told(scene: &Scene, parts: &[Part]) -> Result<Vec<Part>, String> {
-    parts
-        .iter()
-        .map(|part| {
-            let words = filled(Some(&part.words))
-                .ok_or("A part of what you tell has no words.")?
-                .to_owned();
-            let speaker = filled(part.speaker.as_deref()).map(str::to_owned);
-            if let Some(pc) = speaker
-                .as_deref()
-                .and_then(|speaker| scene.pcs.iter().find(|pc| names(pc.name, speaker)))
-            {
-                return Err(format!(
-                    "{} is a PC: only their player says what they say.",
-                    pc.name
-                ));
-            }
-            Ok(Part { speaker, words })
+/// The seats of the PCs that `named` names, or why it names none.
+fn pcs_named(
+    scene: &Scene,
+    named: &[String],
+    places: &Places,
+) -> Result<Vec<&'static str>, String> {
+    let named = named.iter().filter_map(|named| filled(Some(named)));
+    named
+        .map(|named| {
+            let pc = scene.pcs.iter().find(|pc| names(pc.name, named));
+            pc.map(|pc| pc.id).ok_or_else(|| {
+                format!(
+                    "No PC of this scene is called {named}. {}",
+                    places.in_words(scene)
+                )
+            })
         })
         .collect()
 }
 
-impl Part {
-    /// The part as an event of beat `beat`, of the outcome of `resolves`'s attempt if it is
-    /// one.
-    fn event(&self, scene: &Scene, beat: u64, resolves: Option<&str>) -> Event {
-        let kind = if self.speaker.is_some() {
-            Kind::Speech
-        } else {
-            Kind::Narration
-        };
-        Event {
-            resolves: resolves.map(str::to_owned),
-            ..event(scene, kind, beat, self.speaker.as_deref(), &self.words)
+/// One part of the list the GM gives as it opens a beat or tells what follows an attempt: a
+/// passage, or who goes where.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Part {
+    Goes(Goes),
+    Passage(Passage),
+}
+
+/// Who goes to a place from this point of the list on: for the first time, or from another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Goes {
+    /// The PCs who go, by full or first name.
+    pub who: Vec<String>,
+    /// The place's name. A new one makes a new place.
+    pub goes_to: String,
+}
+
+impl Goes {
+    /// Whom it puts in which place, or why it cannot.
+    fn read(&self, scene: &Scene, places: &Places) -> Result<(Vec<&'static str>, String), String> {
+        let place = one_line(&self.goes_to);
+        if place.is_empty() {
+            return Err(format!(
+                "Name the place the PCs go to. {}",
+                places.in_words(scene)
+            ));
         }
+        let pcs = pcs_named(scene, &self.who, places)?;
+        if pcs.is_empty() {
+            return Err(format!(
+                "Name the PCs who go to \"{place}\". {}",
+                places.in_words(scene)
+            ));
+        }
+        let place = places.named(&place).map_or(place.clone(), str::to_owned);
+        Ok((pcs, place))
     }
 }
 
-/// One part of what the GM tells: narration, or what a named non-player character says.
+/// One passage of what the GM tells: narration, or what a named non-player character says. It
+/// is for everyone in a place or for named PCs, and it says which.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Part {
+pub struct Passage {
     /// The non-player character who says `words`, or `None` for narration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
     pub words: String,
+    /// The place whose PCs it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// The PCs it is for, by full or first name, wherever they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+}
+
+impl Passage {
+    /// Its words, trimmed, and the non-player character who says them, or why it cannot be
+    /// told: a passage needs words, and none is a PC's speech, which is its player's alone.
+    fn read(&self, scene: &Scene) -> Result<(&str, Option<String>), String> {
+        let words = filled(Some(&self.words)).ok_or("A part of what you tell has no words.")?;
+        let speaker = filled(self.speaker.as_deref());
+        if let Some(pc) =
+            speaker.and_then(|speaker| scene.pcs.iter().find(|pc| names(pc.name, speaker)))
+        {
+            return Err(format!(
+                "{} is a PC: only their player says what they say.",
+                pc.name
+            ));
+        }
+        Ok((words, speaker.map(str::to_owned)))
+    }
+
+    /// Whom it is for while the PCs are in `places`, or why it is for nobody.
+    fn readers(&self, scene: &Scene, places: &Places) -> Result<Readers, String> {
+        let place = self.place.as_deref().map(one_line);
+        let place = place.filter(|place| !place.is_empty());
+        let pcs = pcs_named(scene, &self.to, places)?;
+        let refused = match (place, pcs.is_empty()) {
+            (Some(place), true) => match places.named(&place) {
+                Some(place) => return Ok(Readers::Place(place.to_owned())),
+                None => format!("Nobody is in \"{place}\" to be told a passage."),
+            },
+            (None, false) => return Ok(Readers::Named(pcs)),
+            (None, true) => {
+                "A passage does not say whom it is for: name a place, or one or more PCs."
+                    .to_owned()
+            }
+            (Some(_), false) => {
+                "A passage is for a place or for the PCs it names, not for both.".to_owned()
+            }
+        };
+        Err(format!("{refused} {}", places.in_words(scene)))
+    }
+}
+
+/// `text` with each run of spaces and line breaks in it as one space, and none at its ends.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A PC's say, as its seat gives it.
@@ -1480,7 +1726,7 @@ pub struct Say {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
     /// The one companion the words are said to privately, by full or first name; the GM
-    /// hears them too. `None` for everyone present.
+    /// hears them too. `None` for everyone in the same place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     /// What the PC attempts.
@@ -1531,6 +1777,16 @@ pub struct WholeBeat {
     pub owed: Vec<String>,
     /// The beat's attempts, in the order they were declared.
     pub attempts: Vec<Attempted>,
+    /// Each place, and who is in it: none until the GM has said where each PC is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<InPlace>,
+}
+
+/// A place, and the names of the PCs in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InPlace {
+    pub place: String,
+    pub pcs: Vec<String>,
 }
 
 impl WholeBeat {
@@ -1541,7 +1797,8 @@ impl WholeBeat {
 }
 
 /// The beat as a player can tell where it stands. From the player's own say until the next
-/// beat opens, nothing here but whether a companion has had their say follows what others do:
+/// beat opens, nothing here but who is with the PC and whether they have had their say follows
+/// what others do:
 /// it holds no stage, no order of says and no other PC's attempt, which stands in the seat's
 /// history alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1549,9 +1806,12 @@ pub struct PlayersBeat {
     /// The last beat to open, or none before the first one does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u64>,
-    /// The player's PC and its companions, in the party's order, and which of them have had
-    /// their say in it.
-    pub party: Vec<Present>,
+    /// The place the PC is in: none until the GM has said where each PC is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// The player's PC and its companions, in the party's order: who is there, with whether
+    /// they have had their say in the beat, and who is elsewhere.
+    pub party: Vec<Companion>,
     /// What the PC attempts in it, and what has become of that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<Attempted>,
@@ -1559,27 +1819,37 @@ pub struct PlayersBeat {
 
 impl PlayersBeat {
     /// Whether the PC named `pc` has had its say in the beat: none before the first beat
-    /// opens, and for whoever the player is not shown.
+    /// opens, and for a companion elsewhere.
     pub fn said(&self, pc: &str) -> Option<bool> {
         self.number?;
-        let shown = self.party.iter().find(|present| present.name == pc)?;
-        Some(shown.said)
+        self.party.iter().find(|shown| shown.name == pc)?.said
     }
 
-    /// The names of those of the party who have had their say in the beat when `said`, or who
+    /// The names of those who are there and have had their say in the beat when `said`, or
     /// have not.
     pub fn those_who(&self, said: bool) -> Vec<String> {
-        let those = self.party.iter().filter(|present| present.said == said);
-        those.map(|present| present.name.clone()).collect()
+        self.of_the_party(Some(said))
+    }
+
+    /// The names of the companions who are elsewhere.
+    pub fn elsewhere(&self) -> Vec<String> {
+        self.of_the_party(None)
+    }
+
+    fn of_the_party(&self, said: Option<bool>) -> Vec<String> {
+        let those = self.party.iter().filter(|shown| shown.said == said);
+        those.map(|shown| shown.name.clone()).collect()
     }
 }
 
-/// A PC beside another, or that PC itself, as its player is shown them.
+/// A PC's companion, or that PC itself, as its player is shown them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Present {
+pub struct Companion {
     pub name: String,
-    /// Whether they have had their say in the last beat to open.
-    pub said: bool,
+    /// Whether they have had their say in the last beat to open: none for a companion
+    /// elsewhere, of whom the player is shown nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<bool>,
 }
 
 /// One attempt of the beat, as the GM and its own player are shown it.

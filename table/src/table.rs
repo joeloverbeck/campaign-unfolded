@@ -43,9 +43,12 @@ mod window;
 pub use window::{Presence, SeatPresence};
 
 use crate::admission::Client;
-use crate::beats::{Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Unanswered};
+use crate::beats::{
+    Awaited, Beat, BeatView, InPlace, Next, Part, Questions, Reply, Say, Stage, Unanswered,
+};
 use crate::check::{Check, Dice};
 use crate::clock::Clock;
+use crate::places::Places;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
 use crate::waits::{Asked, Cause, Log, Op};
@@ -263,6 +266,13 @@ pub struct Entry {
     /// and are not told that it was withdrawn: the GM tells them what they see of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saw_it_begin: Vec<String>,
+    /// For where a beat opens, the place the seat's PC was in as it opened. In the GM's
+    /// history, the place whose PCs received the entry, or the place a PC goes to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// For where a beat opens, in the GM's history alone: each place, and who was in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<InPlace>,
 }
 
 /// What kind of thing an entry is. A prepared scene's are all [`Kind::Said`].
@@ -300,10 +310,12 @@ pub enum Kind {
     Check,
     /// The table rolls the dice for a check, as the attempt's player chose.
     Roll,
+    /// A PC goes to a place, as the GM says. Only the GM's history holds it.
+    Goes,
 }
 
 impl Kind {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Said,
         Self::Opening,
         Self::Narration,
@@ -319,6 +331,7 @@ impl Kind {
         Self::Withdrawal,
         Self::Check,
         Self::Roll,
+        Self::Goes,
     ];
 
     fn said(&self) -> bool {
@@ -343,6 +356,7 @@ impl Kind {
             Self::Withdrawal => "withdrawal",
             Self::Check => "check",
             Self::Roll => "roll",
+            Self::Goes => "goes",
         }
     }
 
@@ -579,15 +593,14 @@ impl Play {
         self.scene.seat(seat).map_or("someone", |seat| seat.name)
     }
 
-    /// The names of those who hear what `seat` says: everyone else at the table.
+    /// The names of those who hear what `seat` says aloud: everyone else at the table, or in
+    /// free play, for a PC, everyone else in its place.
     fn hearers(&self, seat: &str) -> Vec<String> {
-        let mut hearers: Vec<String> = self
-            .scene
-            .pcs
-            .iter()
-            .filter(|other| other.id != seat)
-            .map(|other| other.name.to_owned())
-            .collect();
+        let others = match &self.flow {
+            Flow::Beats(beat) if seat != GM => beat.places.beside(self.scene, seat),
+            _ => self.scene.pcs.iter().filter(|pc| pc.id != seat).collect(),
+        };
+        let mut hearers: Vec<String> = others.iter().map(|pc| pc.name.to_owned()).collect();
         if seat != GM {
             hearers.push(GM_NAME.to_owned());
         }
@@ -890,6 +903,13 @@ impl Play {
         // Who asked each question the seat saw asked, for the answers it sees: a question
         // and its answer reach the same seats.
         let mut askers: HashMap<u64, String> = HashMap::new();
+        // Where each PC went, for the places as each beat opened.
+        let went = match self.flow {
+            Flow::Beats(_) => self.store.went()?,
+            Flow::Prepared(_) => Vec::new(),
+        };
+        // Where each attempt the seat saw begin began.
+        let mut began: HashMap<(Option<u64>, Option<String>), Option<String>> = HashMap::new();
         // Who received each attempt, for the GM to be told of one withdrawn.
         let mut attempts: HashMap<(Option<u64>, Option<String>), Vec<String>> = HashMap::new();
         let history = self
@@ -897,38 +917,49 @@ impl Play {
             .events_for(seat)?
             .into_iter()
             .map(|event| {
-                let to = everyone
-                    .iter()
-                    .any(|member| !event.audience.contains(member))
-                    .then(|| {
-                        // The GM hears every PC's private words as the table's referee, so
-                        // they are named for the PC they were said to. What stays between a
-                        // player and the GM is named for whichever of the two it went to.
-                        let named: Vec<String> = event
-                            .audience
-                            .iter()
-                            .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
-                            .filter(|member| match event.kind {
-                                Kind::Question
-                                | Kind::Clarified
-                                | Kind::Withdrawal
-                                | Kind::Roll
-                                | Kind::Pass => true,
-                                Kind::Answer | Kind::Clarification | Kind::Check => {
-                                    member.as_str() != GM
-                                }
-                                _ => event.speaker.is_none() || member.as_str() != GM,
-                            })
-                            .map(|member| {
-                                if member == seat {
-                                    "you".to_owned()
-                                } else {
-                                    self.name(member).to_owned()
-                                }
-                            })
-                            .collect();
-                        crate::render::list(&named)
-                    });
+                // What everyone in a place received is private to nobody, whoever was
+                // elsewhere; and only the GM is told whom a passage was for.
+                let to_whoever_was_there = event.place.is_some()
+                    || match event.kind {
+                        Kind::Outcome => true,
+                        Kind::Narration | Kind::Speech => seat != GM,
+                        _ => false,
+                    };
+                let to = (!to_whoever_was_there
+                    && everyone
+                        .iter()
+                        .any(|member| !event.audience.contains(member)))
+                .then(|| {
+                    // The GM hears every PC's private words as the table's referee, so
+                    // they are named for the PC they were said to. What stays between a
+                    // player and the GM is named for whichever of the two it went to.
+                    let named: Vec<String> = event
+                        .audience
+                        .iter()
+                        .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
+                        .filter(|member| match event.kind {
+                            Kind::Question
+                            | Kind::Clarified
+                            | Kind::Withdrawal
+                            | Kind::Roll
+                            | Kind::Pass => true,
+                            Kind::Answer
+                            | Kind::Clarification
+                            | Kind::Check
+                            | Kind::Narration
+                            | Kind::Speech => member.as_str() != GM,
+                            _ => event.speaker.is_none() || member.as_str() != GM,
+                        })
+                        .map(|member| {
+                            if member == seat {
+                                "you".to_owned()
+                            } else {
+                                self.name(member).to_owned()
+                            }
+                        })
+                        .collect();
+                    crate::render::list(&named)
+                });
                 let speaker = match event.kind {
                     Kind::Speech => event.npc,
                     _ => event
@@ -973,20 +1004,47 @@ impl Play {
                     Kind::Roll => called.and_then(|called| checks.get(&called)).cloned(),
                     _ => None,
                 };
+                if event.kind == Kind::Attempt {
+                    began.insert((event.beat, event.speaker.clone()), event.place.clone());
+                }
+                // What the GM tells in an outcome says whose attempt it follows to its player,
+                // and to whoever saw it begin where it is told.
+                let resolves = event.resolves.as_deref().filter(|by| {
+                    let passage = matches!(event.kind, Kind::Narration | Kind::Speech);
+                    let there = || began.get(&(event.beat, event.resolves.clone()));
+                    !passage
+                        || seat == GM
+                        || seat == *by
+                        || there().is_some_and(|began| {
+                            Places::told_where_it_began(
+                                self.scene,
+                                began.as_deref(),
+                                event.place.as_deref(),
+                                &event.audience,
+                            )
+                        })
+                });
+                let resolves = resolves.map(|seat| self.name(seat).to_owned());
+                let opened = event.beat.filter(|_| event.kind == Kind::Opening);
+                let opened = opened.map(|beat| Places::as_opened(&went, beat));
+                let (place, places) = match opened {
+                    Some(opened) if seat == GM => (None, opened.each(self.scene)),
+                    Some(opened) => (opened.of(seat).map(str::to_owned), Vec::new()),
+                    None => (event.place.filter(|_| seat == GM), Vec::new()),
+                };
                 Entry {
                     speaker,
                     to,
                     text: event.text,
                     kind: event.kind,
                     beat: event.beat,
-                    resolves: event
-                        .resolves
-                        .as_deref()
-                        .map(|seat| self.name(seat).to_owned()),
+                    resolves,
                     asker,
                     reply: event.reply,
                     check,
                     saw_it_begin,
+                    place,
+                    places,
                 }
             })
             .collect();
@@ -2531,8 +2589,8 @@ impl Table {
         })
     }
 
-    /// The GM opens beat `beat` with `parts`, in order: narration, and what named
-    /// non-player characters say. The same `key` again opens nothing more.
+    /// The GM opens beat `beat` with `parts`, in order: narration, what named non-player
+    /// characters say, and who goes where. The same `key` again opens nothing more.
     pub fn open_beat(
         &mut self,
         caller: Caller,
@@ -2544,17 +2602,12 @@ impl Table {
             if seat != GM {
                 return Err("Only the GM opens a beat.".to_owned());
             }
-            let stood = open.number > 1
-                && play
-                    .store
-                    .stood(open.number - 1)
-                    .map_err(|error| unavailable(error).0)?;
-            open.open(play.scene, beat, parts, stood)
+            open.open(play.scene, beat, parts)
         })
     }
 
     /// The GM resolves the attempt of the PC named `pc` in beat `beat`, telling what
-    /// follows in `parts`. The same `key` again resolves nothing more.
+    /// follows, and who goes where, in `parts`. The same `key` again resolves nothing more.
     pub fn resolve(
         &mut self,
         caller: Caller,
@@ -2675,7 +2728,7 @@ impl Table {
     /// again, by its `key` or not, tells the same dice.
     pub fn roll_dice(&mut self, caller: Caller, key: &str, beat: u64) -> Result<String, Refused> {
         self.in_beats(caller, key, |play, seat, open| {
-            open.roll(play.scene, seat, beat, || play.dice.roll())
+            open.roll(play.scene, seat, beat, || play.dice.roll(seat))
         })
     }
 
