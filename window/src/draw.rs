@@ -885,8 +885,8 @@ impl Drawing<'_> {
         name
     }
 
-    /// The card of a seat in the rail, which stands out while it `asks` for the owner. That of a companion
-    /// elsewhere has no ground and no edge, and its token and name are faded.
+    /// The card of a seat in the rail, which stands out while it `asks` for the owner. That of
+    /// a companion elsewhere has no ground and no edge, and its token and name are faded.
     fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, asks: bool) {
         let palette = self.palette;
         // An empty seat's card turns to a dashed outline in the seat's colour, with the

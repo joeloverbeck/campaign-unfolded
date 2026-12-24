@@ -19,11 +19,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use support::free::{
-    goes, heard, hides, narration, notices, opening, outcome, speech, told_in, told_to, unnoticed,
+    IN_THE_MILL as MILL, LANDING, goes, heard, hides, landing, mill, narration, notices, opening,
+    outcome, speech, told_in, told_to, unnoticed,
 };
-
-const LANDING: &str = "At the landing";
-const MILL: &str = "In the mill";
 
 const ENDED: &str = include_str!("from_before/ended.sql");
 const UNFINISHED: &str = include_str!("from_before/unfinished.sql");
@@ -138,14 +136,6 @@ fn goes_on(name: &str) -> String {
          would show what your character has not perceived. End the scene first, also one you \
          have only left for now."
     )
-}
-
-fn landing(words: &str) -> Value {
-    told_in(LANDING, narration(words))
-}
-
-fn mill(words: &str) -> Value {
-    told_in(MILL, narration(words))
 }
 
 /// Play the scene that `transcript/divided.md` tells, but for its end.

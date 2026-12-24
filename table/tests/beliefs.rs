@@ -12,11 +12,10 @@ use scene::{PARTY, SEATS, SUCCEEDS, Scene, store};
 use serde_json::{Value, json};
 use std::path::Path;
 use support::free::{
-    goes, hides, narration, notices, opening, outcome, told_in, told_to, unnoticed,
+    IN_THE_MILL as MILL, LANDING, goes, hides, narration, notices, opening, outcome, told_in,
+    told_to, unnoticed,
 };
 
-const LANDING: &str = "At the landing";
-const MILL: &str = "In the mill";
 const ROAD: &str = "On the road";
 const EVERYONE: [&str; 3] = ["Ilse", "Garrow", "Maren"];
 

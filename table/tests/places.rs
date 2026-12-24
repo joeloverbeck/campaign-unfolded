@@ -12,11 +12,10 @@ use campaign_table::sitting;
 use scene::{SEATS, SUCCEEDS, Scene, store};
 use serde_json::{Value, json};
 use support::free::{
-    goes, heard, hides, narration, notices, opening, outcome, speech, told_in, told_to, unnoticed,
+    IN_THE_MILL as MILL, LANDING, goes, heard, hides, landing, mill, narration, notices, opening,
+    outcome, speech, told_in, told_to, unnoticed,
 };
 
-const LANDING: &str = "At the landing";
-const MILL: &str = "In the mill";
 const EVERYONE: [&str; 3] = ["Ilse", "Garrow", "Maren"];
 
 /// The history of `view` as this test writes it: who, what kind and the words, then whom it
@@ -75,14 +74,6 @@ fn told(view: &Value) -> Vec<String> {
         told
     };
     history.iter().map(entry).collect()
-}
-
-fn landing(words: &str) -> Value {
-    told_in(LANDING, narration(words))
-}
-
-fn mill(words: &str) -> Value {
-    told_in(MILL, narration(words))
 }
 
 fn resolves(scene: &mut Scene, beat: u64, pc: &str, parts: &[Value]) {

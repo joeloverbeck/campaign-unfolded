@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use support::QUIT_AGAIN;
 use support::free::{
-    YARD, acts, args, goes, hides, narration, notices, opening, outcome, seated, told_in, told_to,
-    unnoticed, waits,
+    IN_THE_MILL as MILL, LANDING, YARD, acts, args, goes, hides, landing, narration, notices,
+    opening, outcome, seated, told_in, told_to, unnoticed, waits,
 };
 use support::play::{Agent, Owner};
 
@@ -305,8 +305,6 @@ fn two_scenes_that_differ_only_in_what_passes_between_one_player_and_the_gm_are_
     same_to_both("What the GM asked before a withdrawal", &asked, &checked);
 }
 
-const MILL: &str = "In the mill";
-
 /// Whose seats are compared, all in the mill, and who else there is, all at the landing.
 struct Party {
     compared: &'static [&'static str],
@@ -346,12 +344,6 @@ struct Elsewhere {
     /// Words the GM's view holds, and the plain scene's does not.
     shows: Vec<&'static str>,
 }
-
-fn landing(words: &str) -> Value {
-    told_in(LANDING, narration(words))
-}
-
-const LANDING: &str = "At the landing";
 
 fn say(seat: &'static str, say: Value) -> Step {
     let mut say = say;
