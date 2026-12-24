@@ -821,7 +821,7 @@ fn a_whisper_between_two_companions_shows_who_whispers_to_whom_and_none_of_the_w
     assert_eq!(whispers["speaker"], "Garrow Teague");
     assert_eq!(whispers["kind"], "whispering");
     assert_eq!(whispers["words"], "whispers to Maren Esk");
-    let told = "Garrow Teague and Maren Esk whisper together. You can\u{2019}t make out the words.";
+    let told = "They whisper together. You can\u{2019}t make out the words.";
     assert_eq!(whispers["text"], told);
     assert_eq!(
         whispers["sees"],
@@ -840,6 +840,224 @@ fn a_whisper_between_two_companions_shows_who_whispers_to_whom_and_none_of_the_w
     assert_eq!(note["label"], "Garrow Teague \u{b7} beat 4");
     assert_eq!(note["text"], told);
     assert_eq!(note["privately"], Value::Null, "{note:#}");
+    assert_eq!(note["signed"], "whispers to Maren", "{note:#}");
+}
+
+/// Every kind of entry that the characters' perspectives brought, and the owner's own hidden
+/// part, pass and question, each kept in the journal under its label and with words that can be
+/// picked and copied from it. The states no study draws are pictured in both themes at the
+/// studies' size: a passage for Ilse and one other, and her attempt with a hidden part alone.
+#[test]
+fn what_the_character_perceives_stands_in_the_conversation_and_the_journal_as_such_and_its_words_can_be_copied()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const BANK: &str = "Up the bank";
+    let mut moment = Moment::played("1280x3400", |owner, gm, garrow, maren| {
+        let parts = [
+            narration(MILL),
+            told_to(&["Ilse"], narration("The latch is wet, and warm.")),
+        ];
+        acts(gm, "open_beat", opening(1, &parts));
+        says(
+            garrow,
+            1,
+            json!({"words": "Watch both her hands.", "to": "Ilse Varrow",
+                   "attempt": "Steps past the lamp."}),
+        );
+        says(
+            maren,
+            1,
+            json!({"words": "Teodric knows my face.", "to": "Garrow Teague",
+                   "attempt": "Pulls her hood up."}),
+        );
+        owner_says(
+            owner,
+            1,
+            "Who else is awake? /attempt Holds her eye all the while. /hidden Keeps a hand on \
+             the silver.",
+        );
+        // A loss told to Ilse by name is no part of what follows Garrow's attempt.
+        let parts = [
+            narration("The lamp swings on its hook."),
+            told_to(&["Ilse"], narration("Your belt hangs lighter now.")),
+            narration("Odile does not turn round."),
+        ];
+        acts(gm, "narrate_outcome", outcome(1, "Garrow Teague", &parts));
+        follows(gm, 1, "Maren Esk", "The hood drips.");
+        follows(gm, 1, "Ilse Varrow", "She looks away first.");
+
+        let parts = [goes(&["Garrow"], BANK), narration("Garrow goes to listen.")];
+        acts(gm, "open_beat", opening(2, &parts));
+        says(
+            garrow,
+            2,
+            json!({"words": "Riders! Two of them!", "pass": true}),
+        );
+        says(maren, 2, json!({"pass": true}));
+        owner.sees("Needs your response: Your say in beat 2");
+        owner.types("/ask Is there another door?");
+        owner.sees("Asked the GM");
+        acts(
+            gm,
+            "answer_question",
+            json!({"question": 1, "kind": "can_tell", "words": "One, on the yard side."}),
+        );
+        owner_says(owner, 2, "I heard nothing yet. /pass");
+
+        let parts = [
+            heard(
+                "up the bank",
+                told_in(YARD, speech("Garrow", "Riders! Two of them!")),
+            ),
+            heard(
+                "the road",
+                told_in(YARD, narration("Hooves, on wet stone.")),
+            ),
+            goes(&["Garrow"], YARD),
+            narration("Garrow comes back at a run."),
+            told_to(
+                &["Ilse", "Maren"],
+                narration("There is fresh mud on his knees."),
+            ),
+        ];
+        acts(gm, "open_beat", opening(3, &parts));
+        owner_says(owner, 3, "/hidden Turns the key behind her back.");
+    });
+    let shown = moment.seat.until("Ilse's last say", |response| {
+        let last = last_entry(&response["observation"]);
+        last["kind"] == "hidden" && last["text"] == "Turns the key behind her back."
+    });
+    let stream = by_entry(&shown["observation"]);
+    let null = Value::Null;
+    // Each entry's words, what the conversation says of them, and the journal's label after who
+    // said them and when: whom they were private with, and where they came from.
+    let label = |private: &str| (json!(private), null.clone());
+    let signed = |words: &str| (null.clone(), json!(words));
+    let to_you = "Only you notice this";
+    let two = "Only you and Maren Esk notice this";
+    for (text, stands, (privately, sign)) in [
+        (
+            "The latch is wet, and warm.",
+            json!(["The GM", "narrates, to you", to_you, null]),
+            label("only you notice this"),
+        ),
+        (
+            "\u{201c}Watch both her hands.\u{201d}",
+            json!([
+                "Garrow Teague",
+                "whispers to you",
+                "Only you hear this",
+                null
+            ]),
+            label("whispered to you"),
+        ),
+        (
+            "They whisper together. You can\u{2019}t make out the words.",
+            json!(["Maren Esk", "whispers to Garrow", null, "whisper"]),
+            signed("whispers to Garrow"),
+        ),
+        (
+            "Keeps a hand on the silver.",
+            json!(["Ilse Varrow", "you", "Only the GM is told", null]),
+            label("only the GM is told"),
+        ),
+        (
+            "Your belt hangs lighter now.",
+            json!(["The GM", "narrates, to you", to_you, null]),
+            label("only you notice this"),
+        ),
+        (
+            "\u{201c}Is there another door?\u{201d}",
+            json!([
+                "Ilse asks the GM",
+                "a question, not a say",
+                "Between you and the GM",
+                null
+            ]),
+            label("between you and the GM"),
+        ),
+        (
+            "One, on the yard side.",
+            json!(["The GM", "answers you", "Between you and the GM", null]),
+            label("between you and the GM"),
+        ),
+        (
+            "\u{201c}Riders! Two of them!\u{201d}",
+            json!(["Garrow Teague", "heard from up the bank", null, "heard"]),
+            signed("heard from up the bank"),
+        ),
+        (
+            "Hooves, on wet stone.",
+            json!(["The GM", "you hear, from the road", null, "heard"]),
+            signed("you hear, from the road"),
+        ),
+        (
+            "There is fresh mud on his knees.",
+            json!(["The GM", "narrates, to you", two, null]),
+            label("only you and Maren Esk notice this"),
+        ),
+        (
+            "Turns the key behind her back.",
+            json!([
+                "Ilse Varrow",
+                "you",
+                "Attempts \u{b7} only the GM is told",
+                null
+            ]),
+            label("only the GM is told"),
+        ),
+    ] {
+        let index = stream
+            .iter()
+            .position(|item| item["text"] == text)
+            .unwrap_or_else(|| panic!("No {text:?} in {stream:#?}"));
+        let found = &stream[index]["stands"];
+        let found = ["name", "under", "frame", "sign"].map(|part| &found[part]);
+        assert_eq!(json!(found), stands, "{text}");
+        let kept = moment.seat.keeps(index);
+        let note = notes(&kept).last().unwrap().clone();
+        assert_eq!(note["text"], text, "{note:#}");
+        assert_eq!(note["privately"], privately, "{note:#}");
+        assert_eq!(note["signed"], sign, "{note:#}");
+        // Words of it are picked with the pointer, and copied as they were said.
+        moment.seat.selects_words(index);
+        let copied = moment.seat.presses_in_composer("selection:copy");
+        let words: Vec<&str> = text.split(' ').take(3).collect();
+        assert_eq!(
+            selection(&copied)["copied"]["words"],
+            words.join(" "),
+            "{text}"
+        );
+        moment.seat.keys("Escape");
+    }
+    // Ilse's pass has no words of its own.
+    let pass = stream.iter().position(|item| item["kind"] == "pass");
+    let kept = moment.seat.keeps(pass.expect("Ilse's pass"));
+    let note = notes(&kept).last().unwrap().clone();
+    assert_eq!(note["text"], "Passes");
+    assert_eq!(note["privately"], "only the GM is told");
+    // What was told to Ilse alone is told apart from what follows Garrow's attempt, which then
+    // goes on under its mark.
+    let above = |text: &str| {
+        let item = stream.iter().find(|item| item["text"] == text);
+        item.unwrap()["stands"]["above"].clone()
+    };
+    assert_eq!(above("The lamp swings on its hook."), null);
+    assert_eq!(above("Your belt hangs lighter now."), "a break");
+    assert_eq!(
+        above("Odile does not turn round."),
+        "What follows Garrow Teague\u{2019}s attempt"
+    );
+    in_both_themes(&moment.seat, &moment.pictures, "every-new-entry");
+
+    moment.seat.closes(&mut moment.owner);
+    installs_window(&moment.data, &moment.socket, "3072x1728");
+    let seat = Seat::opened(&mut moment.owner, &moment.data, &moment.socket);
+    to_the_newest(&seat);
+    let name = "for-you-and-one-other-and-a-hidden-part-alone";
+    in_both_themes(&seat, &moment.pictures, name);
 }
 
 /// The stream of a report, and what the composer and the waiting line say.

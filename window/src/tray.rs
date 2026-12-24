@@ -201,6 +201,9 @@ pub struct Called {
     pub needs: u8,
     pub risk: String,
     pub rolled: Option<Rolled>,
+    /// Whether the roll was told to the window's PC and the GM alone: a table from before that
+    /// was so told everyone.
+    pub between: bool,
     /// Whether the table waits for the window's PC to roll or to withdraw: never at a
     /// companion's check.
     pub waiting: bool,
@@ -272,6 +275,7 @@ pub fn called(shown: &Shown) -> Vec<Called> {
             needs: check.needs,
             risk: check.risk.clone(),
             rolled,
+            between: yours && roll.is_some_and(|at| history[at].to.is_some()),
             waiting,
         });
     }
@@ -770,6 +774,19 @@ fn difficulty(difficulty: Difficulty) -> &'static str {
     }
 }
 
+/// Who sees the owner's own roll.
+pub(crate) const ONLY_YOU_SEE: &str = "Only you and the GM see this roll";
+
+/// What the record of a roll says of it: who sees it, or, for one that a table from before told
+/// everyone, that the dice were recorded first.
+fn told(check: &Called) -> &'static str {
+    if check.between {
+        ONLY_YOU_SEE
+    } else {
+        "Rolled before anyone saw it"
+    }
+}
+
 /// The tray's line about the choice: where it stands.
 fn note(check: &Called, choosing: Option<Choosing>, playing: bool) -> String {
     if let Some(choosing) = choosing {
@@ -779,7 +796,7 @@ fn note(check: &Called, choosing: Option<Choosing>, playing: bool) -> String {
         };
     }
     if check.rolled.is_some() {
-        "Rolled before anyone saw it.".to_owned()
+        format!("{}.", told(check))
     } else if check.withdrawal.is_some() {
         format!(
             "{} withdrew the attempt. Nothing was rolled.",
@@ -1262,12 +1279,9 @@ impl Drawing<'_> {
                             })
                             .with_children(|result| {
                                 self.pill(result, rolled.success, CAPS, 12.0);
-                                self.text(
-                                    result,
-                                    CAPTION,
-                                    tray::TEXT,
-                                    "Rolled before anyone saw it",
-                                );
+                                // The studies break the longer words into two lines.
+                                let told = told(check).replace(" the GM", " the\nGM");
+                                self.text(result, CAPTION, tray::TEXT, &told);
                             });
                     }
                     None => {
@@ -1412,6 +1426,15 @@ mod tests {
         let own = tray_in(own(&checked()));
         assert_eq!(own["state"], "waiting", "{own:#}");
         assert_eq!(own["controls"], json!(["Roll the dice", "Withdraw"]));
+    }
+
+    #[test]
+    fn a_roll_says_who_sees_it_and_one_that_a_table_from_before_told_everyone_that_it_was_recorded_first()
+     {
+        let mut own = own(&rolled(checked(), [5, 4], true));
+        assert_eq!(tray_in(own.clone())["note"], "Rolled before anyone saw it.");
+        own["history"][2]["to"] = json!("the GM");
+        assert_eq!(tray_in(own)["note"], "Only you and the GM see this roll.");
     }
 
     #[test]
