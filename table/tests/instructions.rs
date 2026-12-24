@@ -569,11 +569,14 @@ fn the_gm_is_told_how_a_character_hides_or_slips_away_and_a_player_that_who_is_t
         "name them in `who` and in `hides_from` those there who do not notice where they are; \
          everyone else there does",
         "The list is empty when all of them do, or when nobody is there.",
-        "Whoever comes in later does not see them.",
-        "A PC who comes in secret goes there and then hides, in the same list, also when \
-         somebody notices them at once.",
+        "Whoever comes in later does not see them, unless others were there and all of them \
+         noticed.",
+        "whoever comes there later does see them. So someone who comes in secret also gets \
+         `hides_from`, after it in the same list, also when somebody notices them at once.",
+        "each is shown that only they notice it, or while they hide, that not everyone there \
+         does.",
         "name in `unnoticed_by` who misses a PC that does not hide",
-        "Name those left behind unaware there too when a PC slips away.",
+        "Name those left behind unaware in `unnoticed_by` too when a PC slips away.",
         "name them in `who` and in `notice` whom they notice",
         "Never tell a PC of somebody they do not know is there.",
         "Tell one in hiding what they perceive, not who has noticed them.",

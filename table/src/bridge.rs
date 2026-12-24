@@ -140,11 +140,12 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      where, unless you say otherwise in the same list. To have PCs hide where they are, name \
      them in `who` and in `hides_from` those there who do not notice where they are; everyone \
      else there does. The list is empty when all of them do, or when nobody is there. Whoever \
-     comes in later does not see them. A PC who comes in secret goes there and then hides, in \
-     the same list, also when somebody notices them at once. With `goes_to`, name in \
-     `unnoticed_by` who misses a PC that does not hide: those in the place left go on believing \
-     that the PC is there, and those in the place reached do not see them come. Name those left \
-     behind unaware there too when a PC slips away. When somebody would notice, name them in \
+     comes in later does not see them, unless others were there and all of them noticed. With \
+     `goes_to`, name in `unnoticed_by` who misses a PC that does not hide: those in the place \
+     left go on believing that the PC is there, and those in the place reached do not see them \
+     come, but whoever comes there later does see them. So someone who comes in secret also \
+     gets `hides_from`, after it in the same list, also when somebody notices them at once. \
+     Name those left behind unaware in `unnoticed_by` too when a PC slips away. When somebody would notice, name them in \
      `who` and in `notice` whom they notice: that a PC is there, or that one is gone. A PC who \
      speaks aloud is known to everyone there. \
      `get_context` shows you who is mistaken. Never tell a PC of somebody they do not \
@@ -153,7 +154,7 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      perceive of it. When a PC whispers to a companion who has gone, tell them what they \
      notice.\n\n\
      What only some of those there would notice goes to them by name in `to`: each is shown \
-     that only they notice it, so tell the place what everyone there perceives. A sound, a \
+     that only they notice it, or while they hide, that not everyone there does. So tell the place what everyone there perceives. A sound, a \
      shout or a light can carry from another place to those you judge it reaches. Say in \
      `from` where they hear or see it from, in words that fit what they know, such as \"up the \
      bank\". Do so sparingly, so that it means something when it comes. When they could make \
@@ -1120,7 +1121,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "items": {"type": "string"},
                         "description": "The PCs the passage is for, by name, when it is not \
                                         for everyone in a place. It is marked as noticed by \
-                                        them alone when others are there.",
+                                        them alone when others are there, and for one who \
+                                        hides, as not noticed by everyone there.",
                     },
                     "from": {
                         "type": "string",
@@ -1148,8 +1150,9 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "description": "With `goes_to`: the PCs who do not notice, by name. \
                                         Those in the place left still believe that `who` are \
                                         there; those in the place reached do not see them \
-                                        come. For `who` that come in secret, say after it \
-                                        that they hide, with `hides_from`.",
+                                        come. Whoever comes there later sees `who`: someone \
+                                        who comes in secret also gets `hides_from`, after \
+                                        it in the list.",
                     },
                     "hides_from": {
                         "type": "array",
@@ -1157,7 +1160,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "description": "The PCs there who do not notice where `who` hide, by \
                                         name. The others there notice them from then on. An \
                                         empty list when all of them do, or when nobody is \
-                                        there. Whoever comes in later does not see `who`.",
+                                        there. Whoever comes in later does not see `who`, \
+                                        unless others were there and all of them noticed.",
                     },
                     "notice": {
                         "type": "array",

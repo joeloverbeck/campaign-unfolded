@@ -1798,13 +1798,13 @@ pub struct Goes {
     pub goes_to: String,
     /// The PCs who do not notice it, though `who` do not hide, by full or first name: those in
     /// the place left go on believing that `who` are there, and those in the place reached that
-    /// they are not.
+    /// they are not. Whoever comes there later sees `who`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unnoticed_by: Vec<String>,
 }
 
 /// Who hides where they are, and from whom, from this point of the list on. Whoever comes in
-/// later does not see them either.
+/// later does not see them either, unless somebody is there and nobody there misses them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hides {

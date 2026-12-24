@@ -11,12 +11,15 @@
 //! elsewhere. It follows the truth unless the GM says that the PC does not notice somebody who
 //! goes, comes or hides. [`Places`] keeps the beliefs that are mistaken, and [`Places::follows`]
 //! is the one place at which one begins or ends:
-//! - Who goes to a place sees who is there, but for whoever hides there and whoever somebody
-//!   there is mistaken about at that moment. So does each PC in the place left and in the place
-//!   reached, but for those who do not notice.
+//! - Who goes to a place sees who is there, but for whoever hides there. Each PC in the place
+//!   left and in the place reached sees them go and come, but for those who do not notice. One
+//!   who came openly and was missed is seen by whoever comes later.
 //! - Who hides, as the GM says, is elsewhere for those there who do not notice them, and there
 //!   for each of the others, who notices them from then on. Whoever comes in later does not see
-//!   them, until everyone there has noticed them, or they speak aloud or go to another place.
+//!   them, until they are found, speak aloud or go to another place. They are found once
+//!   somebody is there who does not hide too, and everyone there has noticed them, whether as
+//!   they hide or later ([`Places::found`]). Who hides with nobody else there is not found, nor
+//!   is one whose deceived companions have left.
 //! - Words aloud make their speaker known to everyone there, and a whisper to the one it is for.
 //!
 //! **What the one concerned can tell.** A PC knows that they hide, because the GM says so of
@@ -48,7 +51,7 @@ pub(crate) struct Places {
     /// when they are there, or there when they are elsewhere.
     mistaken: BTreeSet<(&'static str, &'static str)>,
     /// The PCs that hid, as the GM said, and that whoever comes to their place later does not
-    /// see: not everyone there has noticed them since.
+    /// see: they have not been found since.
     hiding: BTreeSet<&'static str>,
     /// The PCs that hid, as the GM said, and have not spoken aloud or gone to another place
     /// since. Who has noticed them is not theirs to know, so it changes nothing here: what
@@ -163,14 +166,24 @@ impl Places {
                         self.believes(other, pc, !others.contains(&other));
                     }
                 }
-                self.hiding.insert(pc);
                 self.in_secret.insert(pc);
+                // Two may hide together, one after the other in the record: the first is not
+                // found by the second.
+                for hid in scene.pcs.iter().map(|other| other.id) {
+                    if !self.in_secret(hid) || !self.together(hid, pc) {
+                        continue;
+                    }
+                    if !self.found(scene, hid) {
+                        self.hiding.insert(hid);
+                    } else if hid == pc {
+                        self.hiding.remove(pc);
+                    }
+                }
             }
             Kind::Notices => {
                 for companion in others {
                     self.mistaken.remove(&(pc, companion));
-                    // Once nobody there is mistaken about them, they are in the open.
-                    if self.together(pc, companion) && !self.missed_by_somebody(companion) {
+                    if self.together(pc, companion) && self.found(scene, companion) {
                         self.hiding.remove(companion);
                     }
                 }
@@ -214,14 +227,12 @@ impl Places {
             .map(|other| (other, self.believes_there(other, pc)))
             .collect();
         let left: Vec<&'static str> = others().filter(|it| self.together(it, pc)).collect();
-        // Judged before the PC is there: what they believe themselves hides nobody from them.
-        let unseen: Vec<&'static str> = others().filter(|it| self.unseen(it)).collect();
         self.at.insert(pc, place.to_owned());
         self.hiding.remove(pc);
         self.in_secret.remove(pc);
         for (other, believed) in believed {
             let there = self.together(pc, other);
-            let sees = there && !unseen.contains(&other);
+            let sees = there && !self.hiding.contains(other);
             self.believes(pc, other, sees);
             let perceives = there || left.contains(&other);
             let notices = perceives && !unnoticed_by.contains(&other);
@@ -245,16 +256,14 @@ impl Places {
         self.together(holder, of) != mistaken
     }
 
-    /// Whether somebody in the place of the PC `pc` believes that they are elsewhere.
-    fn missed_by_somebody(&self, pc: &str) -> bool {
-        let mut mistaken = self.mistaken.iter();
-        mistaken.any(|(holder, of)| *of == pc && self.together(holder, pc))
-    }
-
-    /// Whether somebody who comes to the place of the PC `pc` now does not see them: they hide,
-    /// or somebody there has not noticed them.
-    fn unseen(&self, pc: &str) -> bool {
-        self.hiding.contains(pc) || self.missed_by_somebody(pc)
+    /// Whether the PC `pc`, who hid, is found: everyone there knows that they are, and one of
+    /// them at least does not hide too, so that whoever comes in sees them as well.
+    fn found(&self, scene: &Scene, pc: &str) -> bool {
+        let others = || {
+            let pcs = scene.pcs.iter().map(|other| other.id);
+            pcs.filter(|other| *other != pc && self.together(other, pc))
+        };
+        others().all(|other| self.knows(other, pc)) && others().any(|other| !self.in_secret(other))
     }
 
     /// Whether the PC `pc` hides, as the GM said, and has neither spoken aloud nor gone to
@@ -280,7 +289,7 @@ impl Places {
 
     /// The names of the PCs that whoever comes to their place now does not see, for the GM.
     pub fn hidden(&self, scene: &Scene) -> Vec<String> {
-        let hidden = scene.pcs.iter().filter(|pc| self.unseen(pc.id));
+        let hidden = scene.pcs.iter().filter(|pc| self.hiding.contains(pc.id));
         hidden.map(|pc| pc.name.to_owned()).collect()
     }
 

@@ -1351,7 +1351,8 @@ fn a_character_who_comes_openly_is_shown_nothing_of_somebody_who_did_not_notice(
         ];
         scene.opens_with(1, &opens);
         watched.notes(&mut scene, "the beat opens", 1);
-        let hidden = scene.view("gm")["beat"]["hidden"].clone();
+        let gm = scene.view("gm")["beat"].clone();
+        assert_eq!(gm["hidden"], Value::Null, "She came openly: {gm}");
         let whisper = json!({"beat": 1, "words": "Hush.", "to": "Garrow",
             "attempt": "Reach for the axe."});
         watched.does(&mut scene, "say", whisper);
@@ -1365,14 +1366,15 @@ fn a_character_who_comes_openly_is_shown_nothing_of_somebody_who_did_not_notice(
         watched.notes(&mut scene, "what follows it", 1);
         scene.opens_with(2, &[]);
         watched.notes(&mut scene, "beat 2 opens", 2);
-        (watched, hidden)
+        (watched, gm["mistaken"].clone())
     };
-    let (seen, hidden) = played(&[]);
-    assert_eq!(hidden, Value::Null);
+    let (seen, mistaken) = played(&[]);
+    assert_eq!(mistaken, Value::Null);
     for by in [&["Ilse"][..], &["Ilse", "Garrow"]] {
-        let (missed, hidden) = played(by);
-        // The GM is told that whoever comes in now does not see her.
-        assert_eq!(hidden, json!(["Maren Esk"]), "Missed by {by:?}");
+        let (missed, mistaken) = played(by);
+        // The GM is told who does not know that she is there.
+        let mistaken = mistaken.as_array().unwrap().len();
+        assert_eq!(mistaken, by.len(), "Missed by {by:?}");
         same(&format!("Missed by {by:?}"), &missed, &seen);
     }
     let mut given = seen.given.iter();

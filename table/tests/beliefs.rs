@@ -215,27 +215,19 @@ fn ways() -> Vec<Way> {
             ],
         ),
         way(
-            "Whoever comes while somebody there misses one who came openly does not see them \
-             either",
-            garrow_away(),
-            left,
+            "One who came openly and was missed is seen by whoever comes later, and by the one \
+             who missed them once back",
             vec![
-                (missed(), ["Maren", "Ilse Maren", "Ilse Garrow"]),
-                (go("Maren", MILL), ["", "Ilse", ""]),
-                (go("Maren", LANDING), ["Maren", "Ilse Maren", "Ilse"]),
-                (
-                    Gm(vec![notices(&["Ilse"], &["Garrow"])]),
-                    ["Garrow Maren", "Ilse Maren", "Ilse"],
-                ),
+                goes(&["Ilse"], LANDING),
+                goes(&["Garrow"], MILL),
+                goes(&["Maren"], ROAD),
             ],
-        ),
-        way(
-            "And sees them once whoever missed them has gone",
-            garrow_away(),
-            left,
+            ["", "", ""],
             vec![
-                (missed(), ["Maren", "Ilse Maren", "Ilse Garrow"]),
-                (go("Ilse", ROAD), ["", "Maren", "Garrow"]),
+                (missed(), ["", "Ilse", ""]),
+                (go("Maren", LANDING), ["Maren", "Ilse Maren", "Ilse Garrow"]),
+                (Gm(vec![notices(&["Ilse"], &["Garrow"])]), ALL),
+                (go("Ilse", MILL), ["", "Maren", "Garrow"]),
                 (go("Ilse", LANDING), ALL),
             ],
         ),
@@ -253,10 +245,26 @@ fn ways() -> Vec<Way> {
                     hides_from(&["Garrow"]),
                     ["Garrow Maren", "Ilse", "Ilse Garrow"],
                 ),
+                // With all of them noticing, she is found: whoever comes in later sees her too.
                 (hides_from(&[]), ALL),
-                // She hides all the same, from whoever comes in later.
                 (go("Ilse", MILL), ["", "Maren", "Garrow"]),
-                (go("Ilse", LANDING), hidden),
+                (go("Ilse", LANDING), ALL),
+            ],
+        ),
+        way(
+            "Two who hide together where nobody else is are found by neither, and by nobody who \
+             comes later",
+            vec![
+                goes(&["Ilse"], LANDING),
+                goes(&["Garrow", "Maren"], MILL),
+                hides(&["Garrow", "Maren"], &[]),
+            ],
+            ["", "Maren", "Garrow"],
+            vec![
+                (go("Ilse", MILL), ["", "Ilse Maren", "Ilse Garrow"]),
+                (Gm(vec![notices(&["Ilse"], &["Garrow", "Maren"])]), ALL),
+                (go("Ilse", LANDING), ["", "Maren", "Garrow"]),
+                (go("Ilse", MILL), ALL),
             ],
         ),
         way(
