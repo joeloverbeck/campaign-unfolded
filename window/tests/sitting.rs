@@ -19,7 +19,9 @@ mod agent_seat;
 use agent_seat::{AgentSeat, acts_of, panel_texts, words_at};
 use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
-use campaign_window::composer::{ASK, ATTEMPT, ATTEMPT_WORDS, BACK, PASS, QUESTION, SEND, WORDS};
+use campaign_window::composer::{
+    ASK, ATTEMPT, ATTEMPT_WORDS, BACK, HIDDEN_WORDS, PASS, QUESTION, SEND, WORDS,
+};
 use campaign_window::tray::ROLL;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -1720,6 +1722,13 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.window.settled();
     let noted = mid.window.types("journal:note:1", PLANTED);
     assert_eq!(noted["observation"]["journal"]["notes"][1]["text"], PLANTED);
+    // And both parts of an attempt, beside the words drafted already.
+    let parts = ["Leans on the gate.", "Counts the lamps."];
+    for (name, part) in [ATTEMPT_WORDS, HIDDEN_WORDS].into_iter().zip(parts) {
+        let choice = if name == ATTEMPT_WORDS { ATTEMPT } else { name };
+        assert_eq!(mid.window.activates(choice)["status"], "activated");
+        mid.window.types(name, part);
+    }
     let closed = mid.window.ask(&json!({"op": "quit"}));
     assert_eq!(closed["status"], "bye", "{closed:#}");
     mid.left(&scene);
@@ -1743,6 +1752,8 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
             .contains("I watch the wheel."),
         "The reopened table shows the same beat"
     );
+    let composer = &reopened["observation"]["composer"];
+    assert_eq!([&composer["attempt"], &composer["hidden"]], parts);
     assert_eq!(
         reopened["observation"]["journal"]["notes"][1]["text"], PLANTED,
         "The journal is kept across leaving and coming back"
@@ -4156,7 +4167,7 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     assert_eq!(rail_status(&opened, "Garrow Teague"), "say owed");
     // Whom she can tell something is whoever is there.
     let composer = &shown["composer"];
-    assert_eq!(composer["hears"], "Heard by Garrow Teague and the GM.");
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM");
     assert_eq!(composer["companions"], json!(["Garrow Teague"]));
     in_both_themes(&machine, &window, "a-companion-elsewhere", |window| {
         window.settled()

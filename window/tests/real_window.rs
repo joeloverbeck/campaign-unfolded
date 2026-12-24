@@ -843,6 +843,64 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     );
 }
 
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn a_whisper_with_both_parts_of_an_attempt_is_written_and_sent_with_real_keys_alone() {
+    let display = Display::connect();
+    let mut run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    let mut shown = run.drawn();
+    let steps: [(&str, &[&[&str]]); 5] = [
+        // Back from the words, which have focus, to "Whisper to…".
+        (
+            "the companions to whisper to",
+            &[&["key", "--delay", "200", "shift+Tab", "space"]],
+        ),
+        // On from it, past Garrow, to Maren, and to the words.
+        (
+            "the whisper's words",
+            &[
+                &["key", "--delay", "200", "Tab", "Tab", "space", "Tab"],
+                &["type", "--delay", "30", "Watch his hands."],
+            ],
+        ),
+        (
+            "the attempt's fields",
+            &[&["key", "--delay", "200", "Tab", "space"]],
+        ),
+        // The attempt gives its first field the focus.
+        (
+            "the visible part",
+            &[&["type", "--delay", "30", "Walks up to him."]],
+        ),
+        (
+            "the hidden part",
+            &[
+                &["key", "--delay", "200", "Tab"],
+                &["type", "--delay", "30", "Reaches for the coil."],
+            ],
+        ),
+    ];
+    for (what, keys) in steps {
+        let pressed = Instant::now();
+        run.keyboard(keys);
+        shown = run.after(&shown, pressed, what);
+    }
+    keep(&shown, "whisper-by-keyboard.png");
+    run.keyboard(&[&["key", "ctrl+Return"]]);
+    let heard = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
+        heard.contains("Walks up to him.").then_some(heard)
+    });
+    for told in [
+        "whispers to Maren Esk: \"Watch his hands.\"",
+        "Reaches for the coil.",
+    ] {
+        assert!(heard.contains(told), "{told:?} in:\n{heard}");
+    }
+    run.closes();
+}
+
 /// The words of the GM's opening, the first line of words in the window's ink below the
 /// rail: each as its left and right edge, and the line's middle, in the window's pixels. The
 /// opening is the line's last stretch of drawn columns, after the GM's name and mark; within

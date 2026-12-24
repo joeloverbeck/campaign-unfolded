@@ -9,27 +9,67 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The say's draft: the words, for everyone present or for one companion, and the attempt
-/// or the pass.
+/// The say's draft: the words, for everyone who is there or whispered to one companion, and the
+/// attempt, in either part or both, or the pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Say {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
-    /// Whether the words are for one companion alone, with the GM.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub private: bool,
-    /// The companion the words are for, once chosen.
+    /// Whether the words are whispered to one companion. A draft kept before whispers calls it
+    /// `private`.
+    #[serde(default, alias = "private", skip_serializing_if = "std::ops::Not::not")]
+    pub whisper: bool,
+    /// The companion they are whispered to, once chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// The companion they were to be whispered to, who is no longer there, until the owner
+    /// chooses again who the words are for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<String>,
     /// Whether the say ends with an attempt or a pass, once chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice: Option<Choice>,
-    /// What the PC attempts, as typed.
+    /// What the companions who are there see of the PC's attempt, as typed. A draft kept before
+    /// an attempt had two parts has the whole of it here.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub attempt: String,
+    /// What only the GM is told of it, as typed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hidden: String,
 }
 
 impl Say {
+    /// Fit the draft to `companions`, those who are there now: whether that changed it.
+    ///
+    /// With nobody there the attempt has one field, for the GM alone, which takes what stood in
+    /// both. It stays the GM's when somebody comes: only the owner makes any of it visible. A
+    /// whisper to a companion who is not there is for nobody until the owner chooses again, also
+    /// once that companion is back, and it stays a whisper.
+    pub fn fit(&mut self, companions: &[String]) -> bool {
+        let before = self.clone();
+        if companions.is_empty() && !self.attempt.is_empty() {
+            self.hidden = self.whole();
+            self.attempt.clear();
+        }
+        if let Some(to) = self.to.take_if(|to| !companions.contains(to))
+            && self.whisper
+        {
+            self.lost = Some(to);
+        }
+        *self != before
+    }
+
+    /// Both parts of the attempt as one, each on lines of its own, as the table joins them.
+    pub fn whole(&self) -> String {
+        let parts = [&self.attempt, &self.hidden];
+        let parts: Vec<&str> = parts
+            .into_iter()
+            .map(String::as_str)
+            .filter(|part| !part.trim().is_empty())
+            .collect();
+        parts.join("\n")
+    }
+
     /// Whether nothing has been typed or chosen.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -122,10 +162,11 @@ mod tests {
         Seat {
             say: Say {
                 words: "Who else is awake under this roof?\nAnswer me.".to_owned(),
-                private: true,
+                whisper: true,
                 to: Some("Garrow Teague".to_owned()),
                 choice: Some(Choice::Attempt),
                 attempt: "Watches her face while she answers.".to_owned(),
+                ..Say::default()
             },
             question: Question {
                 words: "Is her sleeve wet from the rain?".to_owned(),
@@ -157,6 +198,20 @@ mod tests {
         let garrow = Drafts::new(&path, "Garrow Teague").seat().unwrap();
         assert_eq!(garrow.question.words, "Is the bar new?");
         assert_eq!(Drafts::new(&path, "Ilse Varrow").seat(), Ok(ilse()));
+    }
+
+    #[test]
+    fn a_draft_keeps_both_parts_of_its_attempt_and_whom_its_whisper_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let drafts = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+        let mut seat = ilse();
+        seat.say.hidden = "Looks for the lamp behind her.".to_owned();
+        drafts.keep(&seat).unwrap();
+        assert_eq!(drafts.seat(), Ok(seat.clone()));
+        assert!(seat.say.fit(&["Maren Esk".to_owned()]));
+        assert_eq!(seat.say.lost.as_deref(), Some("Garrow Teague"));
+        drafts.keep(&seat).unwrap();
+        assert_eq!(drafts.seat(), Ok(seat));
     }
 
     #[test]
