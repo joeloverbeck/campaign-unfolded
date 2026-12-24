@@ -1107,7 +1107,6 @@ impl Supervisor {
                 Lapse::EndedAfterTheScene => {
                     out.push_str(&format!("Only you see this: {who}'s client has ended.\n"));
                 }
-                Lapse::WaitedOwing { .. } => {}
             }
         }
         for seat in brought_back {
@@ -1359,12 +1358,13 @@ impl Supervisor {
                 name = self.name
             );
         }
-        let beat = table
-            .held_beat()
-            .map_or_else(String::new, |beat| format!(" {beat}"));
+        // What the owner's own PC owes, and nothing of how far the others have come.
+        let owed = table
+            .owed_by_the_owner()
+            .map_or_else(String::new, |owed| format!(" {owed}"));
         format!(
             "Everything is saved and closed: the scene as it stands, your drafts, your journal \
-             and where you stopped reading. No window, client or table of {name} runs.{beat}\nTo come \
+             and where you stopped reading. No window, client or table of {name} runs.{owed}\nTo come \
              back to it: campaign\n(or campaign {name} once you have opened another table)\n",
             name = self.name
         )

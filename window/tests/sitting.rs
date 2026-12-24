@@ -1248,6 +1248,20 @@ enum Stage {
 }
 
 impl Stage {
+    /// What Ilse owes the table, as the terminal says it when the sitting is left: nothing of
+    /// what the GM or a companion owes, or has done.
+    fn ilse_owes(self) -> &'static str {
+        match self {
+            Self::EverySayHad | Self::SayOwed | Self::AnswerOwed => {
+                " Ilse Varrow's say in beat 1 is owed."
+            }
+            Self::BeforeTheBeat | Self::AttemptsResolved => "",
+            Self::RollAwaited => {
+                " The GM's check on Ilse Varrow's attempt in beat 1 waits for your roll."
+            }
+        }
+    }
+
     /// Whether Ilse has had her say, so that the window takes no draft of one.
     fn ilse_has_spoken(self) -> bool {
         matches!(self, Self::AttemptsResolved | Self::RollAwaited)
@@ -1258,6 +1272,7 @@ impl Stage {
 /// owner at the window as Ilse, who has drafted her say once the beat is open. What the
 /// terminal showed as the seats arrived.
 struct MidBeat {
+    stage: Stage,
     machine: Machine,
     sitting: Sitting,
     window: Window,
@@ -1473,6 +1488,7 @@ impl MidBeat {
         std::thread::sleep(Duration::from_secs(1));
         let told = ["gm", "garrow", "maren"].map(|seat| machine.record(seat).lines().count());
         Self {
+            stage,
             told,
             machine,
             sitting,
@@ -1533,6 +1549,13 @@ impl MidBeat {
         assert!(
             shown.contains("your drafts, your journal and where you stopped reading"),
             "The terminal did not say what was saved:\n{shown}"
+        );
+        let owed = self.stage.ilse_owes();
+        assert!(
+            shown.contains(&format!(
+                "No window, client or table of mill runs.{owed}\nTo come back to it: campaign\n"
+            )),
+            "The terminal said more or less than what Ilse owes, {owed:?}:\n{shown}"
         );
         self.machine.nothing_runs(&self.sitting);
         assert!(

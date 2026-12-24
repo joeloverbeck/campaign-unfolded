@@ -2125,8 +2125,7 @@ mod tests {
             "scene": "The Night at Sallow Mill", "pc": "Ilse Varrow", "gm": false,
             "hearers": ["Garrow Teague", "Maren Esk", "the GM"], "history": [],
             "pending": null, "ended": false, "notes": [],
-            "beat": {"number": 4, "stage": "open", "said": [], "owed": ["Ilse Varrow"],
-                     "attempts": []},
+            "beat": {"number": 4, "party": [{"name": "Ilse Varrow", "said": false}]},
         });
         let mut shown = Shown::default();
         shown.hear(Heard::Seat(Box::new(serde_json::from_value(view).unwrap())));

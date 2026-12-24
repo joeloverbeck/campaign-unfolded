@@ -51,6 +51,14 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
     }
 }
 
+/// Whether every companion shown in `view` has had their say, and Ilse has not.
+fn ilse_alone_owes(view: &Value) -> bool {
+    let party = view["beat"]["party"].as_array().expect("The party");
+    party
+        .iter()
+        .all(|shown| shown["said"] == json!(shown["name"] != "Ilse Varrow"))
+}
+
 /// The beat whose say the seat seen as `view` owes, if it owes one.
 fn say_owed(view: &Value) -> Option<u64> {
     let question = view["pending"]["question"].as_str()?;
@@ -92,7 +100,7 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
     loop {
         match say_owed(&view) {
             // In beat 4 the window follows until every other PC has had their say.
-            Some(4) if view["beat"]["owed"] == json!(["Ilse Varrow"]) => break,
+            Some(4) if ilse_alone_owes(&view) => break,
             Some(4) => {}
             Some(beat) => {
                 let say = json!({"op": "say", "key": format!("window-say-{beat}"), "beat": beat,
@@ -275,7 +283,7 @@ fn stand_ins_and_the_window_that_wait_before_their_say_and_while_their_question_
             }
             Some(_) if own_question_waits(&view) => while_asking += 1,
             // In beat 4 she holds her say once every other PC has had theirs.
-            Some(4) if view["beat"]["owed"] == json!(["Ilse Varrow"]) => break,
+            Some(4) if ilse_alone_owes(&view) => break,
             Some(4) => {}
             Some(beat) => {
                 let say = json!({"op": "say", "key": format!("window-say-{beat}"), "beat": beat,

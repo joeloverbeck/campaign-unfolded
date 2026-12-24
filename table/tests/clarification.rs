@@ -364,7 +364,10 @@ fn a_withdrawal_is_refused_in_plain_words_unless_the_gms_clarification_of_that_a
         withdraws(&mut maren, 1),
     ));
     follows(&mut gm, 1, "Ilse", "Ilse reaches the loft door.");
-    refusals.push(("after the beat closed", withdraws(&mut maren, 1)));
+    refusals.push((
+        "after the last attempt is resolved",
+        withdraws(&mut maren, 1),
+    ));
     owner.leaves();
 
     let expected = [
@@ -404,7 +407,11 @@ fn a_withdrawal_is_refused_in_plain_words_unless_the_gms_clarification_of_that_a
             "after Maren's attempt is resolved",
             "Your attempt in beat 1 is resolved.",
         ),
-        ("after the beat closed", "Beat 1 has closed."),
+        // The same words: that the beat has nothing left, and closed, is not hers to know.
+        (
+            "after the last attempt is resolved",
+            "Your attempt in beat 1 is resolved.",
+        ),
     ];
     assert_eq!(refusals.len(), expected.len());
     for ((moment, refusal), (expected_moment, why)) in refusals.iter().zip(expected) {
@@ -723,12 +730,9 @@ mod restarted {
             "A restart changed the answered clarification"
         );
         assert_eq!(
-            garrow_asked["beat"]["attempts"],
-            json!([
-                {"by": "Garrow Teague", "attempt": LEVER, "resolved": false,
-                    "clarification": {"asked": ASKED}},
-                {"by": "Maren Esk", "attempt": DOOR, "resolved": false},
-            ])
+            garrow_asked["beat"]["attempt"],
+            json!({"by": "Garrow Teague", "attempt": LEVER, "resolved": false,
+                "clarification": {"asked": ASKED}})
         );
         assert_eq!(
             gm_answered["beat"]["attempts"],

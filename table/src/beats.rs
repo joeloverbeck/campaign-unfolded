@@ -15,8 +15,15 @@
 //!
 //! **Between a player and the GM.** A question, its answer, a clarification, its answer, a
 //! check, its roll, a withdrawal and a pass reach that player and the GM alone
-//! ([`between`]). The beat as another seat is shown it leaves them out ([`Beat::shown_to`]),
-//! and nothing tells that seat that something was left out.
+//! ([`between`]), and nothing tells another seat that something was left out.
+//!
+//! **What a player can tell of the beat.** The GM's seat is shown the whole of it. A player's
+//! is shown the last beat to open, whether its PC and each companion have had their say in it,
+//! and its own attempt ([`PlayersBeat`]). The beat stays so until the next one opens: whether
+//! others owe a say, the GM resolves the attempts or the next beat waits to open cannot be
+//! told from it, nor from what a request that comes too late, too early or for nothing is
+//! refused with. So the says of the last beat to open are kept until the next one opens
+//! ([`Beat::says`]), and no refusal to a player reads the stage.
 //!
 //! **Waking.** A PC is woken when a beat opens, and when the GM answers its question: one
 //! that asked before its say waits for that answer, not for the say it knows it owes
@@ -24,7 +31,7 @@
 //! The GM is woken when a question is asked, also while it waits for the player who has an
 //! attempt in hand, when the last say arrives and while it has work. Nobody is woken only
 //! because another seat spoke. A seat's open work carries the number its wake is told by
-//! ([`Beat::pending`]), which other seats' says do not move.
+//! ([`Beat::pending`]): a PC's own, which nothing any other seat does moves.
 //!
 //! **Questions.** From a beat's opening until the next beat opens, before its say and after
 //! it, a PC may ask the GM a question out of character, up to three in the beat (PACE-14 and
@@ -32,10 +39,8 @@
 //! the PCs last saw open ([`Beat::asks_in`]). A question is not a say. While it waits, the PCs
 //! have their say, answer the GM, roll or withdraw, and every act of the GM's but its answer
 //! is refused. The table refuses a question in the same words at every stage of the beat, so
-//! that a refusal does not tell the asker how far the others are. A question and its answer do
-//! not move the beat's revision, by which every PC's work is told: nothing a PC is told counts
-//! a question another PC asked. The GM's work, which sees every question, is told by a number
-//! that counts them too ([`Beat::told`]).
+//! that a refusal does not tell the asker how far the others are. The GM's work, which sees
+//! every question, is told by a number that counts them too ([`Beat::told`]).
 //!
 //! **Clarification and withdrawal.** Before resolving the attempt in hand, the GM may ask
 //! its player one clarification: what they are after, or how they go about it. The player
@@ -165,6 +170,18 @@ impl Said {
         self.check.as_ref().filter(|check| check.roll.is_some())
     }
 
+    /// Its attempt, if it has one, as the GM and its own player are shown it.
+    fn shown(&self, scene: &Scene) -> Option<Attempted> {
+        Some(Attempted {
+            by: name(scene, self.seat).to_owned(),
+            attempt: self.attempt.clone()?,
+            resolved: self.standing == Standing::Resolved,
+            withdrawn: self.standing == Standing::Withdrawn,
+            clarification: self.clarification.clone(),
+            check: self.check.clone(),
+        })
+    }
+
     /// What comes next for this attempt, the PC `named`'s, as the GM is told it.
     fn next_step(&self, named: &str) -> String {
         match (self.awaits(), self.rolled()) {
@@ -232,9 +249,10 @@ pub(crate) struct Beat {
     /// The beat that waits to open, is open, or is being resolved, from 1.
     pub number: u64,
     pub stage: Stage,
-    /// The revision at which the beat opened: what an owed say is told by.
-    pub opened: u64,
-    /// The says given in this beat, in the order they were declared.
+    /// The last beat to open, which every player is told of: 0 before the first one does.
+    pub last: u64,
+    /// The says given in the last beat to open, in the order they were declared. They stay
+    /// until the next one opens.
     pub says: Vec<Said>,
     /// The questions asked in the beat they are asked in now ([`Beat::asks_in`]), and any
     /// asked before it that still wait, in the order they were asked.
@@ -250,7 +268,7 @@ impl Beat {
             revision: 0,
             number: 1,
             stage: Stage::Opening,
-            opened: 0,
+            last: 0,
             says: Vec::new(),
             questions: Vec::new(),
             asked: 0,
@@ -273,11 +291,7 @@ impl Beat {
     /// The beat a PC's question belongs to now: the one the PCs last saw open, until the next
     /// one opens. None before the first opens, and once the scene has ended.
     pub fn asks_in(&self) -> Option<u64> {
-        match self.stage {
-            Stage::Opening => self.number.checked_sub(1).filter(|beat| *beat > 0),
-            Stage::Open | Stage::Resolving => Some(self.number),
-            Stage::Ended => None,
-        }
+        (self.stage != Stage::Ended && self.last > 0).then_some(self.last)
     }
 
     /// How many questions the PC `seat` has asked in the beat they are asked in now.
@@ -288,6 +302,7 @@ impl Beat {
             .count() as u64
     }
 
+    /// The say of the PC `seat` in the last beat to open, once it has had it.
     pub fn said(&self, seat: &str) -> Option<&Said> {
         self.says.iter().find(|said| said.seat == seat)
     }
@@ -317,30 +332,56 @@ impl Beat {
             .find(|said| said.attempt.is_some() && said.standing == Standing::Declared)
     }
 
-    /// The number the open work of `seat` is told by, if it has any. An owed say is told
-    /// by the revision at which its beat opened, so another seat's say does not tell it
-    /// again; what the GM asked of an attempt's player by the revision that gave it; a
-    /// question by the number it was told by when asked, and the GM's other work by
-    /// [`Beat::told`] as it stands.
+    /// The number the open work of `seat` is told by, if it has any. A PC's is its own: it
+    /// follows from the last beat to open and which of the three things one asks of a player
+    /// it is, so nothing another seat does moves it. The GM's counts what the GM is told: a
+    /// question by the number it was told by when asked, and its other work by [`Beat::told`]
+    /// as it stands.
     pub fn pending(&self, scene: &Scene, seat: &str) -> Option<u64> {
-        match self.stage {
-            Stage::Open if self.owes(scene, seat) => Some(self.opened),
-            // While the beat is open, the GM's only work is to answer what it is asked.
-            Stage::Open if seat == GM => self.waiting().next().map(|question| question.told),
-            Stage::Opening if seat == GM => Some(self.told()),
-            Stage::Resolving => {
-                let player = self.in_hand().filter(|said| said.awaits().is_some());
-                match player.map(|said| said.seat) {
-                    Some(player) if seat == player => Some(self.revision),
-                    // While its player has the attempt in hand, the GM's only work is to
-                    // answer what it is asked.
-                    Some(_) if seat == GM => self.waiting().next().map(|question| question.told),
-                    None if seat == GM => Some(self.told()),
-                    _ => None,
+        // While its player has the attempt in hand, and while the beat is open, the GM's only
+        // work is to answer what it is asked.
+        let player = self.awaits();
+        if seat != GM {
+            let asked = if self.owes(scene, seat) {
+                0
+            } else {
+                match player.filter(|(player, _)| *player == seat)?.1 {
+                    Awaited::Clarification => 1,
+                    Awaited::Check => 2,
                 }
-            }
-            _ => None,
+            };
+            return Some(self.last * 3 + asked);
         }
+        match self.stage {
+            Stage::Opening => Some(self.told()),
+            Stage::Resolving if player.is_none() => Some(self.told()),
+            Stage::Open | Stage::Resolving => self.waiting().next().map(|question| question.told),
+            Stage::Ended => None,
+        }
+    }
+
+    /// The PC whose player has the attempt in hand, and what of the GM's waits for them.
+    fn awaits(&self) -> Option<(&'static str, Awaited)> {
+        let in_hand = self.in_hand().filter(|_| self.stage == Stage::Resolving)?;
+        Some((in_hand.seat, in_hand.awaits()?))
+    }
+
+    /// What the PC `seat` owes the table, in words for the owner who plays it: nothing of any
+    /// other seat's.
+    pub fn owed_by(&self, scene: &Scene, seat: &str) -> Option<String> {
+        let (pc, beat) = (name(scene, seat), self.last);
+        if self.owes(scene, seat) {
+            return Some(format!("{pc}'s say in beat {beat} is owed."));
+        }
+        let (_, awaited) = self.awaits().filter(|(player, _)| *player == seat)?;
+        Some(match awaited {
+            Awaited::Clarification => format!(
+                "The GM's clarification of {pc}'s attempt in beat {beat} waits for your answer."
+            ),
+            Awaited::Check => {
+                format!("The GM's check on {pc}'s attempt in beat {beat} waits for your roll.")
+            }
+        })
     }
 
     /// The names of the PCs whose say the open beat waits for.
@@ -400,13 +441,12 @@ impl Beat {
     }
 
     /// The beat closed: the next one waits for the GM to open it, and for the answer to
-    /// any question still waiting. Until it opens, the PCs still ask in this one, so its
-    /// questions stay.
+    /// any question still waiting. Until it opens, this one is the last to open for the PCs,
+    /// so its says and questions stay.
     fn closed(self) -> Self {
         Self {
             number: self.number + 1,
             stage: Stage::Opening,
-            says: Vec::new(),
             ..self
         }
     }
@@ -480,9 +520,9 @@ impl Beat {
         );
         let mut beat = self.moved();
         beat.stage = Stage::Open;
-        beat.opened = beat.revision;
+        beat.last = self.number;
         beat.says = Vec::new();
-        // Every question is answered, and the last beat's no longer count.
+        // Every question is answered, and the last beat's says and questions no longer count.
         beat.questions = Vec::new();
         let pcs: Vec<String> = scene.pcs.iter().map(|pc| pc.name.to_owned()).collect();
         let answer = format!(
@@ -519,13 +559,7 @@ impl Beat {
                     .to_owned(),
             );
         }
-        if number == self.number && self.said(seat).is_some() {
-            return Err(format!(
-                "You have had your say in beat {number}. Each PC has one say in a beat: wait \
-                 for the next."
-            ));
-        }
-        if number != self.number || self.stage != Stage::Open {
+        if number != self.last || !self.owes(scene, seat) {
             return Err(self.not_now(seat, number));
         }
         let pc = name(scene, seat);
@@ -620,28 +654,33 @@ impl Beat {
     }
 
     /// Why a say for beat `number` from `seat` comes too late or too early, and what the
-    /// seat can do now.
+    /// seat can do now: the same words from its say until the next beat opens.
     fn not_now(&self, seat: &str, number: u64) -> String {
-        let now = match self.stage {
-            Stage::Open if self.said(seat).is_some() => {
-                format!(
-                    "You have had your say in beat {}: wait for the next.",
-                    self.number
-                )
-            }
-            Stage::Open => format!("Beat {} is open: have your say in it.", self.number),
-            Stage::Opening => format!("Wait for the GM to open beat {}.", self.number),
-            Stage::Resolving => {
-                format!("Beat {} is being resolved: wait for the next.", self.number)
-            }
-            Stage::Ended => return SCENE_ENDED.to_owned(),
-        };
-        if number < self.number || (number == self.number && self.stage == Stage::Resolving) {
-            format!("Beat {number} has closed. {now}")
-        } else if number == self.number {
-            format!("Beat {number} is not open yet. {now}")
+        let last = self.last;
+        let said = self.said(seat).is_some();
+        if number == last && said {
+            return format!(
+                "You have had your say in beat {number}. Each PC has one say in a beat: wait \
+                 for the next."
+            );
+        }
+        let now = if last == 0 {
+            "Wait for the GM to open beat 1.".to_owned()
+        } else if said {
+            format!("You have had your say in beat {last}: wait for the next.")
         } else {
-            format!("There is no beat {number} yet. {now}")
+            format!("Beat {last} is open: have your say in it.")
+        };
+        format!("{} {now}", self.wrong_beat(number))
+    }
+
+    /// Why beat `number`, which is not the last to open, takes nothing from a player: only
+    /// that it has closed, or that it is not open yet.
+    fn wrong_beat(&self, number: u64) -> String {
+        if number < self.last {
+            format!("Beat {number} has closed.")
+        } else {
+            format!("Beat {number} is not open yet.")
         }
     }
 
@@ -708,18 +747,11 @@ impl Beat {
     /// Why no question is asked in beat `number`, and where or when one is: the same words
     /// from a beat's opening until the next one opens.
     fn not_asked_in(&self, number: u64) -> String {
-        match self.asks_in() {
-            None => format!(
-                "Beat {number} is not open yet. Wait for the GM to open beat {}, and ask then.",
-                self.number
-            ),
-            Some(beat) if number < beat => {
-                format!("Beat {number} has closed. Ask in beat {beat}, the last to open.")
-            }
-            Some(beat) => {
-                format!("Beat {number} is not open yet. Ask in beat {beat}, the last to open.")
-            }
-        }
+        let now = match self.asks_in() {
+            None => "Wait for the GM to open beat 1, and ask then.".to_owned(),
+            Some(beat) => format!("Ask in beat {beat}, the last to open."),
+        };
+        format!("{} {now}", self.wrong_beat(number))
     }
 
     /// The GM answers question `number` with `reply` and `words`, to the PC who asked it.
@@ -1173,17 +1205,13 @@ impl Beat {
     }
 
     /// Why nothing the GM asked of an attempt of the PC `seat` in beat `number` waits for
-    /// them now, in words.
+    /// them now, in words: what became of that attempt, as its player was told it.
     fn nothing_awaits(&self, seat: &str, number: u64) -> String {
         if self.stage == Stage::Ended {
             return SCENE_ENDED.to_owned();
         }
-        let opened = self.stage != Stage::Opening;
-        if number > self.number || (number == self.number && !opened) {
-            return format!("Beat {number} is not open yet.");
-        }
-        if number < self.number {
-            return format!("Beat {number} has closed.");
+        if number != self.last || self.last == 0 {
+            return self.wrong_beat(number);
         }
         match self.said(seat) {
             None => format!("You have no attempt in beat {number}."),
@@ -1281,45 +1309,39 @@ impl Beat {
         })
     }
 
-    /// The beat as the seat `seat` may see it. What passes between a player and the GM about
-    /// an attempt is shown to those two alone: the GM sees every attempt whole, and a PC its
-    /// own. Another's shows as it was declared until the GM tells what follows it, so one
-    /// that was withdrawn stands as one that waits.
+    /// The beat as the seat `seat` may see it: the whole of it for the GM, and for a PC the
+    /// last to open, as its player can tell where it stands.
     pub fn shown_to(&self, scene: &Scene, seat: &str) -> BeatView {
-        BeatView {
+        if seat != GM {
+            return BeatView::Players(PlayersBeat {
+                number: (self.last > 0).then_some(self.last),
+                party: scene
+                    .pcs
+                    .iter()
+                    .map(|pc| Present {
+                        name: pc.name.to_owned(),
+                        said: self.said(pc.id).is_some(),
+                    })
+                    .collect(),
+                attempt: self.said(seat).and_then(|said| said.shown(scene)),
+            });
+        }
+        // The next beat, which waits to open or never did, has no says yet.
+        let says = if self.last == self.number {
+            &self.says[..]
+        } else {
+            &[]
+        };
+        BeatView::Whole(WholeBeat {
             number: self.number,
             stage: self.stage,
-            said: self
-                .says
+            said: says
                 .iter()
                 .map(|said| name(scene, said.seat).to_owned())
                 .collect(),
             owed: self.owed(scene),
-            attempts: self
-                .says
-                .iter()
-                .filter_map(|said| {
-                    let declared = Attempted {
-                        by: name(scene, said.seat).to_owned(),
-                        attempt: said.attempt.clone()?,
-                        resolved: said.standing == Standing::Resolved,
-                        withdrawn: false,
-                        clarification: None,
-                        check: None,
-                    };
-                    Some(if seat == GM || seat == said.seat {
-                        Attempted {
-                            withdrawn: said.standing == Standing::Withdrawn,
-                            clarification: said.clarification.clone(),
-                            check: said.check.clone(),
-                            ..declared
-                        }
-                    } else {
-                        declared
-                    })
-                })
-                .collect(),
-        }
+            attempts: says.iter().filter_map(|said| said.shown(scene)).collect(),
+        })
     }
 
     /// The beat with `said` in place of the say of its PC.
@@ -1469,9 +1491,38 @@ pub struct Say {
     pub pass: bool,
 }
 
-/// The beat as one seat may see it.
+/// The beat as one seat may see it: the two forms are told apart by what they hold.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BeatView {
+#[serde(untagged)]
+pub enum BeatView {
+    /// The GM's.
+    Whole(WholeBeat),
+    /// A player's.
+    Players(PlayersBeat),
+}
+
+impl BeatView {
+    /// The whole beat, for the GM's seat alone.
+    pub fn whole(&self) -> Option<&WholeBeat> {
+        match self {
+            Self::Whole(beat) => Some(beat),
+            Self::Players(_) => None,
+        }
+    }
+
+    /// The beat as a player is shown it, for a PC's seat.
+    pub fn players(&self) -> Option<&PlayersBeat> {
+        match self {
+            Self::Whole(_) => None,
+            Self::Players(beat) => Some(beat),
+        }
+    }
+}
+
+/// The beat the table holds, as the GM sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeBeat {
+    /// The beat that waits to open, is open, or is being resolved.
     pub number: u64,
     pub stage: Stage,
     /// The PCs who have had their say in this beat, in the order they had it.
@@ -1482,24 +1533,56 @@ pub struct BeatView {
     pub attempts: Vec<Attempted>,
 }
 
-impl BeatView {
-    /// The attempt in hand, as far as the seat can tell: the first that nothing it was told
-    /// shows to be over. The GM takes the attempts in the order they were declared, so one
-    /// before an attempt the GM has acted on is over too, though the seat may not have been
-    /// told what became of it.
+impl WholeBeat {
+    /// The attempt in hand: the first that is neither resolved nor withdrawn.
     pub fn in_hand(&self) -> Option<&Attempted> {
-        let over = |attempted: &Attempted| attempted.resolved || attempted.withdrawn;
-        let at = self
-            .attempts
-            .iter()
-            .rposition(|it| over(it) || it.clarification.is_some() || it.check.is_some())
-            .map_or(0, |at| at + usize::from(over(&self.attempts[at])));
-        self.attempts.get(at)
+        self.attempts.iter().find(|attempted| attempted.stands())
     }
 }
 
-/// One attempt of the beat, as the seat may see it. What a PC's seat is not told of another's
-/// attempt, a withdrawal, a clarification and a check, it is not shown here either.
+/// The beat as a player can tell where it stands. From the player's own say until the next
+/// beat opens, nothing here but whether a companion has had their say follows what others do:
+/// it holds no stage, no order of says and no other PC's attempt, which stands in the seat's
+/// history alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayersBeat {
+    /// The last beat to open, or none before the first one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
+    /// The player's PC and its companions, in the party's order, and which of them have had
+    /// their say in it.
+    pub party: Vec<Present>,
+    /// What the PC attempts in it, and what has become of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<Attempted>,
+}
+
+impl PlayersBeat {
+    /// Whether the PC named `pc` has had its say in the beat: none before the first beat
+    /// opens, and for whoever the player is not shown.
+    pub fn said(&self, pc: &str) -> Option<bool> {
+        self.number?;
+        let shown = self.party.iter().find(|present| present.name == pc)?;
+        Some(shown.said)
+    }
+
+    /// The names of those of the party who have had their say in the beat when `said`, or who
+    /// have not.
+    pub fn those_who(&self, said: bool) -> Vec<String> {
+        let those = self.party.iter().filter(|present| present.said == said);
+        those.map(|present| present.name.clone()).collect()
+    }
+}
+
+/// A PC beside another, or that PC itself, as its player is shown them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Present {
+    pub name: String,
+    /// Whether they have had their say in the last beat to open.
+    pub said: bool,
+}
+
+/// One attempt of the beat, as the GM and its own player are shown it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempted {
     /// The PC who attempts it.
@@ -1515,6 +1598,25 @@ pub struct Attempted {
     /// The check the GM called on it, with the roll once made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+}
+
+impl Attempted {
+    /// Whether the GM's clarification of it waits for its player's answer or withdrawal.
+    pub fn awaits_answer(&self) -> bool {
+        let asked = self.clarification.as_ref();
+        self.stands() && asked.is_some_and(|clarification| clarification.answer.is_none())
+    }
+
+    /// Whether the GM's check on it waits for its player's roll or withdrawal.
+    pub fn awaits_roll(&self) -> bool {
+        let called = self.check.as_ref();
+        self.stands() && called.is_some_and(|check| check.roll.is_none())
+    }
+
+    /// Whether it is neither resolved nor withdrawn.
+    fn stands(&self) -> bool {
+        !self.resolved && !self.withdrawn
+    }
 }
 
 /// The GM's one clarification of an attempt, and its player's answer once given.

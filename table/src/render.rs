@@ -1,6 +1,6 @@
 //! A seat's view in words, the same for the owner's console and a seat's tools.
 
-use crate::beats::{QUESTIONS, Reply, Stage};
+use crate::beats::{BeatView, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat};
 use crate::scene::Part;
 use crate::table::{Entry, Kind, View};
 
@@ -204,7 +204,27 @@ pub fn status(view: &View) -> String {
         }
     }
     if let Some(beat) = &view.beat {
-        out.push_str(&beat_status(view, beat));
+        out.push_str(&match beat {
+            BeatView::Whole(beat) => whole_beat(beat),
+            BeatView::Players(beat) => players_beat(view, beat),
+        });
+        if let Some(questions) = &view.questions {
+            out.push_str(&questions_status(view, questions));
+        }
+        if let BeatView::Whole(beat) = beat {
+            out.push_str(&attempts(beat));
+        }
+        out.push_str(&match &view.pending {
+            Some(work) => format!("Needs your response: {}\n", work.question),
+            None if view.ended => format!("{}\n", crate::table::SCENE_ENDED),
+            None => "Nothing needs your response now.\n".to_owned(),
+        });
+        if !view.notes.is_empty() {
+            out.push_str("Your preparation:\n");
+            for note in &view.notes {
+                out.push_str(&format!("  - {note}\n"));
+            }
+        }
         return out;
     }
     match &view.pending {
@@ -232,16 +252,52 @@ pub fn status(view: &View) -> String {
     out
 }
 
-/// Where the beat stands, who has had their say and whose say is owed, the beat's attempts
-/// for the GM, and what needs the seat's response.
-fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
+/// The last beat to open as a player is shown it: whether its PC has had its say, and which
+/// companions have. Once it has, the words change with nothing but those.
+fn players_beat(view: &View, beat: &PlayersBeat) -> String {
+    if view.ended {
+        return String::new();
+    }
+    let Some(number) = beat.number else {
+        return "Beat 1 waits for the GM to open it.\n".to_owned();
+    };
+    let mut out = if beat.said(&view.pc) != Some(true) {
+        open_beat(number)
+    } else if view.pending.is_some() {
+        format!("You have had your say in beat {number}.\n")
+    } else {
+        format!("You have had your say in beat {number}. The table waits for the others.\n")
+    };
+    out.push_str(&says(&beat.those_who(true), &beat.those_who(false)));
+    out
+}
+
+/// What a seat is told of beat `number` while it is open for says.
+fn open_beat(number: u64) -> String {
+    format!(
+        "Beat {number} is open: each PC present has one say, their words if any and then an \
+         attempt or a pass.\n"
+    )
+}
+
+/// Who has had their say and whose say is owed.
+fn says(said: &[String], owed: &[String]) -> String {
+    let mut out = String::new();
+    if !said.is_empty() {
+        out.push_str(&format!("Had their say: {}.\n", list(said)));
+    }
+    if !owed.is_empty() {
+        out.push_str(&format!("Say owed: {}.\n", list(owed)));
+    }
+    out
+}
+
+/// Where the beat stands, who has had their say and whose say is owed, as the GM is shown it.
+fn whole_beat(beat: &WholeBeat) -> String {
     let number = beat.number;
     let mut out = match beat.stage {
         Stage::Opening => format!("Beat {number} waits for the GM to open it.\n"),
-        Stage::Open => format!(
-            "Beat {number} is open: each PC present has one say, their words if any and then \
-             an attempt or a pass.\n"
-        ),
+        Stage::Open => open_beat(number),
         Stage::Resolving => format!(
             "Beat {number} is being resolved: the GM resolves its attempts in the order they \
              were declared.\n"
@@ -249,17 +305,15 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
         Stage::Ended => String::new(),
     };
     if matches!(beat.stage, Stage::Open | Stage::Resolving) {
-        if !beat.said.is_empty() {
-            out.push_str(&format!("Had their say: {}.\n", list(&beat.said)));
-        }
-        if !beat.owed.is_empty() {
-            out.push_str(&format!("Say owed: {}.\n", list(&beat.owed)));
-        }
+        out.push_str(&says(&beat.said, &beat.owed));
     }
-    if let Some(questions) = &view.questions {
-        out.push_str(&questions_status(view, questions));
-    }
-    if view.gm && beat.stage == Stage::Resolving {
+    out
+}
+
+/// The beat's attempts while the GM resolves them, and what has become of each.
+fn attempts(beat: &WholeBeat) -> String {
+    let mut out = String::new();
+    if beat.stage == Stage::Resolving {
         out.push_str("Attempts, in the order they were declared:\n");
         let in_hand = beat.in_hand();
         for (number, attempted) in beat.attempts.iter().enumerate() {
@@ -309,17 +363,6 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
                     ));
                 }
             }
-        }
-    }
-    match &view.pending {
-        Some(work) => out.push_str(&format!("Needs your response: {}\n", work.question)),
-        None if view.ended => out.push_str(&format!("{}\n", crate::table::SCENE_ENDED)),
-        None => out.push_str("Nothing needs your response now.\n"),
-    }
-    if !view.notes.is_empty() {
-        out.push_str("Your preparation:\n");
-        for note in &view.notes {
-            out.push_str(&format!("  - {note}\n"));
         }
     }
     out
