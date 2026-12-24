@@ -62,7 +62,9 @@ fn resolves(scene: &mut Scene, beat: u64, pc: &str, parts: &[Value]) {
 
 /// The scene whose every seat's history is written out below. In beat 1 the party is together
 /// at the landing, and Maren walks off to the mill. In beat 2 she is there alone, and Garrow
-/// follows her as beat 3 opens, of which nobody is told anything but that it opens.
+/// follows her as beat 3 opens, of which nobody is told anything but that it opens. Maren comes
+/// back as Ilse's attempt is resolved, and sees what became of it but not what it was; in beat
+/// 4 she sees another begin, of which Ilse alone is told the end.
 fn together_and_apart(scene: &mut Scene) {
     scene.opens_with(
         1,
@@ -166,6 +168,17 @@ fn together_and_apart(scene: &mut Scene) {
         "say",
         say(3, json!({"words": "Hello?", "attempt": "Whistle."})),
     );
+    scene.does("maren", "say", say(3, json!({"pass": true})));
+    let echo = [goes(&["Maren"], LANDING), landing("An echo.")];
+    resolves(scene, 3, "Ilse", &echo);
+
+    scene.opens_with(4, &[]);
+    scene.does("ilse", "say", say(4, json!({"attempt": "Haul the rope."})));
+    for seat in ["garrow", "maren"] {
+        scene.does(seat, "say", say(4, json!({"pass": true})));
+    }
+    let tires = told_to(&["Ilse"], narration("Your arms give out."));
+    resolves(scene, 4, "Ilse", &[tires]);
 }
 
 #[test]
@@ -201,6 +214,12 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- opening:  @ At the landing",
         "Ilse Varrow words: Hello?",
         "Ilse Varrow attempt: Whistle.",
+        "- outcome:  of Ilse Varrow",
+        "- narration: An echo. of Ilse Varrow",
+        "- opening:  @ At the landing",
+        "Ilse Varrow attempt: Haul the rope.",
+        "- outcome:  of Ilse Varrow",
+        "- narration: Your arms give out. of Ilse Varrow",
     ];
     let garrow = [
         "- opening:  @ At the landing",
@@ -230,6 +249,8 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- opening:  @ In the mill",
         "Garrow Teague words: There you are.",
         "Garrow Teague pass:  > the GM",
+        "- opening:  @ In the mill",
+        "Garrow Teague pass:  > the GM",
     ];
     let maren = [
         "- opening:  @ At the landing",
@@ -255,6 +276,11 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: The lamp catches. of Maren Esk",
         "- opening:  @ In the mill",
         "Garrow Teague words: There you are.",
+        "Maren Esk pass:  > the GM",
+        "- narration: An echo.",
+        "- opening:  @ At the landing",
+        "Ilse Varrow attempt: Haul the rope.",
+        "Maren Esk pass:  > the GM",
     ];
     let gm = [
         "- opening:  @ At the landing Ilse Varrow, Garrow Teague, Maren Esk",
@@ -303,6 +329,16 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "Garrow Teague pass:  > you",
         "Ilse Varrow words: Hello? @ At the landing",
         "Ilse Varrow attempt: Whistle. @ At the landing",
+        "Maren Esk pass:  > you",
+        "- outcome:  of Ilse Varrow",
+        "Maren Esk goes:  of Ilse Varrow @ At the landing",
+        "- narration: An echo. of Ilse Varrow @ At the landing",
+        "- opening:  @ At the landing Ilse Varrow, Maren Esk @ In the mill Garrow Teague",
+        "Ilse Varrow attempt: Haul the rope. @ At the landing",
+        "Garrow Teague pass:  > you",
+        "Maren Esk pass:  > you",
+        "- outcome:  of Ilse Varrow",
+        "- narration: Your arms give out. > Ilse Varrow of Ilse Varrow",
     ];
     let expected: [(&str, &[&str]); 4] = [
         ("ilse", &ilse),
