@@ -35,26 +35,41 @@ pub fn entry(entry: &Entry) -> String {
 /// an empty line, and the mark is told again before the outcome goes on.
 pub fn entries(entries: &[Entry]) -> String {
     let mut out = String::new();
-    // Whether the last line was a passage, and whether it stood under such a mark.
-    let (mut passage, mut under) = (false, false);
+    let mut before = None;
     for line in entries {
-        let follows = line.resolves.as_deref();
-        if line.passage() {
-            match follows {
-                None if under => out.push('\n'),
-                Some(pc) if passage && !under => {
-                    out.push_str(&what_follows(pc));
-                    out.push('\n');
-                }
-                _ => {}
+        match before.and_then(|before| parting(before, line)) {
+            None => {}
+            Some(Parting::Break) => out.push('\n'),
+            Some(Parting::Follows(pc)) => {
+                out.push_str(&what_follows(pc));
+                out.push('\n');
             }
         }
         out.push_str(&entry(line));
         out.push('\n');
-        passage = line.passage();
-        under = follows.is_some() && (passage || line.kind == Kind::Outcome);
+        before = Some(line);
     }
     out
+}
+
+/// What stands between a passage and the entry before it.
+pub enum Parting<'a> {
+    /// The passage is no part of the outcome that the entry before it belongs to.
+    Break,
+    /// The outcome of the attempt of the PC named goes on, after a passage that was no part of it.
+    Follows(&'a str),
+}
+
+/// What parts `entry` from `before`, the entry before it, where an outcome and a passage that
+/// is no part of one meet.
+pub fn parting<'a>(before: &Entry, entry: &'a Entry) -> Option<Parting<'a>> {
+    let follows = entry.passage().then_some(entry.resolves.as_deref())?;
+    let under = before.resolves.is_some() && (before.passage() || before.kind == Kind::Outcome);
+    match follows {
+        None if under => Some(Parting::Break),
+        Some(pc) if before.passage() && !under => Some(Parting::Follows(pc)),
+        _ => None,
+    }
 }
 
 /// The mark over the outcome of the attempt of the PC `pc`.

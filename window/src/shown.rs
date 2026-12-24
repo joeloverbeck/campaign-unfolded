@@ -9,7 +9,7 @@
 use crate::table::Heard;
 use bevy::prelude::Resource;
 use campaign_table::beats::{Attempted, PlayersBeat, Reply, both_parts};
-use campaign_table::{Entry, Kind, Presence, SeatPresence, View, noticed_by};
+use campaign_table::{Entry, Kind, Parting, Presence, SeatPresence, View, noticed_by, parting};
 use serde_json::{Value, json};
 
 /// The GM, as the window names it.
@@ -1075,14 +1075,13 @@ fn stands(
 /// passage of an outcome. A passage that the table does not show as following the attempt is
 /// told apart from those before it that are, and one after it that does follow it says so again.
 fn above(history: &[Entry], index: usize) -> Option<Above> {
+    // The outcome's own entry has its mark in a line apart.
     let passage = |entry: &&Entry| entry.kind.passage();
-    let entry = history.get(index).filter(passage)?;
     let before = history.get(index.checked_sub(1)?).filter(passage)?;
-    match (&before.resolves, &entry.resolves) {
-        (Some(_), None) => Some(Above::Break),
-        (None, Some(pc)) => Some(Above::Follows(what_follows(pc))),
-        _ => None,
-    }
+    Some(match parting(before, history.get(index)?)? {
+        Parting::Break => Above::Break,
+        Parting::Follows(pc) => Above::Follows(what_follows(pc)),
+    })
 }
 
 /// The table's mark over the outcome of the attempt of the PC `pc`.
