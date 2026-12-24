@@ -474,7 +474,18 @@ fn each_seat_is_told_how_places_and_perspectives_work_and_no_player_s_part_names
         takes.sort();
         assert_eq!(
             takes,
-            ["from", "goes_to", "place", "speaker", "to", "who", "words"],
+            [
+                "from",
+                "goes_to",
+                "hides_from",
+                "notice",
+                "place",
+                "speaker",
+                "to",
+                "unnoticed_by",
+                "who",
+                "words"
+            ],
             "{tool}"
         );
     }
@@ -533,6 +544,29 @@ fn words_to_one_companion_are_a_whisper_to_every_seat_and_each_is_told_who_can_t
 }
 
 #[test]
+fn the_gm_is_told_how_a_character_hides_or_slips_away_and_a_player_that_who_is_there_is_a_belief() {
+    let (gm, pcs) = every_seat_told();
+    for words in [
+        "Each player is shown who their PC believes is there.",
+        "name in `unnoticed_by` who does not notice",
+        "name them in `who` and in `hides_from` those there who do not notice where they are",
+        "Whoever comes in later does not see them.",
+        "name them in `who` and in `notice` whom they notice",
+        "Never tell a PC of somebody they do not know is there.",
+        "Tell one in hiding what they perceive, not who has noticed them.",
+        "When somebody is there and is not shown an attempt, the table tells you: tell them \
+         what they perceive of it.",
+        "When a PC whispers to a companion who has gone, tell them what they notice.",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
+    }
+    for (_, pc) in &pcs {
+        let words = "Who is with your PC, and who is elsewhere, is what your PC believes.";
+        assert!(pc.part.contains(words), "{}", pc.part);
+    }
+}
+
+#[test]
 fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answers_in_its_next_say()
 {
     let (gm, pcs) = every_seat_told();
@@ -541,7 +575,10 @@ fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answe
     assert!(
         gm.part.contains(
             "When an attempt would bring a consequence on another PC, stop where that PC is \
-             affected and ask them by name. Settle the consequence only after their next say."
+             affected and ask them by name. Settle the consequence only after their next say. \
+             Where that PC would not notice it, such as a picked pocket, asking would give it \
+             away: settle it without asking, tell them nothing, and tell them when they would \
+             notice. Whatever they would feel or notice, ask first."
         ),
         "{}",
         gm.part
