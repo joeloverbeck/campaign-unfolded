@@ -1465,6 +1465,7 @@ mod tests {
             (vec![("opening", ""), told, own, yard], true),
             // A beat from before places reads as it did.
             (vec![yard, told, own, ("opening", "")], false),
+            (vec![("opening", ""), told, own, ("opening", "")], false),
         ] {
             let history = history(&entries);
             let mut openings = history.iter().enumerate().rev();
