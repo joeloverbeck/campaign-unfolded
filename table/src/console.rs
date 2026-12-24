@@ -22,13 +22,13 @@ const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one li
                             `/tell NAME` to say the words privately to one companion (the GM \
                             hears them too). While the beat is open, `/ask QUESTION` asks the \
                             GM a question out of character, which only you and the GM see; it \
-                            is not your say, and you have three in each beat. When the GM asks about your \
-                            attempt, `/answer WORDS` answers it and `/withdraw` withdraws the \
-                            attempt; when it calls a check on your attempt, `/roll` rolls the \
-                            dice and `/withdraw` withdraws the attempt. `/dossier` or \
-                            `/dossier SECTION` reads more of what is written about your PC, \
-                            `/stop` ends the scene for the party, and `/quit` leaves the \
-                            table.";
+                            is not your say, and you have three in each beat. When the GM \
+                            asks about your attempt, `/answer WORDS` answers it and \
+                            `/withdraw` withdraws the attempt; when it calls a check on your \
+                            attempt, `/roll` rolls the dice and `/withdraw` withdraws the \
+                            attempt. `/dossier` or `/dossier SECTION` reads more of what is \
+                            written about your PC, `/stop` ends the scene for the party, and \
+                            `/quit` leaves the table.";
 
 /// What the owner alone is told while a scene of free play has no GM.
 const WAITS_FOR_GM: &str = "Only you see this: the scene waits for a GM. Hand the GM's seat \
