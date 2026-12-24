@@ -8,9 +8,15 @@
 //! they were declared, and when none is left it opens the next beat.
 //!
 //! **The say.** One request: the PC's words, if any, heard by everyone present or by one
-//! named companion and the GM, then an attempt or a pass, which everyone present sees.
-//! It names the beat it belongs to, and the table accepts it while that beat is open and
-//! the PC has not had their say, whatever arrived since its seat last looked.
+//! named companion and the GM, then an attempt, which everyone present sees, or a pass,
+//! which only the GM is told. It names the beat it belongs to, and the table accepts it
+//! while that beat is open and the PC has not had their say, whatever arrived since its
+//! seat last looked.
+//!
+//! **Between a player and the GM.** A question, its answer, a clarification, its answer, a
+//! check, its roll, a withdrawal and a pass reach that player and the GM alone
+//! ([`between`]). The beat as another seat is shown it leaves them out ([`Beat::shown_to`]),
+//! and nothing tells that seat that something was left out.
 //!
 //! **Waking.** A PC is woken when a beat opens, and when the GM answers its question: one
 //! that asked before its say waits for that answer, not for the say it knows it owes
@@ -20,13 +26,12 @@
 //! seats' says do not move.
 //!
 //! **Questions.** While the beat is open, a PC may ask the GM a question out of
-//! character, for everyone present or for the GM alone, up to three in the beat
-//! (PACE-14 and PACE-15). A question is not a say, and the PCs have their say while it
-//! waits. The GM answers every question before it resolves an attempt or opens a beat, so
-//! a question still waiting after the last say holds both. A question and its answer do
-//! not move the beat's revision, by which every PC's work is told: nothing a PC is told
-//! counts a question another PC asked the GM alone. The GM's work, which sees every
-//! question, is told by a number that counts them too ([`Beat::told`]).
+//! character, up to three in the beat (PACE-14 and PACE-15). A question is not a say, and
+//! the PCs have their say while it waits. The GM answers every question before it resolves
+//! an attempt or opens a beat, so a question still waiting after the last say holds both. A
+//! question and its answer do not move the beat's revision, by which every PC's work is
+//! told: nothing a PC is told counts a question another PC asked. The GM's work, which sees
+//! every question, is told by a number that counts them too ([`Beat::told`]).
 //!
 //! **Clarification and withdrawal.** Before resolving the attempt in hand, the GM may ask
 //! its player one clarification: what they are after, or how they go about it. The player
@@ -34,7 +39,8 @@
 //! made, the say's words stand, and that PC attempts nothing else in the beat. A player
 //! withdraws only while what the GM asked of the attempt waits for them ([`Awaited`]); the
 //! clarification wakes its player, and the answer or withdrawal wakes the GM (PACE-16,
-//! PACE-17).
+//! PACE-17). The GM is told who saw a withdrawn attempt begin, and tells them what they see
+//! of it.
 //!
 //! **The check.** Instead of narrating what follows the attempt in hand, the GM may call
 //! a check on it, with how hard it is and what the character can tell is at risk ([the
@@ -206,25 +212,11 @@ pub(crate) struct Question {
     /// The beat it was asked in.
     pub beat: u64,
     pub seat: &'static str,
-    /// Whether it is for the GM alone.
-    pub alone: bool,
     pub words: String,
     /// The number the GM's work of answering it is told by.
     pub told: u64,
     /// The kind of the GM's answer, once it has answered.
     pub reply: Option<Reply>,
-}
-
-impl Question {
-    /// Who receives the question and its answer: its PC's seat and the GM's when it is for
-    /// the GM alone, and everyone present otherwise.
-    fn audience(&self, scene: &Scene) -> Vec<String> {
-        if self.alone {
-            vec![self.seat.to_owned(), GM.to_owned()]
-        } else {
-            scene.seats().map(|seat| seat.id.to_owned()).collect()
-        }
-    }
 }
 
 /// The beat the table holds, and the says given in it.
@@ -341,8 +333,7 @@ impl Beat {
 
     /// Where the beat stands and who holds it, in words for the owner alone: the seats
     /// whose response it waits for, and what each is to do. A question the GM is to answer
-    /// is not named: one for the GM alone leaves no trace for anyone but its asker and the
-    /// GM.
+    /// is not named: it leaves no trace for anyone but its asker and the GM.
     pub fn held(&self, scene: &Scene) -> String {
         let number = self.number;
         match self.stage {
@@ -562,13 +553,19 @@ impl Beat {
             }
             (None, _) => String::new(),
         };
-        let (kind, text, seen) = match &attempt {
-            Some(attempt) => (Kind::Attempt, *attempt, "your attempt"),
-            None => (Kind::Pass, "", "that you pass"),
+        let (seen, told) = match &attempt {
+            Some(attempt) => (
+                "Everyone present sees your attempt.",
+                event(scene, Kind::Attempt, self.number, None, attempt),
+            ),
+            None => (
+                "Only the GM is told that you pass.",
+                between(seat, Kind::Pass, self.number, ""),
+            ),
         };
         events.push(Event {
             speaker: Some(seat.to_owned()),
-            ..event(scene, kind, self.number, None, text)
+            ..told
         });
         let said = Said {
             seat,
@@ -594,10 +591,7 @@ impl Beat {
             events,
             says: vec![(self.number, said)],
             questions: Vec::new(),
-            answer: format!(
-                "Said in beat {}.{heard} Everyone present sees {seen}.",
-                self.number
-            ),
+            answer: format!("Said in beat {}.{heard} {seen}", self.number),
         })
     }
 
@@ -627,15 +621,13 @@ impl Beat {
         }
     }
 
-    /// The PC `seat` asks the GM `words` in beat `number`, for everyone present or, when
-    /// `alone`, for the GM alone. It does not use the PC's say.
+    /// The PC `seat` asks the GM `words` in beat `number`. It does not use the PC's say.
     pub fn ask(
         &self,
         scene: &Scene,
         seat: &'static str,
         number: u64,
         words: &str,
-        alone: bool,
     ) -> Result<Next, String> {
         if self.stage == Stage::Ended {
             return Err(SCENE_ENDED.to_owned());
@@ -663,31 +655,21 @@ impl Beat {
             number: self.asked + 1,
             beat: self.number,
             seat,
-            alone,
             words: words.to_owned(),
             told: self.told() + 1,
             reply: None,
         };
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
-            audience: question.audience(scene),
             question: Some(question.number),
-            ..event(scene, Kind::Question, self.number, None, words)
+            ..between(seat, Kind::Question, self.number, words)
         }];
         let mut beat = self.clone();
         beat.asked = question.number;
         beat.questions.push(question.clone());
-        let (to, who) = if alone {
-            (
-                " alone",
-                "Only you and the GM see the question and its answer",
-            )
-        } else {
-            ("", "Everyone present sees the question and its answer")
-        };
         let answer = format!(
-            "Asked the GM{to}. {who}. You have asked {} of your {QUESTIONS} questions in beat \
-             {}.",
+            "Asked the GM. Only you and the GM see the question and its answer. You have asked \
+             {} of your {QUESTIONS} questions in beat {}.",
             asked + 1,
             self.number
         );
@@ -727,7 +709,7 @@ impl Beat {
         }
     }
 
-    /// The GM answers question `number` with `reply` and `words`, to whoever saw it asked.
+    /// The GM answers question `number` with `reply` and `words`, to the PC who asked it.
     pub fn answer_question(
         &self,
         scene: &Scene,
@@ -763,10 +745,9 @@ impl Beat {
             ..question.clone()
         };
         let events = vec![Event {
-            audience: answered.audience(scene),
             question: Some(number),
             reply: Some(reply),
-            ..event(scene, Kind::Answer, question.beat, None, words)
+            ..between(question.seat, Kind::Answer, question.beat, words)
         }];
         let mut beat = self.clone();
         for asked in &mut beat.questions {
@@ -775,11 +756,6 @@ impl Beat {
             }
         }
         let asker = name(scene, question.seat);
-        let who = if question.alone {
-            format!("Only {asker} and you see the answer.")
-        } else {
-            "Everyone present sees the answer.".to_owned()
-        };
         let then = match (beat.waiting().next(), beat.stage, beat.in_hand()) {
             (Some(waiting), _, _) => format!(
                 " Answer question {} from {} next.",
@@ -798,7 +774,10 @@ impl Beat {
             events,
             says: Vec::new(),
             questions: vec![answered],
-            answer: format!("Answered question {number}, from {asker}. {who}{then}"),
+            answer: format!(
+                "Answered question {number}, from {asker}. Only {asker} and you see the \
+                 answer.{then}"
+            ),
         })
     }
 
@@ -926,7 +905,7 @@ impl Beat {
         let seat = in_hand.seat;
         let events = vec![Event {
             resolves: Some(seat.to_owned()),
-            ..event(scene, Kind::Clarification, self.number, None, &words)
+            ..between(seat, Kind::Clarification, self.number, &words)
         }];
         let asked = Said {
             clarification: Some(Clarification {
@@ -987,7 +966,7 @@ impl Beat {
         let seat = in_hand.seat;
         let events = vec![Event {
             resolves: Some(seat.to_owned()),
-            ..event(scene, Kind::Check, self.number, None, risk)
+            ..between(seat, Kind::Check, self.number, risk)
         }];
         let answer = format!(
             "You called a check on {named}'s attempt: {}. The table waits for {named} to roll \
@@ -1067,7 +1046,7 @@ impl Beat {
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
             resolves: Some(seat.to_owned()),
-            ..event(scene, Kind::Roll, self.number, None, "")
+            ..between(seat, Kind::Roll, self.number, "")
         }];
         let made = Said {
             check: Some(check),
@@ -1108,7 +1087,7 @@ impl Beat {
             .to_owned();
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
-            ..event(scene, Kind::Clarified, self.number, None, &words)
+            ..between(seat, Kind::Clarified, self.number, &words)
         }];
         let answered = Said {
             clarification: said
@@ -1126,8 +1105,8 @@ impl Beat {
             says: vec![(self.number, answered)],
             questions: Vec::new(),
             answer: format!(
-                "Your answer is recorded with your attempt in beat {}. Everyone present sees it, \
-                 and the GM resolves the attempt.",
+                "Your answer is recorded with your attempt in beat {}. Only you and the GM see \
+                 it, and the GM resolves the attempt.",
                 self.number
             ),
         })
@@ -1150,7 +1129,7 @@ impl Beat {
         let attempt = said.attempt.as_deref().unwrap_or_default();
         let events = vec![Event {
             speaker: Some(seat.to_owned()),
-            ..event(scene, Kind::Withdrawal, self.number, None, attempt)
+            ..between(seat, Kind::Withdrawal, self.number, attempt)
         }];
         let withdrawn = Said {
             standing: Standing::Withdrawn,
@@ -1166,7 +1145,8 @@ impl Beat {
             says: vec![(self.number, withdrawn)],
             questions: Vec::new(),
             answer: format!(
-                "You withdrew your attempt in beat {}. It is not made, and your words stand.",
+                "You withdrew your attempt in beat {}. It is not made, and your words stand. Only \
+                 you and the GM are told.",
                 self.number
             ),
         })
@@ -1288,6 +1268,47 @@ impl Beat {
         })
     }
 
+    /// The beat as the seat `seat` may see it. What passes between a player and the GM about
+    /// an attempt is shown to those two alone: the GM sees every attempt whole, and a PC its
+    /// own. Another's shows as it was declared until the GM tells what follows it, so one
+    /// that was withdrawn stands as one that waits.
+    pub fn shown_to(&self, scene: &Scene, seat: &str) -> BeatView {
+        BeatView {
+            number: self.number,
+            stage: self.stage,
+            said: self
+                .says
+                .iter()
+                .map(|said| name(scene, said.seat).to_owned())
+                .collect(),
+            owed: self.owed(scene),
+            attempts: self
+                .says
+                .iter()
+                .filter_map(|said| {
+                    let declared = Attempted {
+                        by: name(scene, said.seat).to_owned(),
+                        attempt: said.attempt.clone()?,
+                        resolved: said.standing == Standing::Resolved,
+                        withdrawn: false,
+                        clarification: None,
+                        check: None,
+                    };
+                    Some(if seat == GM || seat == said.seat {
+                        Attempted {
+                            withdrawn: said.standing == Standing::Withdrawn,
+                            clarification: said.clarification.clone(),
+                            check: said.check.clone(),
+                            ..declared
+                        }
+                    } else {
+                        declared
+                    })
+                })
+                .collect(),
+        }
+    }
+
     /// The beat with `said` in place of the say of its PC.
     fn with(mut self, said: &Said) -> Self {
         for given in &mut self.says {
@@ -1313,7 +1334,7 @@ pub(crate) struct Next {
 /// What the player who rolled for `check` is told, the first time and every time after.
 fn rolled(check: &Check) -> String {
     format!(
-        "You rolled {}. Everyone present sees the roll, and the GM tells what follows.",
+        "You rolled {}. Only you and the GM see the roll, and the GM tells what follows.",
         check.outcome()
     )
 }
@@ -1344,6 +1365,22 @@ fn event(scene: &Scene, kind: Kind, beat: u64, npc: Option<&str>, text: &str) ->
         kind,
         beat: Some(beat),
         npc: npc.map(str::to_owned),
+        resolves: None,
+        question: None,
+        reply: None,
+    }
+}
+
+/// An event of `kind` in beat `beat` that stays between the player of the PC `seat` and the
+/// GM: no other seat receives it, or is told that there was one.
+fn between(seat: &str, kind: Kind, beat: u64, text: &str) -> Event {
+    Event {
+        speaker: None,
+        audience: vec![seat.to_owned(), GM.to_owned()],
+        text: text.trim().to_owned(),
+        kind,
+        beat: Some(beat),
+        npc: None,
         resolves: None,
         question: None,
         reply: None,
@@ -1419,7 +1456,7 @@ pub struct Say {
     pub pass: bool,
 }
 
-/// The beat as every seat may see it.
+/// The beat as one seat may see it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BeatView {
     pub number: u64,
@@ -1432,7 +1469,24 @@ pub struct BeatView {
     pub attempts: Vec<Attempted>,
 }
 
-/// One attempt of the beat, as everyone present saw it declared.
+impl BeatView {
+    /// The attempt in hand, as far as the seat can tell: the first that nothing it was told
+    /// shows to be over. The GM takes the attempts in the order they were declared, so one
+    /// before an attempt the GM has acted on is over too, though the seat may not have been
+    /// told what became of it.
+    pub fn in_hand(&self) -> Option<&Attempted> {
+        let over = |attempted: &Attempted| attempted.resolved || attempted.withdrawn;
+        let at = self
+            .attempts
+            .iter()
+            .rposition(|it| over(it) || it.clarification.is_some() || it.check.is_some())
+            .map_or(0, |at| at + usize::from(over(&self.attempts[at])));
+        self.attempts.get(at)
+    }
+}
+
+/// One attempt of the beat, as the seat may see it. What a PC's seat is not told of another's
+/// attempt, a withdrawal, a clarification and a check, it is not shown here either.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempted {
     /// The PC who attempts it.
@@ -1479,7 +1533,5 @@ pub struct Unanswered {
     pub number: Option<u64>,
     /// The PC who asked it.
     pub by: String,
-    /// Whether it is for the GM alone.
-    pub alone: bool,
     pub words: String,
 }

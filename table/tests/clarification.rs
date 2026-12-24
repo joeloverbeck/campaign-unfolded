@@ -72,13 +72,14 @@ fn the_gm_asks_one_clarification_of_the_attempt_in_hand_and_its_answer_stays_wit
     );
     let gm_after = acts(&mut gm, "get_context", json!({}));
     let garrow_sees = acts(&mut garrow, "get_context", json!({}));
-    let ilse_sees = owner.sees(&format!("Maren Esk clarifies: {ANSWER}"));
+    let maren_sees = acts(&mut maren, "get_context", json!({}));
     let first = follows(
         &mut gm,
         1,
         "Maren Esk",
         "The post bites, and the wheel lifts free.",
     );
+    let ilse_sees = owner.sees("The post bites, and the wheel lifts free.");
     owner.leaves();
 
     assert!(
@@ -112,17 +113,18 @@ fn the_gm_asks_one_clarification_of_the_attempt_in_hand_and_its_answer_stays_wit
         answered.contains("Your answer is recorded with your attempt in beat 1."),
         "{answered}"
     );
-    // Everyone present sees the clarification and what came of it.
-    for (who, seen) in [
-        ("GM", &gm_after),
-        ("Garrow", &garrow_sees),
-        ("Ilse", &ilse_sees),
+    // Maren and the GM alone see the clarification and its answer.
+    for (who, seen, sees) in [
+        ("GM", &gm_after, true),
+        ("Maren", &maren_sees, true),
+        ("Garrow", &garrow_sees, false),
+        ("Ilse", &ilse_sees, false),
     ] {
         for told in [
             format!("The GM asks about Maren Esk's attempt: {ASKED}"),
             format!("Maren Esk clarifies: {ANSWER}"),
         ] {
-            assert!(seen.contains(&told), "{who} did not see {told:?}:\n{seen}");
+            assert_eq!(seen.contains(&told), sees, "{who}, {told:?}:\n{seen}");
         }
     }
     // The answer stays with the attempt and adds none: the beat still has two attempts,
@@ -149,7 +151,8 @@ fn the_gm_asks_one_clarification_of_the_attempt_in_hand_and_its_answer_stays_wit
 const AXLE: &str = "Let me see that axle.";
 
 #[test]
-fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_goes_on_to_the_next() {
+fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_alone_is_told_and_goes_on_to_the_next()
+ {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
     opens(&mut gm, 1, MILL);
@@ -180,7 +183,6 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_goes_on_to_the_nex
     );
     let gm_next = acts(&mut gm, "get_context", json!({}));
     let garrow_sees = acts(&mut garrow, "get_context", json!({}));
-    ilse_sees += &owner.sees(&format!("Maren Esk withdraws the attempt: {LEVER}"));
     follows(&mut gm, 1, "Garrow Teague", "The bar holds.");
     // Garrow's attempt stood in beat 1, so beat 2 needs narration.
     let after_one_stood = refused(&mut gm, "open_beat", opening(2, &[]));
@@ -192,7 +194,7 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_goes_on_to_the_nex
         json!({"beat": 2, "attempt": "Calm the mule."}),
     );
     acts(&mut garrow, "say", json!({"beat": 2, "pass": true}));
-    owner.sees("Needs your response: Your say in beat 2");
+    ilse_sees += &owner.sees("Needs your response: Your say in beat 2");
     owner.types("Up I go. /attempt Climb the wet mill wheel.");
     owner.sees("Said in beat 2.");
     acts(
@@ -236,7 +238,8 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_goes_on_to_the_nex
         gm_next.contains(&format!("  1. Maren Esk: {LEVER} (withdrawn)\n")),
         "{gm_next}"
     );
-    // The say's words stand, and everyone present sees the withdrawal.
+    // The say's words stand. The GM is told of the withdrawal, and that Garrow and Ilse saw
+    // the attempt begin; they are told nothing of it.
     for (who, seen) in [
         ("GM", &gm_next),
         ("Garrow", &garrow_sees),
@@ -245,11 +248,21 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_goes_on_to_the_nex
         for told in [
             format!("Maren Esk: \"{AXLE}\""),
             format!("Maren Esk attempts: {LEVER}"),
-            format!("Maren Esk withdraws the attempt: {LEVER}"),
         ] {
             assert!(seen.contains(&told), "{who} did not see {told:?}:\n{seen}");
         }
+        for untold in ["Maren Esk withdraws", "(withdrawn)", "saw it begin"] {
+            assert_eq!(seen.contains(untold), who == "GM", "{who}:\n{seen}");
+        }
     }
+    assert!(
+        gm_next.contains(&format!(
+            "Maren Esk withdraws the attempt: {LEVER} (Ilse Varrow and Garrow Teague saw it \
+             begin and are not told that it was withdrawn: the GM tells them what they see of \
+             it.)\n"
+        )),
+        "{gm_next}"
+    );
     assert!(
         after_one_stood.contains("An attempt stood in beat 1"),
         "{after_one_stood}"
@@ -709,11 +722,8 @@ mod restarted {
             ilse_answered_again, ilse_answered,
             "A restart changed the answered clarification"
         );
-        let attempts = |view: &campaign_table::View| {
-            serde_json::to_value(&view.beat.as_ref().unwrap().attempts).unwrap()
-        };
         assert_eq!(
-            attempts(&ilse_asked_again),
+            garrow_asked["beat"]["attempts"],
             json!([
                 {"by": "Garrow Teague", "attempt": LEVER, "resolved": false,
                     "clarification": {"asked": ASKED}},
@@ -721,7 +731,7 @@ mod restarted {
             ])
         );
         assert_eq!(
-            attempts(&ilse_answered_again),
+            gm_answered["beat"]["attempts"],
             json!([
                 {"by": "Garrow Teague", "attempt": LEVER, "resolved": false,
                     "clarification": {"asked": ASKED, "answer": ANSWER}},

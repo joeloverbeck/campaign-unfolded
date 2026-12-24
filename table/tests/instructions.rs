@@ -375,6 +375,37 @@ fn each_seat_in_free_play_is_told_only_the_tools_it_is_offered_each_in_backticks
 }
 
 #[test]
+fn each_seat_is_told_what_stays_between_one_player_and_the_gm_and_asking_offers_no_other_choice() {
+    let (gm, pcs) = every_seat_told();
+    let (_, pc) = &pcs[0];
+
+    for (told, words) in [
+        (
+            pc,
+            "Your questions, the GM's clarification, checks, rolls and withdrawals, with every \
+             answer, stay between you and the GM. Your companions learn of them only what your \
+             PC tells them or what the GM narrates.",
+        ),
+        (pc, "a pass, which only the GM is told"),
+        (
+            &gm,
+            "A question, a clarification, a check, a roll, a withdrawal and a pass stay between \
+             you and that player: no other player is told of them. When others saw a withdrawn \
+             attempt begin, the table tells you who: tell them what they see of it the next \
+             time you narrate.",
+        ),
+    ] {
+        assert!(told.part.contains(words), "{words:?} in:\n{}", told.part);
+    }
+    let asks = pc.tools.iter().find(|tool| tool["name"] == "ask_gm");
+    let takes = asks.unwrap()["inputSchema"]["properties"]
+        .as_object()
+        .unwrap();
+    let takes: Vec<&String> = takes.keys().collect();
+    assert_eq!(takes, ["beat", "words"], "A question is asked in one way");
+}
+
+#[test]
 fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answers_in_its_next_say()
 {
     let (gm, pcs) = every_seat_told();

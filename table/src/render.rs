@@ -14,21 +14,16 @@ pub fn entry(entry: &Entry) -> String {
             "What follows {}'s attempt:",
             entry.resolves.as_deref().unwrap_or("someone")
         ),
-        // A question or answer for the GM alone reaches its PC's seat and the GM's alone.
-        Kind::Question => {
-            let alone = if entry.to.is_some() { " alone" } else { "" };
-            format!("{speaker} asks the GM{alone}: {}", entry.text)
-        }
+        Kind::Question => format!("{speaker} asks the GM: {}", entry.text),
         Kind::Answer => {
             let asker = entry.asker.as_deref().unwrap_or("someone");
-            let alone = if entry.to.is_some() { " alone" } else { "" };
             let kind = match entry.reply {
                 Some(Reply::CanTell) => format!("What {asker} can tell"),
                 Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
                 Some(Reply::CannotBeDone) => "It cannot be done".to_owned(),
                 None => "The answer".to_owned(),
             };
-            format!("The GM answers {asker}{alone}. {kind}: {}", entry.text)
+            format!("The GM answers {asker}. {kind}: {}", entry.text)
         }
         Kind::Clarification => format!(
             "The GM asks about {}'s attempt: {}",
@@ -36,7 +31,18 @@ pub fn entry(entry: &Entry) -> String {
             entry.text
         ),
         Kind::Clarified => format!("{speaker} clarifies: {}", entry.text),
-        Kind::Withdrawal => format!("{speaker} withdraws the attempt: {}", entry.text),
+        Kind::Withdrawal => {
+            let withdraws = format!("{speaker} withdraws the attempt: {}", entry.text);
+            if entry.saw_it_begin.is_empty() {
+                withdraws
+            } else {
+                format!(
+                    "{withdraws} ({} saw it begin and are not told that it was withdrawn: the \
+                     GM tells them what they see of it.)",
+                    list(&entry.saw_it_begin)
+                )
+            }
+        }
         Kind::Check => format!(
             "The GM calls a check on {}'s attempt: {}. At risk: {}",
             entry.resolves.as_deref().unwrap_or("someone"),
@@ -255,17 +261,13 @@ fn beat_status(view: &View, beat: &crate::beats::BeatView) -> String {
     }
     if view.gm && beat.stage == Stage::Resolving {
         out.push_str("Attempts, in the order they were declared:\n");
-        // The attempt in hand is the first neither resolved nor withdrawn.
-        let in_hand = beat
-            .attempts
-            .iter()
-            .position(|attempted| !attempted.resolved && !attempted.withdrawn);
+        let in_hand = beat.in_hand();
         for (number, attempted) in beat.attempts.iter().enumerate() {
             let state = if attempted.resolved {
                 " (resolved)"
             } else if attempted.withdrawn {
                 " (withdrawn)"
-            } else if in_hand == Some(number) {
+            } else if in_hand == Some(attempted) {
                 " (in hand)"
             } else {
                 ""
@@ -338,18 +340,12 @@ fn questions_status(
         ));
     }
     for waiting in &questions.waiting {
-        out.push_str(&match (view.gm, waiting.number, waiting.alone) {
-            (true, Some(number), alone) => format!(
-                "Question {number} from {}{} waits for your answer: {}\n",
-                waiting.by,
-                if alone { ", for you alone," } else { "" },
-                waiting.words
+        out.push_str(&match (view.gm, waiting.number) {
+            (true, Some(number)) => format!(
+                "Question {number} from {} waits for your answer: {}\n",
+                waiting.by, waiting.words
             ),
-            (_, _, true) => format!(
-                "Your question for the GM alone waits for its answer: {}\n",
-                waiting.words
-            ),
-            (_, _, false) => format!(
+            _ => format!(
                 "Your question waits for the GM's answer: {}\n",
                 waiting.words
             ),

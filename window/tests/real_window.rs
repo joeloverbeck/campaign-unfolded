@@ -516,9 +516,9 @@ impl<'a> Run<'a> {
         self.still(changed)
     }
 
-    /// What Garrow's seat is told of the scene.
-    fn garrow_hears(&mut self) -> String {
-        acts(&mut self.garrow, "get_context", json!({}))
+    /// What the GM's seat is told of the scene, where Ilse's question and pass reach.
+    fn the_gm_hears(&mut self) -> String {
+        acts(&mut self.gm, "get_context", json!({}))
     }
 
     /// The owner closes the window, and the console plays Ilse again.
@@ -742,7 +742,7 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     let shown = run.still(shown);
     keep(&shown, "typing-typed.png");
     std::thread::sleep(Duration::from_secs(1));
-    let heard = run.garrow_hears();
+    let heard = run.the_gm_hears();
     assert!(
         !holds(&heard, "keeps a lamp lit") && !heard.contains("Ilse Varrow passes."),
         "Enter sent the say:\n{heard}"
@@ -750,8 +750,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
 
     // Ctrl+Enter sends it.
     run.keyboard(&[&["key", "ctrl+Return"]]);
-    let said = until("Garrow hearing Ilse's say", || {
-        let heard = run.garrow_hears();
+    let said = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow passes.").then_some(heard)
     });
     assert!(
@@ -762,8 +762,7 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     keep(&sent, "typing-sent.png");
 
     // Ctrl+G, which xdotool gives in one burst, turns the composer to a question: the say is
-    // had and the beat is open. The owner types it, and Ctrl+Enter asks it of the GM, for
-    // everyone here.
+    // had and the beat is open. The owner types it, and Ctrl+Enter asks it of the GM.
     let turned = Instant::now();
     run.keyboard(&[&["key", "ctrl+g"]]);
     let (asking, _) = run
@@ -776,8 +775,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
         &["type", "--delay", "30", "Is anyone at the sluice?"],
         &["key", "ctrl+Return"],
     ]);
-    let asked = until("Garrow hearing Ilse's question", || {
-        let heard = run.garrow_hears();
+    let asked = until("the GM hearing Ilse's question", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow asks the GM").then_some(heard)
     });
     assert!(
@@ -808,8 +807,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
         &["type", "--delay", "30", " opened the sluice?"],
         &["key", "ctrl+Return"],
     ]);
-    let asked = until("Garrow hearing Ilse's second question", || {
-        let heard = run.garrow_hears();
+    let asked = until("the GM hearing Ilse's second question", || {
+        let heard = run.the_gm_hears();
         heard.contains("opened the sluice?").then_some(heard)
     });
     assert!(
@@ -1004,8 +1003,8 @@ fn words_dragged_with_the_pointer_or_selected_with_shift_and_the_arrows_are_kept
     });
     assert_eq!(cut, "Rain drums on the");
     run.keyboard(&[&["key", "--delay", "120", "ctrl+v", "ctrl+Return"]]);
-    let said = until("Garrow hearing Ilse's say", || {
-        let heard = run.garrow_hears();
+    let said = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow passes.").then_some(heard)
     });
     assert!(
@@ -1133,8 +1132,8 @@ fn real_keys_typed_in_a_note_stay_in_it_as_the_next_beat_opens_and_the_look_chan
         &["type", "--delay", "30", "she lied "],
         &["key", "--delay", "200", "ctrl+Return"],
     ]);
-    until("Garrow hearing Ilse's pass", || {
-        let heard = run.garrow_hears();
+    until("the GM hearing Ilse's pass", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow passes.").then_some(())
     });
 

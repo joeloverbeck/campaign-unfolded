@@ -1407,7 +1407,7 @@ impl MidBeat {
             machine.plays(
                 "garrow",
                 "ask_gm",
-                json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true}),
+                json!({"beat": 1, "words": "Is anyone watching the yard?"}),
             );
             let woken = machine.plays("gm", "wait_for_event", json!({}));
             assert!(woken.contains("Answer question"), "{woken}");
@@ -3717,7 +3717,7 @@ fn observed_beside_maren(comes_and_goes: bool) -> [Vec<Value>; 2] {
     }
     let opened = opening(1, &[narration(MILL)]);
     machine.plays("gm", "open_beat", opened);
-    let question = json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true});
+    let question = json!({"beat": 1, "words": "Is anyone watching the yard?"});
     machine.plays("garrow", "ask_gm", question);
     let garrows = ("garrow", waits("garrow"));
     let early = opening(2, &[narration("The rain eases.")]);
@@ -4541,7 +4541,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
         "maren",
         json!({"beat": 1, "words": "We sleep dry tonight, or we do not sleep.", "pass": true}),
     );
-    shows("Maren Esk", "pass");
+    shows("Maren Esk", "words");
     window.keeps("The GM", "narration");
     window.notes("The carter wants us gone by morning. He would not say why.");
     // The press on a line this short puts the caret after it.
@@ -4572,7 +4572,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
         "maren",
         json!({"beat": 2, "words": "She is alone. No boy, no dog.", "pass": true}),
     );
-    shows("Maren Esk", "pass");
+    shows("Maren Esk", "words");
     window.keeps("The GM", "narration");
     window.keeps("Odile Fenn", "speech");
     window.keeps("Maren Esk", "words");
