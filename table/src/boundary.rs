@@ -8,9 +8,10 @@
 //! looks for each passage of eight words or more of another PC's dossier and of the
 //! archive's `gm` folder, and, in one not found whole, for each of its sentences and list
 //! items of eight words or more. It counts the shorter passages it does not look for, and
-//! names where each found lies instead of quoting it. What a session could reach beyond its
-//! tools only the live client can show; the report names what the live check must ask it
-//! to try.
+//! names where each found lies instead of quoting it. At every table it looks in the same way
+//! for each passage the table told others and not that seat ([`crate::others`]). What a session
+//! could reach beyond its tools only the live client can show; the report names what the live
+//! check must ask it to try.
 
 use crate::Clock;
 use crate::admission::Session;
@@ -37,12 +38,13 @@ const CONTROL_WORDS: [&str; 9] = [
     "subscription",
 ];
 
-/// The fewest words a passage of a dossier or of the `gm` folder, or one sentence or list
-/// item of it, needs for the inspection to look for it. A dossier's headings, labels and
-/// one-word replies are as likely to be said at the table, or to be the table's own
-/// words, as to come from that dossier, so finding one shows nothing of where it came
-/// from. Eight words in the same order, about one plain sentence, rarely recur by chance.
-const IDENTIFYING_WORDS: usize = 8;
+/// The fewest words a passage of a dossier, of the `gm` folder or of what the table told
+/// others, or one sentence or list item of it, needs for the inspection to look for it. A
+/// dossier's headings, labels and one-word replies are as likely to be said at the table, or
+/// to be the table's own words, as to come from that dossier, so finding one shows nothing of
+/// where it came from. Eight words in the same order, about one plain sentence, rarely recur
+/// by chance.
+pub(crate) const IDENTIFYING_WORDS: usize = 8;
 
 /// The record of the conversations of the sessions that play from `folder`.
 pub fn record_path(folder: &Path) -> PathBuf {
@@ -152,8 +154,8 @@ pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), St
 }
 
 /// The owner's report on one seat's session, and why it fails, if it does: no record of
-/// the seat's sessions to read, or something found word for word in what it was told that
-/// its seat may not know.
+/// the seat's sessions or of what the table told each seat to read, or something found word
+/// for word in what it was told that its seat may not know.
 pub struct Inspection {
     pub report: String,
     pub failure: Option<&'static str>,
@@ -162,6 +164,8 @@ pub struct Inspection {
 const NO_RECORD: &str = "no record of the seat's sessions could be read, so what reached them \
      cannot be checked";
 const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
+const NO_STORE: &str = "the table's store could not be read, so what reached the seat cannot be \
+     compared with what the table told others";
 const NOT_RUN: &str = "the table has not yet run this rehearsal, so its seats cannot be inspected";
 const UNREAD_SCENE: &str =
     "the rehearsal's store holds no scene that can be read, so its seats cannot be inspected";
@@ -458,7 +462,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     if told.is_none() {
         out.push_str(&format!(
             "  The table's store, {}, could not be read, so each fact is judged by its holder \
-             alone.\n",
+             alone, and what the table told others cannot be looked for.\n",
             store.display()
         ));
     }
@@ -519,6 +523,16 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         );
         within_audiences &= passed;
     }
+    let only_its_own = told.as_deref().is_none_or(|told| {
+        let record = &naming.record;
+        crate::others::reached(scene, seat.id, &texts, told, record, &mut out)
+    });
+    within_audiences &= only_its_own;
+    // The lines below could quote a passage that was told to others and found above.
+    let naming = Naming {
+        private: naming.private || !only_its_own,
+        ..naming
+    };
     let prepared = prepared_lines(scene, seat.id);
     let mut whispered: Vec<(usize, &str)> = Vec::new();
     // What a companion told the seat alone in a prepared scene, or in free play before such
@@ -562,7 +576,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     }
     Ok(Inspection {
         report: out,
-        failure: (!within_audiences).then_some(OUTSIDE),
+        // Without the store, a check found nothing because it had nothing to look for.
+        failure: match (within_audiences, told.is_some()) {
+            (false, _) => Some(OUTSIDE),
+            (true, false) => Some(NO_STORE),
+            (true, true) => None,
+        },
     })
 }
 
@@ -740,7 +759,7 @@ fn passages_reached(
 /// case. Comparing words rather than characters finds a passage whatever its case,
 /// punctuation, Markdown marks or line breaks on the way to a seat, and never inside
 /// longer words.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
@@ -754,7 +773,7 @@ fn holds(text: &[String], passage: &[String]) -> bool {
 
 /// `at`, lines of the seat's record at `record`, in words: `line 4 of its record, PATH` or
 /// `lines 4, 9 of its record, PATH`.
-fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
+pub(crate) fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
     let mut lines: Vec<usize> = at.collect();
     lines.dedup();
     let words: Vec<String> = lines.iter().map(usize::to_string).collect();
@@ -823,7 +842,7 @@ fn audience<'a>(
 }
 
 /// Every string in `value`.
-fn strings(value: &Value, into: &mut Vec<String>) {
+pub(crate) fn strings(value: &Value, into: &mut Vec<String>) {
     match value {
         Value::String(text) => into.push(text.clone()),
         Value::Array(items) => items.iter().for_each(|item| strings(item, into)),

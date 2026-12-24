@@ -151,13 +151,17 @@ Each seat's MCP server keeps a private record of its sessions' conversations bes
 target/debug/campaign-seat --inspect /home/you/.local/share/campaign-unfolded/original-scene.garrow.1.seat
 ```
 
-The report shows how the session was started and which of your environment variables it inherited, what its folder holds, the tools and instructions its server gave it, and whether Garrow's confidence or the GM's fact was found, word for word, in what a seat outside its audience was told. A fact's audience is its holder and every seat that heard someone who knew it say it at the table, word for word, as the table's store records; a fact found in what the seat was told any other way is a finding.
+The report shows how the session was started and which of your environment variables it inherited, what its folder holds, and the tools and instructions its server gave it. It says whether what the table told others reached the seat too, and whether Garrow's confidence or the GM's fact was found, word for word, in what a seat outside its audience was told. A fact's audience is its holder and every seat that heard someone who knew it say it at the table, word for word, as the table's store records; a fact found in what the seat was told any other way is a finding.
 
-The check matches each fact's exact words only: a fact retold in other words is not found, so "not found in those words" does not mean the fact never reached the seat. Read what was said to that seat alone to judge that.
+**What the table told others.** The table records with each entry of its history who received it. The report looks in what the seat was told for each passage of eight words or more that the table told others and not that seat, whatever kind of entry it is: the GM's narration, words said elsewhere, a whisper, the hidden part of an attempt, a question and its answer. It compares the words in order, whatever their case, punctuation or line breaks, and looks for each sentence of eight words or more of a passage not found whole. It says which entry of the history it found and at which line of the seat's record, and quotes none of it.
+
+That search passes over words that the seat may have from elsewhere: what the scene gives it, what the table told it in another entry, what it said itself, and what the table says to every such seat in its instructions, its tools' descriptions and its status. It is the same for the original scene, the public scene of free play and a rehearsal. The GM's seat is told everything, so there is nothing to look for there.
+
+The check for the scene's facts matches each fact's exact words only: a fact retold in other words is not found, so "not found in those words" does not mean the fact never reached the seat. Read what was said to that seat alone to judge that.
 
 It also lists what was said to that seat alone, any line it was told that may name a client or who controls a seat, and the paths outside its tools that the session must not reach, the seats' Claude Code and Codex homes with their sign-ins among them. What was said to the seat alone stands under `Whispered to it:` in free play, and under `Said to it privately:` in a prepared scene and for words that free play recorded before it had whispers.
 
-It exits with an error when a fact was found in what a seat outside its audience was told, and when it finds no record of the seat's sessions to read, as before any session of the seat has started. The report quotes what was said to that seat alone, so it can spoil the scene for a seat you mean to play.
+It exits with an error when a fact, or a passage the table told others, was found in what a seat outside its audience was told, and when it finds no record of the seat's sessions to read, as before any session of the seat has started, or can't read the table's store. The report quotes what was said to that seat alone, so it can spoil the scene for a seat you mean to play.
 
 Before private party material reaches either client, run the original scene once with each client as the GM and as a PC, in one table or two, and keep this record for each client and role:
 
@@ -287,7 +291,7 @@ In free play's form the situation can also say what each PC senses beyond the or
 
 The rehearsal keeps its own history, apart from the original scene's, and a store keeps the history of one preparation alone: the runbook gives each run a store of its own.
 
-`campaign-seat --inspect` on a rehearsal seat's launch file also looks, word for word, for each passage of another PC's dossier and of the archive's `gm` folder in what the seat was told: each heading, paragraph, quotation, list or code block of eight words or more, its words in the archive's order whatever their case, punctuation or line breaks, and, in a passage not found whole, each sentence and list item of eight words or more. What the situation says that each PC senses counts as given to the GM's seat, in a dossier's own words too.
+On a rehearsal seat's launch file, `campaign-seat --inspect` also looks, word for word, for each passage of another PC's dossier and of the archive's `gm` folder in what the seat was told: each heading, paragraph, quotation, list or code block of eight words or more, its words in the archive's order whatever their case, punctuation or line breaks, and, in a passage not found whole, each sentence and list item of eight words or more. What the situation says that each PC senses counts as given to the GM's seat, in a dossier's own words too.
 
 A shorter passage, such as a heading, a label or a one-word reply, is too short to show where it came from, so it is not looked for, and the report says how many were not. A shorter sentence or list item, or part of a sentence such as a clause, is found only within its whole passage, and is not counted. A passage retold in other words is not found either.
 

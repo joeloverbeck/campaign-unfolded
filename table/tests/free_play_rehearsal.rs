@@ -1220,3 +1220,74 @@ fn a_seat_of_the_rehearsal_in_free_play_is_inspected_for_another_pcs_dossier_and
         "{gm_found}"
     );
 }
+
+#[test]
+fn a_seat_of_the_rehearsal_is_inspected_for_what_the_table_told_others_naming_none_of_it() {
+    let rehearsal = Rehearsal::new();
+    rehearsal.prepares();
+    let mut owner = rehearsal.sits(&["gm", "garrow"]);
+    let garrow_file = owner.seat_file("Garrow Teague");
+    let gm_file = owner.seat_file("The GM");
+    owner.sees("Nothing needs your response now.");
+    let mut gm = Agent::launch(&gm_file);
+    let ashore = "A lantern goes out on the bank, and somebody there drops into the reeds.";
+    // The situation gives both to the GM alone, who may still tell a player of them.
+    let framing = situation()["framing"].as_str().unwrap().to_owned();
+    let sensed = sensed(&situation());
+    let sees = &sensed[0].1;
+    let parts = [
+        goes(&["Garrow"], "On the barge"),
+        goes(&["Ilse", "Maren"], "On the bank"),
+        told_in("On the barge", narration("The deck tilts under you.")),
+        told_in("On the bank", narration(ashore)),
+        told_in("On the bank", narration(&framing)),
+        told_in("On the bank", narration(sees)),
+    ];
+    acts(&mut gm, "open_beat", opening(1, &parts));
+    let mut garrow = Agent::launch(&garrow_file);
+    let seen = acts(&mut garrow, "get_context", json!({}));
+    let gm_seen = acts(&mut gm, "get_context", json!({}));
+    drop((gm, garrow));
+    owner.leaves();
+
+    let (gm_clean, gm_report) = inspect(&gm_file);
+    let (clean, report) = inspect(&garrow_file);
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&garrow_file).unwrap()).unwrap();
+    let record =
+        campaign_table::boundary::record_path(Path::new(launch["folder"].as_str().unwrap()));
+    let as_it_was = std::fs::read_to_string(&record).unwrap();
+    let planted = [ashore, &framing, sees].map(|passage| {
+        std::fs::write(&record, &as_it_was).unwrap();
+        told_in_record(&garrow_file, passage);
+        inspect(&garrow_file)
+    });
+
+    assert!(seen.contains("The deck tilts under you."), "{seen}");
+    assert!(gm_clean, "{gm_report}");
+    assert!(clean, "{report}");
+    assert!(
+        report.contains(
+            "  No passage that the table told others and not this seat was found word for word \
+             in what it was told.\n"
+        ),
+        "{report}"
+    );
+    for given in [&framing, sees] {
+        assert!(holds(&gm_seen, given), "{given:?} in:\n{gm_seen}");
+    }
+    for (after, found) in &planted {
+        assert!(!after, "{found}");
+        assert!(
+            found
+                .contains("of the table's history was found word for word in what it was told, at"),
+            "{found}"
+        );
+        for passage in [ashore, &framing, sees] {
+            assert!(!quotes(found, passage), "{passage:?} in:\n{found}");
+        }
+        for name in ["Garrow", "Ilse", "Maren", "On the bank"] {
+            assert!(!found.contains(name), "{name} in:\n{found}");
+        }
+    }
+}

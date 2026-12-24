@@ -13,6 +13,7 @@ mod console;
 pub mod handing;
 mod key;
 pub mod opening;
+mod others;
 mod places;
 pub mod private;
 pub mod rehearsal;
