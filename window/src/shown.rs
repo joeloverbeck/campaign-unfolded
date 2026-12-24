@@ -8,7 +8,7 @@
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
-use campaign_table::beats::{Attempted, PlayersBeat, Reply};
+use campaign_table::beats::{Attempted, PlayersBeat, Reply, both_parts};
 use campaign_table::{Entry, Kind, Presence, SeatPresence, View};
 use serde_json::{Value, json};
 
@@ -474,6 +474,11 @@ impl Shown {
                 Some("Attempts".to_owned()),
                 entry.text.clone(),
             ),
+            Kind::Hidden => (
+                "attempts".to_owned(),
+                Some("The hidden part of the attempt".to_owned()),
+                entry.text.clone(),
+            ),
             Kind::Pass => (
                 "passes".to_owned(),
                 Some("Passes".to_owned()),
@@ -482,7 +487,10 @@ impl Shown {
             Kind::Withdrawal => (
                 "withdraws the attempt".to_owned(),
                 Some("Withdraws the attempt".to_owned()),
-                entry.text.clone(),
+                both_parts(
+                    Some(entry.text.as_str()).filter(|text| !text.is_empty()),
+                    entry.hidden.as_deref(),
+                ),
             ),
             Kind::Question => (
                 "asks the GM, not a say".to_owned(),
@@ -668,7 +676,7 @@ impl Shown {
         // The table calls no check on an attempt while its clarification waits.
         let own = self.own_attempt().filter(|own| own.awaits_answer())?;
         let clarification = own.clarification.as_ref()?;
-        Some((clarification.asked.clone(), own.attempt.clone()))
+        Some((clarification.asked.clone(), own.in_words()))
     }
 
     /// What the table asks of the window's own seat, which the window does not take yet:
@@ -776,6 +784,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Whisper => "whisper",
         Kind::Whispering => "whispering",
         Kind::Attempt => "attempt",
+        Kind::Hidden => "hidden",
         Kind::Pass => "pass",
         Kind::Outcome => "outcome",
         Kind::Question => "question",

@@ -284,6 +284,88 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
 }
 
 #[test]
+fn an_attempt_is_given_in_either_part_or_both_at_the_console_and_with_a_seat_s_tool() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    opens(&mut gm, 1, MILL);
+    owner.sees("Needs your response: Your say in beat 1");
+    let both = json!({"beat": 1, "words": "Hold on.", "attempt": "Lean on the barred door.",
+        "hidden": "Work the hinge pin out."});
+    let garrow_said = acts(&mut garrow, "say", both);
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "hidden": "Palm the key."}),
+    );
+    // Two hidden parts are no say, and the console shows its help.
+    owner.types("/hidden Look for a lamp. /hidden Listen.");
+    owner.sees("`/hidden WHAT`");
+    owner.sees("> ");
+    owner.types("Up I go. /attempt Climb the wet mill wheel. /hidden Look for Teodric's mark.");
+    let mut ilse_saw = owner.sees("Only the GM is told its hidden part.");
+    ilse_saw += &owner.sees("> ");
+    let gm_told = acts(&mut gm, "get_context", json!({}));
+    let garrow_told = acts(&mut garrow, "get_context", json!({}));
+    for pc in ["Garrow", "Maren", "Ilse"] {
+        follows(&mut gm, 1, pc, "It goes as hoped.");
+    }
+    opens(&mut gm, 2, "The lamp in the loft goes out.");
+    owner.sees("Your say in beat 2");
+    // The hidden part may come first.
+    owner.types("/hidden Look down. /attempt Edge along the beam.");
+    owner.sees("Only the GM is told its hidden part.");
+    for agent in [&mut garrow, &mut maren] {
+        acts(agent, "say", json!({"beat": 2, "pass": true}));
+    }
+    let gm_told_next = acts(&mut gm, "get_context", json!({}));
+    follows(&mut gm, 2, "Ilse", "The beam holds.");
+    opens(&mut gm, 3, "A door bangs.");
+    owner.sees("Your say in beat 3");
+    // And it may be all there is.
+    owner.types("/hidden Slip the mark into a sleeve.");
+    owner.sees("Only the GM is told what you attempt.");
+    owner.leaves();
+
+    assert!(
+        garrow_said.contains(
+            "Your attempt is seen by Ilse Varrow, Maren Esk and the GM. Only the GM is told its \
+             hidden part."
+        ),
+        "{garrow_said}"
+    );
+    for line in [
+        "[In the yard] Garrow Teague attempts: Lean on the barred door.",
+        "Garrow Teague attempts, hidden from the others: Work the hinge pin out.",
+        "Maren Esk attempts, hidden from the others: Palm the key.",
+        "[In the yard] Ilse Varrow attempts: Climb the wet mill wheel.",
+        "Ilse Varrow attempts, hidden from the others: Look for Teodric's mark.",
+        "  1. Garrow Teague: Lean on the barred door. (hidden part: Work the hinge pin out.) (in \
+         hand)",
+        "  2. Maren Esk: (hidden part: Palm the key.)",
+    ] {
+        assert!(
+            gm_told.lines().any(|told| told == line),
+            "{line:?} in:\n{gm_told}"
+        );
+    }
+    let next = "  1. Ilse Varrow: Edge along the beam. (hidden part: Look down.) (in hand)";
+    assert!(gm_told_next.contains(next), "{gm_told_next}");
+    // Each player is shown their own hidden part, and nothing of another's.
+    let own = "Garrow Teague attempts, hidden from the others: Work the hinge pin out.";
+    assert!(garrow_told.contains(own), "{garrow_told}");
+    let hers = "Ilse Varrow attempts, hidden from the others: Look for Teodric's mark.";
+    assert!(ilse_saw.contains(hers), "{ilse_saw}");
+    for (told, others) in [
+        (&garrow_told, ["Palm the key", "Teodric's mark"]),
+        (&ilse_saw, ["Palm the key", "hinge pin"]),
+    ] {
+        for hidden in others {
+            assert!(!told.contains(hidden), "{hidden:?} in:\n{told}");
+        }
+    }
+}
+
+#[test]
 fn a_whisper_reaches_the_named_companion_and_the_gm_and_a_third_seat_sees_that_they_whisper_and_the_attempt()
  {
     let data = tempfile::tempdir().unwrap();

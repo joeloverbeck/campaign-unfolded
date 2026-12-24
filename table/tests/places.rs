@@ -401,6 +401,157 @@ fn the_owners_report_shows_who_is_where_and_which_place_each_thing_was_told_said
     }
 }
 
+/// Beat 1 with Ilse and Garrow at the landing and Maren alone in the mill, up to the last say:
+/// Ilse attempts something in both parts, Garrow something hidden alone, and Maren `hers`. What
+/// each was answered.
+fn in_two_parts(scene: &mut Scene, hers: Value) -> [String; 3] {
+    let parts = [
+        goes(&["Ilse", "Garrow"], LANDING),
+        goes(&["Maren"], MILL),
+        landing("Rain."),
+        mill("Dust."),
+    ];
+    scene.opens_with(1, &parts);
+    let ilse = json!({"beat": 1, "words": "Well met.", "attempt": "Walk up to the ferryman.",
+        "hidden": "Keep a hand on the silver."});
+    let mut hers = hers;
+    hers["beat"] = json!(1);
+    [
+        ("ilse", ilse),
+        ("garrow", json!({"beat": 1, "hidden": "Palm the key."})),
+        ("maren", hers),
+    ]
+    .map(|(seat, say)| scene.does(seat, "say", say))
+}
+
+#[test]
+fn the_visible_part_of_an_attempt_reaches_the_place_and_the_hidden_part_its_player_and_the_gm() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    let [ilse, garrow, maren] = in_two_parts(&mut scene, json!({"hidden": "Search the sacks."}));
+
+    assert_eq!(
+        ilse,
+        "Said in beat 1. Your words were heard by Garrow Teague and the GM. Your attempt is \
+         seen by Garrow Teague and the GM. Only the GM is told its hidden part."
+    );
+    assert_eq!(
+        garrow,
+        "Said in beat 1. Only the GM is told what you attempt."
+    );
+    assert_eq!(maren, "Said in beat 1. Only the GM sees your attempt.");
+    let expected: [(&str, &[&str]); 4] = [
+        (
+            "ilse",
+            &[
+                "- opening:  @ At the landing",
+                "- narration: Rain.",
+                "Ilse Varrow words: Well met.",
+                "Ilse Varrow attempt: Walk up to the ferryman.",
+                "Ilse Varrow hidden: Keep a hand on the silver. > the GM",
+            ],
+        ),
+        (
+            "garrow",
+            &[
+                "- opening:  @ At the landing",
+                "- narration: Rain.",
+                "Ilse Varrow words: Well met.",
+                "Ilse Varrow attempt: Walk up to the ferryman.",
+                "Garrow Teague hidden: Palm the key. > the GM",
+            ],
+        ),
+        (
+            // Nobody is there to be kept from it: her player is shown an attempt.
+            "maren",
+            &[
+                "- opening:  @ In the mill",
+                "- narration: Dust.",
+                "Maren Esk attempt: Search the sacks.",
+            ],
+        ),
+        (
+            "gm",
+            &[
+                "- opening:  @ At the landing Ilse Varrow, Garrow Teague @ In the mill Maren Esk",
+                "Ilse Varrow goes:  @ At the landing",
+                "Garrow Teague goes:  @ At the landing",
+                "Maren Esk goes:  @ In the mill",
+                "- narration: Rain. @ At the landing",
+                "- narration: Dust. @ In the mill",
+                "Ilse Varrow words: Well met. @ At the landing",
+                "Ilse Varrow attempt: Walk up to the ferryman. @ At the landing",
+                "Ilse Varrow hidden: Keep a hand on the silver. > you",
+                "Garrow Teague hidden: Palm the key. > you",
+                "Maren Esk attempt: Search the sacks. @ In the mill",
+            ],
+        ),
+    ];
+    for (seat, expected) in expected {
+        assert_eq!(told(&scene.view(seat)), expected, "{seat}");
+    }
+    // Each player is shown their own attempt whole, and the GM all three.
+    let attempts = [
+        json!({"by": "Ilse Varrow", "attempt": "Walk up to the ferryman.",
+            "hidden": "Keep a hand on the silver.", "resolved": false}),
+        json!({"by": "Garrow Teague", "hidden": "Palm the key.", "resolved": false}),
+        json!({"by": "Maren Esk", "attempt": "Search the sacks.", "resolved": false}),
+    ];
+    for (seat, own) in ["ilse", "garrow", "maren"].iter().zip(&attempts) {
+        assert_eq!(scene.view(seat)["beat"]["attempt"], *own, "{seat}");
+    }
+    let gm = scene.view("gm");
+    assert_eq!(gm["beat"]["attempts"], json!(attempts));
+    assert_eq!(
+        gm["pending"]["question"],
+        "Resolve Ilse Varrow's attempt in beat 1: Walk up to the ferryman. (hidden part: Keep a \
+         hand on the silver.)"
+    );
+
+    // Each seat's next controller, and another table on the same store, find the same.
+    let before = SEATS.map(|seat| scene.view(seat));
+    for seat in SEATS {
+        scene.hands_over(seat);
+    }
+    assert_eq!(SEATS.map(|seat| scene.view(seat)), before);
+    drop(scene);
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    assert_eq!(SEATS.map(|seat| scene.view(seat)), before);
+
+    // The owner's report has both parts, in the record and in what became of each attempt.
+    resolves(&mut scene, 1, "Ilse", &[landing("He looks up.")]);
+    drop(scene);
+    let report = sitting::report(&store, &FREE_PLAY, None).unwrap();
+    for line in [
+        "    [At the landing] Ilse Varrow attempts: Walk up to the ferryman.",
+        "    Ilse Varrow attempts, hidden from the others: Keep a hand on the silver.",
+        "    Garrow Teague attempts, hidden from the others: Palm the key.",
+        "    [In the mill] Maren Esk attempts: Search the sacks.",
+        "    1. Ilse Varrow, in a visible and a hidden part: resolved.",
+        "    2. Garrow Teague, hidden alone: unresolved.",
+        "    3. Maren Esk: unresolved.",
+    ] {
+        let held = report.lines().any(|held| held == line);
+        assert!(held, "{line:?} in:\n{report}");
+    }
+}
+
+#[test]
+fn what_a_character_attempts_with_nobody_there_is_the_same_whichever_part_it_was_given_as() {
+    let played = |hers: Value| {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        let answers = in_two_parts(&mut scene, hers);
+        (answers, SEATS.map(|seat| scene.view(seat)))
+    };
+    let visible = played(json!({"attempt": "Search the sacks."}));
+    assert_eq!(played(json!({"hidden": "Search the sacks."})), visible);
+    // Given in both parts, it is one attempt that holds both.
+    let (_, [_, _, maren, _]) = played(json!({"attempt": "Search.", "hidden": "Pocket a coin."}));
+    let one = "Maren Esk attempt: Search.\nPocket a coin.";
+    assert_eq!(told(&maren).last().unwrap(), one);
+}
+
 #[test]
 fn what_a_player_is_answered_names_only_those_it_reached() {
     let (_dir, store) = store();
