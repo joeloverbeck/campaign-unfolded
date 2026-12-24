@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use support::free::{ENDED, SEATED, Wakes, after, at, number_in, stands_in, until_sessions_wait};
-use support::free::{ITS_ANSWER, acts, woke_for, work};
+use support::free::{ITS_ANSWER, acts, follows, opens, woke_for, work};
 use support::holds;
 use support::play::Agent;
 use support::window::{self, Window};
@@ -27,15 +27,15 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
         };
         if let Some(beat) = work.strip_prefix("Open beat ") {
             let beat = number_in(beat);
-            let narration = format!("Beat {beat}: the rain does not let up.");
-            let parts = json!([{"words": narration}]);
-            acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+            opens(
+                agent,
+                beat,
+                &format!("Beat {beat}: the rain does not let up."),
+            );
         } else if let Some(resolve) = work.strip_prefix("Resolve ") {
             let pc = &resolve[..at(resolve, "'s attempt in beat ")];
             let beat = number_in(after(resolve, "'s attempt in beat "));
-            let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-            let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-            acts(agent, "narrate_outcome", resolved);
+            follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
         } else if let Some(beat) = work.strip_prefix("Your say in beat ") {
             let beat = number_in(beat);
             let say = if name == "Garrow" {
@@ -196,15 +196,16 @@ fn waits_in_each_order(
             }
             Some(work) if work.starts_with("Open beat ") => {
                 let beat = number_in(&work["Open beat ".len()..]);
-                let parts = json!([{"words": format!("Beat {beat}: the rain does not let up.")}]);
-                acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+                opens(
+                    agent,
+                    beat,
+                    &format!("Beat {beat}: the rain does not let up."),
+                );
             }
             Some(work) if work.starts_with("Resolve ") => {
                 let pc = &work["Resolve ".len()..at(work, "'s attempt in beat ")];
                 let beat = number_in(after(work, "'s attempt in beat "));
-                let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-                let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                acts(agent, "narrate_outcome", resolved);
+                follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
             }
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
@@ -898,9 +899,8 @@ fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     let said = window.asks(json!({"op": "say", "key": "ilse-1", "beat": 1, "pass": true}));
     assert_eq!(said["status"], "accepted", "{said}");
     seen.push(acts(&mut gm, "get_context", json!({})));
-    let parts = json!([{"words": "Garrow's attempt goes as hoped."}]);
-    let resolved = json!({"beat": 1, "pc": "Garrow Teague", "parts": parts});
-    seen.push(acts(&mut gm, "narrate_outcome", resolved));
+    let words = "Garrow's attempt goes as hoped.";
+    seen.push(follows(&mut gm, 1, "Garrow Teague", words));
     seen.push(support::free::opens(&mut gm, 2, "The rain eases."));
     let (mut garrow, woke) = garrow_waits.join().unwrap();
     seen.push(woke);

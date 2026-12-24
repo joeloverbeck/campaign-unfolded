@@ -12,8 +12,8 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, NEEDS, Wakes, acts, after, args, at, number_in, opens, refused, seated, stands_in,
-    until_sessions_wait, woke_for, work,
+    ENDED, MILL, NEEDS, Wakes, acts, after, args, at, follows, narration, number_in, opening,
+    opens, outcome, refused, seated, stands_in, until_sessions_wait, woke_for, work,
 };
 use support::play::{Agent, Owner};
 
@@ -61,7 +61,7 @@ fn the_gm_asks_one_clarification_of_the_attempt_in_hand_and_its_answer_stays_wit
     let resolved_unanswered = refused(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The wheel lifts."}]}),
+        outcome(1, "Maren Esk", &[narration("The wheel lifts.")]),
     );
     let maren_is_asked = acts(&mut maren, "get_context", json!({}));
     let answered = acts(&mut maren, "answer_gm", json!({"beat": 1, "words": ANSWER}));
@@ -73,10 +73,11 @@ fn the_gm_asks_one_clarification_of_the_attempt_in_hand_and_its_answer_stays_wit
     let gm_after = acts(&mut gm, "get_context", json!({}));
     let garrow_sees = acts(&mut garrow, "get_context", json!({}));
     let maren_sees = acts(&mut maren, "get_context", json!({}));
-    let first = acts(
+    let first = follows(
         &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The post bites, and the wheel lifts free."}]}),
+        1,
+        "Maren Esk",
+        "The post bites, and the wheel lifts free.",
     );
     let ilse_sees = owner.sees("The post bites, and the wheel lifts free.");
     owner.leaves();
@@ -178,17 +179,13 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_alone_is_told_and_
     let not_made = refused(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The wheel lifts."}]}),
+        outcome(1, "Maren Esk", &[narration("The wheel lifts.")]),
     );
     let gm_next = acts(&mut gm, "get_context", json!({}));
     let garrow_sees = acts(&mut garrow, "get_context", json!({}));
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "The bar holds."}]}),
-    );
+    follows(&mut gm, 1, "Garrow Teague", "The bar holds.");
     // Garrow's attempt stood in beat 1, so beat 2 needs narration.
-    let after_one_stood = refused(&mut gm, "open_beat", json!({"beat": 2, "parts": []}));
+    let after_one_stood = refused(&mut gm, "open_beat", opening(2, &[]));
     opens(&mut gm, 2, "A shutter bangs open above the wheel.");
     // In beat 2 every attempt is withdrawn: Maren's, and Ilse's at the console.
     acts(
@@ -215,7 +212,7 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_alone_is_told_and_
     owner.types("/withdraw");
     let ilse_withdrew = owner.sees("your words stand.");
     let gm_after = acts(&mut gm, "get_context", json!({}));
-    let unnarrated = acts(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    let unnarrated = acts(&mut gm, "open_beat", opening(3, &[]));
     owner.leaves();
 
     assert!(
@@ -361,20 +358,12 @@ fn a_withdrawal_is_refused_in_plain_words_unless_the_gms_clarification_of_that_a
         "answer_gm",
         json!({"beat": 1, "words": "Or lifting it."}),
     );
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren", "parts": [{"words": "The wheel lifts free."}]}),
-    );
+    follows(&mut gm, 1, "Maren", "The wheel lifts free.");
     refusals.push((
         "after Maren's attempt is resolved",
         withdraws(&mut maren, 1),
     ));
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse", "parts": [{"words": "Ilse reaches the loft door."}]}),
-    );
+    follows(&mut gm, 1, "Ilse", "Ilse reaches the loft door.");
     refusals.push(("after the beat closed", withdraws(&mut maren, 1)));
     owner.leaves();
 
@@ -503,9 +492,7 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
                     let ask = json!({"beat": beat, "pc": pc, "words": words});
                     acts(agent, "ask_about_attempt", ask);
                 } else {
-                    let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-                    let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                    acts(agent, "narrate_outcome", resolved);
+                    follows(agent, beat, &pc, &format!("{pc}'s attempt goes as hoped."));
                 }
             }
             Some(work) if work.starts_with("Your say in beat ") => {
@@ -626,6 +613,7 @@ fn a_clarification_wakes_its_player_alone_and_the_answer_or_withdrawal_the_gm_an
 
 /// A table of free play in this process, stopped and started again on its store.
 mod restarted {
+    use super::support::free::{narration, opening, request};
     use super::{ANSWER, ASKED, DOOR, LEVER, MILL};
     use campaign_table::admission::Client;
     use campaign_table::beats::Say;
@@ -686,8 +674,7 @@ mod restarted {
         );
         accepts(
             &mut table,
-            json!({"op": "open_beat", "identity": gm, "key": "open", "beat": 1,
-                "parts": [{"words": MILL}]}),
+            request("open_beat", &gm, "open", opening(1, &[narration(MILL)])),
         );
         accepts(
             &mut table,

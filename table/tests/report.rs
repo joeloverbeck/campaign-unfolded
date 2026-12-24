@@ -11,7 +11,10 @@ mod support;
 
 use serde_json::json;
 use std::time::{Duration, Instant};
-use support::free::{MILL, acts, args, ends, line, part, refused, reports, waits};
+use support::free::{
+    MILL, acts, args, ends, follows, line, narration, opening, opens, part, refused, reports,
+    speech, waits,
+};
 use support::play::{Agent, Owner, PATIENCE};
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
@@ -84,7 +87,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     acts(
         &mut gm,
         "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": ODILE}]}),
+        opening(1, &[narration(MILL), speech("Odile Fenn", ODILE)]),
     );
     owner.sees("Beat 1 opens.");
     let gm_waits = waits(gm);
@@ -208,11 +211,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     until_waiting(&mut owner, &["The GM"]);
     let rolled = acts(&mut maren, "roll_dice", json!({"beat": 1}));
     let (mut gm, _) = gm_waits.join().unwrap();
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": OUTCOME}]}),
-    );
+    follows(&mut gm, 1, "Maren Esk", OUTCOME);
     acts(
         &mut gm,
         "ask_about_attempt",
@@ -223,20 +222,12 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     until_waiting(&mut owner, &["The GM"]);
     acts(&mut garrow, "withdraw_attempt", json!({"beat": 1}));
     let (mut gm, _) = gm_waits.join().unwrap();
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse reaches the loft door."}]}),
-    );
+    follows(&mut gm, 1, "Ilse Varrow", "Ilse reaches the loft door.");
 
     // Beat 2 opens with narration, and everyone passes.
     let (garrow_waits, maren_waits) = (waits(garrow), waits(maren));
     until_waiting(&mut owner, &["Garrow Teague", "Maren Esk"]);
-    acts(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "A shutter bangs above the wheel."}]}),
-    );
+    opens(&mut gm, 2, "A shutter bangs above the wheel.");
     owner.sees("Beat 2 opens.");
     let ((mut garrow, _), (mut maren, _)) =
         (garrow_waits.join().unwrap(), maren_waits.join().unwrap());
@@ -251,7 +242,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     // Beat 3 opens without narration, as no attempt stood in beat 2, and the owner stops.
     let (garrow_waits, maren_waits) = (waits(garrow), waits(maren));
     until_waiting(&mut owner, &["Garrow Teague", "Maren Esk"]);
-    acts(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    acts(&mut gm, "open_beat", opening(3, &[]));
     owner.sees("Beat 3 opens.");
     let (garrow_woken, maren_woken) = (garrow_waits.join().unwrap(), maren_waits.join().unwrap());
     let gm_waits = waits(gm);

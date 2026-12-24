@@ -6,6 +6,8 @@
 //! Every scene here is played with each seat's session in turn, so what a seat is told is
 //! what its tools would show it.
 
+mod support;
+
 use campaign_table::admission::Client;
 use campaign_table::check::Dice;
 use campaign_table::scene::FREE_PLAY;
@@ -14,6 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
+use support::free::{narration, opening, outcome};
 
 const SEATS: [&str; 4] = ["gm", "garrow", "maren", "ilse"];
 
@@ -83,18 +86,12 @@ impl Scene {
         answer["text"].as_str().unwrap().to_owned()
     }
 
-    fn opens(&mut self, beat: u64, narration: &str) {
-        let parts = json!([{"words": narration}]);
-        self.does("gm", "open_beat", json!({"beat": beat, "parts": parts}));
+    fn opens(&mut self, beat: u64, words: &str) {
+        self.does("gm", "open_beat", opening(beat, &[narration(words)]));
     }
 
-    fn resolves(&mut self, pc: &str, narration: &str) {
-        let parts = json!([{"words": narration}]);
-        self.does(
-            "gm",
-            "resolve",
-            json!({"beat": 1, "pc": pc, "parts": parts}),
-        );
+    fn resolves(&mut self, pc: &str, words: &str) {
+        self.does("gm", "resolve", outcome(1, pc, &[narration(words)]));
     }
 
     /// What `seat`'s session is shown.

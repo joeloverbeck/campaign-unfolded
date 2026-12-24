@@ -31,6 +31,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use support::files::{Held, fails_naming, read_at, walk};
+use support::free::{narration, opening, outcome, speech};
 
 /// How many sittings run at once: each window renders on the GPU. On 2026-12-22 the tests
 /// here took about 2 minutes so, and about 4 one at a time. More were not tried: the tests
@@ -1358,8 +1359,13 @@ impl MidBeat {
             machine.plays(
                 "gm",
                 "open_beat",
-                json!({"beat": 1, "parts": std::iter::once(MILL).chain(MORE)
-                    .map(|words| json!({"words": words})).collect::<Vec<_>>()}),
+                opening(
+                    1,
+                    &std::iter::once(MILL)
+                        .chain(MORE)
+                        .map(narration)
+                        .collect::<Vec<_>>(),
+                ),
             );
             window.until("the open beat", |response| {
                 response["observation"]["composer"]["form"] == "say"
@@ -1417,7 +1423,7 @@ impl MidBeat {
             machine.plays(
                 "gm",
                 "narrate_outcome",
-                json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": WHEEL}]}),
+                outcome(1, "Garrow Teague", &[narration(WHEEL)]),
             );
         }
         if stage == Stage::RollAwaited {
@@ -2028,11 +2034,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     }
     // The GM opens the beat and goes about its work without waiting; Garrow has his say
     // and waits.
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     machine.plays(
         "garrow",
         "say",
@@ -2417,11 +2419,7 @@ fn opened_without_garrow(machine: &Machine, sitting: &mut Sitting) {
     for seat in ["gm", "maren"] {
         machine.plays(seat, "get_context", json!({}));
     }
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     machine.plays(
         "maren",
         "say",
@@ -3013,7 +3011,7 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     machine.plays(
         "gm",
         "open_beat",
-        json!({"beat": 1, "parts": [{"words": "The lock-keeper's lamp is out."}]}),
+        opening(1, &[narration("The lock-keeper's lamp is out.")]),
     );
     let shown = window.until("the GM's narration", |response| {
         response["observation"]
@@ -3053,11 +3051,7 @@ fn opens_the_beat(machine: &Machine, seats: &[&str]) {
     for seat in seats {
         machine.plays(seat, "get_context", json!({}));
     }
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
 }
 
 /// The lines `session`'s stand-in logged with `label`, without it.
@@ -3528,11 +3522,7 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
 
     // The GM opens beat 1, and Garrow's client ends with his say owed: the owner alone is
     // told, and his seat shows as empty.
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     machine.drops("garrow");
     sitting.sees("Only you see this: Garrow Teague's client has ended.");
     let empty = window.until("Garrow's seat empty", |response| {
@@ -3725,12 +3715,12 @@ fn observed_beside_maren(comes_and_goes: bool) -> [Vec<Value>; 2] {
     for seat in ["gm", "garrow"] {
         machine.plays(seat, "get_context", json!({}));
     }
-    let opened = json!({"beat": 1, "parts": [{"words": MILL}]});
+    let opened = opening(1, &[narration(MILL)]);
     machine.plays("gm", "open_beat", opened);
     let question = json!({"beat": 1, "words": "Is anyone watching the yard?"});
     machine.plays("garrow", "ask_gm", question);
     let garrows = ("garrow", waits("garrow"));
-    let early = json!({"beat": 2, "parts": [{"words": "The rain eases."}]});
+    let early = opening(2, &[narration("The rain eases.")]);
     let the_gm_looks = || looks("gm", "open_beat", &early, garrows);
     the_gm_looks();
     machine.holds_seat("maren", false);
@@ -3756,8 +3746,8 @@ fn observed_beside_maren(comes_and_goes: bool) -> [Vec<Value>; 2] {
     machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
     window.passes();
     machine.answered("gm", "wait_for_event", gms.1);
-    let outcome = json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "It holds."}]});
-    machine.plays("gm", "narrate_outcome", outcome);
+    let held = outcome(1, "Garrow Teague", &[narration("It holds.")]);
+    machine.plays("gm", "narrate_outcome", held);
     machine.plays("gm", "open_beat", early.clone());
     machine.answered("garrow", "wait_for_event", garrows);
     for seat in ["gm", "garrow"] {
@@ -3941,11 +3931,7 @@ fn handing_a_seat_over_in_a_sitting_closes_its_old_client_and_starts_the_new_one
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
 
     // Claude Code has lost its sign-in, so it is not ready: the hand-over is refused, and
     // Garrow's client plays on.
@@ -4040,11 +4026,7 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     let window = Window::opened(&machine);
     window.until("the open beat", |response| {
         response["observation"]["composer"]["form"] == "say"
@@ -4529,8 +4511,8 @@ impl Window {
 /// something alone, and she rolled at a check. Her journal holds eleven notes, some with
 /// words of the owner's own, and her say is drafted.
 fn the_studies_moment(machine: &Machine, window: &Window) {
-    let opens = |beat: u64, parts: Value| {
-        machine.plays("gm", "open_beat", json!({"beat": beat, "parts": parts}));
+    let opens = |beat: u64, passages: &[Value]| {
+        machine.plays("gm", "open_beat", opening(beat, passages));
     };
     let says = |seat: &str, say: Value| {
         machine.plays(seat, "say", say);
@@ -4541,17 +4523,15 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
             last.is_some_and(|item| item["speaker"] == speaker && item["kind"] == kind)
         });
     };
-    let follows = |pc: &str, parts: Value| {
-        machine.plays(
-            "gm",
-            "narrate_outcome",
-            json!({"beat": 3, "pc": pc, "parts": parts}),
-        );
+    let follows = |pc: &str, words: &str| {
+        machine.plays("gm", "narrate_outcome", outcome(3, pc, &[narration(words)]));
     };
     opens(
         1,
-        json!([{"words": "Rain drums on the yard of Sallow Mill. The wheel is turning, and no \
-                          lamp is lit but one."}]),
+        &[narration(
+            "Rain drums on the yard of Sallow Mill. The wheel is turning, and no \
+                     lamp is lit but one.",
+        )],
     );
     says(
         "garrow",
@@ -4579,11 +4559,13 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
 
     opens(
         2,
-        json!([
-            {"words": "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; \
-                       her sleeve is wet to the elbow."},
-            {"words": "Whatever you want, it can wait for daylight.", "speaker": "Odile Fenn"},
-        ]),
+        &[
+            narration(
+                "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; \
+                       her sleeve is wet to the elbow.",
+            ),
+            speech("Odile Fenn", "Whatever you want, it can wait for daylight."),
+        ],
     );
     says("garrow", json!({"beat": 2, "pass": true}));
     says(
@@ -4598,12 +4580,17 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
 
     opens(
         3,
-        json!([
-            {"words": "Behind her the millstones grind on nothing, and the draught from the race \
-                       lifts the flour off the floor."},
-            {"words": "One night, in the barn, and silver first. I will not have three of you \
-                       under this roof.", "speaker": "Odile Fenn"},
-        ]),
+        &[
+            narration(
+                "Behind her the millstones grind on nothing, and the draught from the race \
+                       lifts the flour off the floor.",
+            ),
+            speech(
+                "Odile Fenn",
+                "One night, in the barn, and silver first. I will not have three of you \
+                       under this roof.",
+            ),
+        ],
     );
     says(
         "maren",
@@ -4644,7 +4631,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
     shows("Ilse Varrow", "attempt");
     follows(
         "Garrow Teague",
-        json!([{"words": "Behind her, the great wheel turns though the sluice should be shut."}]),
+        "Behind her, the great wheel turns though the sluice should be shut.",
     );
     machine.plays(
         "gm",
@@ -4657,15 +4644,17 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
     shows("Ilse Varrow", "roll");
     follows(
         "Ilse Varrow",
-        json!([{"words": "She answers too quickly, and her eyes go to the wheel and back."}]),
+        "She answers too quickly, and her eyes go to the wheel and back.",
     );
     shows("The GM", "narration");
     assert_eq!(window.keeps("The GM", "narration"), 11);
 
     opens(
         4,
-        json!([{"words": "From the loft above, a board creaks. The lamp goes out in \
-                          Odile\u{2019}s hand, and nobody has breathed on it. What do you do?"}]),
+        &[narration(
+            "From the loft above, a board creaks. The lamp goes out in \
+                     Odile\u{2019}s hand, and nobody has breathed on it. What do you do?",
+        )],
     );
     says(
         "maren",

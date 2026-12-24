@@ -11,7 +11,9 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use support::free::{MILL, SEATED, acts, args, at, refused};
+use support::free::{
+    MILL, SEATED, acts, args, at, follows, narration, opening, opens, outcome, refused, speech,
+};
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
 
@@ -82,11 +84,7 @@ fn the_owner_is_told_once_of_each_response_a_seat_keeps_waiting_while_it_owes() 
         "answer_gm",
         json!({"beat": 1, "words": "Freeing the cart for Odile."}),
     );
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "The cart rolls free."}]}),
-    );
+    follows(&mut gm, 1, "Garrow Teague", "The cart rolls free.");
     // A new say owed is told again, however often she waits while she owes it.
     support::free::opens(&mut gm, 2, "A shutter bangs open above the wheel.");
     acts(&mut maren, "get_context", json!({}));
@@ -182,12 +180,8 @@ impl Party {
 
     /// The GM tells what follows the attempt of `pc` in beat 1.
     fn resolves(&mut self, pc: &str) {
-        let parts = json!([{"words": format!("What follows {pc}'s attempt, follows.")}]);
-        acts(
-            &mut self.gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": pc, "parts": parts}),
-        );
+        let words = format!("What follows {pc}'s attempt, follows.");
+        follows(&mut self.gm, 1, pc, &words);
     }
 
     /// Play beat 1 from its opening to the opening of beat 2, stopping at each of its
@@ -196,7 +190,7 @@ impl Party {
         acts(
             &mut self.gm,
             "open_beat",
-            json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": ODILE}]}),
+            opening(1, &[narration(MILL), speech("Odile Fenn", ODILE)]),
         );
         acts(
             &mut self.garrow,
@@ -251,11 +245,7 @@ impl Party {
             self.resolves(pc);
         }
         at(self, Stage::Opening);
-        acts(
-            &mut self.gm,
-            "open_beat",
-            json!({"beat": 2, "parts": [{"words": "A shutter bangs open above the wheel."}]}),
-        );
+        opens(&mut self.gm, 2, "A shutter bangs open above the wheel.");
         self.owner.sees("Needs your response: Your say in beat 2");
     }
 }
@@ -891,7 +881,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
             Stage::Check => (
                 vec![(
                     "narrate_outcome",
-                    json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "Done."}]}),
+                    outcome(1, "Garrow", &[narration("Done.")]),
                 )],
                 vec![
                     resolving.to_owned(),
@@ -906,7 +896,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
             Stage::Rolled => (
                 vec![(
                     "narrate_outcome",
-                    json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "Done."}]}),
+                    outcome(1, "Garrow", &[narration("Done.")]),
                 )],
                 vec![
                     resolving.to_owned(),
@@ -917,10 +907,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
                 ],
             ),
             Stage::Opening => (
-                vec![(
-                    "open_beat",
-                    json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-                )],
+                vec![("open_beat", opening(2, &[narration("Dawn.")]))],
                 vec![
                     "What follows Ilse Varrow's attempt:".to_owned(),
                     "Beat 2 waits for the GM to open it.".to_owned(),

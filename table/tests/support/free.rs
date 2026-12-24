@@ -120,12 +120,49 @@ pub fn seated(data: &Path) -> (Owner, Agent, Agent, Agent) {
     )
 }
 
-/// The GM opens beat `beat` with `narration`.
-pub fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
+/// A passage in the GM's own voice, `words`, for [`opening`] and [`outcome`].
+pub fn narration(words: &str) -> Value {
+    json!({"words": words})
+}
+
+/// A passage in which the non-player character `speaker` says `words`, for [`opening`] and
+/// [`outcome`].
+pub fn speech(speaker: &str, words: &str) -> Value {
+    json!({"speaker": speaker, "words": words})
+}
+
+/// What `open_beat` is given to open beat `beat` with `passages`, in order.
+pub fn opening(beat: u64, passages: &[Value]) -> Value {
+    json!({"beat": beat, "parts": passages})
+}
+
+/// What `narrate_outcome` is given to tell, with `passages` in order, what follows the
+/// attempt of `pc` in beat `beat`.
+pub fn outcome(beat: u64, pc: &str, passages: &[Value]) -> Value {
+    json!({"beat": beat, "pc": pc, "parts": passages})
+}
+
+/// The request line that asks the table itself for `op` as the session `identity`, under
+/// `key`, with an [`opening`] or an [`outcome`] as its `arguments`.
+pub fn request(op: &str, identity: &str, key: &str, mut arguments: Value) -> Value {
+    arguments["op"] = json!(op);
+    arguments["identity"] = json!(identity);
+    arguments["key"] = json!(key);
+    arguments
+}
+
+/// The GM opens beat `beat` with narration alone, `words`.
+pub fn opens(gm: &mut Agent, beat: u64, words: &str) -> String {
+    acts(gm, "open_beat", opening(beat, &[narration(words)]))
+}
+
+/// The GM tells what follows the attempt of `pc` in beat `beat` with narration alone,
+/// `words`.
+pub fn follows(gm: &mut Agent, beat: u64, pc: &str, words: &str) -> String {
     acts(
         gm,
-        "open_beat",
-        json!({"beat": beat, "parts": [{"words": narration}]}),
+        "narrate_outcome",
+        outcome(beat, pc, &[narration(words)]),
     )
 }
 

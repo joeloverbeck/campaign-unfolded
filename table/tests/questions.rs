@@ -13,9 +13,9 @@ use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use support::free::{
-    CLOSED, ENDED, ITS_ANSWER, MILL, SEATED, Wakes, acts, after, args, line, number_in, opens,
-    part, refused, reports, seated, stands_in, stands_in_through_a_restart, until_sessions_wait,
-    waits, woke_for, work,
+    CLOSED, ENDED, ITS_ANSWER, MILL, SEATED, Wakes, acts, after, args, follows, line, narration,
+    number_in, opening, opens, outcome, part, refused, reports, seated, stands_in,
+    stands_in_through_a_restart, until_sessions_wait, waits, woke_for, work,
 };
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
@@ -98,7 +98,13 @@ fn one_beat(asks: bool) -> Others {
     acts(
         &mut gm,
         "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}, {"words": "A lamp burns behind the loft door."}]}),
+        opening(
+            1,
+            &[
+                narration(MILL),
+                narration("A lamp burns behind the loft door."),
+            ],
+        ),
     );
     seen.push((
         "Garrow's context",
@@ -158,17 +164,9 @@ fn one_beat(asks: bool) -> Others {
     owner.types("/attempt Climb the wet mill wheel to the loft door.");
     console += &owner.sees("Said in beat 1.");
     for pc in ["Garrow Teague", "Maren Esk", "Ilse Varrow"] {
-        acts(
-            &mut gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": pc, "parts": [{"words": format!("{pc}'s attempt goes as hoped.")}]}),
-        );
+        follows(&mut gm, 1, pc, &format!("{pc}'s attempt goes as hoped."));
     }
-    acts(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "The shutter bangs."}]}),
-    );
+    opens(&mut gm, 2, "The shutter bangs.");
     let (mut garrow, woken) = garrow_waits.join().unwrap();
     seen.push(("Garrow's wait", woken));
     seen.push((
@@ -274,6 +272,7 @@ fn a_question_leaves_every_other_seat_exactly_as_it_would_be_without_it() {
 /// Tables of free play in this process, whose seats' views the test reads whole, as the
 /// table sends them, numbers and all: the bridge shows a session only its words.
 mod whole_views {
+    use super::support::free::{narration, opening, request};
     use campaign_table::admission::Client;
     use campaign_table::scene::FREE_PLAY;
     use campaign_table::{Caller, Clock, Table};
@@ -319,8 +318,12 @@ mod whole_views {
         for beat in 1..=2 {
             accepted(
                 &mut table,
-                json!({"op": "open_beat", "identity": gm, "key": format!("open-{beat}"),
-                    "beat": beat, "parts": [{"words": "Rain."}]}),
+                request(
+                    "open_beat",
+                    &gm,
+                    &format!("open-{beat}"),
+                    opening(beat, &[narration("Rain.")]),
+                ),
             );
             look(&mut table);
             if asks && beat == 1 {
@@ -421,13 +424,9 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
     let resolving = refuse(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The cart shifts."}]}),
+        outcome(1, "Maren Esk", &[narration("The cart shifts.")]),
     );
-    let opening_unresolved = refuse(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-    );
+    let opening_unresolved = refuse(&mut gm, "open_beat", opening(2, &[narration("Dawn.")]));
     let answered = acts(
         &mut gm,
         "answer_question",
@@ -439,11 +438,7 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         json!({"question": 1, "kind": "can_tell", "words": "Once more."}),
     );
     for pc in ["Maren Esk", "Ilse Varrow"] {
-        acts(
-            &mut gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": pc, "parts": [{"words": "It goes as hoped."}]}),
-        );
+        follows(&mut gm, 1, pc, "It goes as hoped.");
     }
     opens(&mut gm, 2, "The shutter bangs.");
     // In beat 2 everyone passes while Maren's question waits.
@@ -457,7 +452,7 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
     owner.types("/pass");
     owner.sees("Said in beat 2.");
     let gm_holds = acts(&mut gm, "get_context", json!({}));
-    let opening = refuse(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    let opening = refuse(&mut gm, "open_beat", opening(3, &[]));
     let answered_last = acts(
         &mut gm,
         "answer_question",
@@ -598,7 +593,7 @@ fn each_pc_has_three_questions_a_beat_the_fourth_is_refused_and_its_count_is_its
     acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
     owner.types("/pass");
     owner.sees("Said in beat 1.");
-    acts(&mut gm, "open_beat", json!({"beat": 2, "parts": []}));
+    acts(&mut gm, "open_beat", opening(2, &[]));
     let garrow_next = acts(&mut garrow, "get_context", json!({}));
     let asked_next = acts(
         &mut garrow,
@@ -827,15 +822,16 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
             }
             Some(work) if work.starts_with("Open beat ") => {
                 let beat = number_in(&work["Open beat ".len()..]);
-                let parts = json!([{"words": format!("Beat {beat}: the rain does not let up.")}]);
-                acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+                opens(
+                    agent,
+                    beat,
+                    &format!("Beat {beat}: the rain does not let up."),
+                );
             }
             Some(work) if work.starts_with("Resolve ") => {
                 let pc = &work["Resolve ".len()..work.find("'s attempt in beat ").unwrap()];
                 let beat = number_in(after(work, "'s attempt in beat "));
-                let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-                let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                acts(agent, "narrate_outcome", resolved);
+                follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
             }
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
@@ -1052,8 +1048,7 @@ fn the_gm_answers_every_waiting_question_before_asking_about_an_attempt() {
         "answer_gm",
         json!({"beat": 1, "words": "Ease it, quietly."}),
     );
-    let outcome = json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "It gives."}]});
-    let resolved = acts(&mut gm, "narrate_outcome", outcome);
+    let resolved = follows(&mut gm, 1, "Garrow Teague", "It gives.");
     owner.leaves();
 
     assert!(
@@ -1248,15 +1243,16 @@ fn asks_and_waits(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + 
             }
             Some(work) if work.starts_with("Open beat ") => {
                 let beat = number_in(&work["Open beat ".len()..]);
-                let parts = json!([{"words": format!("Beat {beat}: the rain does not let up.")}]);
-                acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+                opens(
+                    agent,
+                    beat,
+                    &format!("Beat {beat}: the rain does not let up."),
+                );
             }
             Some(work) if work.starts_with("Resolve ") => {
                 let pc = &work["Resolve ".len()..work.find("'s attempt in beat ").unwrap()];
                 let beat = number_in(after(work, "'s attempt in beat "));
-                let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-                let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                acts(agent, "narrate_outcome", resolved);
+                follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
             }
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
