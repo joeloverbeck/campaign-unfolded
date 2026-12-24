@@ -58,6 +58,9 @@ pub struct Event {
     /// In free play, the place it belongs to when it is for whoever is there, or the place a
     /// PC goes to. None for what goes to particular seats, and in a table from before places.
     pub place: Option<String>,
+    /// For a passage of the GM's that is heard or seen from another place, where from, in the
+    /// GM's words. A PC's `speaker` is then the one it quotes.
+    pub heard_from: Option<String>,
 }
 
 impl Event {
@@ -74,6 +77,7 @@ impl Event {
             question: None,
             reply: None,
             place: None,
+            heard_from: None,
         }
     }
 }
@@ -221,7 +225,8 @@ impl Store {
                  resolves TEXT,
                  question INTEGER,
                  reply TEXT,
-                 place TEXT
+                 place TEXT,
+                 heard_from TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -450,6 +455,17 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// What each PC said in beat `beat`, by its seat, aloud or to one companion.
+    fn words(&self, beat: u64) -> Result<HashMap<String, String>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT speaker, text FROM events WHERE kind = ?1 AND beat = ?2")?;
+        let rows = statement.query_map(params![Kind::Words.name(), stored(beat)], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The says given in beat `beat`, in the order they were declared, each with the GM's
     /// clarification of its attempt and the check called on it.
     fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
@@ -472,6 +488,7 @@ impl Store {
             ))
         })?;
         let mut began = self.began(beat)?;
+        let mut words = self.words(beat)?;
         let mut says = Vec::new();
         for row in rows {
             let ((seat, declared, attempt, state, asked, answer), check) = row?;
@@ -488,6 +505,7 @@ impl Store {
             says.push(Said {
                 seat: self.seat(&seat)?.id,
                 declared: declared.unsigned_abs(),
+                words: words.remove(&seat),
                 attempt,
                 began: began.remove(&seat).unwrap_or_default(),
                 standing,
@@ -647,8 +665,9 @@ impl Store {
             let kind = (event.kind != Kind::Said).then(|| event.kind.name());
             transaction.execute(
                 "INSERT INTO events
-                 (speaker, audience, text, kind, beat, npc, resolves, question, reply, place)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 (speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
+                  heard_from)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     event.speaker,
                     event.audience.join(","),
@@ -659,7 +678,8 @@ impl Store {
                     event.resolves,
                     event.question.map(stored),
                     event.reply.map(Reply::name),
-                    event.place
+                    event.place,
+                    event.heard_from
                 ],
             )?;
         }
@@ -744,8 +764,16 @@ impl Store {
 
     /// Every event `seat` received, in order.
     pub fn events_for(&self, seat: &str) -> Result<Vec<Event>, StoreError> {
+        let mut events = self.events()?;
+        events.retain(|event| event.audience.iter().any(|member| member == seat));
+        Ok(events)
+    }
+
+    /// Every event of the record, in order.
+    pub fn events(&self) -> Result<Vec<Event>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply, place
+            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
+                    heard_from
              FROM events ORDER BY seq",
         )?;
         let events = statement.query_map([], |row| {
@@ -762,12 +790,13 @@ impl Store {
                     question: row.get::<_, Option<i64>>(7)?.map(i64::unsigned_abs),
                     reply: None,
                     place: row.get(9)?,
+                    heard_from: row.get(10)?,
                 },
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(8)?,
             ))
         })?;
-        let mut received = Vec::new();
+        let mut record = Vec::new();
         for event in events {
             let (mut event, kind, reply) = event?;
             if let Some(reply) = reply {
@@ -784,11 +813,9 @@ impl Store {
                     ))
                 })?;
             }
-            if event.audience.iter().any(|member| member == seat) {
-                received.push(event);
-            }
+            record.push(event);
         }
-        Ok(received)
+        Ok(record)
     }
 }
 
@@ -989,6 +1016,7 @@ fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
         ("question", "INTEGER"),
         ("reply", "TEXT"),
         ("place", "TEXT"),
+        ("heard_from", "TEXT"),
     ] {
         if !columns.iter().any(|known| known == column) {
             transaction

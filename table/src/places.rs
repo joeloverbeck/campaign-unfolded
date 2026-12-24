@@ -15,6 +15,7 @@
 use crate::beats::InPlace;
 use crate::render::{in_each, list};
 use crate::scene::{GM, Pc, Scene};
+use crate::store::Event;
 use std::collections::BTreeMap;
 
 /// Where each PC is, by its seat. One that is missing is in no named place, together with
@@ -118,22 +119,26 @@ impl Places {
         }
     }
 
-    /// Whether everyone at the table may read what the GM told `readers`, in `place` if it was
-    /// for a place, as what became of an attempt that began in the place `began`: only what is
-    /// told to that place is. Whoever is told it elsewhere or by name would learn whose attempt
-    /// it followed. In a table from before places, everyone was told everything.
-    pub fn told_where_it_began(
-        scene: &Scene,
-        began: Option<&str>,
-        place: Option<&str>,
-        readers: &[String],
-    ) -> bool {
-        let everyone = || {
-            scene
-                .seats()
-                .all(|seat| readers.iter().any(|r| r == seat.id))
-        };
-        place == began && (place.is_some() || everyone())
+    /// Whether whoever saw an attempt begin in the place `began` may read `passage` as what
+    /// became of it: only what is told to that place, and is not heard from another, is.
+    /// Whoever is told it elsewhere or by name would learn whose attempt it followed. In a
+    /// table from before places, everyone was told everything.
+    pub fn told_where_it_began(scene: &Scene, began: Option<&str>, passage: &Event) -> bool {
+        let place = passage.place.as_deref();
+        let told = |seat: &str| passage.audience.iter().any(|reader| reader == seat);
+        let everyone = || scene.seats().all(|seat| told(seat.id));
+        passage.heard_from.is_none() && place == began && (place.is_some() || everyone())
+    }
+
+    /// Whom a passage for the PCs `readers` by name is marked as noticed with, as the PC `pc`,
+    /// one of them, is shown it: the others of them that are beside it. None when nobody
+    /// beside it misses the passage, so that nothing marks it.
+    pub fn noticed_with(&self, scene: &Scene, pc: &str, readers: &[String]) -> Option<Vec<String>> {
+        let beside = self.beside(scene, pc).into_iter();
+        let (notice, miss): (Vec<&Pc>, Vec<&Pc>) =
+            beside.partition(|with| readers.iter().any(|reader| reader == with.id));
+        let names = notice.iter().map(|with| with.name.to_owned()).collect();
+        (!miss.is_empty()).then_some(names)
     }
 
     /// The place the PC `seat` is in, if it is in a named one.

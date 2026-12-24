@@ -30,7 +30,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::free::{
-    MILL, SEATED, acts, args, follows, narration, opening, opens, outcome, speech,
+    MILL, SEATED, YARD, acts, args, follows, goes, heard, narration, opening, opens, outcome,
+    speech, told_in, told_to,
 };
 use support::holds;
 use support::play::{Agent, Owner};
@@ -924,6 +925,95 @@ fn what_passes_between_another_player_and_the_gm_is_in_neither_the_report_nor_th
             != pictured,
         "What everyone is told changes the picture"
     );
+}
+
+#[test]
+fn what_the_owner_alone_notices_and_what_is_heard_from_elsewhere_are_marked_as_such() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        let bank = "On the bank";
+        let parts = [
+            goes(&["Ilse", "Maren"], YARD),
+            goes(&["Garrow"], bank),
+            narration(MILL),
+            told_in(bank, narration("Reeds.")),
+            told_to(&["Ilse"], narration("The mule limps.")),
+            told_to(&["Ilse", "Maren"], narration("It is cold.")),
+        ];
+        acts(gm, "open_beat", opening(1, &parts));
+        says(
+            garrow,
+            1,
+            json!({"words": "Riders! Two of them.", "pass": true}),
+        );
+        says(maren, 1, json!({"pass": true}));
+        owner_says(owner, 1, "/pass");
+        let parts = [
+            heard("up the bank", told_in(YARD, speech("Garrow", "riders"))),
+            heard("the road", told_in(YARD, narration("Hooves."))),
+            heard("the road", told_in(YARD, speech("Odile Fenn", "Who goes?"))),
+            heard("the mill", told_to(&["Ilse"], narration("A board creaks."))),
+        ];
+        acts(gm, "open_beat", opening(2, &parts));
+    });
+    let response = moment.seat.until("what the GM told last", |response| {
+        response["observation"]["stream"]
+            .as_array()
+            .and_then(|stream| stream.last())
+            .is_some_and(|item| item["text"] == "A board creaks.")
+    });
+    let shown: Vec<Value> = response["observation"]["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "narration" || item["kind"] == "speech")
+        .map(|item| {
+            json!([
+                item["speaker"],
+                item["shape"],
+                item["words"],
+                item["label"],
+                item["text"]
+            ])
+        })
+        .collect();
+    let alone = "Only you notice this";
+    let gm = "The GM";
+    assert_eq!(
+        json!(shown),
+        json!([
+            [gm, "hexagon", "narrates", null, MILL],
+            [gm, "hexagon", "narrates, to you", alone, "The mule limps."],
+            [gm, "hexagon", "narrates", null, "It is cold."],
+            [
+                "Garrow Teague",
+                "rounded square",
+                "heard from up the bank",
+                null,
+                "\u{201c}Riders!\u{201d}"
+            ],
+            [gm, "hexagon", "you hear, from the road", null, "Hooves."],
+            [
+                "Odile Fenn",
+                "diamond",
+                "heard from the road, voiced by the GM",
+                null,
+                "\u{201c}Who goes?\u{201d}"
+            ],
+            [
+                gm,
+                "hexagon",
+                "you hear, from the mill",
+                alone,
+                "A board creaks."
+            ],
+        ])
+    );
+    moment
+        .seat
+        .captures(&moment.picture("noticed-and-heard-1280x720.png"));
 }
 
 #[test]

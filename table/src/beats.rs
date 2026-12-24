@@ -106,12 +106,14 @@ impl Stage {
     }
 }
 
-/// One PC's say in a beat, as the table keeps it: the words are events of their own.
+/// One PC's say in a beat, as the table keeps it: the words are an event of their own too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Said {
     pub seat: &'static str,
     /// Its place in the beat, from 1: the order its attempt is resolved in.
     pub declared: u64,
+    /// What the PC said in it, if anything, which the GM may quote.
+    pub words: Option<String>,
     /// What the PC attempts, or `None` for a pass.
     pub attempt: Option<String>,
     /// Where the attempt began, and who saw it begin.
@@ -607,16 +609,18 @@ impl Beat {
                     }
                 }
                 Part::Passage(passage) => {
-                    let (words, npc) = passage.read(scene)?;
+                    let (words, voice) = passage.read(scene, self)?;
                     let readers = passage.readers(scene, &places)?;
-                    let kind = if npc.is_some() {
-                        Kind::Speech
-                    } else {
-                        Kind::Narration
+                    let (kind, speaker, npc) = match voice {
+                        None => (Kind::Narration, None, None),
+                        Some(Voice::Npc(npc)) => (Kind::Speech, None, Some(npc)),
+                        Some(Voice::Pc(pc)) => (Kind::Speech, Some(pc.to_owned()), None),
                     };
                     let told = Told::Passage(&readers);
                     events.push(Event {
+                        speaker,
                         npc,
+                        heard_from: passage.heard_from(),
                         resolves: resolves.map(str::to_owned),
                         ..event(&places, scene, told, kind, self.number, words)
                     });
@@ -752,6 +756,7 @@ impl Beat {
         let said = Said {
             seat,
             declared: self.says.len() as u64 + 1,
+            words: words.map(str::to_owned),
             attempt: attempt.map(str::to_owned),
             began,
             standing: Standing::Declared,
@@ -1430,12 +1435,7 @@ impl Beat {
         // Whom the GM told what follows in the place where the attempt began.
         let there = told.events.iter().filter(|passage| {
             passage.kind != Kind::Goes
-                && Places::told_where_it_began(
-                    scene,
-                    began.place.as_deref(),
-                    passage.place.as_deref(),
-                    &passage.audience,
-                )
+                && Places::told_where_it_began(scene, began.place.as_deref(), passage)
         });
         let reached: Vec<String> = there.flat_map(|passage| passage.audience.clone()).collect();
         let outcome = Told::Outcome {
@@ -1592,6 +1592,7 @@ fn event(places: &Places, scene: &Scene, told: Told, kind: Kind, beat: u64, text
         question: None,
         reply: None,
         place: places.at(told),
+        heard_from: None,
     }
 }
 
@@ -1656,12 +1657,14 @@ impl Goes {
     }
 }
 
-/// One passage of what the GM tells: narration, or what a named non-player character says. It
-/// is for everyone in a place or for named PCs, and it says which.
+/// One passage of what the GM tells: narration, what a named non-player character says, or
+/// what a PC said as it is heard from another place. It is for everyone in a place or for
+/// named PCs, and it says which.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Passage {
-    /// The non-player character who says `words`, or `None` for narration.
+    /// The non-player character who says `words`, the PC whose own words they are, or `None`
+    /// for narration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
     pub words: String,
@@ -1671,23 +1674,75 @@ pub struct Passage {
     /// The PCs it is for, by full or first name, wherever they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<String>,
+    /// Where it is heard or seen from, when that is another place than its readers', in words
+    /// that fit what they know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+/// Whose words a passage gives, when they are not the GM's own.
+enum Voice {
+    /// A non-player character's, by the name the GM gives.
+    Npc(String),
+    /// The PC of this seat's, who said them.
+    Pc(&'static str),
 }
 
 impl Passage {
-    /// Its words, trimmed, and the non-player character who says them, or why it cannot be
-    /// told: a passage needs words, and none is a PC's speech, which is its player's alone.
-    fn read(&self, scene: &Scene) -> Result<(&str, Option<String>), String> {
+    /// Its words, trimmed, and whose they are, or why it cannot be told. A passage needs
+    /// words. A PC's are its player's alone: the GM may only quote what that PC said in the
+    /// last beat to open, which is the one being resolved or, as the next opens, the one just
+    /// closed, for those who hear it from another place. They are told as the PC said them.
+    fn read<'a>(
+        &'a self,
+        scene: &Scene,
+        beat: &'a Beat,
+    ) -> Result<(&'a str, Option<Voice>), String> {
         let words = filled(Some(&self.words)).ok_or("A part of what you tell has no words.")?;
-        let speaker = filled(self.speaker.as_deref());
-        if let Some(pc) =
-            speaker.and_then(|speaker| scene.pcs.iter().find(|pc| names(pc.name, speaker)))
-        {
-            return Err(format!(
-                "{} is a PC: only their player says what they say.",
-                pc.name
+        let Some(speaker) = filled(self.speaker.as_deref()) else {
+            return Ok((words, None));
+        };
+        let Some(pc) = scene.pcs.iter().find(|pc| names(pc.name, speaker)) else {
+            return Ok((words, Some(Voice::Npc(speaker.to_owned()))));
+        };
+        let refused = |why: String| {
+            let name = pc.name;
+            Err(format!(
+                "{name} is a PC: only their player says what they say. {why}"
+            ))
+        };
+        let said = beat.said(pc.id).and_then(|said| said.words.as_deref());
+        let Some(said) = said else {
+            return refused(match beat.last {
+                0 => "They have said nothing yet.".to_owned(),
+                last => format!("They have said nothing in beat {last}."),
+            });
+        };
+        let Some(quoted) = quoted_from(said, words) else {
+            return refused(format!(
+                "To let others hear them from another place, quote what they said, whole or \
+                 one part of it. What they said in beat {}: \"{said}\"",
+                beat.last
             ));
+        };
+        if self.heard_from().is_none() {
+            return refused(
+                "To let others hear their words from another place, say in `from` where they \
+                 are heard from."
+                    .to_owned(),
+            );
         }
-        Ok((words, speaker.map(str::to_owned)))
+        Ok((quoted, Some(Voice::Pc(pc.id))))
+    }
+
+    /// Where it is heard or seen from, without a "from" that the marks put before it.
+    fn heard_from(&self) -> Option<String> {
+        let from = one_line(self.from.as_deref()?);
+        let place = match from.split_once(' ') {
+            Some((word, place)) if word.eq_ignore_ascii_case("from") => place.to_owned(),
+            _ => from,
+        };
+        (!place.is_empty()).then_some(place)
     }
 
     /// Whom it is for while the PCs are in `places`, or why it is for nobody.
@@ -1711,6 +1766,46 @@ impl Passage {
         };
         Err(format!("{refused} {}", places.in_words(scene)))
     }
+}
+
+/// The part of `said` that `quote` quotes, as it was said: the same words in the same order,
+/// with none left out between them. Case, punctuation and the kind of apostrophe may differ.
+fn quoted_from<'a>(said: &'a str, quote: &str) -> Option<&'a str> {
+    let (spoken, wanted) = (words_of(said), words_of(quote));
+    if wanted.is_empty() {
+        return None;
+    }
+    let plain = |word: &str| word.to_lowercase().replace('\u{2019}', "'");
+    let same = |at: &&[(usize, &str)]| {
+        let mut pairs = at.iter().zip(&wanted);
+        pairs.all(|(one, other)| plain(one.1) == plain(other.1))
+    };
+    let found = spoken.windows(wanted.len()).find(same)?;
+    let (first, last) = (found.first()?, found.last()?);
+    // The marks that belong to its last word come with it, such as a full stop.
+    let rest = &said[last.0 + last.1.len()..];
+    let marks = rest.find(|c: char| c.is_whitespace() || c.is_alphanumeric());
+    let end = said.len() - rest.len() + marks.unwrap_or(rest.len());
+    let quotation = |c: char| matches!(c, '"' | '\u{201c}' | '\u{201d}');
+    Some(said[first.0..end].trim_end_matches(quotation))
+}
+
+/// The words of `text`, each with where it starts. An apostrophe inside a word is part of it,
+/// so that "can" is no word of "can't".
+fn words_of(text: &str) -> Vec<(usize, &str)> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices() {
+        let goes_on = || text[at + c.len_utf8()..].starts_with(char::is_alphanumeric);
+        let apostrophe = matches!(c, '\'' | '\u{2019}');
+        if c.is_alphanumeric() || (start.is_some() && apostrophe && goes_on()) {
+            start.get_or_insert(at);
+        } else if let Some(start) = start.take() {
+            words.push((start, &text[start..at]));
+        }
+    }
+    words.extend(start.map(|start| (start, &text[start..])));
+    words
 }
 
 /// `text` with each run of spaces and line breaks in it as one space, and none at its ends.

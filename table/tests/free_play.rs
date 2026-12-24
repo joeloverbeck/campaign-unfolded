@@ -10,9 +10,9 @@ mod support;
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, Wakes, YARD, acts, after, args, at, ends, follows, goes, narration, number_in,
-    opening, outcome, refused, reports, seated, speech, stands_in, told_in, until_sessions_wait,
-    waits, woke_for, work,
+    ENDED, MILL, Wakes, YARD, acts, after, args, at, ends, follows, goes, heard, narration,
+    number_in, opening, outcome, refused, reports, seated, speech, stands_in, told_in, told_to,
+    until_sessions_wait, waits, woke_for, work,
 };
 use support::play::{Agent, Owner, PATIENCE};
 
@@ -398,6 +398,84 @@ fn the_console_shows_where_the_character_is_and_who_is_elsewhere_whom_no_whisper
     );
     for untold in [MILL, "Come down.", "She is up there."] {
         assert!(!loft.contains(untold), "{untold:?} in:\n{loft}");
+    }
+}
+
+#[test]
+fn the_console_and_a_seat_mark_what_some_notice_and_what_is_heard_and_keep_it_apart_from_an_outcome()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let loft = "In the loft";
+    let parts = [
+        goes(&["Garrow"], loft),
+        goes(&["Ilse", "Maren"], YARD),
+        narration(MILL),
+        told_in(loft, narration("Straw and dust.")),
+        told_to(&["Ilse"], narration("The mule limps.")),
+        told_to(&["Maren"], speech("Odile Fenn", "Psst.")),
+    ];
+    acts(&mut gm, "open_beat", opening(1, &parts));
+    let opened = owner.sees("Needs your response: Your say in beat 1");
+    let shouts = json!({"beat": 1, "words": "Mind the ladder! It's rotten.", "pass": true});
+    acts(&mut garrow, "say", shouts);
+    let wheel = json!({"beat": 1, "attempt": "Free the wheel."});
+    acts(&mut maren, "say", wheel);
+    owner.types("/pass");
+    owner.sees("Only the GM is told that you pass.");
+    let parts = [
+        told_to(&["Ilse"], narration("Your purse is gone.")),
+        narration("The wheel lifts."),
+        heard(
+            "the loft",
+            told_in(YARD, speech("Garrow", "Mind the ladder")),
+        ),
+        told_to(&["Ilse", "Maren"], narration("The rain stops.")),
+        narration("It turns."),
+        heard("the road", told_in(YARD, narration("Hooves."))),
+    ];
+    acts(&mut gm, "narrate_outcome", outcome(1, "Maren", &parts));
+    opens(&mut gm, 2, "The shutter bangs.");
+    let shown = owner.sees("Needs your response: Your say in beat 2");
+    let maren = acts(&mut maren, "get_context", json!({}));
+    owner.leaves();
+    let report = reports(data.path(), "--beats");
+
+    let alone = "Only you notice this: The mule limps.";
+    assert!(opened.lines().any(|line| line == alone), "{opened}");
+    let psst = "Only you notice this. Odile Fenn: \"Psst.\"";
+    assert!(maren.lines().any(|line| line == psst), "{maren}");
+    // Ilse saw Maren's attempt begin. What she alone noticed stands before the words that say
+    // whose outcome follows; what everyone notices but is no part of it, or is heard from
+    // elsewhere, stands after a line of its own; and what follows is told as such again.
+    let follows = "What follows Maren Esk's attempt:";
+    let told = [
+        "Only you notice this: Your purse is gone.",
+        follows,
+        "The wheel lifts.",
+        "",
+        "Garrow Teague, heard from the loft: \"Mind the ladder!\"",
+        "The rain stops.",
+        follows,
+        "It turns.",
+        "",
+        "Heard from the road: Hooves.\n",
+    ];
+    assert!(shown.contains(&told.join("\n")), "{shown}");
+    // She made the attempt, so all of it is its outcome to her.
+    let hers = "What follows Maren Esk's attempt:\nThe wheel lifts.\nGarrow Teague, heard from \
+                the loft: \"Mind the ladder!\"\nThe rain stops.\nIt turns.\nHeard from the \
+                road: Hooves.\nBeat 2 opens.";
+    assert!(maren.contains(hers), "{maren}");
+    for line in [
+        "    To Ilse Varrow alone: Your purse is gone.",
+        "    [In the yard] Garrow Teague, heard from the loft: \"Mind the ladder!\"",
+        "    [In the yard] Heard from the road: Hooves.",
+    ] {
+        assert!(
+            report.lines().any(|held| held == line),
+            "{line:?} in:\n{report}"
+        );
     }
 }
 

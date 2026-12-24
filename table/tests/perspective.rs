@@ -19,7 +19,9 @@ use scene::{
 use serde_json::{Value, json};
 use std::path::Path;
 use support::QUIT_AGAIN;
-use support::free::{YARD, acts, args, goes, narration, opening, outcome, seated, told_in, waits};
+use support::free::{
+    YARD, acts, args, goes, narration, opening, outcome, seated, told_in, told_to, waits,
+};
 use support::play::{Agent, Owner};
 
 /// A point of [`played`] at which the others and the GM do something of their own.
@@ -643,6 +645,81 @@ fn two_scenes_that_differ_only_in_another_place_are_the_same_to_every_seat_that_
             scope.spawn(move || compares(party));
         }
     });
+}
+
+/// A beat in the yard with everyone in it, an attempt of Garrow's and one of Maren's, and the
+/// opening of the next, as Maren's session and the owner as Ilse at the window are given it,
+/// with the GM's view as it ended. With `details`, the GM tells Garrow alone something as each
+/// beat opens, and before and after what follows each attempt.
+fn beside(details: bool) -> ([Watched; 2], Value) {
+    let (_dir, store) = store();
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    let mut watched = [Watched::new("maren"), Watched::new("ilse")];
+    let with = |detail: &str, told: Value| {
+        let detail = |more: &str| told_to(&["Garrow"], narration(&format!("{detail}{more}")));
+        if details {
+            vec![detail(""), told, detail(" Still.")]
+        } else {
+            vec![told]
+        }
+    };
+    let notes = |scene: &mut Scene, watched: &mut [Watched; 2], at: &str, beat: u64| {
+        for watched in watched {
+            watched.notes(scene, at, beat);
+            watched.waits(scene);
+        }
+    };
+    notes(&mut scene, &mut watched, "before the first beat", 0);
+    let yard = |words: &str| told_in(YARD, narration(words));
+    let mut opens = vec![goes(&["Ilse", "Garrow", "Maren"], YARD)];
+    opens.extend(with("The mule limps.", yard("Rain.")));
+    scene.opens_with(1, &opens);
+    notes(&mut scene, &mut watched, "the beat opens", 1);
+    scene.does("garrow", "say", attempts("Shoulder the barred door."));
+    watched[0].does(&mut scene, "say", attempts("Free the wheel."));
+    watched[1].does(&mut scene, "say", json!({"beat": 1, "pass": true}));
+    notes(&mut scene, &mut watched, "their says", 1);
+    for (pc, detail, words) in [
+        ("Garrow", "Your purse is gone.", "The door holds."),
+        ("Maren", "Her hand shakes.", "The wheel lifts."),
+    ] {
+        scene.does("gm", "resolve", outcome(1, pc, &with(detail, yard(words))));
+        notes(&mut scene, &mut watched, words, 1);
+    }
+    scene.opens_with(
+        2,
+        &with("A knife in the straw.", yard("The shutter bangs.")),
+    );
+    notes(&mut scene, &mut watched, "the next beat opens", 2);
+    let gm = scene.view("gm");
+    scene.hands_over("maren");
+    drop(scene);
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    notes(&mut scene, &mut watched, "a table that started again", 2);
+    (watched, gm)
+}
+
+#[test]
+fn two_scenes_that_differ_only_in_details_told_to_a_companion_are_the_same_to_those_beside_him() {
+    let [(told, with), (plain, without)] = [true, false].map(beside);
+    for detail in [
+        "The mule limps.",
+        "Your purse is gone.",
+        "Her hand shakes.",
+        "A knife in the straw.",
+    ] {
+        for words in [detail.to_owned(), format!("{detail} Still.")] {
+            let holds = |gm: &Value| {
+                let mut history = gm["history"].as_array().unwrap().iter();
+                history.any(|entry| entry["text"] == words && entry["to"] == "Garrow Teague")
+            };
+            assert!(holds(&with), "The GM is not shown {words:?}: {with}");
+            assert!(!holds(&without), "{words:?} in the plain scene too");
+        }
+    }
+    for (one, other) in told.iter().zip(&plain) {
+        same("Details told to Garrow", one, other);
+    }
 }
 
 /// Everything Maren's session was answered, in order: what it called, and the whole answer.

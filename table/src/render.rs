@@ -16,6 +16,69 @@ pub fn entry(entry: &Entry) -> String {
     }
 }
 
+/// `entries` one to a line. What the GM tells of an outcome stands under the mark that says
+/// whose attempt it follows. A passage that is not marked as following it stands apart, after
+/// an empty line, and the mark is told again before the outcome goes on.
+pub fn entries(entries: &[Entry]) -> String {
+    let mut out = String::new();
+    // Whether the last line was a passage, and whether it stood under such a mark.
+    let (mut passage, mut under) = (false, false);
+    for line in entries {
+        let follows = line.resolves.as_deref();
+        if line.passage() {
+            match follows {
+                None if under => out.push('\n'),
+                Some(pc) if passage && !under => {
+                    out.push_str(&what_follows(pc));
+                    out.push('\n');
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&entry(line));
+        out.push('\n');
+        passage = line.passage();
+        under = follows.is_some() && (passage || line.kind == Kind::Outcome);
+    }
+    out
+}
+
+/// The mark over the outcome of the attempt of the PC `pc`.
+fn what_follows(pc: &str) -> String {
+    format!("What follows {pc}'s attempt:")
+}
+
+/// A passage of the GM's with what marks it: whom it is for, when it is not for everyone in a
+/// place, and where it is heard from. The GM is told whom it was for; a player, that only
+/// their PC notices it, or who else there does.
+fn passage(entry: &Entry) -> String {
+    let heard = entry.heard_from.as_ref();
+    let heard = heard.map(|from| format!("heard from {from}"));
+    let to = entry.to.as_deref();
+    let alone = entry.noticed_with.as_ref().map(|others| {
+        let who = [&["you".to_owned()], others.as_slice()].concat();
+        format!("Only {} notice this", list(&who))
+    });
+    let Some(speaker) = &entry.speaker else {
+        let marks = [alone, to.map(|to| format!("To {to} alone")), heard];
+        let marks: Vec<String> = marks.into_iter().flatten().collect();
+        return if marks.is_empty() {
+            entry.text.clone()
+        } else {
+            let marks = crate::table::capitalized(&marks.join(", "));
+            format!("{marks}: {}", entry.text)
+        };
+    };
+    let whose = match (heard, to) {
+        (Some(heard), Some(to)) => format!("{speaker}, {heard} by {to} alone"),
+        (Some(heard), None) => format!("{speaker}, {heard}"),
+        (None, Some(to)) => format!("{speaker}, privately to {to}"),
+        (None, None) => speaker.clone(),
+    };
+    let alone = alone.map(|alone| format!("{alone}. ")).unwrap_or_default();
+    format!("{alone}{whose}: {}", quoted(&entry.text))
+}
+
 fn words_of(entry: &Entry) -> String {
     let speaker = entry.speaker.as_deref().unwrap_or("Someone");
     match entry.kind {
@@ -33,10 +96,7 @@ fn words_of(entry: &Entry) -> String {
         ),
         Kind::Attempt => format!("{speaker} attempts: {}", entry.text),
         Kind::Pass => format!("{speaker} passes."),
-        Kind::Outcome => format!(
-            "What follows {}'s attempt:",
-            entry.resolves.as_deref().unwrap_or("someone")
-        ),
+        Kind::Outcome => what_follows(entry.resolves.as_deref().unwrap_or("someone")),
         Kind::Question => format!("{speaker} asks the GM: {}", entry.text),
         Kind::Answer => {
             let asker = entry.asker.as_deref().unwrap_or("someone");
@@ -82,16 +142,15 @@ fn words_of(entry: &Entry) -> String {
                 .as_ref()
                 .map_or_else(String::new, crate::check::Check::outcome)
         ),
-        Kind::Said | Kind::Narration | Kind::Speech | Kind::Words => {
-            match (&entry.speaker, &entry.to) {
-                (Some(speaker), Some(to)) => {
-                    format!("{speaker}, privately to {to}: {}", quoted(&entry.text))
-                }
-                (Some(speaker), None) => format!("{speaker}: {}", quoted(&entry.text)),
-                (None, Some(to)) => format!("To {to} alone: {}", entry.text),
-                (None, None) => entry.text.clone(),
+        Kind::Narration | Kind::Speech => passage(entry),
+        Kind::Said | Kind::Words => match (&entry.speaker, &entry.to) {
+            (Some(speaker), Some(to)) => {
+                format!("{speaker}, privately to {to}: {}", quoted(&entry.text))
             }
-        }
+            (Some(speaker), None) => format!("{speaker}: {}", quoted(&entry.text)),
+            (None, Some(to)) => format!("To {to} alone: {}", entry.text),
+            (None, None) => entry.text.clone(),
+        },
     }
 }
 
@@ -110,12 +169,7 @@ fn quoted(words: &str) -> String {
 
 /// What reached a seat that it had not seen, told with the answer to its own request.
 pub fn news_before(new: &[Entry]) -> String {
-    let mut out = String::from("New at the table:\n");
-    for line in new {
-        out.push_str(&entry(line));
-        out.push('\n');
-    }
-    out
+    format!("New at the table:\n{}", entries(new))
 }
 
 /// The whole view: the scene, what is written for the seat, what it has seen and heard,
@@ -123,10 +177,7 @@ pub fn news_before(new: &[Entry]) -> String {
 pub fn view(view: &View) -> String {
     let mut out = format!("{}\n\n", view.scene);
     out.push_str(&briefing(view));
-    for line in &view.history {
-        out.push_str(&entry(line));
-        out.push('\n');
-    }
+    out.push_str(&entries(&view.history));
     out.push_str(&format!(
         "\nYou have heard {}.\n",
         count(view.history.len(), "line")
@@ -193,10 +244,7 @@ pub fn news(new: &[Entry], view: &View) -> String {
     let mut out = String::new();
     if !new.is_empty() {
         out.push_str("New at the table:\n");
-        for line in new {
-            out.push_str(&entry(line));
-            out.push('\n');
-        }
+        out.push_str(&entries(new));
         out.push('\n');
     }
     out.push_str(&format!(

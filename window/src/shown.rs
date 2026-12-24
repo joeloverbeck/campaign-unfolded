@@ -312,7 +312,11 @@ impl Shown {
     fn who(&self, pcs: &[String], speaker: Option<&str>, kind: Kind) -> (String, Who) {
         match speaker {
             None => (GM.to_owned(), Who::Gm),
-            Some(name) if kind == Kind::Speech => (name.to_owned(), Who::Npc),
+            // The table refuses a non-player character who has a PC's name: this is the PC's
+            // own words, as they are heard from another place.
+            Some(name) if kind == Kind::Speech && !pcs.iter().any(|pc| pc == name) => {
+                (name.to_owned(), Who::Npc)
+            }
             Some(name) if is_gm(name) => (GM.to_owned(), Who::Gm),
             Some(name) => {
                 let index = pcs.iter().position(|pc| pc == name).unwrap_or(pcs.len());
@@ -453,10 +457,23 @@ impl Shown {
         let asker = entry.asker.as_deref().unwrap_or("someone");
         let check = entry.check.as_ref();
         let (words, label, text) = match entry.kind {
-            Kind::Said | Kind::Narration => ("narrates".to_owned(), None, entry.text.clone()),
+            Kind::Said => ("narrates".to_owned(), None, entry.text.clone()),
+            Kind::Narration => (
+                match &entry.heard_from {
+                    Some(from) => format!("you hear, from {from}"),
+                    None if entry.noticed_with.is_some() => "narrates, to you".to_owned(),
+                    None => "narrates".to_owned(),
+                },
+                noticed(entry),
+                entry.text.clone(),
+            ),
             Kind::Speech => (
-                "speaks, voiced by the GM".to_owned(),
-                None,
+                match (&entry.heard_from, who) {
+                    (Some(from), Who::Npc) => format!("heard from {from}, voiced by the GM"),
+                    (Some(from), _) => format!("heard from {from}"),
+                    (None, _) => "speaks, voiced by the GM".to_owned(),
+                },
+                noticed(entry),
                 quoted(&entry.text),
             ),
             Kind::Words => ("says".to_owned(), None, quoted(&entry.text)),
@@ -792,6 +809,13 @@ pub fn listed(names: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// The table's label over a passage that not every companion beside the window's PC notices.
+fn noticed(entry: &Entry) -> Option<String> {
+    let others = entry.noticed_with.as_ref()?;
+    let who = [&["you".to_owned()], others.as_slice()].concat();
+    Some(format!("Only {} notice this", listed(&who)))
 }
 
 fn difficulty(difficulty: campaign_table::check::Difficulty) -> &'static str {
