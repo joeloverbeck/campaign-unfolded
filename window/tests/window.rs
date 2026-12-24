@@ -2025,6 +2025,7 @@ fn a_say_for_those_who_are_there(size: &str) {
     assert_eq!(composer["attempt"], Value::Null);
     assert_eq!(composer["sees"], Value::Null);
     assert_eq!(composer["hidden"], whole);
+    assert_eq!(composer["hears"], "Nobody is with you to whisper to.");
     pictures(&seat, "a-whisper-that-lost-its-companion-alone");
     seat.presses_in_composer(ALOUD);
     let composer = whole_composer(&seat);

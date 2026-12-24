@@ -631,6 +631,7 @@ impl Composer {
         }
         match self.to(form) {
             Some(to) => format!("heard by {to} and the GM alone"),
+            None if form.alone() => "Nobody is with you to whisper to.".to_owned(),
             None => CHOOSE_WHOM.to_owned(),
         }
     }
@@ -1640,8 +1641,8 @@ impl Drawing<'_> {
                 width: percent(100),
                 max_width: self.px(MEASURE),
                 flex_direction: FlexDirection::Column,
-                row_gap: self.px(8),
-                padding: UiRect::axes(self.px(16), self.px(12)),
+                row_gap: self.px(7),
+                padding: UiRect::axes(self.px(12), self.px(9)),
                 border: UiRect::all(self.px(1.5)),
                 border_radius: BorderRadius::all(self.px(10)),
                 ..default()
@@ -1881,14 +1882,7 @@ impl Drawing<'_> {
                     self.segments(head, &options, 1, controls);
                 },
             );
-            if draft.whisper && form.alone() {
-                self.text(
-                    card,
-                    NOTE,
-                    palette.soft,
-                    "Nobody is with you to whisper to.",
-                );
-            } else if draft.whisper {
+            if draft.whisper && !form.alone() {
                 card.spawn(Node {
                     align_items: AlignItems::Center,
                     column_gap: self.px(10),
@@ -1918,7 +1912,11 @@ impl Drawing<'_> {
             });
             card.spawn(Node {
                 column_gap: self.px(8),
-                align_items: AlignItems::FlexStart,
+                align_items: if draft.choice == Some(Choice::Attempt) {
+                    AlignItems::FlexStart
+                } else {
+                    AlignItems::Center
+                },
                 ..default()
             })
             .with_children(|row| {
