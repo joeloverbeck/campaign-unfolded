@@ -860,8 +860,11 @@ impl Composer {
         let draft = &self.draft;
         let words_typed = !draft.words.is_empty();
         let attempts = draft.choice == Some(Choice::Attempt);
-        let part = |part: &String| Some(part.clone()).filter(|_| attempts).unwrap_or_default();
-        let (attempt, hidden) = (part(&draft.attempt), part(&draft.hidden));
+        let (attempt, hidden) = if attempts {
+            (draft.attempt.clone(), draft.hidden.clone())
+        } else {
+            Default::default()
+        };
         let attempt_typed = !(attempt.is_empty() && hidden.is_empty());
         Say {
             words: draft.words.clone(),
@@ -3504,14 +3507,17 @@ mod tests {
         app
     }
 
+    /// Who is there, and what each of the attempt's fields then holds.
+    type Change<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
+
     #[test]
     fn nothing_written_is_lost_or_becomes_visible_as_companions_come_and_go() {
         let both = [(ATTEMPT_WORDS, SEEN), (HIDDEN_WORDS, TOLD)];
         let whole = format!("{SEEN}\n{TOLD}");
         let alone = [(HIDDEN_WORDS, whole.as_str())];
         let back = [(ATTEMPT_WORDS, ""), (HIDDEN_WORDS, whole.as_str())];
-        // Who is there, one change after another, and what the attempt's fields then hold.
-        let changes: [(&[&str], &[(&str, &str)]); 6] = [
+        // One change after another.
+        let changes: [Change; 6] = [
             (&[MAREN], &both),
             (&[GARROW, MAREN], &both),
             (&[GARROW], &both),
