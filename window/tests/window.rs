@@ -4271,10 +4271,11 @@ fn each_field_of_the_say_keeps_its_caret_as_the_window_s_look_and_size_change() 
             seat.types(field, "wheel");
             seat.keys("Home");
             let mut text = String::new();
-            for change in &changes {
+            for (count, change) in changes.iter().enumerate() {
                 seat.changes(change);
-                seat.types_on("lied ");
-                text.push_str("lied ");
+                // Never the same twice, so that a caret back at the start shows.
+                seat.types_on(&format!("{count} "));
+                text.push_str(&format!("{count} "));
                 let composer = seat.composer();
                 let across = format!("{part}, {change} at {size}");
                 assert_eq!(composer["focus"], field, "{across}");
