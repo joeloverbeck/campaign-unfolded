@@ -14,11 +14,12 @@ studies' boards pair them. They are reduced from 480 pixels to twice the size th
 draws them at. The rest are drawn here in each theme's colours, for what the studies do not
 draw: a fourth PC's token, the marks of a withdrawal and of an outcome, the marks of a scene
 that has ended and of a seat the window no longer plays, the mark of the entries that arrived
-below the reader, and the broken outline of words only some seats see, as a nine-slice image.
-An empty seat's mark and the dashed outline of its card are drawn once, in white, for the
-window to tint with the seat's colour.
+below the reader. An empty seat's mark, and the broken outline of its card and of words only
+some seats see, as a nine-slice image, are drawn once, in white, for the window to tint.
 The sitting panel's marks, ending the scene and leaving, are round 2's drawn elements
-(`art/rounds/02-journal/elements/`), F's, in each theme.
+(`art/rounds/02-journal/elements/`), F's, in each theme. The marks of what is heard from
+another place and of a whisper not made out are round 3's
+(`art/rounds/03-perspective/elements/`).
 """
 
 import math
@@ -29,6 +30,7 @@ from PIL import Image, ImageDraw
 HERE = Path(__file__).resolve().parent
 ELEMENTS = HERE.parent.parent / "art/rounds/01-conversation/elements"
 JOURNAL = HERE.parent.parent / "art/rounds/02-journal/elements"
+PERSPECTIVE = HERE.parent.parent / "art/rounds/03-perspective/elements"
 # Drawn here at this size, then reduced, as the studies' elements were exported at 480.
 BIG = 512
 # Each mark's size in pixels: twice the size the window draws it at, so it stays sharp at
@@ -81,6 +83,7 @@ DARK = dict(
         "down": "down-dark",
         "remove": "remove-dark",
     },
+    perspective={"heard": "heard-dark", "whisper": "whisper-dark"},
     spine="a-spine-dark",
     ribbon="b-ribbon-dark",
 )
@@ -118,6 +121,7 @@ LIGHT = dict(
         "down": "down-paper",
         "remove": "remove-paper",
     },
+    perspective={"heard": "heard-paper", "whisper": "whisper-paper"},
     spine="a-spine-paper",
     ribbon="b-ribbon-paper",
 )
@@ -220,18 +224,10 @@ def below(theme):
     return draw
 
 
-def broken_outline(theme) -> None:
-    # Words only some seats see: a dashed outline 1.5 wide, with dashes of 10 and gaps of 8
-    # and corners of radius 10, as the studies draw it. It is a nine-slice image of 60
-    # pixels whose corners are 12 and whose sides, 36 long, hold two dashes and two gaps,
-    # so the sides repeat without a seam. Drawn at four times the size, then reduced.
-    dashed(theme["soft"], theme["folder"] / "broken-outline.png")
-
-
 def vacant() -> None:
-    """An empty seat, as F draws it: round 2's mark of a vacant seat, and the dashed
-    outline its card turns to, the broken outline's, both in white, once for both themes.
-    The window tints each with the seat's own colour."""
+    """An empty seat, as F draws it: round 2's mark of a vacant seat, and the broken outline,
+    which its card turns to and which stands round words only some seats see, both in white,
+    once for both themes. The window tints each."""
     image = Image.open(JOURNAL / "vacant-dark.png").convert("RGBA")
     white = Image.new("RGBA", image.size, (255, 255, 255, 0))
     white.putalpha(image.getchannel("A"))
@@ -240,7 +236,10 @@ def vacant() -> None:
 
 
 def dashed(colour, path: Path) -> None:
-    """The broken outline, in `colour`, at `path`."""
+    """The broken outline, in `colour`, at `path`: a dashed outline 1.5 wide, with dashes of 10
+    and gaps of 8 and corners of radius 10, as the studies draw it. It is a nine-slice image of
+    60 pixels whose corners are 12 and whose sides, 36 long, hold two dashes and two gaps, so
+    the sides repeat without a seam. Drawn at four times the size, then reduced."""
     scale = 4
     side, corner = 60 * scale, 12 * scale
     radius, width = 10 * scale, 6
@@ -270,7 +269,8 @@ def main() -> None:
         drawn(folder / "ended.png", ended(theme), NOTICE)
         drawn(folder / "not-yours.png", not_yours(theme), NOTICE)
         drawn(folder / "below.png", below(theme), MARK)
-        broken_outline(theme)
+        for name, element in theme["perspective"].items():
+            reduce_from(PERSPECTIVE / f"{element}.png", folder / f"{name}.png", NOTICE)
         sitting(theme)
     vacant()
     dice()

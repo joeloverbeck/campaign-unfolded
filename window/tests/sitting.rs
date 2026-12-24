@@ -33,7 +33,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use support::files::{Held, fails_naming, read_at, walk};
-use support::free::{goes, narration, opening, outcome, speech, told_in, told_to};
+use support::free::{goes, heard, narration, opening, outcome, speech, told_in, told_to};
 
 /// How many sittings run at once: each window renders on the GPU. On 2026-12-22 the tests
 /// here took about 2 minutes so, and about 4 one at a time. More were not tried: the tests
@@ -4346,6 +4346,69 @@ fn kept_from_before(machine: &Machine, sql: &str) {
     std::fs::rename(before, own).unwrap();
 }
 
+/// A note that such a journal holds: its words, who said them, their kind, their beat, their place
+/// in Ilse's history and whom they were private with.
+type NotedBefore<'a> = (&'a str, &'a str, &'a str, u64, usize, Option<&'a [&'a str]>);
+
+/// The journal that the window of a table from before places kept beside `machine`'s store, as
+/// that window wrote it, with Ilse's `notes`.
+fn noted_before(machine: &Machine, notes: &[NotedBefore]) {
+    let notes: Vec<Value> = notes
+        .iter()
+        .map(|(text, speaker, kind, beat, entry, private)| {
+            let mut note = json!({"text": text, "kept": {
+                "entry": entry, "speaker": speaker, "kind": kind, "beat": beat}});
+            if let Some(private) = private {
+                note["kept"]["private"] = json!(private);
+            }
+            note
+        })
+        .collect();
+    let journal = json!({"Ilse Varrow": {"The Night at Sallow Mill": notes}});
+    std::fs::write(
+        machine.store().with_extension("journal"),
+        journal.to_string(),
+    )
+    .unwrap();
+}
+
+/// Each of Ilse's notes in `window` has the label and what it was private with that `labels`
+/// say, and a press on its label goes to the entry it was kept from, and one more returns.
+fn notes_lead_to_their_moments(window: &Window, labels: &[(&str, Value, usize)]) {
+    let notes = window.settled()["observation"]["journal"]["notes"].clone();
+    assert_eq!(notes.as_array().unwrap().len(), labels.len(), "{notes:#}");
+    for (place, (label, privately, entry)) in labels.iter().enumerate() {
+        let note = &notes[place];
+        assert_eq!(note["label"], *label, "{note:#}");
+        assert_eq!(note["privately"], *privately, "{note:#}");
+        assert_eq!(note["signed"], Value::Null, "{note:#}");
+        let there = window.activated(&format!("journal:label:{place}"));
+        let shown = &there["observation"];
+        assert_eq!(shown["visiting"]["entry"], *entry, "{shown:#}");
+        // The mark before the unread is no entry of hers.
+        let stream = shown["stream"].as_array().unwrap().iter();
+        let mut entries = stream.filter(|item| item["mark"].is_null());
+        let moment = entries.nth(*entry).unwrap();
+        assert_eq!(moment["text"], note["text"], "{moment:#}");
+        assert_eq!(window.presses("back")["status"], "activated");
+        assert!(window.settled()["observation"]["visiting"].is_null());
+    }
+}
+
+/// How each entry of `response`'s stream stands: the name in its margin, what is under that and
+/// what the outline round it says.
+fn standing(response: &Value) -> Vec<Value> {
+    let stream = response["observation"]["stream"].as_array().unwrap().iter();
+    let entries = stream.filter(|item| !item["stands"].is_null());
+    entries
+        .map(|item| {
+            let stands = &item["stands"];
+            assert_eq!(stands["joins"], false, "{item:#}");
+            json!([stands["name"], stands["under"], stands["frame"]])
+        })
+        .collect()
+}
+
 /// What the window at `response` shows of the scene, entry by entry: the words of each, or
 /// the rule where a beat opens.
 fn words_shown(response: &Value) -> Vec<String> {
@@ -4377,6 +4440,21 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
         &machine,
         include_str!("../../table/tests/from_before/unfinished.sql"),
     );
+    let knock = "Knock at the barred door.";
+    let asked = "\u{201c}Who opened it?\u{201d}";
+    let old_notes: [NotedBefore; 3] = [
+        (knock, "Ilse Varrow", "attempt", 1, 5, None),
+        (
+            "Nobody answers her knock.",
+            "The GM",
+            "narration",
+            1,
+            7,
+            None,
+        ),
+        (asked, "Garrow Teague", "question", 2, 10, None),
+    ];
+    noted_before(&machine, &old_notes);
     machine.starts_afresh();
     let mut sitting = machine.starts(&[]);
     sitting.sees("The table mill is open");
@@ -4406,6 +4484,32 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     };
     assert_eq!(words(&shown), was);
     assert!(shown["observation"]["place"].is_null(), "{shown:#}");
+    let you = "Ilse Varrow \u{b7} you";
+    assert_eq!(
+        json!(standing(&shown)),
+        json!([
+            ["The GM", "narrates", null],
+            ["Maren Esk", "passes", null],
+            ["Garrow Teague", "passes", null],
+            [you, "says", null],
+            [you, "attempts", null],
+            ["The GM", "tells what follows", null],
+            ["The GM", "narrates", null],
+            ["The GM", "narrates", null],
+            ["Garrow Teague", "asks the GM, not a say", null],
+            ["Maren Esk", "says", null],
+            ["Maren Esk", "attempts", null],
+        ])
+    );
+    let labels = [
+        ("Ilse Varrow \u{b7} beat 1", Value::Null, 5),
+        ("The GM \u{b7} beat 1", Value::Null, 7),
+        ("Garrow Teague \u{b7} beat 2", Value::Null, 10),
+    ];
+    notes_lead_to_their_moments(&window, &labels);
+    in_both_themes(&machine, &window, "a-scene-from-before", |window| {
+        window.settled()
+    });
     for (name, status) in [
         ("Ilse Varrow", "say owed"),
         ("Garrow Teague", "say owed"),
@@ -4457,6 +4561,8 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
             .contains("quiet")
     };
     assert!(!quiet(&opened), "{shown:#}");
+    // The notes stay once the scene goes on in places.
+    notes_lead_to_their_moments(&window, &labels);
     window.ask(&json!({"op": "quit"}));
     all_closed(&machine, &mut sitting);
 
@@ -4465,6 +4571,12 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
         &machine,
         include_str!("../../table/tests/from_before/ended.sql"),
     );
+    let warns = "\u{201c}Mind the men up there!\u{201d}";
+    let old_notes: [NotedBefore; 2] = [
+        ("The dry side.", "Ilse Varrow", "clarified", 1, 13, None),
+        (warns, "Odile Fenn", "speech", 1, 18, None),
+    ];
+    noted_before(&machine, &old_notes);
     machine.starts_afresh();
     let mut sitting = machine.starts(&[]);
     sitting.sees("The scene has ended: the window opens for you to read it");
@@ -4487,6 +4599,11 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     for name in ["Ilse Varrow", "Garrow Teague", "Maren Esk"] {
         assert_eq!(rail_status(&shown, name), "scene ended", "{name}");
     }
+    let labels = [
+        ("Ilse Varrow \u{b7} beat 1", Value::Null, 13),
+        ("Odile Fenn \u{b7} beat 1", Value::Null, 18),
+    ];
+    notes_lead_to_their_moments(&window, &labels);
     window.ask(&json!({"op": "quit"}));
     all_closed(&machine, &mut sitting);
 }
@@ -5455,5 +5572,545 @@ fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation
     assert_eq!(asks("f-notebook-and-sitting-ended"), 0);
     sitting.sees("Every seat's client is closed.");
     assert_eq!(window.presses("close-window")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+}
+
+/// The journal's notes in the third round's studies: the words, the owner's own words after
+/// them, and in which beat; for a note of the owner's own, no kept words.
+const DRAWN_NOTES: [(&str, &str, u64); 11] = [
+    (
+        "The toll bridge went in the spring flood. The raft at Hollin\u{2019}s Reach is the only crossing left.",
+        "",
+        1,
+    ),
+    (
+        "",
+        "The reeve wants his letter across by morning. He would not say what is in it.",
+        1,
+    ),
+    (
+        "\u{201c}Somebody paid to have that bridge left down.\u{201d}",
+        "Who? The reeve never said.",
+        1,
+    ),
+    (
+        "\u{201c}We cross tonight, or we don\u{2019}t get paid.\u{201d}",
+        "",
+        1,
+    ),
+    (
+        "A raft is moored there, and beside it a man in an oilskin sits on an upturned pail.",
+        "",
+        2,
+    ),
+    ("\u{201c}I take who I\u{2019}m paid to take.\u{201d}", "", 2),
+    ("\u{201c}He\u{2019}s alone. No boy, no dog.\u{201d}", "", 2),
+    (
+        "\u{201c}One at a time, and silver first. She won\u{2019}t carry three in this water.\u{201d}",
+        "Why not three? The water, or the rope?",
+        3,
+    ),
+    (
+        "\u{201c}I watched him put a knife to that rope at dusk, out at the far post.\u{201d}",
+        "",
+        3,
+    ),
+    (
+        "",
+        "Garrow told only me. Maren should hear it before anyone steps on that raft.",
+        3,
+    ),
+    ("He is lying, and he has seen you notice.", "", 3),
+];
+
+/// Keep [`DRAWN_NOTES`] as Ilse's in the journal beside `machine`'s closed table, each from the
+/// entry of `response`'s stream that holds its words.
+fn keeps_the_drawn_notes(machine: &Machine, response: &Value) {
+    let stream = response["observation"]["stream"].as_array().unwrap();
+    let place = stream[0]["place"].clone();
+    let notes: Vec<Value> = DRAWN_NOTES
+        .iter()
+        .map(|(kept, own, beat)| {
+            if kept.is_empty() {
+                return json!({"text": own, "begun": beat});
+            }
+            let bare = kept.trim_matches(['\u{201c}', '\u{201d}']);
+            let entry = stream.iter().position(|item| {
+                item["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(bare))
+            });
+            let entry = entry.unwrap_or_else(|| panic!("Nobody said {bare:?}"));
+            let from = &stream[entry];
+            let text = [*kept, own].join("\n");
+            let mut note = json!({"text": text.trim_end(), "kept": {
+                "entry": entry, "speaker": from["speaker"], "kind": from["kind"], "beat": beat,
+                "place": place}});
+            if !from["sees"].is_null() {
+                note["kept"]["private"] = json!(["you", "the GM"]);
+            }
+            note
+        })
+        .collect();
+    let journal = json!({"Ilse Varrow": {"The Night at Sallow Mill": notes}});
+    std::fs::write(
+        machine.store().with_extension("journal"),
+        journal.to_string(),
+    )
+    .unwrap();
+}
+
+/// How the entries of `response`'s stream stand from the rule of `beat` on, as the studies set
+/// their rows out: the name, what is under it, what the outline round the words says and the
+/// mark before them. An entry that joins the one before it has no name of its own. A rule is
+/// its beat, its place and what is under it.
+fn rows_from(response: &Value, beat: u64) -> Vec<Value> {
+    let stream = response["observation"]["stream"].as_array().unwrap().iter();
+    let first = json!(format!("Beat {beat}"));
+    stream
+        .skip_while(|item| item["rule"] != first)
+        .filter(|item| item["mark"].is_null())
+        .map(|item| {
+            let stands = &item["stands"];
+            if stands.is_null() {
+                json!([item["rule"], item["place"], item["quiet"]])
+            } else if stands["joins"] == true {
+                json!([item["kind"], stands["frame"]])
+            } else {
+                json!([
+                    stands["name"],
+                    stands["under"],
+                    stands["frame"],
+                    stands["sign"]
+                ])
+            }
+        })
+        .collect()
+}
+
+/// The three moments of `art/rounds/03-perspective`, each rebuilt in the public scene with the
+/// studies' own words, so that its picture can be laid beside its board: the party together in
+/// beat 4, apart in beat 6, and Ilse alone in beat 9. The panels take the shares of the window
+/// that the studies give them, and the entries stand as they draw them. What the table tells
+/// that the studies leave out stays: the owner's say in beat 4, and that a passage follows an
+/// attempt, in the beat of the attempt.
+#[test]
+fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both_themes() {
+    const LANDING: &str = "At the landing";
+    const BANK: &str = "Up the bank";
+    const REEDS: &str = "In the reeds";
+    const RAFT: &str = "On the raft";
+    let _place = Place::taken();
+    let machine = Machine::at("3072x1728");
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    let opens = |beat: u64, parts: &[Value]| {
+        machine.plays("gm", "open_beat", opening(beat, parts));
+    };
+    let follows = |beat: u64, pc: &str, parts: &[Value]| {
+        machine.plays("gm", "narrate_outcome", outcome(beat, pc, parts));
+    };
+    let says = |seat: &str, beat: u64, mut say: Value| {
+        say["beat"] = json!(beat);
+        machine.plays(seat, "say", say);
+    };
+    let here = |words: &str| told_in(LANDING, narration(words));
+    let owes = |window: &Window, beat: u64| {
+        window.until("Ilse's say owed", |response| {
+            let composer = &response["observation"]["composer"];
+            composer["form"] == "say" && composer["beat"] == beat
+        });
+    };
+    // Ilse's say in the open beat, with the parts of her attempt, or a pass. Alone, she has the
+    // one field that only the GM is told of.
+    let ilse = |window: &Window, words: &str, [seen, hidden]: [&str; 2]| {
+        if !words.is_empty() {
+            window.types(WORDS, words);
+        }
+        let passes = seen.is_empty() && hidden.is_empty();
+        window.activated(if passes { PASS } else { ATTEMPT });
+        if !seen.is_empty() {
+            window.types(ATTEMPT_WORDS, seen);
+        }
+        if !hidden.is_empty() {
+            window.activated(HIDDEN_WORDS);
+            window.types(HIDDEN_WORDS, hidden);
+        }
+        window.activated(SEND);
+        window.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    // Its picture in both themes, and how its entries stand from the rule of `beat` on.
+    let pictured = |window: &Window, name: &str, beat: u64| {
+        let taken = in_both_themes(&machine, window, name, |window| {
+            // Nothing the owner typed is still being pointed at.
+            window.settled()
+        });
+        for (_, response, _) in &taken {
+            STUDY.is_matched_by(response);
+            assert_eq!(response["table"]["follows_newest"], true);
+        }
+        rows_from(&taken[0].1, beat)
+    };
+
+    opens(
+        1,
+        &[
+            goes(&["Ilse", "Garrow", "Maren"], LANDING),
+            here(
+                "The toll bridge went in the spring flood. The raft at Hollin\u{2019}s Reach is \
+                 the only crossing left.",
+            ),
+        ],
+    );
+    let bridge = "Somebody paid to have that bridge left down.";
+    says("garrow", 1, json!({"words": bridge, "pass": true}));
+    let paid = "We cross tonight, or we don\u{2019}t get paid.";
+    says("maren", 1, json!({"words": paid, "pass": true}));
+    owes(&window, 1);
+    ilse(&window, "", ["", ""]);
+    let ferryman = |words: &str| told_in(LANDING, speech("The ferryman", words));
+    opens(
+        2,
+        &[
+            here(
+                "A raft is moored there, and beside it a man in an oilskin sits on an upturned \
+                 pail.",
+            ),
+            ferryman("I take who I\u{2019}m paid to take."),
+        ],
+    );
+    says("garrow", 2, json!({"pass": true}));
+    let dog = "He\u{2019}s alone. No boy, no dog.";
+    says("maren", 2, json!({"words": dog, "pass": true}));
+    owes(&window, 2);
+    ilse(&window, "", ["", ""]);
+    opens(
+        3,
+        &[ferryman(
+            "One at a time, and silver first. She won\u{2019}t carry three in this water.",
+        )],
+    );
+    says(
+        "garrow",
+        3,
+        json!({"words": "I watched him put a knife to that rope at dusk, out at the far post.",
+               "to": "Ilse Varrow",
+               "attempt": "Steps to the mooring post and leans his weight on the guide rope, to \
+                           see how much it gives."}),
+    );
+    says("maren", 3, json!({"pass": true}));
+    owes(&window, 3);
+    ilse(
+        &window,
+        "Ferryman. Has that rope been looked at since the water rose?",
+        [
+            "Watches his face while he answers, looking for the lie.",
+            "",
+        ],
+    );
+    let gives = told_to(&["Garrow"], narration("It gives."));
+    follows(3, "Garrow", &[gives]);
+    machine.plays(
+        "gm",
+        "call_check",
+        json!({"beat": 3, "pc": "Ilse Varrow", "difficulty": "uncertain",
+               "risk": "You may read him wrong."}),
+    );
+    window.until("the check", |response| {
+        response["observation"]["composer"]["form"] == "check"
+    });
+    window.activated(ROLL);
+    follows(
+        3,
+        "Ilse",
+        &[here(
+            "He answers too fast. \u{201c}Sound as the day it was strung,\u{201d} he says, and \
+             his eyes go to the far post and back. He is lying, and he has seen you notice. \
+             Under Garrow\u{2019}s weight the rope sags farther than a sound rope should.",
+        )],
+    );
+
+    // Together, in beat 4.
+    opens(
+        4,
+        &[here(
+            "From upriver, a horn: one long note, then nothing. The ferryman\u{2019}s hand \
+             drifts to the mooring pin. What do you do?",
+        )],
+    );
+    says(
+        "garrow",
+        4,
+        json!({"words": "If I am not back, do not wait.", "to": "Maren Esk",
+               "attempt": "Leaves the landing and goes up the bank, toward the horn."}),
+    );
+    says(
+        "maren",
+        4,
+        json!({"words": "Then nobody crosses on that raft tonight.",
+               "attempt": "Puts herself between the ferryman and the mooring pin."}),
+    );
+    owes(&window, 4);
+    window.activated(ASK);
+    window.types(QUESTION, "Does Ilse know whose horn that is?");
+    window.activated(SEND);
+    machine.plays(
+        "gm",
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell",
+               "words": "The reeve\u{2019}s men carry horns like it. She has heard one at the \
+                         toll bridge."}),
+    );
+    let played = window.until("the answer", |response| {
+        let last = response["observation"]["stream"].as_array().unwrap().last();
+        last.is_some_and(|item| item["kind"] == "answer")
+    });
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+    // The journal holds the studies' notes. The real dice give way to the studies' five and
+    // four, so that the record beside the board shows the same throw.
+    keeps_the_drawn_notes(&machine, &played);
+    let store = rusqlite::Connection::open(machine.store()).unwrap();
+    let changed = store.execute(
+        "UPDATE says SET first_die = 5, second_die = 4 WHERE first_die IS NOT NULL",
+        [],
+    );
+    assert_eq!(changed.unwrap(), 1);
+    drop(store);
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.until("everyone at the table", |response| !names_a_seat(response));
+    let form = window.settled()["observation"]["composer"]["form"].clone();
+    if form != "question" {
+        window.activated(ASK);
+    }
+    window.types(
+        QUESTION,
+        "Can I tell what Garrow is so careful to hide from me?",
+    );
+    let gm = "The GM";
+    let [i, garrow, maren] = ["Ilse Varrow", "Garrow Teague", "Maren Esk"];
+    let null = Value::Null;
+    assert_eq!(
+        json!(pictured(&window, "drawn-together", 4)),
+        json!([
+            ["Beat 4", LANDING, null],
+            [gm, "narrates", null, null],
+            [garrow, "whispers to Maren", null, "whisper"],
+            ["attempt", null],
+            [maren, null, null, null],
+            ["attempt", null],
+            [
+                "Ilse asks the GM",
+                "a question, not a say",
+                "Between you and the GM",
+                null
+            ],
+            ["answer", "Between you and the GM"],
+        ])
+    );
+    let settled = window.settled();
+    let mut stream = settled["observation"]["stream"].as_array().unwrap().iter();
+    let check = stream.find(|item| item["kind"] == "check").unwrap();
+    assert_eq!(check["tray"]["note"], "Only you and the GM see this roll.");
+    assert_eq!(check["tray"]["total"], 9);
+
+    // Apart, in beat 6.
+    for _ in 0..54 {
+        let focused = json!({"op": "key", "key": "Backspace",
+            "revision": window.settled()["revision"], "focused": QUESTION});
+        assert_eq!(window.ask(&focused)["status"], "pressed");
+    }
+    window.activated(BACK);
+    ilse(&window, "", ["", ""]);
+    let goes_up = told_to(
+        &["Garrow"],
+        narration("Ten paces, and the landing is gone."),
+    );
+    follows(4, "Garrow", &[goes_up]);
+    let stands = told_to(&["Maren"], narration("He looks past you."));
+    follows(4, "Maren", &[stands]);
+    opens(
+        5,
+        &[
+            here("Garrow goes up the bank toward the horn. Ten paces, and the rain has him."),
+            goes(&["Garrow"], BANK),
+        ],
+    );
+    let lantern = "He should have taken the lantern.";
+    says("maren", 5, json!({"words": lantern, "pass": true}));
+    let riders = "Riders! Two, with a lamp!";
+    says("garrow", 5, json!({"words": riders, "pass": true}));
+    owes(&window, 5);
+    ilse(
+        &window,
+        "Let him listen first.",
+        [
+            "Crouches at the mooring post and turns the rope's end to the light.",
+            "Keeps a hand on the silver. The ferryman is standing too close to it.",
+        ],
+    );
+    follows(
+        5,
+        "Ilse",
+        &[here(
+            "The rope is cut halfway through, clean, from below. The ferryman sees you holding \
+             it, and takes one step back along the planks.",
+        )],
+    );
+    let coil = "His oilskin has fallen open. There is a coil of new rope under it, dry.";
+    opens(
+        6,
+        &[
+            told_to(&["Ilse"], narration(coil)),
+            heard("up the bank", told_in(LANDING, speech("Garrow", riders))),
+        ],
+    );
+    says(
+        "maren",
+        6,
+        json!({"words": "You heard him.",
+               "attempt": "Turns the lantern down and steps off the planks into the reeds."}),
+    );
+    owes(&window, 6);
+    window.until("Maren's say", |response| {
+        rail_status(response, "Maren Esk") == "has had their say"
+    });
+    window.types(WORDS, "Who are you waiting for, ferryman?");
+    window.activated(ATTEMPT);
+    window.types(ATTEMPT_WORDS, "Walk up to the ferryman, hands open.");
+    let from_him = "Get close enough to pull that coil from under his oilskin.";
+    window.activated(HIDDEN_WORDS);
+    window.types(HIDDEN_WORDS, from_him);
+    let says_and_does = |frame: Value| json!(["attempt", frame]);
+    assert_eq!(
+        json!(pictured(&window, "drawn-apart", 5)),
+        json!([
+            ["Beat 5", LANDING, null],
+            [gm, "narrates", null, null],
+            [maren, null, null, null],
+            [i, "you", null, null],
+            says_and_does(null.clone()),
+            ["hidden", "Only the GM is told"],
+            // The studies leave out that it follows her attempt, and tell it in beat 6.
+            [gm, null, null, null],
+            [gm, "narrates", null, null],
+            ["Beat 6", LANDING, null],
+            [gm, "narrates, to you", "Only you notice this", null],
+            [garrow, "heard from up the bank", null, "heard"],
+            [maren, null, null, null],
+            says_and_does(null.clone()),
+        ])
+    );
+
+    // Alone, in beat 9.
+    window.activated(SEND);
+    window.until("Ilse's say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    says("garrow", 6, json!({"pass": true}));
+    let hides = [
+        goes(&["Maren"], REEDS),
+        told_to(&["Maren"], narration("Wet reeds, and no light.")),
+    ];
+    follows(6, "Maren", &hides);
+    follows(
+        6,
+        "Ilse",
+        &[here(
+            "Up close he smells of lamp oil. The coil comes away in your hand, and he lets it go.",
+        )],
+    );
+    opens(
+        7,
+        &[here(
+            "Behind you the reeds have closed over Maren and the light.",
+        )],
+    );
+    let both_pass = |beat: u64| {
+        says("garrow", beat, json!({"pass": true}));
+        says("maren", beat, json!({"pass": true}));
+    };
+    both_pass(7);
+    owes(&window, 7);
+    ilse(
+        &window,
+        "Take me over. Now, and only me.",
+        [
+            "",
+            "Steps onto the raft and holds the silver where he can see it.",
+        ],
+    );
+    follows(7, "Ilse", &[here("He takes it, and he pushes off.")]);
+    let afloat = |words: &str| told_in(RAFT, narration(words));
+    opens(
+        8,
+        &[
+            goes(&["Ilse"], RAFT),
+            afloat(
+                "The landing slides away behind you and the rain closes over it. There is the \
+                 dark, the water, and the ferryman breathing through his mouth.",
+            ),
+            heard(
+                "the landing",
+                afloat(
+                    "A horse, hard on the planks. Then somebody laughs. It is a man, too far off \
+                     to know.",
+                ),
+            ),
+        ],
+    );
+    both_pass(8);
+    owes(&window, 8);
+    ilse(
+        &window,
+        "You cut your own rope. Why?",
+        ["", "Sits down between him and the pole."],
+    );
+    follows(
+        8,
+        "Ilse",
+        &[
+            afloat("He lets you sit. He looks at the rope, and not at you."),
+            told_in(
+                RAFT,
+                speech(
+                    "The ferryman",
+                    "Because I was told what comes over behind you.",
+                ),
+            ),
+        ],
+    );
+    opens(9, &[told_in(REEDS, narration("The riders dismount."))]);
+    owes(&window, 9);
+    ilse(&window, "Told by whom?", ["", ""]);
+    assert_eq!(
+        json!(pictured(&window, "drawn-alone", 7)),
+        json!([
+            ["Beat 7", LANDING, null],
+            [gm, "narrates", null, null],
+            [i, "you", null, null],
+            says_and_does(null.clone()),
+            [gm, null, null, null],
+            [gm, "narrates", null, null],
+            ["Beat 8", RAFT, null],
+            [gm, "narrates", null, null],
+            [gm, "you hear, from the landing", null, "heard"],
+            [i, "you", null, null],
+            says_and_does(null.clone()),
+            [gm, null, null, null],
+            [gm, "narrates", null, null],
+            ["The ferryman", "voiced by the GM", null, null],
+            ["Beat 9", RAFT, "Nothing changes where you are."],
+            [i, "you", null, null],
+            ["pass", null],
+        ])
+    );
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
     all_closed(&machine, &mut sitting);
 }

@@ -39,7 +39,10 @@ use crate::kept;
 use crate::look::Look;
 use crate::reading::{Entry, Reading};
 use crate::selection::Selection;
-use crate::shown::{GM, Item, Shown, State, Who, is_gm, kind_name, listed};
+use crate::shown::{
+    BETWEEN, BETWEEN_YOU, GM, Item, Shown, Sign, State, TOLD_THE_GM, Who, decapitalized,
+    first_name, is_gm, kind_name, listed, only_these_notice,
+};
 use crate::sitting::{RIBBON, Sides, TOP, board};
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
@@ -133,6 +136,19 @@ pub struct Source {
     /// the stream names them: `you` for the character whose journal it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private: Option<Vec<String>>,
+    /// For a passage that not everyone beside the character notices, who else does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noticed_with: Option<Vec<String>>,
+    /// For what was heard from another place, where from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard_from: Option<String>,
+    /// For a whisper not made out, whom it was for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whispers_to: Option<String>,
+    /// The place the character was in as the beat opened: none for a beat from before places,
+    /// whose notes keep the label they had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// One note: its text, which is the owner's to change, and for a kept one its source. A note
@@ -159,22 +175,54 @@ impl Note {
         }
     }
 
-    /// Whom the kept words were private with, in words, when they were.
+    /// Whom the kept words were private with, or who noticed them, in words, when not everyone
+    /// there did.
     pub fn privately(&self) -> Option<String> {
-        let with = self.kept.as_ref()?.private.as_ref()?;
+        let source = self.kept.as_ref()?;
+        if let Some(others) = &source.noticed_with {
+            return Some(decapitalized(&only_these_notice(others)));
+        }
+        let with = source.private.as_ref()?;
         let gm = "the GM";
         let others: Vec<String> = with
             .iter()
             .filter(|name| name.as_str() != gm)
             .cloned()
             .collect();
-        Some(if others.is_empty() {
-            format!("privately to {gm}")
-        } else if self.kept.as_ref()?.kind == kind_name(Kind::Whisper) {
-            format!("whispered to {}", listed(&others))
+        let kind = |kinds: &[Kind]| kinds.iter().any(|kind| source.kind == kind_name(*kind));
+        let placed = source.place.is_some();
+        Some(if placed && kind(&BETWEEN) {
+            decapitalized(BETWEEN_YOU)
+        } else if !others.is_empty() {
+            let how = if kind(&[Kind::Whisper]) {
+                "whispered"
+            } else {
+                "privately"
+            };
+            format!("{how} to {}", listed(&others))
+        } else if kind(&[Kind::Hidden]) || placed && kind(&[Kind::Pass]) {
+            decapitalized(TOLD_THE_GM)
+        } else if placed && kind(&[Kind::Roll]) {
+            decapitalized(crate::tray::ONLY_YOU_SEE)
         } else {
-            format!("privately to {}", listed(&others))
+            format!("privately to {gm}")
         })
+    }
+
+    /// The mark and the words for what the character did not perceive as those beside them do:
+    /// where it was heard from, or whom a whisper was for.
+    pub fn signed(&self) -> Option<(Sign, String)> {
+        let source = self.kept.as_ref()?;
+        if let Some(from) = &source.heard_from {
+            let how = if source.speaker == GM {
+                "you hear, from"
+            } else {
+                "heard from"
+            };
+            return Some((Sign::Heard, format!("{how} {from}")));
+        }
+        let to = source.whispers_to.as_deref()?;
+        Some((Sign::Whisper, format!("whispers to {}", first_name(to))))
     }
 
     /// Whether it is a note of the owner's own with nothing written in it.
@@ -380,10 +428,11 @@ impl Journal {
         let Some(Item::Line(line)) = shown.stream().into_iter().nth(index) else {
             return false;
         };
-        let beat = shown
-            .view()
-            .and_then(|view| view.history.get(index))
-            .and_then(|entry| entry.beat);
+        let history = shown.view().map_or(&[][..], |view| &view.history[..]);
+        let entry = history.get(index);
+        let opening = history[..index.min(history.len())]
+            .iter()
+            .rfind(|entry| entry.kind == Kind::Opening);
         // A pass or an outcome says nothing of its own: its label says what it is.
         let text = if let Some(words) = words {
             words.to_owned()
@@ -412,8 +461,14 @@ impl Journal {
                 entry: index,
                 speaker: line.speaker.clone(),
                 kind: kind_name(line.kind).to_owned(),
-                beat,
+                beat: entry.and_then(|entry| entry.beat),
                 private,
+                noticed_with: entry.and_then(|entry| entry.noticed_with.clone()),
+                heard_from: entry.and_then(|entry| entry.heard_from.clone()),
+                whispers_to: entry
+                    .filter(|entry| entry.kind == Kind::Whispering)
+                    .and_then(|entry| entry.to.clone()),
+                place: opening.and_then(|opening| opening.place.clone()),
             }),
             begun: None,
         });
@@ -547,7 +602,8 @@ impl Journal {
         let notes: Vec<Value> = self
             .notes()
             .map(|note| {
-                json!({"label": note.label(), "privately": note.privately(), "text": note.text,
+                json!({"label": note.label(), "privately": note.privately(),
+                       "signed": note.signed().map(|(_, words)| words), "text": note.text,
                        "kept": note.kept, "own": note.kept.is_none()})
             })
             .collect();
@@ -1845,20 +1901,23 @@ impl Drawing<'_> {
                         Justify::Left,
                         1.3,
                     );
-                    if let Some(privately) = note.privately() {
+                    let private = note.privately();
+                    let private = private.map(|words| (self.marks.private.clone(), words));
+                    let signed = note.signed().map(|(sign, words)| (self.sign(sign), words));
+                    for (mark, words) in private.into_iter().chain(signed) {
                         label
                             .spawn(Node {
                                 align_items: AlignItems::Center,
                                 column_gap: self.px(board(6.0)),
                                 ..default()
                             })
-                            .with_children(|private| {
-                                self.image(private, self.marks.private.clone(), board(20.0));
+                            .with_children(|marked| {
+                                self.image(marked, mark, board(20.0));
                                 self.text_with(
-                                    private,
+                                    marked,
                                     LABEL.weighing(400),
                                     palette.soft,
-                                    &privately,
+                                    &words,
                                     Justify::Left,
                                     1.3,
                                 );
@@ -2010,10 +2069,8 @@ impl Drawing<'_> {
 fn whom(source: &Source, shown: &Shown) -> Who {
     if source.speaker == GM || is_gm(&source.speaker) {
         Who::Gm
-    } else if source.kind == "speech" {
-        Who::Npc
     } else {
-        shown.whose(&source.speaker)
+        shown.whose_words(&source.speaker, &source.kind)
     }
 }
 
@@ -2031,6 +2088,10 @@ mod tests {
                 kind: "words".to_owned(),
                 beat: Some(beat),
                 private: private.map(|names| names.iter().map(|name| (*name).to_owned()).collect()),
+                noticed_with: None,
+                heard_from: None,
+                whispers_to: None,
+                place: None,
             }),
             begun: None,
         }
@@ -2487,5 +2548,75 @@ mod tests {
             kept(3, "Ilse Varrow", 3, Some(&["the GM"])).privately(),
             Some("privately to the GM".to_owned())
         );
+    }
+
+    #[test]
+    fn a_label_says_who_noticed_what_was_kept_and_where_it_was_heard_from_and_an_old_note_keeps_its_own()
+     {
+        // An entry of `kind` that `speaker` said in a beat with a place, private with the GM.
+        let with = |kind: &str, speaker: &str, tell: &dyn Fn(&mut Source)| {
+            let mut note = kept(3, speaker, 3, None);
+            let source = note.kept.as_mut().unwrap();
+            source.kind = kind.to_owned();
+            source.place = Some("At the landing".to_owned());
+            tell(source);
+            (note.privately(), note.signed())
+        };
+        let words = |words: &str| Some(words.to_owned());
+        let the_gm = |source: &mut Source| source.private = Some(vec!["the GM".to_owned()]);
+        assert_eq!(
+            with("narration", GM, &|it| it.noticed_with = Some(Vec::new())),
+            (words("only you notice this"), None)
+        );
+        assert_eq!(
+            with("narration", GM, &|it| {
+                it.noticed_with = Some(vec!["Maren Esk".to_owned()]);
+                it.heard_from = words("the road");
+            }),
+            (
+                words("only you and Maren Esk notice this"),
+                Some((Sign::Heard, "you hear, from the road".to_owned()))
+            )
+        );
+        assert_eq!(
+            with("speech", "Garrow Teague", &|it| it.heard_from =
+                words("up the bank")),
+            (
+                None,
+                Some((Sign::Heard, "heard from up the bank".to_owned()))
+            )
+        );
+        assert_eq!(
+            with("whispering", "Garrow Teague", &|it| it.whispers_to =
+                words("Maren Esk")),
+            (None, Some((Sign::Whisper, "whispers to Maren".to_owned())))
+        );
+        for (kind, label) in [
+            ("hidden", "only the GM is told"),
+            ("pass", "only the GM is told"),
+            ("question", "between you and the GM"),
+            ("roll", "only you and the GM see this roll"),
+            ("withdrawal", "privately to the GM"),
+        ] {
+            assert_eq!(
+                with(kind, "Ilse Varrow", &the_gm),
+                (words(label), None),
+                "{kind}"
+            );
+        }
+        // The table says of an answer whom it is for, and not who gives it.
+        let to_you = |source: &mut Source| source.private = Some(vec!["you".to_owned()]);
+        assert_eq!(
+            with("answer", GM, &to_you),
+            (words("between you and the GM"), None)
+        );
+        // A beat from before places: the label it had.
+        for kind in ["pass", "question"] {
+            let old = with(kind, "Ilse Varrow", &|it| {
+                the_gm(it);
+                it.place = None;
+            });
+            assert_eq!(old, (words("privately to the GM"), None), "{kind}");
+        }
     }
 }
