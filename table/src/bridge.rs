@@ -130,6 +130,10 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      and to nobody else. Never tell a reader that something is kept from them, or that they \
      missed something. What a PC says aloud reaches everyone in their place. A PC \
      who attempts to leave is there until you resolve it and say where they go.\n\n\
+     Your preparation says what each PC senses beyond the ordinary, or short of it: judge by \
+     that what each of them perceives. Tell one who sees in the dark what they see there, and \
+     tell one whose senses are weaker nothing of what they would miss. Where nothing is \
+     written, a PC's senses are ordinary.\n\n\
      What only some of those there would notice goes to them by name in `to`: each is shown \
      that only they notice it, so tell the place what everyone there perceives. A sound, a \
      shout or a light can carry from another place to those you judge it reaches. Say in \

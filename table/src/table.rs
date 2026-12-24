@@ -1314,7 +1314,10 @@ impl Play {
                 .preparation()
                 .iter()
                 .map(|note| (*note).to_owned());
-            return std::iter::once(situation).chain(preparation).collect();
+            return std::iter::once(situation)
+                .chain(preparation)
+                .chain(self.scene.told_of_senses())
+                .collect();
         };
         let Some(step) = floor.step else {
             return Vec::new();
