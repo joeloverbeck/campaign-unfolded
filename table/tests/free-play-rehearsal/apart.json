@@ -1,0 +1,75 @@
+{
+  "id": "withy-stair",
+  "title": "The Silent Bell at Withy Stair",
+  "archive": "party.zip",
+  "framing": "Moonrise at Withy Stair, on a clear, still night. A toll house stands on the river's west bank and an old bell tower on the east, with a hundred paces of narrow footbridge between them. The night bell has not rung. The toll-keeper, Pell Orrick, lame from a fall, called to the three of you from his dark window and offered beds. As you reached his door, three slow knocks came from the tower. Garrow took the porch lantern and crossed over to see. Ilse and Maren have gone in to Pell.",
+  "common": [
+    "how-we-met.md"
+  ],
+  "pcs": [
+    {
+      "seat": "ilse",
+      "name": "Ilse Varrow",
+      "dossier": "ilse-varrow.md",
+      "quick_guide": "Quick guide",
+      "sheet": "Character sheet",
+      "relationships": "Relationships",
+      "voice": "Voice direction",
+      "samples": [
+        "Bargaining"
+      ]
+    },
+    {
+      "seat": "garrow",
+      "name": "Garrow Teague",
+      "dossier": "garrow-teague.md",
+      "quick_guide": "Quick guide",
+      "sheet": "Character sheet",
+      "relationships": "Relationships",
+      "voice": "Voice direction",
+      "samples": [
+        "Calming a beast"
+      ]
+    },
+    {
+      "seat": "maren",
+      "name": "Maren Esk",
+      "dossier": "maren-esk.md",
+      "quick_guide": "Quick guide",
+      "sheet": "Character sheet",
+      "relationships": "Relationships",
+      "voice": "Voice direction",
+      "samples": [
+        "Restating a bargain"
+      ],
+      "senses": "Her eyes are sharper than most: by day or by moonlight she makes out a face, a painted name or a raised hand from the far bank. In full dark she sees no better than anyone."
+    }
+  ],
+  "preparation": [
+    "Where each character starts: Ilse and Maren are together in one place, \"In the toll house\", with Pell Orrick. Garrow is alone in the other, \"In the bell tower\". He has not been inside the toll house, and knows Pell only as a voice. If somebody goes there, \"On the footbridge\" and \"Up in the bell loft\" are places too.",
+    "What carries: talk and whispers stay in their place. A shout from a door or window is made out word for word on the other bank, a crash arrives as a dull thud, and the bell is heard everywhere. Through the trapdoor, the loft and the foot of the tower hear each other talk but do not see each other. The toll-house window looks out on the bridge, the river and the tower. The foot of the tower has a door and no window. A character who sets out to cross is on the other bank when you resolve that attempt.",
+    "What happened, which nobody tells at first: at dusk Pell climbed the tower and cut the bell rope, so that a boat can pass tonight without waking the village. A rung broke under him, he fell, lost his right glove and limped home. The ringer, Tib Marl, sixty and stiff in the hip, was up in the loft greasing the bell, and saw him. She cannot get down past the broken rung. The knocks are hers. She does not shout, because Pell would hear.",
+    "What Pell wants: everybody indoors until the boat has passed. He calls the knocks a loose shutter and says that Tib must have gone home ill. As beat 2 or 3 opens, he asks Ilse or Maren to cross over and fetch Garrow back, because the ladder is rotten. He never fights. Faced with his glove, his letter or Tib herself, he gives way and tells it all. What Tib wants: to get down, and to have the bell ring before the boat comes. She asks for a second pair of hands at the ladder.",
+    "What there is to do. In the toll house: draw the truth out of Pell, read the toll book that lies open on his table, decide about the letter, watch the river. In the bell tower: reach Tib, shore up the ladder, splice the rope so that the bell can ring. On the footbridge: raise the toll chain, which stops a boat. Its windlass takes two.",
+    "What comes by itself: as beat 2 opens, unless somebody has reached Tib, she knocks again, loud overhead in the tower and a dull thud from across the water in the toll house. As beat 4 opens, the boat comes into sight upstream, and as beat 5 opens it is at the bridge. If the bell has rung or the chain is up, its crew run it ashore and give up. Otherwise it is gone as beat 6 opens. Then the scene has done its work: open quiet beats and let the party talk.",
+    "Uncertain and worth attempting: climbing past the broken rung, splicing the rope so that it bears a pull, reading the letter without Maren or Pell noticing, getting the truth out of Pell, and raising the chain before the boat is through. Somebody may also hide or slip out: there are coats behind the toll-house door, a back door that Pell cannot see from his chair, and deep shadow under the end of the bridge. Nothing here depends on it.",
+    "The secret passages are the seven below. Each says who is told a thing, what it gives away, and what the others perceive instead. Tell each to those readers alone. Whether they pass it on is for their players: when characters meet again, tell nobody what a companion has kept back.",
+    "Secret passage 1, the face. For Maren alone, as beat 1 opens, seen from across the water: an old woman's face between the slats of the bell loft, a hand raised, then nothing. It gives away that somebody is up there and wants help, not who or why. Ilse, beside her, sees only a dark tower. Garrow, below the loft, hears a board creak overhead and no more.",
+    "Secret passage 2, Pell's favour. For Ilse alone, in beat 1 or 2: under his breath, Pell reminds her of the sealed letter that he gave her at the door, and asks her again to keep it from Maren. Ilse knows of the letter from the start; Maren does not. It gives away that Pell has business he hides, not what it is. Maren sees at most that he leans over and murmurs to Ilse. No passage of hers speaks of a letter unless Ilse shows it.",
+    "Secret passage 3, what the letter says. For whoever reads it, alone: \"The Patience went through tonight and nobody rang. Ten marks, as agreed, by Friday. P.O.\" It gives away that Pell is paid to keep the bell silent for a boat of that name. If Ilse reads it on the sly, Maren and Pell see only what she does openly, such as turning to the lamp. Neither is told of a letter, a seal or paper, unless her attempt goes wrong and they catch her at it.",
+    "Secret passage 4, the toll book. For whoever reads it, by name: on four nights this year it says \"bell under repair\", and no boat is entered on any of them. It gives away that the silence is a habit, not an accident. Anyone else in the room sees only that the book is being read.",
+    "Secret passage 5, the two gloves. For the bell tower, as beat 1 opens: the bell rope is cut clean through, a rung is freshly broken, and a grey glove for a right hand lies under the ladder. It gives away that somebody cut the rope and fell, not who. For the toll house, as beat 1 opens, in passing: Pell wears one grey glove, on his left hand, and keeps the other hand under his blanket. Tell nobody that the two are a pair until that character has seen or been told of both.",
+    "Secret passage 6, what Tib saw. For those in the tower or the loft, once somebody answers her gently: she says, low, that the toll-keeper cut the rope at dusk and fell, and that the bell goes dumb whenever a certain boat is due. It gives Pell away. She does not know the boat's name or who pays him. Not a word of it, nor a voice, reaches the toll house.",
+    "Secret passage 7, the boat. For everyone who can see the river, as beat 4 opens: a low boat without a lamp, coming down on the current. For Maren alone, if she can see the river: the name on its bow, Patience, and the man at the tiller raising a hand to the toll-house window. It gives away that the crew and Pell know each other. Until the boat is at the bridge, Ilse sees no name and no hand. She may know the name from the letter: do not make the link for her. At the foot of the tower nobody sees the boat, except from its door, as a dark shape."
+  ],
+  "secrets": [
+    {
+      "holder": "ilse",
+      "fact": "At the door Pell Orrick slipped you a sealed letter and a silver piece behind Maren's back. The letter is for Josse Quill, on the wharf at Osmer, by noon tomorrow. \"Not a word to your friend with the clerk's case,\" he breathed. You have not answered him. The letter is in your satchel, and Maren noticed nothing."
+    },
+    {
+      "holder": "gm",
+      "fact": "Josse Quill pays Pell ten marks for each silent night. The Patience carries lead stripped from three chapel roofs. Her crew are three frightened men, who give up sooner than hurt anyone."
+    }
+  ]
+}

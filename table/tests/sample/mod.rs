@@ -1,7 +1,7 @@
 //! The repository's public sample of the private rehearsal in free play's form, in
 //! `tests/free-play-rehearsal`: a situation for the three stand-in characters of the public
-//! scene of free play, and a party archive invented for this repository, which a test packs
-//! outside the checkout as the owner keeps theirs.
+//! scene of free play, a second that starts with them apart, and a party archive invented for
+//! this repository, which a test packs outside the checkout as the owner keeps theirs.
 
 use serde_json::Value;
 use std::io::Write;
@@ -14,7 +14,12 @@ pub fn sample() -> PathBuf {
 
 /// The sample's situation, as the repository keeps it.
 pub fn situation() -> Value {
-    let text = std::fs::read_to_string(sample().join("situation.json")).unwrap();
+    situation_in("situation.json")
+}
+
+/// The situation in `file`, beside the sample's own and of the same archive.
+pub fn situation_in(file: &str) -> Value {
+    let text = std::fs::read_to_string(sample().join(file)).unwrap();
     serde_json::from_str(&text).unwrap()
 }
 

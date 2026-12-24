@@ -270,7 +270,7 @@ target/debug/campaign-table --prepare-rehearsal SITUATION --store ~/.local/share
 target/debug/campaign --set-up NAME --rehearsal SITUATION --play SEAT --hand-over SEAT=claude ...
 ```
 
-Without `--store`, `--prepare-rehearsal` prepares another store, `rehearsal.sqlite`, and `campaign` refuses the table and names the command to run. The [free play rehearsal runbook](docs/runbooks/free-play-rehearsal.md) gives a whole sitting, from the situation file to the checks after it, and the repository's public sample in `table/tests/free-play-rehearsal` shows the whole form.
+Without `--store`, `--prepare-rehearsal` prepares another store, `rehearsal.sqlite`, and `campaign` refuses the table and names the command to run. The [free play rehearsal runbook](docs/runbooks/free-play-rehearsal.md) gives a whole sitting, from the situation file to the checks after it, and the repository's public sample in `table/tests/free-play-rehearsal` shows the whole form, with a second situation, `apart.json`, that starts with the party in two places.
 
 A situation that moves by prepared decisions is played at the console, by the [private rehearsal runbook](docs/runbooks/private-rehearsal.md):
 
