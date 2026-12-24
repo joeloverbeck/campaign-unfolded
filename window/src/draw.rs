@@ -10,7 +10,8 @@
 //! mark where the unread entries begin, are the reader's (`reading`); the count of the
 //! entries below stands at the rail's edge.
 //!
-//! The rail holds the scene, its beat and the seats; the text size and the theme switch are
+//! The rail holds the scene, the place the owner's PC is in, the beat and the seats, as the
+//! third round draws them (`art/rounds/03-perspective`); the text size and the theme switch are
 //! in the sitting panel at the upper right (`sitting`), and while the panels are folded the
 //! rail ends with the one button that opens it. Both themes have one layout: only colours
 //! and drawn marks change between them. The rail, the stream and the panel are drawn at the
@@ -21,7 +22,7 @@ use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
 use crate::reading::{self, Back, Entry, NewBelow, Reading, Unread};
-use crate::shown::{Card, Item, Line, Mark, Notice, Shown, State, Who};
+use crate::shown::{Card, Item, Line, Mark, Notice, Shown, Who};
 use crate::sitting::{Act, Panel, Sides, Sitting};
 use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
@@ -284,7 +285,7 @@ fn rail(scale: f32) -> Node {
         width: percent(100),
         height: px(RAIL * scale),
         flex_shrink: 0.0,
-        padding: UiRect::horizontal(px(24.0 * scale)),
+        padding: UiRect::horizontal(px(19.0 * scale)),
         align_items: AlignItems::Center,
         column_gap: px(16.0 * scale),
         border: UiRect::bottom(px(1)),
@@ -478,6 +479,10 @@ pub(crate) const NAME: Set = Set::new(NAMES, 14.5, 600);
 pub(crate) const SMALL: Set = Set::new(TABLE, 11.0, 400);
 const CAPS: Set = Set::new(TABLE, 10.0, 700);
 pub(crate) const SAID: Set = Set::new(SPOKEN, 17.5, 400);
+/// What the window says of a beat that opened with nothing new.
+const SAID_QUIETLY: Set = Set::new(SPOKEN, 14.5, 400).italic();
+/// The size of a seat's token in the rail.
+const CARD_TOKEN: f32 = 25.0;
 /// The height of a line of what is said, at the selected direction's text size.
 pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
@@ -639,7 +644,8 @@ impl Drawing<'_> {
             // The scene's name stays on one line: where the seats leave it too little room,
             // as in the smallest window at the largest steps, its end is cut, and the beat
             // stays whole.
-            // The place the owner's PC is in stands under it, cut the same way.
+            // The place the owner's PC is in stands close under it, cut the same way: the
+            // beat's rule in the stream has it whole.
             left.spawn(Node {
                 min_width: px(0),
                 flex_direction: FlexDirection::Column,
@@ -648,11 +654,10 @@ impl Drawing<'_> {
             })
             .with_children(|name| {
                 let one_line = || TextLayout::new(Justify::Left, LineBreak::NoWrap);
-                self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.4)
+                self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.2)
                     .insert(one_line());
                 if let Some(place) = shown.place() {
-                    self.text_with(name, SMALL, palette.soft, place, Justify::Left, 1.4)
-                        .insert(one_line());
+                    self.place(name, place, 1.2).insert(one_line());
                 }
             });
             if let Some(beat) = shown.beat() {
@@ -675,10 +680,10 @@ impl Drawing<'_> {
             ..default()
         })
         .with_children(|cards| {
-            // The owner's own card stands out until the scene has ended and asks nothing more.
-            let over = shown.state() == State::Ended;
+            // The owner's own card stands out while the table asks something of them.
+            let asks = shown.asks_the_owner();
             for card in shown.rail() {
-                self.card(cards, &card, card.you && !over);
+                self.card(cards, &card, card.you && asks);
             }
         });
         rail.spawn(Node {
@@ -841,18 +846,36 @@ impl Drawing<'_> {
             .insert(Pickable::IGNORE);
     }
 
-    /// The card of a seat in the rail, which stands out as `yours`.
-    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, yours: bool) {
+    /// The name of the place the window's PC is in, or was in as a beat opened: words, not
+    /// capitals, in the colour of what is the owner's now.
+    fn place<'p>(
+        &self,
+        parent: &'p mut ChildSpawnerCommands,
+        place: &str,
+        height: f32,
+    ) -> EntityCommands<'p> {
+        let open = self.palette.open;
+        let mut name = self.text_with(parent, KEY, open, place, Justify::Center, height);
+        name.insert(LetterSpacing::Px(0.0));
+        name
+    }
+
+    /// The card of a seat in the rail, which stands out while it `asks` for the owner. That of a companion
+    /// elsewhere has no ground and no edge, and its token and name are faded.
+    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, asks: bool) {
         let palette = self.palette;
-        let edge = if yours { palette.open } else { palette.line };
         // An empty seat's card turns to a dashed outline in the seat's colour, with the
         // mark of a vacant seat in place of its token.
         let empty = card.away.is_some_and(Presence::missing);
         let colour = named(palette, card.who);
         let (fill, edge, width) = if empty {
             (Color::NONE, Color::NONE, 0.0)
+        } else if card.elsewhere {
+            (Color::NONE, Color::NONE, 1.0)
+        } else if asks {
+            (palette.card, palette.open, 1.5)
         } else {
-            (palette.card, edge, if yours { 1.5 } else { 1.0 })
+            (palette.card, Color::NONE, 1.0)
         };
         cards
             .spawn((
@@ -870,9 +893,15 @@ impl Drawing<'_> {
             .with_children(|inside| {
                 if empty {
                     self.dashed(inside, colour);
-                    self.tinted(inside, self.marks.vacant.clone(), 18.0, colour);
+                    self.tinted(inside, self.marks.vacant.clone(), CARD_TOKEN, colour);
                 } else {
-                    self.image(inside, self.marks.token(card.who), 18.0);
+                    let strength = if card.elsewhere {
+                        palette.elsewhere
+                    } else {
+                        1.0
+                    };
+                    let faded = Color::WHITE.with_alpha(strength);
+                    self.tinted(inside, self.marks.token(card.who), CARD_TOKEN, faded);
                 }
                 inside
                     .spawn(Node {
@@ -885,7 +914,14 @@ impl Drawing<'_> {
                         } else {
                             card.name.clone()
                         };
-                        self.text(words, CARD_NAME, named(palette, card.who), &name);
+                        let ink = if card.elsewhere {
+                            palette.soft
+                        } else if empty {
+                            colour
+                        } else {
+                            palette.ink
+                        };
+                        self.text(words, CARD_NAME, ink, &name);
                         words
                             .spawn(Node {
                                 align_items: AlignItems::Center,
@@ -894,7 +930,9 @@ impl Drawing<'_> {
                                 ..default()
                             })
                             .with_children(|status| {
+                                // The outline and the bold words say what the owner owes.
                                 match card.mark {
+                                    Mark::Owed if asks => {}
                                     Mark::Said => self.image(status, self.marks.said.clone(), 10.0),
                                     Mark::Owed => {
                                         self.image(status, self.marks.waiting.clone(), 10.0);
@@ -903,12 +941,15 @@ impl Drawing<'_> {
                                 }
                                 let tone = if empty {
                                     colour
-                                } else if yours {
+                                } else if asks {
                                     palette.open
                                 } else {
                                     palette.soft
                                 };
-                                self.text(status, SMALL, tone, &card.status);
+                                let weight = if empty || asks { 700 } else { 400 };
+                                let set = SMALL.weighing(weight);
+                                self.text_with(status, set, tone, &card.status, Justify::Left, 1.4)
+                                    .insert(LetterSpacing::Px(0.0));
                             });
                     });
             });
@@ -938,9 +979,14 @@ impl Drawing<'_> {
             let entry = Entry(index);
             match (item, tray) {
                 (_, Some(tray)) => self.tray(stream, tray, rolling, reach),
-                (Item::Beat(number, place), None) => {
-                    self.rule(stream, entry, number, place.as_deref());
-                }
+                (
+                    Item::Beat {
+                        number,
+                        place,
+                        quiet,
+                    },
+                    None,
+                ) => self.rule(stream, entry, number, place.as_deref(), quiet),
                 (Item::Line(line), None) => self.line(stream, entry, &line),
             }
         }
@@ -957,43 +1003,81 @@ impl Drawing<'_> {
         }
     }
 
-    /// The rule across the stream where a beat opens, with the place the window's PC was in.
+    /// The rule across the stream where a beat opens, with the place the window's PC was in,
+    /// and under it, where the entries' content stands, that nothing changed for them if the
+    /// beat opened `quiet`.
     fn rule(
         &self,
         stream: &mut ChildSpawnerCommands,
         entry: Entry,
         number: u64,
         place: Option<&str>,
+        quiet: bool,
     ) {
         let palette = self.palette;
-        let words = match place {
-            Some(place) => format!("Beat {number} \u{b7} {place}"),
-            None => format!("Beat {number}"),
-        };
         stream
             .spawn((
                 entry,
                 Node {
-                    align_items: AlignItems::Center,
-                    column_gap: self.px(12.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: self.px(14.0),
                     margin: UiRect::top(self.px(6.0)),
                     ..default()
                 },
             ))
-            .with_children(|rule| {
-                let line = || {
-                    (
-                        Node {
-                            flex_grow: 1.0,
-                            height: px(1),
+            .with_children(|opens| {
+                opens
+                    .spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: self.px(12.0),
+                        ..default()
+                    })
+                    .with_children(|rule| {
+                        // A place with a long name leaves the rule a stub at each end, and
+                        // its name takes more lines.
+                        let line = || {
+                            (
+                                Node {
+                                    flex_grow: 1.0,
+                                    min_width: self.px(24.0),
+                                    height: px(1),
+                                    ..default()
+                                },
+                                BackgroundColor(palette.line),
+                            )
+                        };
+                        rule.spawn(line());
+                        rule.spawn(Node {
+                            align_items: AlignItems::Center,
+                            column_gap: self.px(7.0),
                             ..default()
-                        },
-                        BackgroundColor(palette.line),
-                    )
-                };
-                rule.spawn(line());
-                self.caps(rule, palette.soft, &words);
-                rule.spawn(line());
+                        })
+                        .with_children(|names| {
+                            names
+                                .spawn(Node {
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                })
+                                .with_children(|beat| {
+                                    self.caps(beat, palette.soft, &format!("Beat {number}"));
+                                });
+                            if let Some(place) = place {
+                                self.place(names, place, 1.4);
+                            }
+                        });
+                        rule.spawn(line());
+                    });
+                if quiet {
+                    opens
+                        .spawn(Node {
+                            // Under the content: past the margin, the token and their gaps.
+                            margin: UiRect::left(self.px(196.0)),
+                            ..default()
+                        })
+                        .with_children(|under| {
+                            self.text(under, SAID_QUIETLY, palette.soft, crate::shown::QUIET);
+                        });
+                }
             });
     }
 

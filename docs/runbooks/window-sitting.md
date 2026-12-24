@@ -159,8 +159,9 @@ command that fails says `FAILED:` and why, and ends with an error. SEAT is gm, g
                       COUNT entries of the conversation, 6 by default
   arrived             look every two seconds, for five minutes, until the scene is played
                       with every seat at the table
-  until SEAT STATUS   the same, until the rail gives SEAT's status as STATUS; SEAT may also
-                      be `either`, for one of the two companions
+  until SEAT STATUS   the same, until the window gives SEAT's status as STATUS; SEAT may also
+                      be `either`, for one of the two companions. The window tells no say of
+                      a companion who is elsewhere, so none is waited for
   told WORDS...       wait until the terminal has said each of WORDS since the last start,
                       for 100 seconds, and show what it said; WORDS that begin with 's are
                       to be said of every seat
@@ -189,6 +190,9 @@ except (FileNotFoundError, IndexError):
 TABLE = TABLES["last"]
 STORE = Path(TABLES["tables"][TABLE]["store"]).resolve()
 MARKS = (f"/{TABLE}.", f"{RUN}/")  # What the sitting's processes name.
+# How the sitting panel names a seat that is not at the table, after its name.
+AWAY = (" is taking their seat", " is on their way back", "\u2019s seat is empty",
+        " could not be brought back")
 
 
 def fail(why):
@@ -222,6 +226,31 @@ def settled():
 
 def rail(response):
     return {card["name"]: card["status"] for card in response["observation"]["rail"]}
+
+
+def away(response):
+    """What the sitting panel says of the seats that are not at the table. It names each one,
+    also a companion's who is elsewhere, whose card in the rail says only that."""
+    panel = response["table"]["sitting"]["panel"]
+    if panel is None:
+        sys.exit("FAILED: the sitting panel is folded, and it alone names every empty seat.")
+    return [text for text in panel["texts"] if text.endswith(AWAY)]
+
+
+def stands(response, seat, status):
+    """Whether the window gives `seat` the status `status`: the rail, or the sitting panel for
+    a seat that is not at the table. A companion elsewhere has no say to wait for."""
+    name = NAMES[seat]
+    given = rail(response).get(name)
+    return (given == status or given == "elsewhere" and status == "has had their say"
+            or any(text.startswith(name) and text.endswith(status) for text in away(response)))
+
+
+def either(response, status):
+    """Whether one of the companions who are there stands at `status`, or nobody is there."""
+    there = [seat for seat in ("garrow", "maren")
+             if rail(response).get(NAMES[seat]) != "elsewhere"]
+    return not there or any(stands(response, seat, status) for seat in there)
 
 
 def shown(response, count=6):
@@ -279,17 +308,12 @@ def until(holds, what):
     while state in ("joining", "playing") and time.monotonic() - since < 300:
         response = settled()
         state = response["observation"]["state"]
-        if state == "playing" and holds(rail(response)):
+        if state == "playing" and holds(response):
             print(shown(response))
             return True
         time.sleep(2)
     print(shown(response))
     return fail(f"the window did not show {what}. Its state is {state!r}.")
-
-
-def everyone_is_there(statuses):
-    away = ("taking their seat", "seat is empty", "on their way back")
-    return all(statuses.get(name, away[0]) not in away for name in NAMES.values())
 
 
 def told(lines):
@@ -563,13 +587,12 @@ def main(arguments):
         case ["look", *count]:
             print(shown(settled(), *map(int, count)))
         case ["arrived"]:
-            return until(everyone_is_there, "every seat at the table")
+            return until(lambda response: not away(response), "every seat at the table")
         case ["until", "either", status]:
-            companions = [NAMES["garrow"], NAMES["maren"]]
-            return until(lambda statuses: status in map(statuses.get, companions),
+            return until(lambda response: either(response, status),
                          f"a companion as {status!r}")
         case ["until", seat, status] if seat in NAMES:
-            return until(lambda statuses: statuses.get(NAMES[seat]) == status,
+            return until(lambda response: stands(response, seat, status),
                          f"{NAMES[seat]} as {status!r}")
         case ["told", _, *_]:
             return told(arguments[1:])
@@ -665,7 +688,7 @@ The words are an example. Letters, digits, spaces and `! @ ( ) , . ' " ; : / ? -
 "$RUN/drive" told "Everything is saved and closed" "campaign ended with status 0."
 ```
 
-This leaves Ilse's say unsent, and leaves as soon as one companion has had their say, even if the other is still thinking: that is how an owner leaves. Write down the rail's status of each seat as you left, each seat's conversations, and any seat whose client `did not end at Ctrl-C`.
+This leaves Ilse's say unsent, and leaves as soon as one companion has had their say, even if the other is still thinking: that is how an owner leaves. A companion the rail shows as `elsewhere` is not waited for, since the window tells no say of theirs; with both elsewhere, it leaves at once. Write down the rail's status of each seat as you left, each seat's conversations, and any seat whose client `did not end at Ctrl-C`.
 
 ### 4. See that nothing is left
 
@@ -717,7 +740,7 @@ Garrow's first, which is Claude Code:
 
 `end` sends SIGTERM to the one process that the launcher in the seat's window waits for, which is the client, and to nothing else: the table and the other seats see a client that dropped. It then names any process of that client still running, which is a finding. End only a client whose seat has arrived: one that has not called the table since it started gets a fresh session at once, without a press. If the window is still open after 10 seconds, write that down and run `"$RUN/drive" end garrow --kill`.
 
-See `Garrow Teague’s seat is empty` and `press: bring-back (Garrow Teague)` in the window before the press. No other seat may be empty.
+See `Garrow Teague’s seat is empty` and `press: bring-back (Garrow Teague)` in the window before the press. While Garrow is elsewhere the panel alone says so, and his card in the rail stays `elsewhere`. No other seat may be empty.
 
 Then the same for Maren's, which is Codex, with `maren` in place of `garrow` and `Maren Esk` in place of `Garrow Teague`. Bring one seat back before you end the next: with two empty at once, the agent seat refuses to press either of two controls of one name. If a second client ends by itself, press `leave-for-now` and do step 5 again, which brings every seat back. Write down for each what its rail showed as you ended it, and whether it went on with its own session or got a fresh one.
 
@@ -731,7 +754,7 @@ Then the same for Maren's, which is Codex, with `maren` in place of `garrow` and
 "$RUN/drive" look 0
 ```
 
-Leave Ilse's say owed, so that both companions and the GM are waiting for the table when the end comes. At the ceiling, begin with `screens` instead. See the window ask whether to end it for the whole party, then:
+Leave Ilse's say owed, so that both companions and the GM are waiting for the table when the end comes. For a companion elsewhere the window does not tell whether they have had their say: `until` goes on without it, and their screen in `8-ending` shows whether they were waiting. At the ceiling, begin with `screens` instead. See the window ask whether to end it for the whole party, then:
 
 ```sh
 "$RUN/drive" press end-it-for-everyone &&

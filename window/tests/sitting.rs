@@ -1966,6 +1966,134 @@ fn a_window_that_fails_leaves_while_the_owners_roll_is_awaited() {
     mid.comes_back();
 }
 
+/// One beat with Garrow down by the race and the others in the yard, left for now at each of its
+/// stages and come back to: what the terminal says of it is what Ilse owes, and nothing of what
+/// a companion or the GM owes or has done.
+#[test]
+fn leaving_at_each_stage_of_a_beat_with_a_companion_elsewhere_names_nobody_elses_say_or_attempt() {
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let gm = |tool: &str, arguments: Value| {
+        machine.plays("gm", tool, arguments);
+    };
+    let of = |pc: &str, more: Value| {
+        let mut arguments = json!({"beat": 1, "pc": pc});
+        let more = more.as_object().unwrap().clone();
+        arguments.as_object_mut().unwrap().extend(more);
+        arguments
+    };
+    let check = json!({"difficulty": "uncertain", "risk": "The lamp goes out."});
+    let opens = || {
+        let parts = [
+            goes(&["Ilse", "Maren"], "In the yard"),
+            goes(&["Garrow"], "Down by the race"),
+            narration(MILL),
+            told_in("Down by the race", narration("A lamp is coming.")),
+        ];
+        gm("open_beat", opening(1, &parts));
+    };
+    let ilse_says = |window: &Window| {
+        window.until("her say owed", |response| {
+            response["observation"]["composer"]["form"] == "say"
+        });
+        window.activated(ATTEMPT);
+        window.types(ATTEMPT_WORDS, "Try the door");
+        window.activated(SEND);
+        window.until("her say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    let others_say = || {
+        machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
+        let hides = json!({"beat": 1, "attempt": "Lies down in the reeds."});
+        machine.plays("garrow", "say", hides);
+    };
+    let ilse_rolls = |window: &Window| {
+        window.until("her check", |response| {
+            response["observation"]["composer"]["form"] == "check"
+        });
+        window.activated(ROLL);
+        window.until("her roll", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    let follows = |pc: &str, told: Value| {
+        gm("narrate_outcome", outcome(1, pc, &[told]));
+    };
+    let of_the_door = || follows("Ilse Varrow", narration("The door gives."));
+    let ask_garrow = || {
+        let asks = json!({"words": "Face up, or face down?"});
+        gm("ask_about_attempt", of("Garrow Teague", asks));
+    };
+    let check_garrow = || {
+        machine.plays("garrow", "answer_gm", json!({"beat": 1, "words": "Down."}));
+        gm("call_check", of("Garrow Teague", check.clone()));
+    };
+    let reeds = || {
+        machine.plays("garrow", "roll_dice", json!({"beat": 1}));
+        let told = told_in("Down by the race", narration("The lamp goes by."));
+        follows("Garrow Teague", told);
+    };
+    // Each stage: what is played to reach it from the one before, and what Ilse owes at it.
+    type Played<'a> = &'a dyn Fn(&Window);
+    let owes_say = " Ilse Varrow's say in beat 1 is owed.";
+    let owes_roll = " The GM's check on Ilse Varrow's attempt in beat 1 waits for your roll.";
+    let stages: [(&str, Played, &str); 7] = [
+        ("every say is owed", &|_| opens(), owes_say),
+        ("the others' says are owed", &ilse_says, ""),
+        (
+            "the owner's roll is awaited",
+            &|_| {
+                others_say();
+                gm("call_check", of("Ilse Varrow", check.clone()));
+            },
+            owes_roll,
+        ),
+        ("the GM resolves her attempt", &ilse_rolls, ""),
+        (
+            "Garrow is to answer the GM",
+            &|_| {
+                of_the_door();
+                ask_garrow();
+            },
+            "",
+        ),
+        ("Garrow is to roll", &|_| check_garrow(), ""),
+        ("the next beat waits", &|_| reeds(), ""),
+    ];
+    let mut sitting = machine.starts(&SET_UP);
+    for (number, (stage, played, owed)) in stages.iter().enumerate() {
+        if number > 0 {
+            machine.starts_afresh();
+            sitting = machine.starts(&[]);
+        }
+        seated(&machine, &mut sitting);
+        let window = Window::opened(&machine);
+        window.until("everyone at the table", |response| !names_a_seat(response));
+        played(&window);
+        let there = window.until("Garrow elsewhere", |response| {
+            rail_status(response, "Garrow Teague") == "elsewhere"
+        });
+        assert_eq!(there["observation"]["place"], "In the yard", "{stage}");
+        assert_eq!(window.presses("leave-for-now")["status"], "exited");
+        let shown = sitting.ends();
+        assert!(
+            shown.contains(&format!(
+                "No window, client or table of mill runs.{owed}\nTo come back to it: campaign\n"
+            )),
+            "While {stage}, the terminal said more or less than {owed:?}:\n{shown}"
+        );
+        // What the terminal says of the companions is about their clients alone.
+        let told = shown.lines().find(|line| {
+            ["Garrow", "Maren"].iter().any(|name| line.contains(name))
+                && [" say", "attempt", "beat", "roll", "resolv", "elsewhere"]
+                    .iter()
+                    .any(|word| line.contains(word))
+        });
+        assert_eq!(told, None, "While {stage}, of a companion:\n{shown}");
+    }
+}
+
 /// Maren's say, which she makes as the sitting is left.
 const IN_FLIGHT: &str = "I climb to the loft and wait there for the miller.";
 
@@ -3788,6 +3916,83 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
 }
 
+/// Garrow's client ends while he is down by the race and Ilse is in the yard: the sitting panel
+/// names his seat and brings it back, and his card says "elsewhere" throughout, as before.
+#[test]
+fn a_seat_dropped_while_its_character_is_elsewhere_is_named_and_brought_back_by_the_panel_alone() {
+    let _place = Place::taken();
+    let machine = Machine::at("3072x1728");
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.until("everyone at the table", |response| !names_a_seat(response));
+    let parts = [
+        goes(&["Ilse", "Maren"], "In the yard"),
+        goes(&["Garrow"], "Down by the race"),
+        narration(MILL),
+        told_in("Down by the race", narration("A lamp is coming.")),
+    ];
+    machine.plays("gm", "open_beat", opening(1, &parts));
+    let garrow = |response: &Value| rail_status(response, "Garrow Teague");
+    let apart = window.until("Garrow elsewhere", |response| {
+        garrow(response) == "elsewhere"
+    });
+    let rail = &apart["observation"]["rail"];
+
+    machine.drops("garrow");
+    sitting.sees("Only you see this: Garrow Teague's client has ended.");
+    let named = |title: &str| {
+        let title = title.to_owned();
+        window.until(&title, |response| panel_texts(response).contains(&title))
+    };
+    let empty = named("Garrow Teague\u{2019}s seat is empty");
+    assert_eq!(&empty["observation"]["rail"], rail);
+    assert_eq!(
+        act_of(&empty, "bring-back").map(|act| act["brings"].clone()),
+        Some(json!("Garrow Teague"))
+    );
+    in_both_themes(&machine, &window, "a-dropped-seat-elsewhere", |window| {
+        window.settled()
+    });
+
+    // Folded at larger text, the panel's button in the rail is marked.
+    let mut larger = 0;
+    let folded = loop {
+        let response = window.settled();
+        if response["table"]["sitting"]["folded"] == true {
+            break response;
+        }
+        assert!(larger < 5, "The panels never folded: {response:#}");
+        assert_eq!(window.presses("text-larger")["status"], "activated");
+        larger += 1;
+    };
+    assert_eq!(
+        act_of(&folded, "sitting").map(|act| act["marked"].clone()),
+        Some(json!(true)),
+        "{:#}",
+        folded["table"]["sitting"]
+    );
+    for _ in 0..larger {
+        assert_eq!(window.presses("text-smaller")["status"], "activated");
+    }
+
+    machine.holds_seat("garrow", true);
+    let pressed = window.presses("bring-back");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    sitting.sees("Bringing Garrow Teague back: continuing its session.");
+    let returning = named("Garrow Teague is on their way back");
+    assert_eq!(&returning["observation"]["rail"], rail);
+    machine.holds_seat("garrow", false);
+    machine.plays("garrow", "get_context", json!({}));
+    sitting.sees("Garrow Teague is back at the table.");
+    let back = window.until("a panel that names no seat", |response| {
+        !names_a_seat(response)
+    });
+    assert_eq!(&back["observation"]["rail"], rail);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+}
+
 /// Every answer the GM's and Garrow's sessions have in the first beat of a sitting, in order:
 /// each context, wait answer, other answer and refusal, whole. Maren sits at the table
 /// throughout, or, with `comes_and_goes`, she arrives after both, and twice her client ends
@@ -4169,6 +4374,12 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     let rules = rules.filter(|item| !item["rule"].is_null());
     let places: Vec<&Value> = rules.map(|rule| &rule["place"]).collect();
     assert_eq!(places, [&Value::Null, &Value::Null, &json!("In the yard")]);
+    let quiet = |response: &Value| {
+        response["observation"]["stream"]
+            .to_string()
+            .contains("quiet")
+    };
+    assert!(!quiet(&opened), "{shown:#}");
     window.ask(&json!({"op": "quit"}));
     all_closed(&machine, &mut sitting);
 
@@ -4195,6 +4406,10 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
         assert!(shown.contains(told), "{told:?} in {shown:?}");
     }
     assert!(shown["observation"]["place"].is_null(), "{shown:#}");
+    assert!(!quiet(&shown), "{shown:#}");
+    for name in ["Ilse Varrow", "Garrow Teague", "Maren Esk"] {
+        assert_eq!(rail_status(&shown, name), "scene ended", "{name}");
+    }
     window.ask(&json!({"op": "quit"}));
     all_closed(&machine, &mut sitting);
 }

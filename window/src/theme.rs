@@ -79,6 +79,10 @@ pub struct Palette {
     pub npc: Color,
     /// The PCs' names, in the window's order: the one it plays first.
     pub pcs: [Color; 4],
+    /// How strong the token of a companion elsewhere is. The third round's studies draw it at
+    /// 0.4, and blend its colour with the rail's as sRGB; the window blends their light, so each
+    /// theme has the strength that comes out as its study.
+    pub elsewhere: f32,
 }
 
 impl Palette {
@@ -137,6 +141,7 @@ pub const DARK: Palette = Palette {
     on_accent: hex(0x17130F),
     npc: hex(0xCDBFA6),
     pcs: [hex(0xE8A33D), hex(0x8FB4D6), hex(0xA6CA94), hex(0xC49BD6)],
+    elsewhere: 0.2,
 };
 
 /// E's paper. The fourth PC, whom the studies do not draw, is the window's own.
@@ -164,6 +169,7 @@ pub const LIGHT: Palette = Palette {
     on_accent: hex(0xFBF6EA),
     npc: hex(0x6B5D4B),
     pcs: [hex(0x8B5708), hex(0x2F5F8A), hex(0x3F6E33), hex(0x763D8F)],
+    elsewhere: 0.5,
 };
 
 /// The tray where checks and rolls stand, the same in both themes.

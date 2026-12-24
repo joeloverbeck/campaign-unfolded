@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::free::{
-    MILL, SEATED, YARD, acts, args, follows, goes, heard, narration, opening, opens, outcome,
-    speech, told_in, told_to,
+    MILL, SEATED, YARD, acts, args, follows, goes, heard, hides, narration, opening, opens,
+    outcome, speech, told_in, told_to, unnoticed,
 };
 use support::holds;
 use support::play::{Agent, Owner};
@@ -418,6 +418,23 @@ fn owner_says(owner: &mut Owner, beat: u64, line: &str) {
     owner.sees(&format!("Said in beat {beat}."));
 }
 
+/// Put in `data` the program the console starts: the window, sitting an agent seat of `size` on
+/// `socket` in place of a display. It is given none: what it copies stays out of the desktop's
+/// clipboard.
+fn installs_window(data: &Path, socket: &Path, size: &str) -> PathBuf {
+    let program = data.join("window-program");
+    support::install_script(
+        &program,
+        &format!(
+            "#!/usr/bin/env bash\nexec env -u DISPLAY -u WAYLAND_DISPLAY '{}' \"$@\" \
+             --agent-seat --seat-size {size} --socket '{}'\n",
+            env!("CARGO_BIN_EXE_campaign-window"),
+            socket.display()
+        ),
+    );
+    program
+}
+
 impl Moment {
     /// Beat 3 has finished and beat 4 is open, as the studies' moment has it, at Sallow
     /// Mill: in beat 3 the GM narrated and Odile Fenn spoke in the GM's voice; Ilse asked
@@ -605,18 +622,7 @@ impl Moment {
         let folder = tempfile::Builder::new().prefix("cw-").tempdir().unwrap();
         let data = folder.path();
         let socket = data.join("window.sock");
-        let program = data.join("window-program");
-        // The program the console starts: the window, sitting an agent seat in place of
-        // a display. It is given none: what it copies stays out of the desktop's clipboard.
-        support::install_script(
-            &program,
-            &format!(
-                "#!/usr/bin/env bash\nexec env -u DISPLAY -u WAYLAND_DISPLAY '{}' \"$@\" \
-                 --agent-seat --seat-size {size} --socket '{}'\n",
-                env!("CARGO_BIN_EXE_campaign-window"),
-                socket.display()
-            ),
-        );
+        let program = installs_window(data, &socket, size);
         let mut owner = Owner::launch_with(
             data,
             &args(SEATED),
@@ -1338,6 +1344,444 @@ fn inside(inner: [f64; 4], outer: [f64; 4]) -> bool {
         && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
 }
 
+/// The place under the scene's name and the rail's seats with their statuses, in `response`.
+fn where_everyone_is(response: &Value) -> Value {
+    let report = &response["observation"];
+    let rail = report["rail"].as_array().unwrap().iter();
+    let rail = rail.map(|card| json!([card["name"], card["status"]]));
+    json!([report["place"], rail.collect::<Vec<_>>()])
+}
+
+/// Take the reader to the newest entry.
+fn to_the_newest(seat: &Seat) {
+    if !seat.settled()["observation"]["below"].is_null() {
+        seat.presses("new-below");
+    }
+}
+
+/// Each beat's rule in `response`'s stream: its number, the place it names, and what stands
+/// under it when it opened with nothing new.
+fn rules(response: &Value) -> Vec<Value> {
+    let stream = response["observation"]["stream"].as_array().unwrap().iter();
+    stream
+        .filter(|item| !item["rule"].is_null())
+        .map(|item| json!([item["rule"], item["place"], item["quiet"]]))
+        .collect()
+}
+
+/// How the rail in the window's `picture`, drawn in `theme`, shows where everyone is: whether
+/// the place under the scene's name is written in the colour of what asks for the owner,
+/// whether a card has an outline or words in it, and whether Garrow's and Maren's tokens have
+/// their full colours. The rail is the window's top, 60 of the smallest window's 720 pixels
+/// high, and the cards leave its first quarter to the scene.
+fn drawn_in_the_rail(picture: &Path, theme: Theme) -> [bool; 4] {
+    let picture = image::open(picture)
+        .expect("The window's picture")
+        .to_rgb8();
+    let (rail, scene) = (picture.height() * 60 / 720, picture.width() / 4);
+    let holds = |from: u32, to: u32, colour: [u8; 3]| {
+        let pixels = picture.enumerate_pixels();
+        let within = pixels.filter(|(x, y, _)| *y < rail && (from..to).contains(x));
+        within.filter(|(_, _, pixel)| pixel.0 == colour).count() > 100
+    };
+    let token = |name: &str| {
+        let own = if theme == Theme::Light { "light/" } else { "" };
+        let art = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("art/{own}{name}.png"));
+        let token = image::open(art).unwrap().to_rgb8();
+        token.get_pixel(token.width() / 2, token.height() / 2).0
+    };
+    let (open, end) = (rgb(theme.palette().open), picture.width());
+    // In the dark theme Ilse's token has that colour too, so there her card always holds it.
+    [
+        holds(0, scene, open),
+        theme == Theme::Light && holds(scene, end, open),
+        holds(scene, end, token("token-second")),
+        holds(scene, end, token("token-third")),
+    ]
+}
+
+/// What the window says under the rule of a beat that opened with nothing new.
+const NOTHING_CHANGES: &str = "Nothing changes where you are.";
+
+/// The moments of `art/rounds/03-perspective`, rebuilt in the public scene, each in both themes
+/// at the studies' size and at the smallest window's: the party together in beat 4, apart in
+/// beat 6, and Ilse alone in beat 9.
+#[test]
+fn the_window_says_where_the_character_is_and_who_is_with_them_together_apart_and_alone() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const RACE: &str = "Down by the race";
+    const BARGE: &str = "On the barge";
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        mut gm,
+        mut garrow,
+        mut maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    // Pictures of `name` at both sizes, once the seats stand as `stands` has them: what the
+    // window shows, the same at both. The window is closed after it.
+    let shows = |owner: &mut Owner, seat: Seat, name: &str, stands: Value| {
+        let shown = seat.until(name, |response| where_everyone_is(response) == stands);
+        to_the_newest(&seat);
+        in_both_themes(&seat, &pictures, name);
+        seat.closes(owner);
+        installs_window(&data, &socket, "1280x720");
+        let small = Seat::opened(owner, &data, &socket);
+        let shown_small = small.until(name, |response| where_everyone_is(response) == stands);
+        assert_eq!(rules(&shown_small), rules(&shown));
+        to_the_newest(&small);
+        in_both_themes(&small, &pictures, name);
+        small.closes(owner);
+        installs_window(&data, &socket, "3072x1728");
+        shown
+    };
+    // The place, whether a card asks for the owner, which only the light theme tells, and
+    // whether Garrow and Maren stand out, as each theme's picture of `name` draws them.
+    let drawn = |name: &str| {
+        [Theme::Dark, Theme::Light].map(|theme| {
+            let picture = pictures.join(format!("{name}-{}-3072x1728.png", theme.name()));
+            drawn_in_the_rail(&picture, theme)
+        })
+    };
+    let had = "has had their say";
+
+    // Beat 4: everyone is in the yard, and Garrow whispers to Maren.
+    says(
+        &mut garrow,
+        4,
+        json!({"words": "If I am not back, do not wait.", "to": "Maren Esk",
+               "attempt": "Leaves the yard and goes down to the race, toward the sound."}),
+    );
+    let stands = json!([
+        YARD,
+        [
+            ["The GM", "opened beat 4"],
+            ["Ilse Varrow", "say owed"],
+            ["Garrow Teague", had],
+            ["Maren Esk", had]
+        ]
+    ]);
+    let shown = shows(&mut owner, seat, "together", stands);
+    let quiet = Value::Null;
+    assert_eq!(
+        rules(&shown),
+        (1..=4)
+            .map(|beat| json!([format!("Beat {beat}"), YARD, quiet]))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        drawn("together"),
+        [[true, false, true, true], [true, true, true, true]]
+    );
+
+    // Garrow leaves in beat 4's outcome. In beat 5 Ilse keeps part of her attempt to the GM.
+    owner_says(
+        &mut owner,
+        4,
+        "Whose weight is that, mistress? /attempt Lights the lamp again.",
+    );
+    follows(&mut gm, 4, "Maren Esk", "Odile stops short of the stair.");
+    let leaves = [
+        narration("Garrow goes down toward the race. Ten paces, and the rain has him."),
+        goes(&["Garrow"], RACE),
+        told_in(RACE, narration("The water is loud, and a lamp is coming.")),
+    ];
+    acts(
+        &mut gm,
+        "narrate_outcome",
+        outcome(4, "Garrow Teague", &leaves),
+    );
+    follows(&mut gm, 4, "Ilse Varrow", "The wick takes.");
+    opens(&mut gm, 5, "The board above does not creak again.");
+    says(
+        &mut maren,
+        5,
+        json!({"words": "He should have taken the lantern.", "pass": true}),
+    );
+    says(
+        &mut garrow,
+        5,
+        json!({"words": "Riders! Two, with a lamp!", "pass": true}),
+    );
+    owner_says(
+        &mut owner,
+        5,
+        "Let him listen first. /attempt Turns the lamp on the stair. /hidden Keeps a hand on \
+         the silver.",
+    );
+    follows(
+        &mut gm,
+        5,
+        "Ilse Varrow",
+        "There are wet prints on the stair, going up. Odile sees you looking, and takes one \
+         step back along the wall.",
+    );
+    // Beat 6: Ilse alone notices something, and hears Garrow.
+    let parts = [
+        told_to(
+            &["Ilse"],
+            narration("There is a coil of new rope under her shawl, dry."),
+        ),
+        heard(
+            "down by the race",
+            told_in(YARD, speech("Garrow", "Riders! Two, with a lamp!")),
+        ),
+    ];
+    acts(&mut gm, "open_beat", opening(6, &parts));
+    says(
+        &mut maren,
+        6,
+        json!({"words": "You heard him.",
+               "attempt": "Turns the lantern down and steps off into the orchard."}),
+    );
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let stands = json!([
+        YARD,
+        [
+            ["The GM", "opened beat 6"],
+            ["Ilse Varrow", "say owed"],
+            ["Garrow Teague", "elsewhere"],
+            ["Maren Esk", had]
+        ]
+    ]);
+    let shown = shows(&mut owner, seat, "apart", stands);
+    assert_eq!(
+        rules(&shown)[4..],
+        [
+            json!(["Beat 5", YARD, quiet]),
+            json!(["Beat 6", YARD, quiet])
+        ]
+    );
+    assert_eq!(
+        drawn("apart"),
+        [[true, false, false, true], [true, true, false, true]],
+        "Garrow is faded"
+    );
+
+    // Maren leaves too, and Ilse goes onto the barge as beat 8 opens.
+    says(&mut garrow, 6, json!({"pass": true}));
+    owner_says(
+        &mut owner,
+        6,
+        "Who are you waiting for, mistress? /attempt Walks up to her, hands open.",
+    );
+    let leaves = [
+        goes(&["Maren"], "In the orchard"),
+        told_to(&["Maren"], narration("Wet leaves, and no light.")),
+    ];
+    acts(&mut gm, "narrate_outcome", outcome(6, "Maren Esk", &leaves));
+    follows(&mut gm, 6, "Ilse Varrow", "She lets the rope go.");
+    opens(
+        &mut gm,
+        7,
+        "Behind you the orchard has closed over Maren and the light.",
+    );
+    for companion in [&mut garrow, &mut maren] {
+        says(companion, 7, json!({"pass": true}));
+    }
+    owner_says(
+        &mut owner,
+        7,
+        "Take me over. Now, and only me. /attempt Steps onto the barge.",
+    );
+    follows(&mut gm, 7, "Ilse Varrow", "Odile takes the pole.");
+    let parts = [
+        goes(&["Ilse"], BARGE),
+        told_in(
+            BARGE,
+            narration("She pushes off, and the rain closes over the yard."),
+        ),
+        heard(
+            "the yard",
+            told_in(
+                BARGE,
+                narration("A horse, hard on the stones. Somebody laughs."),
+            ),
+        ),
+    ];
+    acts(&mut gm, "open_beat", opening(8, &parts));
+    for companion in [&mut garrow, &mut maren] {
+        says(companion, 8, json!({"pass": true}));
+    }
+    owner_says(
+        &mut owner,
+        8,
+        "You cut your own rope. Why? /attempt Sits down between her and the pole.",
+    );
+    let sits = told_in(BARGE, narration("She looks at the rope, and not at you."));
+    let told = told_in(
+        BARGE,
+        speech(
+            "Odile Fenn",
+            "Because I was told what comes over behind you.",
+        ),
+    );
+    acts(
+        &mut gm,
+        "narrate_outcome",
+        outcome(8, "Ilse Varrow", &[sits, told]),
+    );
+    // Beat 9 opens for the others alone.
+    let parts = [told_in(RACE, narration("The riders have dismounted."))];
+    acts(&mut gm, "open_beat", opening(9, &parts));
+    owner_says(&mut owner, 9, "Told by whom? /pass");
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let stands = json!([
+        BARGE,
+        [
+            ["The GM", "opened beat 9"],
+            ["Ilse Varrow", had],
+            ["Garrow Teague", "elsewhere"],
+            ["Maren Esk", "elsewhere"]
+        ]
+    ]);
+    let shown = shows(&mut owner, seat, "alone", stands);
+    assert_eq!(
+        rules(&shown)[6..],
+        [
+            json!(["Beat 7", YARD, quiet]),
+            json!(["Beat 8", BARGE, quiet]),
+            json!(["Beat 9", BARGE, NOTHING_CHANGES])
+        ]
+    );
+    // Ilse has had her say, so her card no longer stands out.
+    assert_eq!(drawn("alone"), [[true, false, false, false]; 2]);
+}
+
+/// The states no study draws: a companion in hiding looks like one elsewhere, one who slipped
+/// away like one who is there, and nothing marks Ilse when she hides herself. A companion who
+/// comes back has their card where it was, and one elsewhere as the scene ends stays so.
+#[test]
+fn a_companion_in_hiding_is_elsewhere_and_one_who_slipped_away_is_there_and_the_cards_keep_their_order()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const LOFT: &str = "Up in the hay loft over the miller\u{2019}s house, behind the sacks";
+    let mut moment = Moment::played("3072x1728", |_, gm, _, _| {
+        let parts = [
+            goes(&["Ilse", "Garrow", "Maren"], YARD),
+            hides(&["Garrow"], &["Ilse"]),
+            narration(MILL),
+        ];
+        acts(gm, "open_beat", opening(1, &parts));
+    });
+    let seat = &moment.seat;
+    let shows = |what: &str, stands: Value| {
+        seat.until(what, |response| where_everyone_is(response) == stands)
+    };
+    // The rail in `beat`, with the statuses of the PCs in the party's order.
+    let rail = |place: &str, beat: u64, [ilse, garrow, maren]: [&str; 3]| {
+        json!([
+            place,
+            [
+                ["The GM", format!("opened beat {beat}")],
+                ["Ilse Varrow", ilse],
+                ["Garrow Teague", garrow],
+                ["Maren Esk", maren]
+            ]
+        ])
+    };
+    let (owed, had, elsewhere) = ("say owed", "has had their say", "elsewhere");
+    shows("Garrow in hiding", rail(YARD, 1, [owed, elsewhere, owed]));
+    in_both_themes(seat, &moment.pictures, "a-companion-in-hiding");
+    let passes = || {
+        seat.presses_in_composer(PASS);
+        seat.activates(SEND);
+        seat.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    // Every seat but Ilse passes in `beat`, and then she does.
+    let mut pass = |beat: u64, [garrow, maren]: [&str; 2]| {
+        says(&mut moment.garrow, beat, json!({"pass": true}));
+        says(&mut moment.maren, beat, json!({"pass": true}));
+        shows("their says", rail(YARD, beat, [owed, garrow, maren]));
+        passes();
+    };
+    pass(1, [elsewhere, had]);
+
+    // Garrow is noticed as he goes to the loft and comes back.
+    let mut gm = |beat: u64, parts: &[Value]| {
+        acts(&mut moment.gm, "open_beat", opening(beat, parts));
+    };
+    let comes = [
+        goes(&["Garrow"], LOFT),
+        goes(&["Garrow"], YARD),
+        narration("Garrow climbs down from the loft."),
+    ];
+    gm(2, &comes);
+    shows("Garrow back", rail(YARD, 2, [owed; 3]));
+    pass(2, [had; 2]);
+
+    // He slips away, and Ilse does not notice: he has his say like Maren.
+    gm(3, &[unnoticed(&["Ilse"], goes(&["Garrow"], LOFT))]);
+    says(
+        &mut moment.garrow,
+        3,
+        json!({"words": "It is dry up here.", "pass": true}),
+    );
+    let slipped = shows("Garrow's say", rail(YARD, 3, [owed, had, owed]));
+    assert_eq!(rules(&slipped)[2], json!(["Beat 3", YARD, NOTHING_CHANGES]));
+    in_both_themes(seat, &moment.pictures, "a-companion-who-slipped-away");
+    says(&mut moment.maren, 3, json!({"pass": true}));
+    shows("Maren's say", rail(YARD, 3, [owed, had, had]));
+    passes();
+
+    // Ilse hides from Maren: the window shows her what she is told, and marks her no other way.
+    let hidden = [
+        hides(&["Ilse"], &["Maren"]),
+        told_to(
+            &["Ilse"],
+            narration("You are behind the wheel, and Maren has not seen you."),
+        ),
+    ];
+    acts(&mut moment.gm, "open_beat", opening(4, &hidden));
+    let hiding = shows("Ilse in hiding", rail(YARD, 4, [owed; 3]));
+    assert_eq!(rules(&hiding)[3], json!(["Beat 4", YARD, null]));
+    in_both_themes(seat, &moment.pictures, "your-own-character-in-hiding");
+    for companion in [&mut moment.garrow, &mut moment.maren] {
+        says(companion, 4, json!({"pass": true}));
+    }
+    shows("their says", rail(YARD, 4, [owed, had, had]));
+    passes();
+
+    // She goes to the loft, of which the GM tells her nothing: the rule alone says so, whole,
+    // and not that nothing changed.
+    acts(
+        &mut moment.gm,
+        "open_beat",
+        opening(5, &[goes(&["Ilse"], LOFT)]),
+    );
+    let went = shows("Ilse in the loft", rail(LOFT, 5, [owed, owed, elsewhere]));
+    assert_eq!(rules(&went)[4], json!(["Beat 5", LOFT, null]));
+    in_both_themes(seat, &moment.pictures, "a-place-with-a-long-name");
+
+    // The scene ends, and Maren is elsewhere still.
+    moment.owner.types("/stop");
+    let ended = seat.until("the scene's end", |response| {
+        response["observation"]["state"] == "ended"
+    });
+    let ends = "scene ended";
+    assert_eq!(
+        where_everyone_is(&ended)[1],
+        json!([
+            ["The GM", ends],
+            ["Ilse Varrow", ends],
+            ["Garrow Teague", ends],
+            ["Maren Esk", elsewhere]
+        ])
+    );
+    in_both_themes(seat, &moment.pictures, "the-scene-has-ended-apart");
+}
+
 /// Take the window's picture as `name` in the dark theme and in the light, and leave it
 /// dark: the light's response. Where the panel is folded and shut it is opened to change
 /// the theme, and shut again with Escape.
@@ -1349,13 +1793,14 @@ fn in_both_themes(seat: &Seat, pictures: &Path, name: &str) -> Value {
     };
     let dark = seat.settled();
     assert_eq!(look_of(&dark).0, "dark");
-    seat.captures(&pictures.join(format!("{name}-dark-3072x1728.png")));
+    let [width, height] = [0, 1].map(|side| dark["table"]["viewport"][side].as_f64().unwrap());
+    seat.captures(&pictures.join(format!("{name}-dark-{width}x{height}.png")));
     let mut light = seat.looks("theme-light");
     if shut(&dark) {
         light = seat.keys("Escape");
     }
     assert_eq!(look_of(&light).0, "light");
-    seat.captures(&pictures.join(format!("{name}-light-3072x1728.png")));
+    seat.captures(&pictures.join(format!("{name}-light-{width}x{height}.png")));
     seat.looks("theme-dark");
     if shut(&dark) {
         seat.keys("Escape");
