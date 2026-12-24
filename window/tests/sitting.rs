@@ -5441,12 +5441,14 @@ fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation
         |window| window.points("journal:note:11"),
     );
     // While Ilse's say was owed her card stood out in the rail, in the colour of what asks
-    // for the owner. Now nothing does.
+    // for the owner. Now nothing does. The place under the scene's name has that colour
+    // throughout, and the cards leave the first quarter of the rail to it.
     let asks = |board: &str| {
         let picture = pictures(&machine).join(format!("{board}-light-3072x1728.png"));
         let picture = image::open(picture).unwrap().to_rgb8();
+        let cards = picture.width() / 4;
         let rail = picture.enumerate_pixels().filter(|(_, y, _)| *y < 112);
-        rail.filter(|(_, _, pixel)| pixel.0 == [160, 74, 23])
+        rail.filter(|(x, _, pixel)| *x >= cards && pixel.0 == [160, 74, 23])
             .count()
     };
     assert!(asks("f-notebook-and-sitting-everyone") > 0);
