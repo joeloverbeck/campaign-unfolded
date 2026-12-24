@@ -190,6 +190,8 @@ SITUATION=$data/rehearsal/$table.json
    The GM's seat is given the framing, the common history, the preparation, what each PC senses and the GM's secrets, and never the rest of a PC's dossier or anything of the archive's `gm` folder. Each PC's seat is given the common history and, from its own dossier alone, the sections and samples the situation names, the samples marked as illustrations; it reads the rest of its own dossier when it asks.
 
    The repository's public sample, [`table/tests/free-play-rehearsal/situation.json`](../../table/tests/free-play-rehearsal/situation.json), is a whole situation in this form for the public scene's three stand-in characters, with its invented archive's documents in the `party` folder beside it. The tests pack it outside the checkout, prepare it and play a beat of it with scripted seats.
+
+   A second public situation, [`apart.json`](../../table/tests/free-play-rehearsal/apart.json) beside it, starts with the party in two places, for the same three characters and from the same archive. Its preparation also lists the scene's secret passages: who is told each, what it gives away, and what the others perceive instead. Those lines are what a GM's passages are judged against after a run. The tests prepare it and play its first beat the same way.
 3. Have the owner read and correct what each character senses. Write `$RECORD/senses.md`, readable only by the owner (`chmod 600`): the framing, then each character's name with their `senses`, or that nothing beyond the ordinary is written. Hand it over with [the owner's message](#read-what-each-character-senses), and copy each correction into the situation file.
 4. Prepare the situation at the store that the table's name gives:
 

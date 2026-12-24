@@ -3,17 +3,21 @@
 //! characters of the public scene of free play, and a party archive invented for this
 //! repository, packed outside the checkout as the owner keeps theirs. The situation gives
 //! the framing, the common history, each PC's parts of its dossier and the GM's
-//! preparation, with no decisions.
+//! preparation, with no decisions. A second situation of the same archive, `apart.json`,
+//! starts with the party in two places.
 
 mod sample;
 mod support;
 
-use sample::{document, lines, section, situation};
+use sample::{document, lines, section, situation, situation_in};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use support::free::{acts, at, follows, goes, narration, opening, opens, speech, told_in, waits};
+use support::free::{
+    acts, at, follows, goes, heard, narration, opening, opens, outcome, speech, told_in, told_to,
+    waits,
+};
 use support::holds;
 use support::play::{Agent, Owner};
 
@@ -146,12 +150,17 @@ struct Rehearsal {
 impl Rehearsal {
     /// The sample's situation as `change` makes it, with its archive packed beside it.
     fn with(change: impl FnOnce(&mut Value)) -> Self {
+        let mut situation = situation();
+        change(&mut situation);
+        Self::of(&situation)
+    }
+
+    /// `situation`, with the sample's archive packed beside it.
+    fn of(situation: &Value) -> Self {
         let rehearsal = Self {
             dir: support::Scratch::new(),
         };
-        let mut situation = situation();
-        change(&mut situation);
-        sample::pack(rehearsal.dir.path(), &situation);
+        sample::pack(rehearsal.dir.path(), situation);
         rehearsal
     }
 
@@ -506,6 +515,191 @@ fn scripted_seats_play_the_public_sample_in_beats_each_given_its_own_alone() {
     }
     // The archive is only read.
     assert_eq!(sha256sum(&rehearsal.archive()), digest);
+}
+
+/// The scene that starts with the party apart is prepared from the sample's archive, and its
+/// first beat is played as its preparation opens it: Ilse and Maren in one place, Garrow in
+/// the other, and in each something that only some of the readers may be told.
+#[test]
+fn the_scene_that_starts_with_the_party_apart_is_prepared_and_its_first_beat_played_in_two_places()
+{
+    const TOLL_HOUSE: &str = "In the toll house";
+    const BELL_TOWER: &str = "In the bell tower";
+    let apart = situation_in("apart.json");
+    let preparation: Vec<&str> = apart["preparation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| note.as_str().unwrap())
+        .collect();
+    let rehearsal = Rehearsal::of(&apart);
+
+    let prepared = rehearsal.prepares();
+    let mut owner = rehearsal.sits(&["gm", "garrow", "maren"]);
+    let files = ["Garrow Teague", "The GM", "Maren Esk"].map(|name| owner.seat_file(name));
+    let [mut garrow, mut gm, mut maren] = files.each_ref().map(|file| Agent::launch(file));
+    let gm_context = acts(&mut gm, "get_context", json!({}));
+    let opened = opening(
+        1,
+        &[
+            goes(&["Ilse", "Maren"], TOLL_HOUSE),
+            goes(&["Garrow"], BELL_TOWER),
+            told_in(
+                TOLL_HOUSE,
+                narration("Pell nods at two chairs by the fire."),
+            ),
+            told_to(
+                &["Maren"],
+                heard(
+                    "across the water",
+                    narration("A face, high up, and one raised hand."),
+                ),
+            ),
+            told_in(
+                BELL_TOWER,
+                narration("A cut rope sways over the broken ladder."),
+            ),
+        ],
+    );
+    acts(&mut gm, "open_beat", opened);
+    let garrow_context = acts(&mut garrow, "get_context", json!({}));
+    let maren_context = acts(&mut maren, "get_context", json!({}));
+    let calls = json!({"beat": 1, "words": "Who is up there?",
+        "attempt": "Climb as far as the ladder holds."});
+    acts(&mut garrow, "say", calls);
+    let reads = json!({"beat": 1, "words": "May I see your figures?",
+        "attempt": "Turn the toll book to the lamp."});
+    acts(&mut maren, "say", reads);
+    owner.sees("Needs your response: Your say in beat 1");
+    owner.types(
+        "A quiet night. /attempt Sit down with my back to the lamp. \
+         /hidden Slit the seal and look inside.",
+    );
+    owner.sees("Said in beat 1.");
+    let resolves = [
+        (
+            "Garrow",
+            vec![told_in(
+                BELL_TOWER,
+                speech("Tib Marl", "Softly, or he hears us."),
+            )],
+        ),
+        (
+            "Maren",
+            vec![
+                told_in(TOLL_HOUSE, narration("The pages turn under the lamp.")),
+                told_to(&["Maren"], narration("Four nights stand empty.")),
+            ],
+        ),
+        (
+            "Ilse",
+            vec![
+                told_in(TOLL_HOUSE, narration("A chair creaks as she settles.")),
+                told_to(&["Ilse"], narration("Ten marks are promised here.")),
+            ],
+        ),
+    ];
+    for (pc, parts) in resolves {
+        acts(&mut gm, "narrate_outcome", outcome(1, pc, &parts));
+    }
+    acts(&mut gm, "open_beat", json!({"beat": 2, "parts": []}));
+    owner.sees("Needs your response: Your say in beat 2");
+    for agent in [&mut garrow, &mut maren, &mut gm] {
+        acts(agent, "get_context", json!({}));
+    }
+    let console = owner.everything();
+    owner.leaves();
+
+    // It is prepared with what one character senses beyond the ordinary, and its GM is given
+    // the two places by the names they are played under.
+    assert!(
+        prepared.contains("is written for 1 of the 3 PCs."),
+        "{prepared}"
+    );
+    for place in [TOLL_HOUSE, BELL_TOWER] {
+        assert!(preparation[0].contains(place), "{place:?}: {preparation:?}");
+    }
+    for note in &preparation {
+        assert!(gm_context.contains(note), "{note:?} in:\n{gm_context}");
+    }
+    // The party is apart from its first beat, as each of its players is shown.
+    for (seat, shown, elsewhere) in [
+        (
+            "garrow",
+            &garrow_context,
+            "Elsewhere: Ilse Varrow and Maren Esk.",
+        ),
+        ("maren", &maren_context, "Elsewhere: Garrow Teague."),
+        ("ilse", &console, "Elsewhere: Garrow Teague."),
+    ] {
+        assert!(
+            shown.contains(elsewhere),
+            "{elsewhere:?} for {seat}:\n{shown}"
+        );
+    }
+    assert!(garrow_context.contains("Where you are: In the bell tower."));
+    assert!(maren_context.contains("Where you are: In the toll house."));
+    // Each player is told what their own character perceives, and the GM everything.
+    let [garrow_sent, gm_sent, maren_sent] = files.each_ref().map(|file| sent_to(file));
+    let seats = [
+        ("ilse", &console),
+        ("garrow", &garrow_sent),
+        ("maren", &maren_sent),
+        ("gm", &gm_sent),
+    ];
+    for (words, readers) in [
+        ("two chairs by the fire", vec!["ilse", "maren"]),
+        ("high up, and one raised hand", vec!["maren"]),
+        ("sways over the broken ladder", vec!["garrow"]),
+        ("Who is up there", vec!["garrow"]),
+        ("Climb as far as the ladder holds", vec!["garrow"]),
+        ("May I see your figures", vec!["ilse", "maren"]),
+        ("Turn the toll book to the lamp", vec!["ilse", "maren"]),
+        ("Sit down with my back to the lamp", vec!["ilse", "maren"]),
+        ("Slit the seal and look inside", vec!["ilse"]),
+        ("Softly, or he hears us", vec!["garrow"]),
+        ("pages turn under the lamp", vec!["ilse", "maren"]),
+        ("Four nights stand empty", vec!["maren"]),
+        ("chair creaks as she settles", vec!["ilse", "maren"]),
+        ("Ten marks are promised here", vec!["ilse"]),
+    ] {
+        for (seat, told) in seats {
+            assert_eq!(
+                told.contains(words),
+                seat == "gm" || readers.contains(&seat),
+                "{words:?} for {seat}:\n{told}"
+            );
+        }
+    }
+    // What the scene writes for one seat reaches no other: the GM's notes and fact and what a
+    // character senses, and Ilse's reason to keep something from the companion beside her.
+    let mut written: Vec<(&str, &str)> = preparation.iter().map(|note| ("gm", *note)).collect();
+    for secret in apart["secrets"].as_array().unwrap() {
+        let holder = secret["holder"].as_str().unwrap();
+        written.push((holder, secret["fact"].as_str().unwrap()));
+    }
+    assert!(written.iter().any(|(holder, _)| *holder == "ilse"));
+    let senses = sensed(&apart);
+    assert_eq!(senses.len(), 1, "One character senses more than the others");
+    written.push(("gm", senses[0].1.as_str()));
+    for (holder, text) in written {
+        // The GM may tell what a player's character knows from the start in its own notes.
+        for (seat, told) in seats {
+            if seat == "gm" && holder != "gm" {
+                continue;
+            }
+            assert_eq!(
+                quotes(told, text),
+                seat == holder,
+                "{text:?} for {seat}:\n{told}"
+            );
+        }
+    }
+    // Nothing the scene writes makes a seat fail the inspection that would stop a live run.
+    for file in &files {
+        let (passed, report) = inspect(file);
+        assert!(passed, "{report}");
+    }
 }
 
 #[test]
