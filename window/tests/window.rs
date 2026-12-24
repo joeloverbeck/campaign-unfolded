@@ -4246,6 +4246,45 @@ fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_chan
 }
 
 #[test]
+fn each_field_of_the_say_keeps_its_caret_as_the_window_s_look_and_size_change() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // In the smallest window a larger text folds the sitting panel, which is then opened and
+    // shut again for each change.
+    let looks = ["theme-light", "text-larger", "theme-dark", "text-smaller"];
+    let screens = ["F11", "F11"];
+    for (size, changes) in [
+        ("1280x720", looks.to_vec()),
+        ("1920x1080", [&screens[..], &looks].concat()),
+    ] {
+        let moment = Moment::opening(size);
+        let seat = &moment.seat;
+        composer_has(seat, "say");
+        seat.presses_in_composer(ATTEMPT);
+        for (field, part) in [
+            (WORDS, "words"),
+            (ATTEMPT_WORDS, "attempt"),
+            (HIDDEN_WORDS, "hidden"),
+        ] {
+            seat.presses_in_composer(field);
+            seat.types(field, "wheel");
+            seat.keys("Home");
+            let mut text = String::new();
+            for change in &changes {
+                seat.changes(change);
+                seat.types_on("lied ");
+                text.push_str("lied ");
+                let composer = seat.composer();
+                let across = format!("{part}, {change} at {size}");
+                assert_eq!(composer["focus"], field, "{across}");
+                assert_eq!(composer[part], format!("{text}wheel"), "{across}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_note_has_its_caret_back_where_it_was_after_the_look_or_the_size_changes_under_a_selection() {
     let _one = ONE_WINDOW
         .lock()

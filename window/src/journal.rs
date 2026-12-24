@@ -827,10 +827,16 @@ impl InPage<'_, '_> {
     }
 }
 
-/// Pressing a control that changes how the window looks leaves focus in the journal, if it is
-/// there: the owner writes on in their note.
-pub fn keeps_focus_in_page(mut acquire: On<AcquireFocus>, focus: Res<InputFocus>, in_page: InPage) {
-    if in_page.holds(&focus) {
+/// Pressing a control that changes how the window looks leaves focus in the journal and in the
+/// composer's fields, if it is there: the owner writes on in their note, or in the same part of
+/// their say. What they wrote for the GM alone must not go on in the words that others hear.
+pub fn keeps_focus_in_writing(
+    mut acquire: On<AcquireFocus>,
+    focus: Res<InputFocus>,
+    in_page: InPage,
+    typed: Query<(), With<crate::composer::Typed>>,
+) {
+    if in_page.holds(&focus) || focus.get().is_some_and(|entity| typed.contains(entity)) {
         acquire.propagate(false);
     }
 }
