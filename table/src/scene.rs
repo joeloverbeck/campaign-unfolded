@@ -150,8 +150,8 @@ pub enum Moves {
         first: &'static str,
         steps: &'static [Step],
     },
-    /// In beats of free play, with no decisions: the GM opens each beat, each PC
-    /// has one say, wherever they are, and the GM resolves what they attempted. `preparation` is the GM's,
+    /// In beats of free play, with no decisions: the GM opens each beat, each PC has one say,
+    /// wherever they are, and the GM resolves what they attempted. `preparation` is the GM's,
     /// for its seat alone, and so are the `senses` written for some of the PCs.
     Beats {
         preparation: &'static [&'static str],

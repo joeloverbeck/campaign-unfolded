@@ -15,8 +15,9 @@
 //! **Places.** Each entry stands in the place it belongs to, and a passage told to characters
 //! by name in each place where one of them was: the place it was told in, also when the opening
 //! that tells it has them go on from there. Who is where as a beat opens is as the window has it,
-//! after the whole of what the GM opened it with. Whoever is in a place perceived what stands there, unless a mark before it names who did: the readers the table recorded, never worked
-//! out again. A beat from before places has no headings for them.
+//! after the whole of what the GM opened it with. Whoever is in a place perceived what stands
+//! there, unless a mark before it names who did: the readers the table recorded, never worked out
+//! again. A beat from before places has no headings for them.
 
 use crate::beats::Stage;
 use crate::check::Check;
