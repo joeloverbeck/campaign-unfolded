@@ -2,7 +2,8 @@
 //! stream from top to bottom, the words for what the table waits for, and the notice of a
 //! scene that has ended, a sitting that has stopped or a seat the window no longer plays.
 //! In a sitting, the rail also shows each seat that is not at the table: arriving, empty,
-//! or on its way back, as the table tells the owner's window alone. It is the window's
+//! or on its way back, as the table tells the owner's window alone. The card of a companion
+//! elsewhere says that and nothing more, so the sitting panel alone names their seat. It is the window's
 //! report to an agent seat as well as what it draws, so the two cannot
 //! differ.
 
@@ -41,9 +42,14 @@ impl Who {
 /// One thing the stream shows, from top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    /// The rule across the stream where a beat opens: its number, and the place the window's PC
-    /// was in, if the GM had named one.
-    Beat(u64, Option<String>),
+    /// The rule across the stream where a beat opens.
+    Beat {
+        number: u64,
+        /// The place the window's PC was in, if the GM had named one.
+        place: Option<String>,
+        /// Whether it opened with nothing new for them, which [`QUIET`] says under the rule.
+        quiet: bool,
+    },
     Line(Line),
 }
 
@@ -81,8 +87,20 @@ pub struct Card {
     pub you: bool,
     pub status: String,
     pub mark: Mark,
-    /// In a sitting, where the seat stands while it is not at the table.
+    /// Whether it is a companion who, as the window's PC believes, is elsewhere: the card says
+    /// that and nothing more.
+    pub elsewhere: bool,
+    /// In a sitting, where the seat stands while it is not at the table: nothing for a
+    /// companion elsewhere, whose seat the sitting panel alone names.
     pub away: Option<Presence>,
+}
+
+/// A seat that is not at the table, as the sitting panel names it, wherever its character is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaySeat {
+    pub name: String,
+    pub who: Who,
+    pub stands: Presence,
 }
 
 /// The words for where a seat stands while it is not at the table, the one source of the
@@ -255,6 +273,16 @@ impl Shown {
         !view.ended && beat.said(&view.pc) == Some(false)
     }
 
+    /// Whether the table asks the PC the window plays for something: their say, an answer to
+    /// the GM about their attempt, or the choice at a check.
+    pub fn asks_the_owner(&self) -> bool {
+        self.gone.is_none()
+            && self
+                .view
+                .as_ref()
+                .is_some_and(|view| view.pending.is_some() && !view.ended)
+    }
+
     /// The PC the window plays.
     pub fn plays(&self) -> &str {
         self.view.as_ref().map_or("", |view| view.pc.as_str())
@@ -337,19 +365,33 @@ impl Shown {
             .map(|seat| seat.standing)
     }
 
-    /// The seats that are not at the table, in the rail's order, as the rail shows them.
-    pub fn not_at_the_table(&self) -> Vec<Card> {
-        self.rail()
-            .into_iter()
-            .filter(|card| card.away.is_some())
+    /// The seats that are not at the table, in the rail's order, wherever their characters are.
+    pub fn not_at_the_table(&self) -> Vec<AwaySeat> {
+        let pcs = self.pcs().into_iter().enumerate();
+        std::iter::once((GM.to_owned(), Who::Gm))
+            .chain(pcs.map(|(index, pc)| (pc, Who::Pc(index))))
+            .filter_map(|(name, who)| {
+                let stands = self.seat_away(&name, who)?;
+                Some(AwaySeat { name, who, stands })
+            })
             .collect()
+    }
+
+    /// Where the seat of `who`, whom the window names `name`, stands while it is not at the
+    /// table.
+    fn seat_away(&self, name: &str, who: Who) -> Option<Presence> {
+        self.away(if who == Who::Gm {
+            campaign_table::scene::GM_NAME
+        } else {
+            name
+        })
     }
 
     /// Whether a seat is missing, while the sitting goes on.
     pub fn missing(&self) -> bool {
-        self.rail()
+        self.not_at_the_table()
             .iter()
-            .any(|card| card.away.is_some_and(Presence::missing))
+            .any(|seat| seat.stands.missing())
     }
 
     /// The rail's seats: the GM, then each PC.
@@ -375,6 +417,7 @@ impl Shown {
                 None => String::new(),
             },
             mark: if first_waits { Mark::Owed } else { Mark::None },
+            elsewhere: false,
             away: None,
         };
         let pcs = self.pcs();
@@ -386,6 +429,7 @@ impl Shown {
             let asked = !gone && !over;
             let had = beat.filter(|_| asked).and_then(|beat| beat.said(pc));
             let (said, owed) = (had == Some(true), had == Some(false));
+            let elsewhere = index > 0 && elsewhere.contains(pc);
             cards.push(Card {
                 name: pc.clone(),
                 who: Who::Pc(index),
@@ -398,10 +442,10 @@ impl Shown {
                     "say owed".to_owned()
                 } else if said {
                     "has had their say".to_owned()
+                } else if elsewhere {
+                    "elsewhere".to_owned()
                 } else if over {
                     SCENE_ENDED.to_owned()
-                } else if elsewhere.contains(pc) {
-                    "elsewhere".to_owned()
                 } else {
                     String::new()
                 },
@@ -412,17 +456,14 @@ impl Shown {
                 } else {
                     Mark::None
                 },
+                elsewhere,
                 away: None,
             });
         }
-        // A seat that is not at the table shows where it stands in place of what it owes.
-        for card in &mut cards {
-            let away = if card.who == Who::Gm {
-                self.away(campaign_table::scene::GM_NAME)
-            } else {
-                self.away(&card.name)
-            };
-            let Some(away) = away else {
+        // A seat that is not at the table shows where it stands in place of what it owes. That
+        // of a companion elsewhere is the sitting panel's alone to name.
+        for card in cards.iter_mut().filter(|card| !card.elsewhere) {
+            let Some(away) = self.seat_away(&card.name, card.who) else {
                 continue;
             };
             card.away = Some(away);
@@ -444,8 +485,13 @@ impl Shown {
         let pcs = self.pcs();
         view.history
             .iter()
-            .map(|entry| match entry.kind {
-                Kind::Opening => Item::Beat(entry.beat.unwrap_or_default(), entry.place.clone()),
+            .enumerate()
+            .map(|(index, entry)| match entry.kind {
+                Kind::Opening => Item::Beat {
+                    number: entry.beat.unwrap_or_default(),
+                    place: entry.place.clone(),
+                    quiet: opens_quietly(&view.pc, &view.history, index),
+                },
                 _ => Item::Line(self.line(&pcs, entry)),
             })
             .collect()
@@ -763,9 +809,19 @@ impl Shown {
             .stream()
             .into_iter()
             .map(|item| match item {
-                Item::Beat(number, None) => json!({"rule": format!("Beat {number}")}),
-                Item::Beat(number, Some(place)) => {
-                    json!({"rule": format!("Beat {number}"), "place": shown(&place)})
+                Item::Beat {
+                    number,
+                    place,
+                    quiet,
+                } => {
+                    let mut rule = json!({"rule": format!("Beat {number}")});
+                    if let Some(place) = place {
+                        rule["place"] = json!(shown(&place));
+                    }
+                    if quiet {
+                        rule["quiet"] = json!(QUIET);
+                    }
+                    rule
                 }
                 Item::Line(line) => json!({
                     "speaker": shown(&line.speaker), "shape": line.who.shape(),
@@ -828,8 +884,39 @@ pub(crate) fn first_name(pc: &str) -> &str {
     pc.split_whitespace().next().unwrap_or(pc)
 }
 
-/// The status of every seat once the scene has ended, as the study of that moment draws it.
+/// The status of the seats once the scene has ended, as the study of that moment draws it, but
+/// for a companion elsewhere, who stays so.
 const SCENE_ENDED: &str = "scene ended";
+
+/// What stands under the rule of a beat that opened with nothing new for the window's PC.
+pub const QUIET: &str = "Nothing changes where you are.";
+
+/// Whether the beat that opens at `opening` in `history` brought the PC `pc` nothing new. The
+/// GM's passages for them, if there are any, follow the opening at once. One who finds
+/// themselves in another place without a word of it since their say has something new: the
+/// place. A beat with no named place is from before places, and reads as it did.
+fn opens_quietly(pc: &str, history: &[Entry], opening: usize) -> bool {
+    let told = |entry: &Entry| matches!(entry.kind, Kind::Narration | Kind::Speech);
+    let Some(place) = &history[opening].place else {
+        return false;
+    };
+    if history.get(opening + 1).is_some_and(told) {
+        return false;
+    }
+    let before = || history[..opening].iter().rev();
+    let last = before().find(|entry| entry.kind == Kind::Opening);
+    let went = last
+        .and_then(|last| last.place.as_ref())
+        .is_some_and(|last| last != place);
+    let own_say = |entry: &Entry| {
+        entry.speaker.as_deref() == Some(pc)
+            && matches!(
+                entry.kind,
+                Kind::Words | Kind::Whisper | Kind::Attempt | Kind::Hidden | Kind::Pass
+            )
+    };
+    !went || before().take_while(|entry| !own_say(entry)).any(told)
+}
 
 /// Names in a list: `A`, `A and B`, `A, B and C`.
 pub fn listed(names: &[String]) -> String {
@@ -865,5 +952,53 @@ fn quoted(words: &str) -> String {
         words.to_owned()
     } else {
         format!("\u{201c}{words}\u{201d}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A history of Ilse's: a beat's opening in a place, or in none, a passage of the GM's, or
+    /// what somebody said or attempted.
+    fn history(entries: &[(&str, &str)]) -> Vec<Entry> {
+        let entry = |(what, of): &(&str, &str)| {
+            serde_json::from_value(match *what {
+                "opening" if of.is_empty() => json!({"text": "", "kind": "opening"}),
+                "opening" => json!({"text": "", "kind": "opening", "place": of}),
+                "narration" => json!({"text": of, "kind": "narration"}),
+                kind => json!({"speaker": of, "text": "", "kind": kind}),
+            })
+            .unwrap()
+        };
+        entries.iter().map(entry).collect()
+    }
+
+    #[test]
+    fn a_beat_opens_quietly_when_the_gm_tells_the_character_nothing_and_they_are_where_they_knew() {
+        let (yard, loft) = (("opening", "Yard"), ("opening", "Loft"));
+        let told = ("narration", "Straw falls.");
+        let (own, others) = (("pass", "Ilse"), ("words", "Garrow"));
+        for (entries, quiet) in [
+            // Nothing follows, or only what somebody says.
+            (vec![yard, told, own, yard], true),
+            (vec![yard, told, own, yard, others], true),
+            (vec![yard, told, own, yard, told], false),
+            // They went, and were told of it after their say, or never were.
+            (vec![yard, told, own, others, told, loft], true),
+            (vec![yard, told, own, others, loft], false),
+            // The beat before places does not say where they were.
+            (vec![("opening", ""), told, own, yard], true),
+            // A beat from before places reads as it did.
+            (vec![yard, told, own, ("opening", "")], false),
+            (vec![("opening", ""), told, own, ("opening", "")], false),
+        ] {
+            let history = history(&entries);
+            let mut openings = history.iter().enumerate().rev();
+            let (last, _) = openings
+                .find(|(_, entry)| entry.kind == Kind::Opening)
+                .unwrap();
+            assert_eq!(opens_quietly("Ilse", &history, last), quiet, "{entries:?}");
+        }
     }
 }
