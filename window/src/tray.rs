@@ -24,7 +24,7 @@ use crate::composer::Named;
 use crate::draw::{Drawing, Viewport, named};
 use crate::faces::{NAMES, SPOKEN, Set, TABLE};
 use crate::reading::{Entry, Reading};
-use crate::shown::{Rolled, Shown, State, Who, first_name, kind_name};
+use crate::shown::{Rolled, Shown, State, Who, first_name};
 use crate::table::Table;
 use crate::theme::{DARK, tray};
 use bevy::input_focus::InputFocus;
@@ -698,7 +698,7 @@ pub fn report(world: &World, report: &mut Value) {
         let Some(item) = stream.get_mut(check.check) else {
             continue;
         };
-        debug_assert_eq!(item["kind"], kind_name(Kind::Check));
+        debug_assert_eq!(item["kind"], Kind::Check.name());
         let seconds = rolling.seconds(check.check, now);
         let motion = seconds.and_then(Motion::at);
         let (dice, total, result_shown) = match (check.rolled, seconds) {
@@ -1409,7 +1409,7 @@ mod tests {
         world.insert_resource(Time::<()>::default());
         let kinds = [Kind::Attempt, Kind::Check, Kind::Roll];
         let mut report = json!({
-            "stream": kinds.map(|kind| json!({"kind": kind_name(kind)})),
+            "stream": kinds.map(|kind| json!({"kind": kind.name()})),
         });
         super::report(&world, &mut report);
         report["stream"][1]["tray"].clone()

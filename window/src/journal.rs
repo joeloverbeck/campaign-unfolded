@@ -40,8 +40,8 @@ use crate::look::Look;
 use crate::reading::{Entry, Reading};
 use crate::selection::Selection;
 use crate::shown::{
-    BETWEEN, BETWEEN_YOU, GM, Item, Shown, Sign, State, TOLD_THE_GM, Who, decapitalized,
-    first_name, is_gm, kind_name, listed, only_these_notice,
+    BETWEEN_YOU, GM, Item, Shown, Sign, State, TOLD_THE_GM, Who, decapitalized, first_name, is_gm,
+    listed,
 };
 use crate::sitting::{RIBBON, Sides, TOP, board};
 use bevy::input::mouse::MouseScrollUnit;
@@ -55,7 +55,7 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextLayoutInfo};
 use bevy::ui_widgets::{Activate, Button as Pressable, TextInput};
 use bevy::window::{PrimaryWindow, RequestRedraw};
-use campaign_table::Kind;
+use campaign_table::{Kind, noticed_by};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -139,6 +139,9 @@ pub struct Source {
     /// For a passage that not everyone beside the character notices, who else does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noticed_with: Option<Vec<String>>,
+    /// For such a passage kept while the character hid, that not everyone there notices it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_noticed_by_all: bool,
     /// For what was heard from another place, where from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heard_from: Option<String>,
@@ -179,8 +182,8 @@ impl Note {
     /// there did.
     pub fn privately(&self) -> Option<String> {
         let source = self.kept.as_ref()?;
-        if let Some(others) = &source.noticed_with {
-            return Some(decapitalized(&only_these_notice(others)));
+        if let Some(mark) = noticed_by(source.noticed_with.as_deref(), source.not_noticed_by_all) {
+            return Some(decapitalized(&mark));
         }
         let with = source.private.as_ref()?;
         let gm = "the GM";
@@ -189,23 +192,18 @@ impl Note {
             .filter(|name| name.as_str() != gm)
             .cloned()
             .collect();
-        let kind = |kinds: &[Kind]| kinds.iter().any(|kind| source.kind == kind_name(*kind));
+        let kind = Kind::named(&source.kind);
         let placed = source.place.is_some();
-        Some(if placed && kind(&BETWEEN) {
-            decapitalized(BETWEEN_YOU)
-        } else if !others.is_empty() {
-            let how = if kind(&[Kind::Whisper]) {
-                "whispered"
-            } else {
-                "privately"
-            };
-            format!("{how} to {}", listed(&others))
-        } else if kind(&[Kind::Hidden]) || placed && kind(&[Kind::Pass]) {
-            decapitalized(TOLD_THE_GM)
-        } else if placed && kind(&[Kind::Roll]) {
-            decapitalized(crate::tray::ONLY_YOU_SEE)
-        } else {
-            format!("privately to {gm}")
+        Some(match kind {
+            Some(Kind::Hidden) => decapitalized(TOLD_THE_GM),
+            Some(Kind::Pass) if placed => decapitalized(TOLD_THE_GM),
+            Some(Kind::Roll) if placed => decapitalized(crate::tray::ONLY_YOU_SEE),
+            Some(kind) if placed && kind.between() => decapitalized(BETWEEN_YOU),
+            Some(Kind::Whisper) if !others.is_empty() => {
+                format!("whispered to {}", listed(&others))
+            }
+            _ if !others.is_empty() => format!("privately to {}", listed(&others)),
+            _ => format!("privately to {gm}"),
         })
     }
 
@@ -460,10 +458,11 @@ impl Journal {
             kept: Some(Source {
                 entry: index,
                 speaker: line.speaker.clone(),
-                kind: kind_name(line.kind).to_owned(),
+                kind: line.kind.name().to_owned(),
                 beat: entry.and_then(|entry| entry.beat),
                 private,
                 noticed_with: entry.and_then(|entry| entry.noticed_with.clone()),
+                not_noticed_by_all: entry.is_some_and(|entry| entry.not_noticed_by_all),
                 heard_from: entry.and_then(|entry| entry.heard_from.clone()),
                 whispers_to: entry
                     .filter(|entry| entry.kind == Kind::Whispering)
@@ -2089,6 +2088,7 @@ mod tests {
                 beat: Some(beat),
                 private: private.map(|names| names.iter().map(|name| (*name).to_owned()).collect()),
                 noticed_with: None,
+                not_noticed_by_all: false,
                 heard_from: None,
                 whispers_to: None,
                 place: None,
@@ -2596,7 +2596,7 @@ mod tests {
             ("pass", "only the GM is told"),
             ("question", "between you and the GM"),
             ("roll", "only you and the GM see this roll"),
-            ("withdrawal", "privately to the GM"),
+            ("withdrawal", "between you and the GM"),
         ] {
             assert_eq!(
                 with(kind, "Ilse Varrow", &the_gm),
@@ -2604,11 +2604,15 @@ mod tests {
                 "{kind}"
             );
         }
-        // The table says of an answer whom it is for, and not who gives it.
+        // The table says of an answer or a check whom it is for, and not who gives it.
         let to_you = |source: &mut Source| source.private = Some(vec!["you".to_owned()]);
+        for kind in ["answer", "clarification", "check"] {
+            let label = (words("between you and the GM"), None);
+            assert_eq!(with(kind, GM, &to_you), label, "{kind}");
+        }
         assert_eq!(
-            with("answer", GM, &to_you),
-            (words("between you and the GM"), None)
+            with("narration", GM, &|it| it.not_noticed_by_all = true),
+            (words("not everyone here notices this"), None)
         );
         // A beat from before places: the label it had.
         for kind in ["pass", "question"] {

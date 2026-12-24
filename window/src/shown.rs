@@ -3,14 +3,13 @@
 //! scene that has ended, a sitting that has stopped or a seat the window no longer plays.
 //! In a sitting, the rail also shows each seat that is not at the table: arriving, empty,
 //! or on its way back, as the table tells the owner's window alone. The card of a companion
-//! elsewhere says that and nothing more, so the sitting panel alone names their seat. It is the window's
-//! report to an agent seat as well as what it draws, so the two cannot
-//! differ.
+//! elsewhere says that and nothing more, so the sitting panel alone names their seat. It is the
+//! window's report to an agent seat as well as what it draws, so the two cannot differ.
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
 use campaign_table::beats::{Attempted, PlayersBeat, Reply, both_parts};
-use campaign_table::{Entry, Kind, Presence, SeatPresence, View};
+use campaign_table::{Entry, Kind, Presence, SeatPresence, View, noticed_by};
 use serde_json::{Value, json};
 
 /// The GM, as the window names it.
@@ -47,7 +46,8 @@ pub enum Item {
         number: u64,
         /// The place the window's PC was in, if the GM had named one.
         place: Option<String>,
-        /// Whether it opened with nothing new for them, which [`QUIET`] says under the rule.
+        /// Whether it opened with nothing new for them, as the table says, which [`QUIET`] says
+        /// under the rule.
         quiet: bool,
     },
     Line(Box<Line>),
@@ -84,6 +84,9 @@ pub struct Stands {
     /// Whether it goes on what the entry before it began, and stands under that without a name
     /// of its own: the rest of a say, or the answer to the question.
     pub joins: bool,
+    /// For an answer that does not stand under its question, the words of that question: the
+    /// entry before it may be another.
+    pub asked: Option<String>,
     /// What the broken outline round it says, for what does not reach everyone there.
     pub frame: Option<String>,
     /// Whether it passes between the owner and the GM, in the frame of a question.
@@ -344,6 +347,11 @@ impl Shown {
         self.players_beat()?.place.as_deref()
     }
 
+    /// Whether the PC the window plays hides, as the GM said of them.
+    pub fn in_secret(&self) -> bool {
+        self.players_beat().is_some_and(|beat| beat.in_secret)
+    }
+
     /// How many entries the seat's history holds, once the table has sent its view: the
     /// stream shows one item for each.
     pub fn entries(&self) -> Option<usize> {
@@ -376,7 +384,7 @@ impl Shown {
 
     /// Whom the window shows `speaker` as, who said an entry of `kind`, as its report names it.
     pub fn whose_words(&self, speaker: &str, kind: &str) -> Who {
-        let kind = if kind == kind_name(Kind::Speech) {
+        let kind = if kind == Kind::Speech.name() {
             Kind::Speech
         } else {
             Kind::Words
@@ -550,7 +558,7 @@ impl Shown {
                     Item::Beat {
                         number: entry.beat.unwrap_or_default(),
                         place: entry.place.clone(),
-                        quiet: opens_quietly(&view.pc, &view.history, index),
+                        quiet: entry.unchanged,
                     }
                 }
                 _ => Item::Line(Box::new(self.line(
@@ -576,7 +584,7 @@ impl Shown {
             Kind::Narration => (
                 match &entry.heard_from {
                     Some(from) => format!("you hear, from {from}"),
-                    None if entry.noticed_with.is_some() => "narrates, to you".to_owned(),
+                    None if noticed(entry).is_some() => "narrates, to you".to_owned(),
                     None => "narrates".to_owned(),
                 },
                 noticed(entry),
@@ -709,7 +717,7 @@ impl Shown {
             .map(|to| self.sees(&speaker, entry.kind, to));
         // What came with the perspectives has one form, whichever beat it stands in.
         let perceived = entry.heard_from.is_some()
-            || entry.noticed_with.is_some()
+            || noticed(entry).is_some()
             || matches!(entry.kind, Kind::Whisper | Kind::Whispering | Kind::Hidden);
         let stands = if placed || perceived {
             stands(
@@ -735,6 +743,7 @@ impl Shown {
                 frame: sees.as_deref().map(only_these_see),
                 between: false,
                 labelled: true,
+                asked: None,
                 sign: None,
                 above: above(history, index),
             }
@@ -932,7 +941,7 @@ impl Shown {
                 }
                 Item::Line(line) => json!({
                     "speaker": shown(&line.speaker), "shape": line.who.shape(),
-                    "kind": kind_name(line.kind), "words": line.words,
+                    "kind": line.kind.name(), "words": line.words,
                     "label": line.label, "text": shown(&line.text),
                     "sees": line.sees,
                     "roll": line.roll.map(|roll| json!({"dice": roll.dice, "total": roll.total,
@@ -963,6 +972,7 @@ impl Stands {
             "name": shown(&self.name),
             "under": self.under.as_deref().map(shown),
             "joins": self.joins,
+            "asked": self.asked.as_deref().map(shown),
             "frame": self.frame.as_deref().map(shown),
             "sign": self.sign.map(|sign| match sign {
                 Sign::Heard => "heard",
@@ -974,14 +984,6 @@ impl Stands {
             }),
         })
     }
-}
-
-/// Whether an entry of `kind` is a part of a PC's say.
-fn part_of_a_say(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Words | Kind::Whisper | Kind::Whispering | Kind::Attempt | Kind::Hidden | Kind::Pass
-    )
 }
 
 /// How the entry at `index` of `history` stands, which `speaker` said, shown as `who`, whose kind
@@ -997,23 +999,20 @@ fn stands(
     let entry = &history[index];
     let own = entry.speaker.as_deref() == Some(pc);
     let before = index.checked_sub(1).map(|before| &history[before]);
+    let answers_own = entry.kind == Kind::Answer && entry.asker.as_deref() == Some(pc);
+    let asked = |question: &&Entry| {
+        answers_own && question.kind == Kind::Question && question.question == entry.question
+    };
     // The parts of one say stand next to each other, and so do a question and its answer unless
-    // something reached the PC between them.
+    // something stands between them: what reached the PC, or another question of theirs.
     let joins = before.is_some_and(|before| {
         before.beat == entry.beat
-            && match entry.kind {
-                Kind::Answer => {
-                    before.kind == Kind::Question
-                        && before.speaker == entry.asker
-                        && entry.asker.as_deref() == Some(pc)
-                }
-                kind => {
-                    part_of_a_say(kind)
-                        && part_of_a_say(before.kind)
-                        && before.speaker == entry.speaker
-                }
-            }
+            && (asked(&before)
+                || entry.kind.of_a_say()
+                    && before.kind.of_a_say()
+                    && before.speaker == entry.speaker)
     });
+    let question = history[..index].iter().rev().find(asked);
     let to = entry.to.as_deref().unwrap_or("someone");
     let under = match entry.kind {
         Kind::Speech if who == Who::Npc => {
@@ -1021,23 +1020,24 @@ fn stands(
             if let Some(from) = &entry.heard_from {
                 under = format!("heard from {from}, {under}");
             }
-            if entry.noticed_with.is_some() {
+            if noticed(entry).is_some() {
                 under.push_str(", to you");
             }
             Some(under)
         }
         Kind::Question if own => Some("a question, not a say".to_owned()),
-        Kind::Answer if entry.asker.as_deref() == Some(pc) => Some("answers you".to_owned()),
+        Kind::Answer if answers_own => Some("answers you".to_owned()),
         Kind::Whispering => Some(format!("whispers to {}", first_name(to))),
         Kind::Whisper if !own => Some(words.to_owned()),
-        kind if part_of_a_say(kind) => own.then(|| "you".to_owned()),
+        kind if kind.of_a_say() => own.then(|| "you".to_owned()),
         Kind::Outcome => None,
         _ => Some(words.to_owned()),
     };
     let private = sees.is_some_and(|sees| sees == ["you", "the GM"]);
-    let between = private && BETWEEN.contains(&entry.kind);
+    // A pass and a hidden part, which are of the PC's say, say so in words of their own.
+    let between = private && entry.kind.between() && !entry.kind.of_a_say();
     let frame = match entry.kind {
-        _ if entry.noticed_with.is_some() => noticed(entry),
+        kind if kind.passage() && noticed(entry).is_some() => noticed(entry),
         Kind::Whisper if own => Some(format!("Whispered to {}", first_name(to))),
         Kind::Whisper => Some("Only you hear this".to_owned()),
         // A visible part before it says that it is an attempt.
@@ -1058,6 +1058,7 @@ fn stands(
         },
         under,
         joins,
+        asked: question.filter(|_| !joins).map(|asked| quoted(&asked.text)),
         frame,
         between,
         labelled: entry.kind != Kind::Question && entry.reply != Some(Reply::CanTell),
@@ -1074,7 +1075,7 @@ fn stands(
 /// passage of an outcome. A passage that the table does not show as following the attempt is
 /// told apart from those before it that are, and one after it that does follow it says so again.
 fn above(history: &[Entry], index: usize) -> Option<Above> {
-    let passage = |entry: &&Entry| matches!(entry.kind, Kind::Narration | Kind::Speech);
+    let passage = |entry: &&Entry| entry.kind.passage();
     let entry = history.get(index).filter(passage)?;
     let before = history.get(index.checked_sub(1)?).filter(passage)?;
     match (&before.resolves, &entry.resolves) {
@@ -1092,14 +1093,7 @@ fn what_follows(pc: &str) -> String {
 /// What stands round what goes from the window's PC to the GM and to nobody else.
 pub(crate) const TOLD_THE_GM: &str = "Only the GM is told";
 
-/// What passes between a player and the GM about what their character does and knows, and the
-/// words round it.
-pub(crate) const BETWEEN: [Kind; 4] = [
-    Kind::Question,
-    Kind::Answer,
-    Kind::Clarification,
-    Kind::Clarified,
-];
+/// The words round what passes between a player and the GM ([`Kind::between`]).
 pub(crate) const BETWEEN_YOU: &str = "Between you and the GM";
 
 /// The words round what `sees` alone see.
@@ -1113,33 +1107,6 @@ pub(crate) fn decapitalized(words: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_lowercase().chain(chars).collect()
     })
-}
-
-/// The kind's name in the report.
-pub fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Said => "said",
-        Kind::Opening => "opening",
-        Kind::Narration => "narration",
-        Kind::Speech => "speech",
-        Kind::Words => "words",
-        Kind::Whisper => "whisper",
-        Kind::Whispering => "whispering",
-        Kind::Attempt => "attempt",
-        Kind::Hidden => "hidden",
-        Kind::Pass => "pass",
-        Kind::Outcome => "outcome",
-        Kind::Question => "question",
-        Kind::Answer => "answer",
-        Kind::Clarification => "clarification",
-        Kind::Clarified => "clarified",
-        Kind::Withdrawal => "withdrawal",
-        Kind::Check => "check",
-        Kind::Roll => "roll",
-        Kind::Goes => "goes",
-        Kind::Hides => "hides",
-        Kind::Notices => "notices",
-    }
 }
 
 pub(crate) fn is_gm(name: &str) -> bool {
@@ -1158,33 +1125,6 @@ const SCENE_ENDED: &str = "scene ended";
 /// What stands under the rule of a beat that opened with nothing new for the window's PC.
 pub const QUIET: &str = "Nothing changes where you are.";
 
-/// Whether the beat that opens at `opening` in `history` brought the PC `pc` nothing new. The
-/// GM's passages for them, if there are any, follow the opening at once. One who finds
-/// themselves in another place without a word of it since their say has something new: the
-/// place. A beat with no named place is from before places, and reads as it did.
-fn opens_quietly(pc: &str, history: &[Entry], opening: usize) -> bool {
-    let told = |entry: &Entry| matches!(entry.kind, Kind::Narration | Kind::Speech);
-    let Some(place) = &history[opening].place else {
-        return false;
-    };
-    if history.get(opening + 1).is_some_and(told) {
-        return false;
-    }
-    let before = || history[..opening].iter().rev();
-    let last = before().find(|entry| entry.kind == Kind::Opening);
-    let went = last
-        .and_then(|last| last.place.as_ref())
-        .is_some_and(|last| last != place);
-    let own_say = |entry: &Entry| {
-        entry.speaker.as_deref() == Some(pc)
-            && matches!(
-                entry.kind,
-                Kind::Words | Kind::Whisper | Kind::Attempt | Kind::Hidden | Kind::Pass
-            )
-    };
-    !went || before().take_while(|entry| !own_say(entry)).any(told)
-}
-
 /// Names in a list: `A`, `A and B`, `A, B and C`.
 pub fn listed(names: &[String]) -> String {
     match names {
@@ -1196,13 +1136,7 @@ pub fn listed(names: &[String]) -> String {
 
 /// The table's label over a passage that not every companion beside the window's PC notices.
 fn noticed(entry: &Entry) -> Option<String> {
-    entry.noticed_with.as_deref().map(only_these_notice)
-}
-
-/// The words round what the window's PC notices and, beside them, `others` alone.
-pub(crate) fn only_these_notice(others: &[String]) -> String {
-    let who = [&["you".to_owned()], others].concat();
-    format!("Only {} notice this", listed(&who))
+    noticed_by(entry.noticed_with.as_deref(), entry.not_noticed_by_all)
 }
 
 fn difficulty(difficulty: campaign_table::check::Difficulty) -> &'static str {
@@ -1231,25 +1165,23 @@ mod tests {
     use super::*;
     use crate::table::Heard;
 
-    /// A history of Ilse's: a beat's opening in a place, or in none, a passage of the GM's, or
-    /// what somebody said or attempted.
-    fn history(entries: &[(&str, &str)]) -> Vec<Entry> {
-        let entry = |(what, of): &(&str, &str)| {
-            serde_json::from_value(match *what {
-                "opening" if of.is_empty() => json!({"text": "", "kind": "opening"}),
-                "opening" => json!({"text": "", "kind": "opening", "place": of}),
-                "narration" => json!({"text": of, "kind": "narration"}),
-                kind => json!({"speaker": of, "text": "", "kind": kind}),
-            })
-            .unwrap()
-        };
-        entries.iter().map(entry).collect()
-    }
-
     /// How each entry of `history`, each its fields but for the beat it belongs to, stands in
     /// Ilse's stream: the name, what stands under it, whether it joins the entry before it, its
     /// frame, its mark and what is above it. A beat's rule is not among them.
     fn standing(history: &[Value]) -> Vec<Value> {
+        let stream = reported(history).into_iter();
+        stream
+            .map(|item| {
+                let stands = &item["stands"];
+                let fields = ["name", "under", "joins", "frame", "sign", "above"];
+                json!(fields.map(|field| &stands[field]))
+            })
+            .collect()
+    }
+
+    /// Each entry of `history`, its fields but for the beat it belongs to, as Ilse's window
+    /// reports it. A beat's rule is not among them.
+    fn reported(history: &[Value]) -> Vec<Value> {
         let mut beat = 0;
         let entries: Vec<Value> = history
             .iter()
@@ -1279,11 +1211,7 @@ mod tests {
         let stream = report["stream"].as_array().unwrap().iter();
         stream
             .filter(|item| item["rule"].is_null())
-            .map(|item| {
-                let stands = &item["stands"];
-                let fields = ["name", "under", "joins", "frame", "sign", "above"];
-                json!(fields.map(|field| &stands[field]))
-            })
+            .cloned()
             .collect()
     }
 
@@ -1295,8 +1223,11 @@ mod tests {
     fn each_entry_stands_as_the_studies_draw_it() {
         let own_whisper = json!({"kind": "whisper", "speaker": ILSE, "to": MAREN});
         let own_hidden = json!({"kind": "hidden", "speaker": ILSE, "to": "the GM"});
-        let question = json!({"kind": "question", "speaker": ILSE, "to": "the GM"});
-        let answer = json!({"kind": "answer", "asker": ILSE, "to": "you", "reply": "can_tell"});
+        let question = |number: u64| json!({"kind": "question", "speaker": ILSE, "to": "the GM", "question": number});
+        let answer = |number: u64| {
+            json!({"kind": "answer", "asker": ILSE, "to": "you", "reply": "can_tell",
+                "question": number})
+        };
         let history = [
             json!({"kind": "opening", "place": "At the landing"}),
             json!({"kind": "narration"}),
@@ -1310,12 +1241,12 @@ mod tests {
             json!({"kind": "attempt", "speaker": GARROW}),
             json!({"kind": "whispering", "speaker": MAREN, "to": GARROW}),
             json!({"kind": "attempt", "speaker": MAREN}),
-            question.clone(),
-            answer.clone(),
-            question,
+            question(1),
+            answer(1),
+            question(2),
             // Something reaches her before the answer.
             json!({"kind": "narration"}),
-            answer,
+            answer(2),
             // Her says: one of all its parts, one with a hidden part alone, and one that passes.
             own_whisper,
             json!({"kind": "attempt", "speaker": ILSE}),
@@ -1453,31 +1384,87 @@ mod tests {
         );
     }
 
+    /// What is asked and answered in `history`, each entry with the number of the question and
+    /// its words: whether each answer stands under the entry before it, and the question it is
+    /// shown with when it does not.
+    fn answers(history: &[(&str, u64, &str)]) -> Vec<Value> {
+        let history: Vec<Value> = history
+            .iter()
+            .map(|(kind, number, text)| match *kind {
+                "question" => json!({"kind": kind, "speaker": ILSE, "to": "the GM",
+                    "question": number, "text": text}),
+                _ => json!({"kind": kind, "asker": ILSE, "to": "you", "reply": "can_tell",
+                    "question": number, "text": text}),
+            })
+            .collect();
+        let opening = json!({"kind": "opening", "place": "At the landing"});
+        let mut stream = reported(&[vec![opening], history].concat());
+        stream.retain(|item| item["kind"] == "answer");
+        stream
+            .iter()
+            .map(|item| {
+                json!([
+                    item["text"],
+                    item["stands"]["joins"],
+                    item["stands"]["asked"]
+                ])
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_beat_opens_quietly_when_the_gm_tells_the_character_nothing_and_they_are_where_they_knew() {
-        let (yard, loft) = (("opening", "Yard"), ("opening", "Loft"));
-        let told = ("narration", "Straw falls.");
-        let (own, others) = (("pass", "Ilse"), ("words", "Garrow"));
-        for (entries, quiet) in [
-            // Nothing follows, or only what somebody says.
-            (vec![yard, told, own, yard], true),
-            (vec![yard, told, own, yard, others], true),
-            (vec![yard, told, own, yard, told], false),
-            // They went, and were told of it after their say, or never were.
-            (vec![yard, told, own, others, told, loft], true),
-            (vec![yard, told, own, others, loft], false),
-            // The beat before places does not say where they were.
-            (vec![("opening", ""), told, own, yard], true),
-            // A beat from before places reads as it did.
-            (vec![yard, told, own, ("opening", "")], false),
-            (vec![("opening", ""), told, own, ("opening", "")], false),
+    fn an_answer_stands_with_the_question_it_is_for_whichever_was_asked_last() {
+        let (late, cold) = (
+            ("question", 1, "Is it late?"),
+            ("question", 2, "Is it cold?"),
+        );
+        let (nine, freezing) = (("answer", 1, "Past nine."), ("answer", 2, "Freezing."));
+        assert_eq!(
+            answers(&[late, cold, nine, freezing]),
+            [
+                json!(["Past nine.", false, "\u{201c}Is it late?\u{201d}"]),
+                json!(["Freezing.", false, "\u{201c}Is it cold?\u{201d}"]),
+            ]
+        );
+        assert_eq!(
+            answers(&[late, cold, freezing, nine]),
+            [
+                json!(["Freezing.", true, null]),
+                json!(["Past nine.", false, "\u{201c}Is it late?\u{201d}"]),
+            ]
+        );
+        assert_eq!(
+            answers(&[late, nine, cold, freezing]),
+            [
+                json!(["Past nine.", true, null]),
+                json!(["Freezing.", true, null]),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_passes_between_the_owner_and_the_gm_is_framed_in_the_same_words() {
+        let own = json!({"speaker": ILSE, "to": "the GM"});
+        let the_gm_s = json!({"to": "you", "resolves": ILSE});
+        for (kind, mut entry) in [
+            ("question", own.clone()),
+            ("clarified", own.clone()),
+            ("withdrawal", own),
+            ("clarification", the_gm_s.clone()),
+            ("check", the_gm_s),
         ] {
-            let history = history(&entries);
-            let mut openings = history.iter().enumerate().rev();
-            let (last, _) = openings
-                .find(|(_, entry)| entry.kind == Kind::Opening)
-                .unwrap();
-            assert_eq!(opens_quietly("Ilse", &history, last), quiet, "{entries:?}");
+            entry["kind"] = json!(kind);
+            let history = [json!({"kind": "opening", "place": "At the landing"}), entry];
+            assert_eq!(standing(&history)[0][3], "Between you and the GM", "{kind}");
         }
+    }
+
+    #[test]
+    fn a_passage_for_one_in_hiding_says_only_that_not_everyone_there_notices_it() {
+        let history = [
+            json!({"kind": "opening", "place": "At the landing"}),
+            json!({"kind": "narration", "not_noticed_by_all": true}),
+        ];
+        assert_eq!(standing(&history)[0][3], "Not everyone here notices this");
     }
 }

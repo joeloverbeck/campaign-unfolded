@@ -1967,6 +1967,14 @@ fn a_companion_in_hiding_is_elsewhere_and_one_who_slipped_away_is_there_and_the_
     acts(&mut moment.gm, "open_beat", opening(4, &hidden));
     let hiding = shows("Ilse in hiding", rail(YARD, 4, [owed; 3]));
     assert_eq!(rules(&hiding)[3], json!(["Beat 4", YARD, null]));
+    // Neither what she is told nor the composer says who has noticed her, or that anybody has.
+    let stream = hiding["observation"]["stream"].as_array().unwrap();
+    assert_eq!(
+        stream.last().unwrap()["stands"]["frame"],
+        "Not everyone here notices this"
+    );
+    seat.presses_in_composer(ATTEMPT);
+    assert_eq!(whole_composer(seat)["sees"], "What can be seen of it");
     in_both_themes(seat, &moment.pictures, "your-own-character-in-hiding");
     for companion in [&mut moment.garrow, &mut moment.maren] {
         says(companion, 4, json!({"pass": true}));
@@ -2001,6 +2009,76 @@ fn a_companion_in_hiding_is_elsewhere_and_one_who_slipped_away_is_there_and_the_
         ])
     );
     in_both_themes(seat, &moment.pictures, "the-scene-has-ended-apart");
+}
+
+/// Two questions of Ilse's wait at once, and the GM answers the first first; then a companion
+/// leaves without a word to her, and the next beat brings her nothing.
+#[test]
+fn each_answer_is_shown_with_its_own_question_and_a_beat_in_which_a_companion_left_is_not_quiet() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::played("3072x1728", |owner, gm, _, _| {
+        let parts = [goes(&["Ilse", "Garrow", "Maren"], YARD), narration(MILL)];
+        acts(gm, "open_beat", opening(1, &parts));
+        owner.sees("Needs your response: Your say in beat 1");
+        for (number, question) in ["Is it late?", "Is the mule lame?"].iter().enumerate() {
+            owner.types(&format!("/ask {question}"));
+            owner.sees(&format!("You have asked {} of", number + 1));
+        }
+        for (number, words) in [(1, "Past nine."), (2, "Only tired.")] {
+            let answer = json!({"question": number, "kind": "can_tell", "words": words});
+            acts(gm, "answer_question", answer);
+        }
+    });
+    let seat = &moment.seat;
+    let shown = seat.until("both answers", |response| {
+        let stream = response["observation"]["stream"].as_array().unwrap().iter();
+        stream.filter(|item| item["kind"] == "answer").count() == 2
+    });
+    let stream = shown["observation"]["stream"].as_array().unwrap().iter();
+    let answers = stream.filter(|item| item["kind"] == "answer");
+    let answers: Vec<Value> = answers
+        .map(|item| {
+            json!([
+                item["text"],
+                item["stands"]["joins"],
+                item["stands"]["asked"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            json!(["Past nine.", false, "\u{201c}Is it late?\u{201d}"]),
+            json!(["Only tired.", false, "\u{201c}Is the mule lame?\u{201d}"]),
+        ]
+    );
+    in_both_themes(seat, &moment.pictures, "two-questions-answered-in-order");
+
+    let mut beat = |number: u64, parts: &[Value]| {
+        says(&mut moment.garrow, number - 1, json!({"pass": true}));
+        says(&mut moment.maren, number - 1, json!({"pass": true}));
+        let had = |response: &Value| {
+            let rail = response["observation"]["rail"].as_array().unwrap().iter();
+            let mut maren = rail.filter(|card| card["name"] == "Maren Esk");
+            maren.next().unwrap()["status"] == "has had their say"
+        };
+        seat.until("Maren's say", had);
+        seat.presses_in_composer(PASS);
+        seat.activates(SEND);
+        seat.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+        acts(&mut moment.gm, "open_beat", opening(number, parts));
+        let opened = seat.until("the next beat", |response| {
+            response["observation"]["beat"] == number
+        });
+        rules(&opened).last().unwrap().clone()
+    };
+    let leaves = [goes(&["Garrow"], "On the road")];
+    assert_eq!(beat(2, &leaves), json!(["Beat 2", YARD, null]));
+    assert_eq!(beat(3, &[]), json!(["Beat 3", YARD, NOTHING_CHANGES]));
 }
 
 /// Take the window's picture as `name` in the dark theme and in the light, and leave it

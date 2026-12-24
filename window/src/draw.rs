@@ -1456,6 +1456,11 @@ impl Drawing<'_> {
             return;
         }
         self.beside(parent, self.marks.answer.clone(), 13.0, |words| {
+            // Its question does not stand over it, and the one that does may be another.
+            if let Some(asked) = &line.stands.asked {
+                let asked = format!("You asked: {asked}");
+                self.text(words, SAID_QUIETLY, palette.soft, &asked);
+            }
             label(words);
             self.said(words, SAID.italic(), palette.ink, index, &line.text);
         });
