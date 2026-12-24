@@ -27,6 +27,7 @@ pub mod sitting;
 mod store;
 pub mod supervisor;
 mod table;
+pub mod transcript;
 pub mod waits;
 
 pub use clock::Clock;

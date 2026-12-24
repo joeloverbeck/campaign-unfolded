@@ -216,6 +216,21 @@ A detail that not everyone beside your character notices stands after `Only you 
 
 A table from before places opens as it was: everyone is together in no named place until the GM opens the next beat, which says where each character is.
 
+### Read the whole scene once it has ended
+
+The window shows only what your character perceives, also after the scene. To read all of it, end the scene, then ask in any terminal, with the window open or closed:
+
+```sh
+target/debug/campaign --transcript        # the table you opened last
+target/debug/campaign mill --transcript   # that table
+```
+
+It writes one Markdown document beside the table's store, `mill.transcript.md` for that table, prints where it is, and takes the place of an earlier one. Only you can read the file, and no seat is given it or told where it is.
+
+**It shows everything your character missed**, also what a later scene may turn on: whispers, the hidden parts of attempts, everyone's questions to the GM, and who hid, slipped away or was noticed. It goes beat by beat and place by place, and a passage that did not reach everyone in its place says who perceived it. A passage told to characters in two places stands in both. The GM's preparation, what each character knew at the start, who played whom and your journal are not in it. A scene from before places is written without them, with who was told each passage.
+
+While the scene goes on, also one you only left for now, the command refuses and writes nothing. The table's store stays as it is.
+
 ### Free play's report
 
 `target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, whispers and questions to the GM among them, each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.

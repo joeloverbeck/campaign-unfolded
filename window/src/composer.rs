@@ -1,9 +1,16 @@
 //! The composer, under the stream: where the owner has their say from the window, asks the
 //! GM and answers the GM. It has one form for each thing the seat can do now, from what the
-//! table asks of the seat. While the say is owed it takes the words, for everyone present
-//! or for one companion, and then an attempt or a pass, showing who will hear the words and
-//! that everyone will see the attempt, or only the GM be told of the pass; it cannot be sent
-//! until an attempt or a pass is chosen. For as long as the table takes a question, from a
+//! table asks of the seat. While the say is owed it takes the words, aloud or whispered to one
+//! companion who is there, and then an attempt or a pass. It names who will hear the words, as
+//! the PC believes it. An attempt has a field for what the companions there see and one for what
+//! only the GM is told, and needs one of them; with nobody there it has one field, for the GM
+//! alone. The say cannot be sent until an attempt or a pass is chosen.
+//!
+//! When a companion comes or goes, the draft is fitted to who is there ([`Say::fit`]): nothing
+//! written is lost, nothing written for the GM alone becomes visible to others, and a whisper
+//! whose companion has gone is held until the owner chooses again who it is for.
+//!
+//! For as long as the table takes a question, from a
 //! beat's opening until the next one opens, the owner can turn it to one, from every form,
 //! which only they and the GM will see. It shows how many of the seat's three questions in the
 //! beat it has asked. Ctrl+G turns it either way. When the GM asks about the seat's attempt, it
@@ -16,9 +23,11 @@
 //! The drafts are the window's alone: they reach the table only when sent, and are kept
 //! with their seat in the table's private data folder as they are typed, so arriving
 //! entries, turning to the other form, closing the window and opening it again leave each
-//! as it was. Only what the composer asks for is drawn again: arriving entries redraw the
-//! stream, never the fields typed into. Keys typed in the frame it is drawn again are typed
-//! into the field that has focus once it is: after Ctrl+G, the form it turned to. A note
+//! as it was. Only what the composer asks for is drawn again: entries redraw the stream, and the
+//! fields typed into only when they change who is there. A field drawn again keeps its caret.
+//! Keys typed in the frame it is drawn again are typed into the field that has focus once it is:
+//! after Ctrl+G, the form it turned to; once nobody is there to see an attempt, the field for
+//! the GM alone. Each field is as tall as its text, up to a few lines. A note
 //! being written in the journal keeps its focus and its keys while it is drawn again. What is
 //! typed after a question while it is on its way starts the next question once the table
 //! accepts it. Once an answer or a withdrawal is sent, the answer's field takes no keys
@@ -47,10 +56,13 @@ use std::time::Duration;
 /// The names the composer's controls go by, to an agent seat as in the report.
 pub const WORDS: &str = "composer:words";
 pub const ALOUD: &str = "composer:aloud";
-pub const PRIVATELY: &str = "composer:privately";
+pub const WHISPER: &str = "composer:whisper";
 pub const ATTEMPT: &str = "composer:attempt";
 pub const PASS: &str = "composer:pass";
+/// What the companions who are there see of the attempt.
 pub const ATTEMPT_WORDS: &str = "composer:attempt-words";
+/// What only the GM is told of it: with nobody there, the attempt's one field.
+pub const HIDDEN_WORDS: &str = "composer:hidden-words";
 /// The send control of whichever form shows: the say, the question or the answer.
 pub const SEND: &str = "composer:send";
 /// Turns the composer to a question, from any other form.
@@ -63,6 +75,9 @@ pub const WITHDRAW: &str = "composer:withdraw";
 
 /// What the composer says while words are to be whispered and nobody is chosen for them.
 const CHOOSE_WHOM: &str = "Choose whom you whisper to.";
+
+/// The most lines a field shows before its text scrolls in it.
+const LINES: f32 = 4.0;
 
 /// The name of the control that whispers the words to `companion`.
 pub fn to(companion: &str) -> String {
@@ -190,8 +205,50 @@ pub struct SayForm {
     pub beat: u64,
     /// Who hears the PC's words when they are said aloud.
     pub hearers: Vec<String>,
-    /// The companions the words can be whispered to.
+    /// The companions who are there, as the PC believes: the words can be whispered to one of
+    /// them, and they see the attempt.
     pub companions: Vec<String>,
+}
+
+impl SayForm {
+    /// Whether nobody is there but the GM's people: the attempt then has one field.
+    fn alone(&self) -> bool {
+        self.companions.is_empty()
+    }
+
+    /// The label of the field for what the companions there see, when somebody is there.
+    fn seen_label(&self) -> Option<String> {
+        let first: Vec<String> = self
+            .companions
+            .iter()
+            .map(|companion| first_name(companion).to_owned())
+            .collect();
+        match first.as_slice() {
+            [] => None,
+            [one] => Some(format!("What {one} sees you do")),
+            [_, _] => Some(format!("What {} see you do", listed(&first))),
+            _ => Some("What your companions here see you do".to_owned()),
+        }
+    }
+
+    /// The label of the field that only the GM is told.
+    fn told_label(&self) -> &'static str {
+        if self.alone() {
+            "What you attempt \u{b7} only the GM is told"
+        } else {
+            "Only the GM is told"
+        }
+    }
+}
+
+/// The companions who are there, as the PC the window plays believes, once the table has said:
+/// what a draft of its say is fitted to.
+fn companions(shown: &Shown) -> Option<Vec<String>> {
+    if shown.state() != State::Playing {
+        return None;
+    }
+    let hearers = &shown.view()?.hearers;
+    Some(hearers.iter().filter(|who| !is_gm(who)).cloned().collect())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -270,17 +327,11 @@ impl Form {
             });
         }
         if shown.owes_say() {
-            let companions = view
-                .hearers
-                .iter()
-                .filter(|hearer| !is_gm(hearer))
-                .cloned()
-                .collect();
             return Self::Say(SayForm {
                 pc,
                 beat: number,
                 hearers: view.hearers.clone(),
-                companions,
+                companions: companions(shown).unwrap_or_default(),
             });
         }
         if shown.awaits_roll() {
@@ -392,9 +443,9 @@ pub struct Composer {
     /// The question's draft as it was last sent: once the table accepts it, these words are
     /// taken off the front of the draft, and what was typed after them stays.
     question_sent: String,
-    /// The say's draft as it was last sent: once the table accepts it, the sent words and
-    /// attempt are taken off the front of the draft's words and attempt, and what was typed
-    /// after them stays.
+    /// The say's draft as it was last sent: once the table accepts it, the sent words and both
+    /// parts of the attempt are taken off the front of the draft's, and what was typed after
+    /// them stays.
     say_sent: Say,
     /// The table's words for why it refused what the window sent.
     refusal: Option<(Act, String)>,
@@ -402,8 +453,11 @@ pub struct Composer {
     trouble: Option<String>,
     /// The control to give focus in the next frame, whether that draws the composer again or not.
     focus_next: Option<String>,
-    /// How many drafts the table has taken, so a form that stays is drawn again empty.
-    spent: u64,
+    /// How often a draft has changed other than by typing, as when the table takes one, so a
+    /// form that stays is drawn again with what the draft now holds.
+    changed: u64,
+    /// Whether a field is still being made as tall as its text.
+    fitting: bool,
 }
 
 impl Composer {
@@ -427,7 +481,8 @@ impl Composer {
             refusal: None,
             trouble,
             focus_next: None,
-            spent: 0,
+            changed: 0,
+            fitting: false,
         }
     }
 
@@ -452,6 +507,7 @@ impl Composer {
                     sends_on_ctrl_enter,
                     switches_on_ctrl_g,
                     holds_answer,
+                    fit_fields,
                 )
                     .chain(),
             );
@@ -466,6 +522,24 @@ impl Composer {
     /// show what the table accepted.
     pub fn sending(&self) -> bool {
         self.sending.is_some()
+    }
+
+    /// Whether the composer still makes a field as tall as its text.
+    pub fn fitting(&self) -> bool {
+        self.fitting
+    }
+
+    /// Fit the say's draft to who is there now, as `shown` has it, whichever form shows. A say
+    /// on its way stays as it was sent until the table has answered and its view shows it.
+    fn fit(&mut self, shown: &Shown) {
+        let on_its_way = |sending: &Sending| sending.act == Act::Say;
+        if let Some(there) = companions(shown)
+            && !self.sending.as_ref().is_some_and(on_its_way)
+            && self.draft.fit(&there)
+        {
+            self.changed += 1;
+            self.keep();
+        }
     }
 
     /// Whether an answer or a withdrawal is on its way, or accepted and not yet shown: the
@@ -517,62 +591,80 @@ impl Composer {
         let first = first_name(&form.pc);
         match self.draft.choice {
             None => return Some("Choose an attempt or a pass.".to_owned()),
-            Some(Choice::Attempt) if self.draft.attempt.trim().is_empty() => {
+            Some(Choice::Attempt) if self.draft.whole().trim().is_empty() => {
                 return Some(format!("Say what {first} attempts."));
             }
             _ => {}
         }
-        if !self.draft.words.trim().is_empty() && self.draft.private && self.to(form).is_none() {
-            return Some(CHOOSE_WHOM.to_owned());
+        if self.nobody_to_whisper_to(form) {
+            return Some(self.lost(form).unwrap_or_else(|| CHOOSE_WHOM.to_owned()));
         }
         None
     }
 
-    /// The companion the words are for, when private and one of `form`'s.
+    /// Whether there are words to whisper and nobody who is there is chosen for them.
+    fn nobody_to_whisper_to(&self, form: &SayForm) -> bool {
+        !self.draft.words.trim().is_empty() && self.draft.whisper && self.to(form).is_none()
+    }
+
+    /// What the composer says of a whisper whose companion went, until the owner chooses again
+    /// who the words are for.
+    fn lost(&self, form: &SayForm) -> Option<String> {
+        let lost = self.draft.lost.as_ref().filter(|_| self.draft.whisper)?;
+        Some(if form.companions.contains(lost) {
+            format!("{lost} went and is back. Choose again who hears your words.")
+        } else {
+            format!("{lost} is no longer with you. Choose again who hears your words.")
+        })
+    }
+
+    /// The companion the words are whispered to, when one of `form`'s is chosen.
     fn to<'a>(&self, form: &'a SayForm) -> Option<&'a String> {
         let to = self.draft.to.as_ref()?;
         form.companions.iter().find(|companion| *companion == to)
     }
 
-    /// Who hears the words, as the composer says it before they are sent.
+    /// Who hears the words, as the composer's head says it before they are sent.
     pub fn hears(&self, form: &SayForm) -> String {
-        if !self.draft.private {
-            return format!("Heard by {}.", listed(&form.hearers));
+        if !self.draft.whisper {
+            return format!("heard by {}", listed(&form.hearers));
         }
         match self.to(form) {
-            Some(to) => format!("Heard by {to} and the GM alone."),
+            Some(to) => format!("heard by {to} and the GM alone"),
+            None if form.alone() => "Nobody is with you to whisper to.".to_owned(),
             None => CHOOSE_WHOM.to_owned(),
         }
     }
 
-    /// Who sees the attempt or the pass.
-    pub fn sees(&self, form: &SayForm) -> String {
-        match self.draft.choice {
-            Some(Choice::Pass) => {
-                format!("Only the GM is told that {} passes.", first_name(&form.pc))
-            }
-            _ if form.companions.is_empty() => "Only the GM sees the attempt.".to_owned(),
-            _ => "Everyone here sees the attempt.".to_owned(),
+    /// The two parts of the attempt as they are sent in `form`: with nobody there, the whole of
+    /// it for the GM alone, also if somebody unseen is there or has come since.
+    fn parts(&self, form: &SayForm) -> (Option<String>, Option<String>) {
+        let draft = &self.draft;
+        match draft.choice {
+            Some(Choice::Attempt) if form.alone() => (None, filled(&draft.whole())),
+            Some(Choice::Attempt) => (filled(&draft.attempt), filled(&draft.hidden)),
+            _ => (None, None),
         }
     }
 
     /// The request that has the say in `form`'s beat: the one a seat's `say` tool sends,
     /// keyed the same way, so the table takes a repeat as the same say.
     pub fn request(&self, form: &SayForm) -> Value {
-        let filled = |text: &str| (!text.trim().is_empty()).then(|| text.to_owned());
         let words = filled(&self.draft.words);
         let to = words
             .as_ref()
-            .and_then(|_| self.draft.private.then(|| self.to(form)).flatten())
+            .and_then(|_| self.draft.whisper.then(|| self.to(form)).flatten())
             .cloned();
-        let attempt = match self.draft.choice {
-            Some(Choice::Attempt) => filled(&self.draft.attempt),
-            _ => None,
-        };
+        let (attempt, hidden) = self.parts(form);
         let pass = self.draft.choice == Some(Choice::Pass);
         let mut arguments = serde_json::Map::new();
         arguments.insert("beat".to_owned(), json!(form.beat));
-        for (name, value) in [("words", &words), ("to", &to), ("attempt", &attempt)] {
+        for (name, value) in [
+            ("words", &words),
+            ("to", &to),
+            ("attempt", &attempt),
+            ("hidden", &hidden),
+        ] {
             if let Some(value) = value {
                 arguments.insert(name.to_owned(), json!(value));
             }
@@ -587,6 +679,7 @@ impl Composer {
             "words": words,
             "to": to,
             "attempt": attempt,
+            "hidden": hidden,
             "pass": pass,
         })
     }
@@ -717,6 +810,7 @@ impl Composer {
                     Act::Say => {
                         self.draft.words = after(&self.draft.words, &self.say_sent.words);
                         self.draft.attempt = after(&self.draft.attempt, &self.say_sent.attempt);
+                        self.draft.hidden = after(&self.draft.hidden, &self.say_sent.hidden);
                     }
                     Act::Ask => {
                         self.question.words = after(&self.question.words, &self.question_sent);
@@ -724,7 +818,7 @@ impl Composer {
                     Act::Answer | Act::Withdraw => self.answer = None,
                 }
                 self.refusal = None;
-                self.spent += 1;
+                self.changed += 1;
                 // A question leaves the form where it was, for the next. A say, an answer or
                 // a withdrawal stays on its way until the table's view moves the form on.
                 self.sending = (sending.act != Act::Ask).then_some(Sending {
@@ -760,22 +854,26 @@ impl Composer {
 
     /// The say's draft once the say the table accepted has gone: what was typed after it,
     /// with the choices that typing needs. Words keep whom they are for, so they are not
-    /// sent aloud that were typed as private, and an attempt keeps its field. A pass, and
+    /// sent aloud that were typed as a whisper, and an attempt keeps its two parts. A pass, and
     /// every choice with nothing typed after it, was spent with the say.
     fn say_left(&self) -> Say {
         let draft = &self.draft;
         let words_typed = !draft.words.is_empty();
-        let attempt_typed = !draft.attempt.is_empty() && draft.choice == Some(Choice::Attempt);
+        let attempts = draft.choice == Some(Choice::Attempt);
+        let (attempt, hidden) = if attempts {
+            (draft.attempt.clone(), draft.hidden.clone())
+        } else {
+            Default::default()
+        };
+        let attempt_typed = !(attempt.is_empty() && hidden.is_empty());
         Say {
             words: draft.words.clone(),
-            private: words_typed && draft.private,
+            whisper: words_typed && draft.whisper,
             to: draft.to.clone().filter(|_| words_typed),
+            lost: draft.lost.clone().filter(|_| words_typed),
             choice: attempt_typed.then_some(Choice::Attempt),
-            attempt: if attempt_typed {
-                draft.attempt.clone()
-            } else {
-                String::new()
-            },
+            attempt,
+            hidden,
         }
     }
 
@@ -819,11 +917,15 @@ impl Composer {
     fn press(&mut self, press: &Press) {
         let draft = &mut self.draft;
         match press {
-            Press::Aloud => draft.private = false,
-            Press::Privately => draft.private = true,
+            Press::Aloud => {
+                draft.whisper = false;
+                draft.lost = None;
+            }
+            Press::Whisper => draft.whisper = true,
             Press::To(companion) => {
-                draft.private = true;
+                draft.whisper = true;
                 draft.to = Some(companion.clone());
+                draft.lost = None;
             }
             Press::Attempt => {
                 draft.choice = Some(Choice::Attempt);
@@ -854,6 +956,7 @@ impl Composer {
             ),
             None => (None, None, None),
         };
+        let attempts = self.draft.choice == Some(Choice::Attempt);
         match form {
             Form::Closed => Value::Null,
             Form::Say(say) => json!({
@@ -861,15 +964,18 @@ impl Composer {
                 "title": "Your say",
                 "plays": say.pc,
                 "beat": say.beat,
-                "for": if self.draft.private { "privately" } else { "aloud" },
+                "for": if self.draft.whisper { "whisper" } else { "aloud" },
                 "companions": say.companions,
-                "to": self.draft.private.then(|| self.to(say)).flatten(),
+                "to": self.draft.whisper.then(|| self.to(say)).flatten(),
+                "lost": self.lost(say).and(self.draft.lost.as_ref()),
                 "words": self.draft.words,
                 "hears": self.hears(say),
                 "choice": self.draft.choice,
-                "attempt": (self.draft.choice == Some(Choice::Attempt))
-                    .then_some(&self.draft.attempt),
-                "sees": self.sees(say),
+                // Each part of the attempt with its field's label, where the form has that field.
+                "attempt": (attempts && !say.alone()).then_some(&self.draft.attempt),
+                "sees": say.seen_label().filter(|_| attempts),
+                "hidden": attempts.then_some(&self.draft.hidden),
+                "told": attempts.then(|| say.told_label()),
                 "ask": TO_QUESTION,
                 "switch": SWITCH_KEY,
                 "send": send,
@@ -960,7 +1066,11 @@ impl Composer {
             } else {
                 send
             },
-            warns: self.trouble.is_some() || refusal.is_some(),
+            // A whisper whose companion went waits for the owner, who may not have seen it go.
+            warns: self.trouble.is_some()
+                || refusal.is_some()
+                || matches!(form, Form::Say(say)
+                    if self.nobody_to_whisper_to(say) && self.lost(say).as_ref() == Some(&status)),
             status,
         })
     }
@@ -971,7 +1081,8 @@ struct Foot {
     ready: bool,
     send: &'static str,
     status: String,
-    /// Whether the line is the table's refusal or a trouble with the drafts.
+    /// Whether the line is the table's refusal, a trouble with the drafts or a whisper that
+    /// lost its companion.
     warns: bool,
 }
 
@@ -984,7 +1095,7 @@ fn count(asked: u64) -> String {
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 enum Press {
     Aloud,
-    Privately,
+    Whisper,
     To(String),
     Attempt,
     Pass,
@@ -998,6 +1109,12 @@ enum Press {
 /// composer changes in place as the draft does.
 #[derive(Component)]
 struct FieldBox(&'static str);
+/// The broken outline of the field with this name, in place of its box's edge.
+#[derive(Component)]
+struct BrokenEdge(&'static str);
+/// Where a field's text is typed: as tall as its text, up to [`LINES`].
+#[derive(Component)]
+pub struct Typed;
 #[derive(Component)]
 struct Status;
 #[derive(Component)]
@@ -1102,6 +1219,7 @@ fn collect(
         let typed = match (named.0.as_str(), answering) {
             (WORDS, _) => &mut composer.draft.words,
             (ATTEMPT_WORDS, _) => &mut composer.draft.attempt,
+            (HIDDEN_WORDS, _) => &mut composer.draft.hidden,
             (QUESTION, _) => &mut composer.question.words,
             (ANSWER, Some(beat)) => {
                 let answer = composer.answer.get_or_insert_with(|| Answer {
@@ -1125,6 +1243,37 @@ fn collect(
     composer.keep();
 }
 
+/// Make each field as tall as its text takes, once that is laid out, from one line to
+/// [`LINES`]. The window draws on until each is.
+fn fit_fields(
+    mut fields: Query<&mut EditableText, With<Typed>>,
+    mut composer: ResMut<Composer>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let mut fitting = false;
+    for mut text in &mut fields {
+        let lines = text
+            .editor
+            .try_layout()
+            .map(|layout| (layout.len() as f32).clamp(1.0, LINES));
+        fitting |= lines.is_none() || text.visible_lines != lines;
+        if lines.is_some() && text.visible_lines != lines {
+            text.visible_lines = lines;
+        }
+    }
+    if fitting {
+        redraw.write(RequestRedraw);
+    }
+    if composer.fitting != fitting {
+        composer.fitting = fitting;
+    }
+}
+
+/// `text` as it is sent: nothing for one with no words in it.
+fn filled(text: &str) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.to_owned())
+}
+
 /// What is typed in `typed` after `sent`, the words the table took from its front. Words
 /// typed into what was sent, not after it, are kept whole: nothing typed is lost.
 fn after(typed: &str, sent: &str) -> String {
@@ -1132,15 +1281,15 @@ fn after(typed: &str, sent: &str) -> String {
 }
 
 /// What the composer was last drawn for: its form, what of the drafts changes its shape,
-/// how many drafts the table has taken, and the window's look. The text typed does not: it
-/// stays in its fields, and a form drawn again takes it from the drafts.
+/// how often they changed other than by typing, and the window's look. The text typed does not:
+/// it stays in its fields, and a form drawn again takes it from the drafts.
 #[derive(PartialEq)]
 pub struct Shape {
     form: Form,
-    private: bool,
+    whisper: bool,
     to: Option<String>,
     choice: Option<Choice>,
-    spent: u64,
+    changed: u64,
     look: Look,
 }
 
@@ -1159,6 +1308,7 @@ pub fn compose(
     faces: Res<Faces>,
     dock: Single<(Entity, &mut Node), With<Dock>>,
     named: Query<(Entity, &Named)>,
+    own: Query<(Entity, &Named), With<Typed>>,
     mut typed: Query<&mut EditableText, With<Named>>,
     in_page: crate::journal::InPage,
     mut focus: ResMut<InputFocus>,
@@ -1167,15 +1317,23 @@ pub fn compose(
     composer.keep_asking(&shown);
     let form = composer.form(&shown);
     composer.settle(&form);
+    composer.fit(&shown);
     let now = Shape {
         form: form.clone(),
-        private: composer.draft.private,
+        whisper: composer.draft.whisper,
         to: composer.draft.to.clone(),
         choice: composer.draft.choice,
-        spent: composer.spent,
+        changed: composer.changed,
         look: *look,
     };
-    let asked = composer.focus_next.take();
+    // With nobody there to see an attempt, the keys meant for what they would have seen go to
+    // its one field, never to the words.
+    let alone = matches!(&form, Form::Say(say) if say.alone());
+    let in_form = |name: String| match name.as_str() {
+        ATTEMPT_WORDS if alone => HIDDEN_WORDS.to_owned(),
+        _ => name,
+    };
+    let asked = composer.focus_next.take().map(in_form);
     // The keys of this frame wait in the field with focus until the frame ends: they are
     // typed into the field that has focus once the composer is drawn.
     let mut waiting = |focus: &InputFocus| {
@@ -1216,8 +1374,21 @@ pub fn compose(
         focus
             .get()
             .and_then(|entity| named.get(entity).ok())
-            .map(|(_, named)| named.0.clone())
+            .map(|(_, named)| in_form(named.0.clone()))
     });
+    // The keys of this frame, and each field as it was, with its caret.
+    let waiting = if journal_keeps_focus {
+        Vec::new()
+    } else {
+        waiting(&focus)
+    };
+    let written: Vec<(String, EditableText)> = own
+        .iter()
+        .filter_map(|(entity, named)| {
+            let mut text = typed.get_mut(entity).ok()?;
+            Some((named.0.clone(), std::mem::take(&mut *text)))
+        })
+        .collect();
     commands.entity(dock).despawn_related::<Children>();
     let mut controls = Vec::new();
     let drawing = Drawing {
@@ -1239,10 +1410,14 @@ pub fn compose(
         }
         Form::Asked(asked) => drawing.asked(dock, asked),
     });
+    for (name, was) in written {
+        if let Some((_, entity)) = controls.iter().find(|(control, _)| *control == name) {
+            write_on(*entity, was, &mut commands);
+        }
+    }
     if journal_keeps_focus {
         return;
     }
-    let waiting = waiting(&focus);
     // A form's field has focus when it is drawn, unless a control of it had focus.
     let field = match form {
         Form::Say(_) => Some(WORDS),
@@ -1261,6 +1436,25 @@ pub fn compose(
         // What had focus is drawn no more.
         None => focus.clear(),
     }
+}
+
+/// Go on in the field `entity`, just drawn, with the caret and the selection it had as `was`,
+/// when it holds the same text.
+fn write_on(entity: Entity, mut was: EditableText, commands: &mut Commands) {
+    // Its lines were laid out for the field before.
+    was.editor.set_width(None);
+    commands
+        .entity(entity)
+        .queue(move |mut field: EntityWorldMut| {
+            if let Some(mut text) = field.get_mut::<EditableText>()
+                && text.value().to_string() == was.value().to_string()
+            {
+                text.editor = was.editor;
+                // Not to the end, where a field that starts with a text has its caret.
+                text.pending_edits.clear();
+                text.pending_paste = was.pending_paste;
+            }
+        });
 }
 
 /// Give focus to the control `entity`, with the keys `waiting` for it when it is a field.
@@ -1302,6 +1496,7 @@ fn refresh(
     mut label: Words<SendLabel, Status>,
     mut status: Words<Status, SendLabel>,
     mut boxes: Query<(&FieldBox, &mut BorderColor)>,
+    mut broken: Query<(&BrokenEdge, &mut ImageNode)>,
 ) {
     let Some(foot) = composer.foot(&composer.form(&shown)) else {
         return;
@@ -1367,6 +1562,16 @@ fn refresh(
         };
         if border.top != edge {
             *border = BorderColor::all(edge);
+        }
+    }
+    for (field, mut outline) in &mut broken {
+        let edge = if focused == Some(field.0) {
+            palette.accent
+        } else {
+            palette.soft
+        };
+        if outline.color != edge {
+            outline.color = edge;
         }
     }
 }
@@ -1439,8 +1644,8 @@ impl Drawing<'_> {
                 width: percent(100),
                 max_width: self.px(MEASURE),
                 flex_direction: FlexDirection::Column,
-                row_gap: self.px(8),
-                padding: UiRect::axes(self.px(16), self.px(12)),
+                row_gap: self.px(7),
+                padding: UiRect::axes(self.px(12), self.px(9)),
                 border: UiRect::all(self.px(1.5)),
                 border_radius: BorderRadius::all(self.px(10)),
                 ..default()
@@ -1451,7 +1656,9 @@ impl Drawing<'_> {
         ))
     }
 
-    /// The form's head: its mark, the title, the PC the window plays and the beat.
+    /// The form's head: its mark, the title, the PC the window plays and the beat, for a say who
+    /// `hears` it, and what stands at its `right`.
+    #[allow(clippy::too_many_arguments)]
     fn head(
         &self,
         card: &mut ChildSpawnerCommands,
@@ -1459,6 +1666,7 @@ impl Drawing<'_> {
         title: &str,
         pc: &str,
         beat: Option<u64>,
+        hears: Option<&str>,
         right: impl FnOnce(&mut ChildSpawnerCommands),
     ) {
         let palette = self.palette;
@@ -1475,9 +1683,16 @@ impl Drawing<'_> {
                 None => pc.to_owned(),
             };
             self.text(head, META, palette.soft, &meta);
+            // Beside it, who will hear the words; it takes a second line where it has no room.
             head.spawn(Node {
                 flex_grow: 1.0,
+                flex_basis: self.px(0),
                 ..default()
+            })
+            .with_children(|room| {
+                if let Some(hears) = hears {
+                    self.text(room, META, palette.soft, hears);
+                }
             });
             right(head);
         });
@@ -1532,67 +1747,88 @@ impl Drawing<'_> {
             });
     }
 
-    /// A field to type into, under its label, with what was typed so far.
-    #[allow(clippy::too_many_arguments)]
+    /// A field to type into, under its label, with what was typed so far. One that only the GM
+    /// is told has a broken outline.
     fn field(
         &self,
         parent: &mut ChildSpawnerCommands,
         name: &'static str,
         label: &str,
         typed: &str,
-        lines: f32,
         tab: i32,
         controls: &mut Vec<(String, Entity)>,
     ) {
         let palette = self.palette;
-        parent
-            .spawn((
-                FieldBox(name),
-                Node {
-                    flex_grow: 1.0,
-                    flex_basis: self.px(0),
-                    min_width: self.px(0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: self.px(3),
-                    padding: UiRect::axes(self.px(10), self.px(6)),
-                    border: UiRect::all(self.px(1)),
-                    border_radius: BorderRadius::all(self.px(7)),
-                    ..default()
-                },
-                BackgroundColor(palette.field),
-                BorderColor::all(palette.line),
-            ))
-            .with_children(|field| {
-                self.caps(field, label);
-                let id = field
-                    .spawn((
-                        Named(name.to_owned()),
-                        TextInput,
-                        TabIndex(tab),
-                        EditableText {
-                            allow_newlines: true,
-                            visible_lines: Some(lines),
-                            // The window sleeps between events, so a blinking caret would
-                            // change only when something else woke it: it stays lit.
-                            cursor_blink_period: Duration::MAX,
-                            ..EditableText::new(typed)
-                        },
-                        TYPED.scaled(self.scale).font(),
-                        TextColor(palette.ink),
-                        TextCursorStyle {
-                            color: palette.accent,
-                            selection_color: palette.line,
-                            ..default()
-                        },
-                        LineHeight::RelativeToFont(1.35),
-                        Node {
-                            width: percent(100),
-                            ..default()
-                        },
-                    ))
-                    .id();
-                controls.push((name.to_owned(), id));
-            });
+        let broken = name == HIDDEN_WORDS;
+        let mut field = parent.spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: self.px(0),
+                min_width: self.px(0),
+                flex_direction: FlexDirection::Column,
+                row_gap: self.px(3),
+                padding: UiRect::axes(self.px(10), self.px(6)),
+                border: UiRect::all(self.px(1)),
+                border_radius: BorderRadius::all(self.px(7)),
+                ..default()
+            },
+            BackgroundColor(palette.field),
+        ));
+        if !broken {
+            field.insert((FieldBox(name), BorderColor::all(palette.line)));
+        }
+        field.with_children(|field| {
+            if broken {
+                self.broken_edge(field, name);
+            }
+            self.caps(field, label);
+            let id = field
+                .spawn((
+                    Named(name.to_owned()),
+                    Typed,
+                    TextInput,
+                    TabIndex(tab),
+                    EditableText {
+                        allow_newlines: true,
+                        visible_lines: Some(1.0),
+                        // The window sleeps between events, so a blinking caret would
+                        // change only when something else woke it: it stays lit.
+                        cursor_blink_period: Duration::MAX,
+                        ..EditableText::new(typed)
+                    },
+                    TYPED.scaled(self.scale).font(),
+                    TextColor(palette.ink),
+                    TextCursorStyle {
+                        color: palette.accent,
+                        selection_color: palette.line,
+                        ..default()
+                    },
+                    LineHeight::RelativeToFont(1.35),
+                    Node {
+                        width: percent(100),
+                        ..default()
+                    },
+                ))
+                .id();
+            controls.push((name.to_owned(), id));
+        });
+    }
+
+    /// The broken outline of the field `name`, over the edge of its box.
+    fn broken_edge(&self, field: &mut ChildSpawnerCommands, name: &'static str) {
+        field.spawn((
+            BrokenEdge(name),
+            crate::draw::dashes(self.marks.outline.clone(), self.palette.soft),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
     }
 
     /// A line of the composer's own words, with a mark before it.
@@ -1622,26 +1858,41 @@ impl Drawing<'_> {
         // Edged as what asks for the owner, while the say is theirs to have.
         self.card(dock, palette.open).with_children(|card| {
             let token = self.marks.token(Who::Pc(0));
-            self.head(card, token, "Your say", &form.pc, Some(form.beat), |head| {
-                let options = [
-                    (ALOUD.to_owned(), "Aloud", Press::Aloud, !draft.private),
-                    (
-                        PRIVATELY.to_owned(),
-                        "Whisper to\u{2026}",
-                        Press::Privately,
-                        draft.private,
-                    ),
-                ];
-                self.segments(head, &options, 1, controls);
-            });
-            if draft.private {
+            let hears = self.composer.hears(form);
+            let beat = Some(form.beat);
+            self.head(
+                card,
+                token,
+                "Your say",
+                &form.pc,
+                beat,
+                Some(&hears),
+                |head| {
+                    // With nobody there, only a whisper that lost its companion is offered the
+                    // choice, which it waits for.
+                    if form.alone() && !draft.whisper {
+                        return;
+                    }
+                    let options = [
+                        (ALOUD.to_owned(), "Aloud", Press::Aloud, !draft.whisper),
+                        (
+                            WHISPER.to_owned(),
+                            "Whisper to\u{2026}",
+                            Press::Whisper,
+                            draft.whisper,
+                        ),
+                    ];
+                    self.segments(head, &options, 1, controls);
+                },
+            );
+            if draft.whisper && !form.alone() {
                 card.spawn(Node {
                     align_items: AlignItems::Center,
                     column_gap: self.px(10),
                     ..default()
                 })
                 .with_children(|row| {
-                    self.caps(row, "Only to");
+                    self.caps(row, "Whisper to");
                     let options: Vec<(String, &str, Press, bool)> = form
                         .companions
                         .iter()
@@ -1657,86 +1908,54 @@ impl Drawing<'_> {
                     self.segments(row, &options, 3, controls);
                 });
             }
-            card.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: self.px(4),
-                ..default()
-            })
-            .with_children(|words| {
-                self.field(
-                    words,
-                    WORDS,
-                    "Words \u{b7} optional",
-                    &draft.words,
-                    2.0,
-                    10,
-                    controls,
-                );
-                let mark = if draft.private {
-                    self.marks.private.clone()
-                } else {
-                    self.marks.waiting.clone()
-                };
-                self.note(words, mark, &self.composer.hears(form));
+            let label = "Words \u{b7} optional";
+            // In a row of its own: a field takes the width its row leaves it.
+            card.spawn(Node::default()).with_children(|row| {
+                self.field(row, WORDS, label, &draft.words, 10, controls);
             });
             card.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: self.px(4),
+                column_gap: self.px(8),
+                align_items: if draft.choice == Some(Choice::Attempt) {
+                    AlignItems::FlexStart
+                } else {
+                    AlignItems::Center
+                },
                 ..default()
             })
-            .with_children(|attempts| {
-                attempts
-                    .spawn(Node {
-                        column_gap: self.px(10),
-                        align_items: AlignItems::FlexStart,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        let options = [
-                            (
-                                ATTEMPT.to_owned(),
-                                "Attempt",
-                                Press::Attempt,
-                                draft.choice == Some(Choice::Attempt),
-                            ),
-                            (
-                                PASS.to_owned(),
-                                "Pass",
-                                Press::Pass,
-                                draft.choice == Some(Choice::Pass),
-                            ),
-                        ];
-                        self.segments(row, &options, 20, controls);
-                        match draft.choice {
-                            Some(Choice::Attempt) => self.field(
-                                row,
-                                ATTEMPT_WORDS,
-                                &format!("What {first} attempts"),
-                                &draft.attempt,
-                                2.0,
-                                22,
-                                controls,
-                            ),
-                            Some(Choice::Pass) => self.text(
-                                row,
-                                OPTION,
-                                palette.ink,
-                                &format!("{first} attempts nothing this beat."),
-                            ),
-                            None => self.text(
-                                row,
-                                OPTION,
-                                palette.soft,
-                                "A say ends with an attempt or a pass.",
-                            ),
+            .with_children(|row| {
+                let chosen = |choice| draft.choice == Some(choice);
+                let options = [
+                    (
+                        ATTEMPT.to_owned(),
+                        "Attempt",
+                        Press::Attempt,
+                        chosen(Choice::Attempt),
+                    ),
+                    (PASS.to_owned(), "Pass", Press::Pass, chosen(Choice::Pass)),
+                ];
+                self.segments(row, &options, 20, controls);
+                match draft.choice {
+                    Some(Choice::Attempt) => {
+                        if let Some(label) = form.seen_label() {
+                            let seen = &draft.attempt;
+                            self.field(row, ATTEMPT_WORDS, &label, seen, 22, controls);
                         }
-                    });
-                let mark = if draft.choice == Some(Choice::Pass) {
-                    self.marks.pass.clone()
-                } else {
-                    self.marks.attempt.clone()
-                };
-                self.note(attempts, mark, &self.composer.sees(form));
+                        let (label, told) = (form.told_label(), &draft.hidden);
+                        self.field(row, HIDDEN_WORDS, label, told, 23, controls);
+                    }
+                    Some(Choice::Pass) => self.text(
+                        row,
+                        OPTION,
+                        palette.ink,
+                        &format!("{first} attempts nothing this beat. Only the GM is told."),
+                    ),
+                    None => self.text(
+                        row,
+                        OPTION,
+                        palette.soft,
+                        "A say ends with an attempt or a pass.",
+                    ),
+                }
             });
             self.foot(
                 card,
@@ -1901,7 +2120,8 @@ impl Drawing<'_> {
         let palette = self.palette;
         self.card(dock, palette.question).with_children(|card| {
             let mark = self.marks.question.clone();
-            self.head(card, mark, "Ask the GM", &form.pc, Some(form.beat), |_| {});
+            let beat = Some(form.beat);
+            self.head(card, mark, "Ask the GM", &form.pc, beat, None, |_| {});
             for wait in &form.waits {
                 self.note(card, self.marks.waiting.clone(), wait);
             }
@@ -1910,7 +2130,6 @@ impl Drawing<'_> {
                 QUESTION,
                 QUESTION_LABEL,
                 &self.composer.question.words,
-                2.0,
                 10,
                 controls,
             );
@@ -1946,7 +2165,8 @@ impl Drawing<'_> {
         self.card(dock, palette.open).with_children(|card| {
             let token = self.marks.token(Who::Pc(0));
             let title = "The GM asks about your attempt";
-            self.head(card, token, title, &form.pc, Some(form.beat), |head| {
+            let beat = Some(form.beat);
+            self.head(card, token, title, &form.pc, beat, None, |head| {
                 self.to_question(head, controls);
             });
             card.spawn(Node {
@@ -1973,7 +2193,7 @@ impl Drawing<'_> {
                 ));
             });
             let answer = self.composer.answer_words(form);
-            self.field(card, ANSWER, "Your answer", answer, 2.0, 10, controls);
+            self.field(card, ANSWER, "Your answer", answer, 10, controls);
             self.foot(
                 card,
                 &Form::Clarification(form.clone()),
@@ -2006,7 +2226,7 @@ impl Drawing<'_> {
         let palette = self.palette;
         self.card(dock, edge).with_children(|card| {
             let token = self.marks.token(Who::Pc(0));
-            self.head(card, token, &had.title, &had.pc, had.beat, |head| {
+            self.head(card, token, &had.title, &had.pc, had.beat, None, |head| {
                 if had.ask.is_some() {
                     self.to_question(head, controls);
                 }
@@ -2053,6 +2273,7 @@ impl Drawing<'_> {
                 "Asked of you",
                 &asked.pc,
                 Some(asked.beat),
+                None,
                 |_| {},
             );
             self.text(card, NOTE, palette.ink, &asked.text);
@@ -2077,6 +2298,21 @@ mod tests {
         let party = ["Ilse Varrow", "Garrow Teague", "Maren Esk"]
             .map(|pc| json!({"name": pc, "said": said.contains(&pc)}));
         json!({"number": number, "party": party})
+    }
+
+    /// Ilse's say owed in beat 4, with the companions `there`.
+    fn beside(there: &[&str]) -> Shown {
+        let mut view = view(&[], Value::Null, true);
+        let mut hearers = there.to_vec();
+        hearers.push("the GM");
+        view["hearers"] = json!(hearers);
+        for shown in view["beat"]["party"].as_array_mut().unwrap() {
+            let name = shown["name"].as_str().unwrap();
+            if name != "Ilse Varrow" && !there.contains(&name) {
+                shown.as_object_mut().unwrap().remove("said");
+            }
+        }
+        shown_of(view)
     }
 
     /// What `view` shows the window.
@@ -2126,8 +2362,13 @@ mod tests {
         let mut composer = composer(folder.path());
         composer.press(&Press::Attempt);
         assert_eq!(form.companions, Vec::<String>::new());
-        assert_eq!(composer.hears(&form), "Heard by the GM.");
-        assert_eq!(composer.sees(&form), "Only the GM sees the attempt.");
+        assert_eq!(composer.hears(&form), "heard by the GM");
+        let report = composer.report(&Form::Say(form), None);
+        assert_eq!(report["attempt"], Value::Null, "One field");
+        assert_eq!(
+            report["told"],
+            "What you attempt \u{b7} only the GM is told"
+        );
     }
 
     #[test]
@@ -2144,7 +2385,7 @@ mod tests {
         );
         assert_eq!(
             composer.hears(&form),
-            "Heard by Garrow Teague, Maren Esk and the GM."
+            "heard by Garrow Teague, Maren Esk and the GM"
         );
 
         composer.press(&Press::Attempt);
@@ -2159,9 +2400,8 @@ mod tests {
         );
         composer.draft.attempt = "Watches her face.".to_owned();
         assert_eq!(composer.unready(&form), None);
-        assert_eq!(composer.sees(&form), "Everyone here sees the attempt.");
 
-        composer.press(&Press::Privately);
+        composer.press(&Press::Whisper);
         assert_eq!(
             composer.unready(&form).as_deref(),
             Some("Choose whom you whisper to."),
@@ -2172,7 +2412,7 @@ mod tests {
         assert_eq!(composer.unready(&form), None);
         assert_eq!(
             composer.hears(&form),
-            "Heard by Garrow Teague and the GM alone."
+            "heard by Garrow Teague and the GM alone"
         );
 
         // A companion kept with an earlier draft who is not here is not chosen.
@@ -2184,10 +2424,57 @@ mod tests {
         composer.press(&Press::Pass);
         composer.press(&Press::To("Garrow Teague".to_owned()));
         assert_eq!(composer.unready(&form), None, "A pass needs no attempt");
+    }
+
+    #[test]
+    fn an_attempt_needs_one_of_its_two_parts_and_is_sent_in_those_it_has() {
+        let folder = tempfile::tempdir().unwrap();
+        let form = say_form(&beside(&["Garrow Teague", "Maren Esk"]));
+        let mut composer = composer(folder.path());
+        composer.press(&Press::Attempt);
+        let sent = |composer: &Composer, form: &SayForm| {
+            let request = composer.request(form);
+            [request["attempt"].clone(), request["hidden"].clone()]
+        };
+        for (attempt, hidden) in [
+            ("Walks up to him.", ""),
+            ("", "Reaches for the coil."),
+            ("Walks up to him.", "Reaches for the coil."),
+        ] {
+            composer.draft.attempt = attempt.to_owned();
+            composer.draft.hidden = hidden.to_owned();
+            assert_eq!(composer.unready(&form), None, "{attempt:?} {hidden:?}");
+            let parts = [attempt, hidden].map(|part| json!(filled(part)));
+            assert_eq!(sent(&composer, &form), parts);
+        }
+        // Blank, neither is one.
+        composer.draft.attempt = " \n".to_owned();
+        composer.draft.hidden = " ".to_owned();
         assert_eq!(
-            composer.sees(&form),
-            "Only the GM is told that Ilse passes."
+            composer.unready(&form).as_deref(),
+            Some("Say what Ilse attempts.")
         );
+        // Passed, the parts stay in the draft, and none is sent.
+        composer.draft.hidden = "Reaches for the coil.".to_owned();
+        composer.press(&Press::Pass);
+        assert_eq!(sent(&composer, &form), [Value::Null, Value::Null]);
+        assert_eq!(composer.draft.hidden, "Reaches for the coil.");
+
+        // The field for what they see names them, and more than two together.
+        let label = |there: &[&str]| say_form(&beside(there)).seen_label();
+        assert_eq!(
+            label(&["Maren Esk"]).as_deref(),
+            Some("What Maren sees you do")
+        );
+        assert_eq!(
+            label(&["Garrow Teague", "Maren Esk"]).as_deref(),
+            Some("What Garrow and Maren see you do")
+        );
+        assert_eq!(
+            label(&["Garrow Teague", "Maren Esk", "Odile Fenn"]).as_deref(),
+            Some("What your companions here see you do")
+        );
+        assert_eq!(label(&[]), None);
     }
 
     #[test]
@@ -2198,18 +2485,20 @@ mod tests {
         let mut composer = composer(folder.path());
         composer.draft = Say {
             words: "Line one\nline two".to_owned(),
-            private: true,
+            whisper: true,
             to: Some("Garrow Teague".to_owned()),
             choice: Some(Choice::Attempt),
             attempt: "Climbs.".to_owned(),
+            hidden: "Looks for the lamp.".to_owned(),
+            ..Say::default()
         };
         // The bridge keys a say by its tool's arguments (`table/src/bridge.rs`).
-        let arguments = json!({"beat": 4, "words": "Line one\nline two", "to": "Garrow Teague", "attempt": "Climbs."});
+        let arguments = json!({"beat": 4, "words": "Line one\nline two", "to": "Garrow Teague", "attempt": "Climbs.", "hidden": "Looks for the lamp."});
         assert_eq!(
             composer.request(&form),
             json!({"op": "say", "key": format!("say/{arguments}"), "beat": 4,
                    "words": "Line one\nline two", "to": "Garrow Teague", "attempt": "Climbs.",
-                   "pass": false})
+                   "hidden": "Looks for the lamp.", "pass": false})
         );
         // A pass sends no attempt, and words left empty go to nobody.
         composer.draft.choice = Some(Choice::Pass);
@@ -2218,7 +2507,7 @@ mod tests {
         assert_eq!(
             composer.request(&form),
             json!({"op": "say", "key": format!("say/{arguments}"), "beat": 4,
-                   "words": null, "to": null, "attempt": null, "pass": true})
+                   "words": null, "to": null, "attempt": null, "hidden": null, "pass": true})
         );
     }
 
@@ -2270,10 +2559,12 @@ mod tests {
         let mut composer = composer(folder.path());
         composer.draft = Say {
             words: "Keep watch.".to_owned(),
-            private: true,
+            whisper: true,
             to: Some("Maren Esk".to_owned()),
             choice: Some(Choice::Attempt),
             attempt: "Reads the ferryman.".to_owned(),
+            hidden: "Keeps a hand on the silver.".to_owned(),
+            ..Say::default()
         };
         composer.sending = Some(sent(Act::Say));
         composer.say_sent = composer.draft.clone();
@@ -3150,6 +3441,351 @@ mod tests {
         assert_eq!(composer.question.words, " And the mill?");
     }
 
+    /// The companions who are there change to `there`, in the frame that takes `keys`.
+    fn meets(app: &mut App, there: &[&str], keys: Vec<KeyboardInput>) {
+        app.insert_resource(beside(there));
+        frame(app, keys);
+        frame(app, Vec::new());
+    }
+
+    /// The window closes and opens again with the companions `there`: only the kept draft goes
+    /// from one to the other.
+    fn reopened(folder: &std::path::Path, there: &[&str]) -> App {
+        let mut app = keyboard(folder);
+        meets(&mut app, there, Vec::new());
+        app
+    }
+
+    /// The owner goes to the field `name`.
+    fn enters(app: &mut App, name: &str) {
+        let world = app.world_mut();
+        let mut fields = world.query::<(Entity, &Named)>();
+        let field = fields.iter(world).find(|(_, named)| named.0 == name);
+        let (field, _) = field.expect("the field is drawn");
+        world
+            .resource_mut::<InputFocus>()
+            .set(field, FocusCause::Navigated);
+    }
+
+    /// The names of the attempt's fields that are drawn, and what each shows.
+    fn attempt_fields(app: &mut App) -> Vec<(String, String)> {
+        let world = app.world_mut();
+        let mut fields = world.query::<(&Named, &EditableText)>();
+        let mut fields: Vec<(String, String)> = fields
+            .iter(world)
+            .filter(|(named, _)| [ATTEMPT_WORDS, HIDDEN_WORDS].contains(&named.0.as_str()))
+            .map(|(named, text)| (named.0.clone(), text.value().to_string()))
+            .collect();
+        fields.sort();
+        fields
+    }
+
+    fn said_in(app: &App) -> Value {
+        let world = app.world();
+        let composer = world.resource::<Composer>();
+        let Form::Say(form) = shown_form(app) else {
+            panic!("the say's form");
+        };
+        composer.request(&form)
+    }
+
+    const GARROW: &str = "Garrow Teague";
+    const MAREN: &str = "Maren Esk";
+    const SEEN: &str = "Walks up to him.";
+    const TOLD: &str = "Reaches for the coil.";
+
+    /// Ilse's say in a window at `folder` with both companions there: words, and both parts of
+    /// an attempt.
+    fn drafted(folder: &std::path::Path) -> App {
+        let mut app = keyboard(folder);
+        frame(&mut app, keys_typing("Who waits?"));
+        press(&mut app, ATTEMPT);
+        frame(&mut app, Vec::new());
+        frame(&mut app, keys_typing(SEEN));
+        enters(&mut app, HIDDEN_WORDS);
+        frame(&mut app, keys_typing(TOLD));
+        app
+    }
+
+    /// Who is there, and what each of the attempt's fields then holds.
+    type Change<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
+
+    #[test]
+    fn nothing_written_is_lost_or_becomes_visible_as_companions_come_and_go() {
+        let both = [(ATTEMPT_WORDS, SEEN), (HIDDEN_WORDS, TOLD)];
+        let whole = format!("{SEEN}\n{TOLD}");
+        let alone = [(HIDDEN_WORDS, whole.as_str())];
+        let back = [(ATTEMPT_WORDS, ""), (HIDDEN_WORDS, whole.as_str())];
+        // One change after another.
+        let changes: [Change; 6] = [
+            (&[MAREN], &both),
+            (&[GARROW, MAREN], &both),
+            (&[GARROW], &both),
+            (&[], &alone),
+            (&[MAREN], &back),
+            (&[], &alone),
+        ];
+        for closed in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut app = drafted(folder.path());
+            for (there, fields) in changes {
+                if closed {
+                    drop(app);
+                    app = reopened(folder.path(), there);
+                } else {
+                    meets(&mut app, there, Vec::new());
+                }
+                let at = format!("{there:?}, closed: {closed}");
+                let expected: Vec<(String, String)> = fields
+                    .iter()
+                    .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+                    .collect();
+                assert_eq!(attempt_fields(&mut app), expected, "{at}");
+                assert_eq!(field_text(&mut app, WORDS), "Who waits?", "{at}");
+                // What would be sent is what the fields show, each to whom its field names.
+                let said = said_in(&app);
+                let of = |name: &str| {
+                    let field = fields.iter().find(|(field, _)| *field == name);
+                    json!(field.map(|(_, text)| *text).filter(|text| !text.is_empty()))
+                };
+                assert_eq!(said["attempt"], of(ATTEMPT_WORDS), "{at}");
+                assert_eq!(said["hidden"], of(HIDDEN_WORDS), "{at}");
+                // And it is what is kept.
+                let kept = Drafts::new(&folder.path().join("free-play.drafts"), "Ilse Varrow");
+                let composer = app.world().resource::<Composer>();
+                assert_eq!(kept.seat().unwrap().say, composer.draft, "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_draft_kept_from_before_opens_with_its_attempt_in_the_visible_part() {
+        let folder = tempfile::tempdir().unwrap();
+        // As the window kept it before an attempt had two parts and before whispers.
+        std::fs::write(
+            folder.path().join("free-play.drafts"),
+            r#"{"Ilse Varrow": {"say": {"words": "Who waits?", "private": true,
+                "to": "Maren Esk", "choice": "attempt", "attempt": "Walks up to him."}}}"#,
+        )
+        .unwrap();
+        let mut app = reopened(folder.path(), &[GARROW, MAREN]);
+        assert_eq!(
+            attempt_fields(&mut app),
+            [(ATTEMPT_WORDS, SEEN), (HIDDEN_WORDS, "")]
+                .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        );
+        let said = said_in(&app);
+        assert_eq!([&said["words"], &said["to"]], ["Who waits?", MAREN]);
+        assert_eq!(said["attempt"], SEEN);
+        assert_eq!(said["hidden"], Value::Null);
+    }
+
+    #[test]
+    fn what_is_written_with_nobody_there_stays_the_gm_s_when_somebody_comes() {
+        for closed in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut app = keyboard(folder.path());
+            meets(&mut app, &[], Vec::new());
+            press(&mut app, ATTEMPT);
+            frame(&mut app, Vec::new());
+            assert_eq!(focus_name(&app), Some(HIDDEN_WORDS), "Its one field");
+            frame(&mut app, keys_typing("Reaches for"));
+            assert_eq!(said_in(&app)["attempt"], Value::Null);
+            if closed {
+                drop(app);
+                app = reopened(folder.path(), &[GARROW]);
+                enters(&mut app, HIDDEN_WORDS);
+            } else {
+                // The owner types on as he comes, and the keys stay where they were.
+                meets(&mut app, &[GARROW], keys_typing(" the"));
+                assert_eq!(focus_name(&app), Some(HIDDEN_WORDS));
+            }
+            frame(&mut app, keys_typing(" coil."));
+            let expected = if closed {
+                "Reaches for coil."
+            } else {
+                "Reaches for the coil."
+            };
+            let said = said_in(&app);
+            assert_eq!(said["hidden"], expected, "closed: {closed}");
+            assert_eq!(said["attempt"], Value::Null, "closed: {closed}");
+            assert_eq!(field_text(&mut app, ATTEMPT_WORDS), "", "{closed}");
+        }
+    }
+
+    #[test]
+    fn keys_meant_for_an_attempt_never_reach_the_words_as_the_last_companion_goes() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        meets(&mut app, &[MAREN], Vec::new());
+        press(&mut app, ATTEMPT);
+        frame(&mut app, Vec::new());
+        assert_eq!(focus_name(&app), Some(ATTEMPT_WORDS));
+        frame(&mut app, keys_typing("Walks"));
+        meets(&mut app, &[], keys_typing(" up"));
+        assert_eq!(focus_name(&app), Some(HIDDEN_WORDS));
+        frame(&mut app, keys_typing(" to him."));
+        assert_eq!(field_text(&mut app, HIDDEN_WORDS), "Walks up to him.");
+        assert_eq!(field_text(&mut app, WORDS), "");
+    }
+
+    #[test]
+    fn a_field_drawn_again_as_somebody_comes_keeps_its_caret() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        meets(&mut app, &[MAREN], Vec::new());
+        frame(&mut app, keys_typing("Who for?"));
+        let words = app.world().resource::<InputFocus>().get().unwrap();
+        let mut text = app.world_mut().get_mut::<EditableText>(words).unwrap();
+        // A caret goes back over what is set in a face, which the interface does elsewhere.
+        let face = parley::FontFamily::named(crate::faces::SPOKEN);
+        text.editor.edit_styles().insert(face.into());
+        for _ in 0.."for?".len() {
+            text.queue_edit(TextEdit::Left(false));
+        }
+        frame(&mut app, Vec::new());
+        meets(&mut app, &[GARROW, MAREN], keys_typing("are you "));
+        frame(&mut app, keys_typing("here "));
+        assert_eq!(field_text(&mut app, WORDS), "Who are you here for?");
+    }
+
+    /// Ilse's whisper to Maren in a window at `folder`, with a pass, ready to send.
+    fn whispering(folder: &std::path::Path) -> App {
+        let mut app = keyboard(folder);
+        let mut composer = app.world_mut().resource_mut::<Composer>();
+        composer.press(&Press::To(MAREN.to_owned()));
+        composer.press(&Press::Pass);
+        frame(&mut app, keys_typing("He is lying."));
+        assert_eq!(said_in(&app)["to"], MAREN);
+        app
+    }
+
+    #[test]
+    fn a_whisper_whose_companion_went_sends_nothing_until_the_owner_chooses_again() {
+        // Who is there after she has gone, one change after another: some with nobody there, and
+        // some once she is back.
+        let ways: [&[&[&str]]; 5] = [
+            &[&[GARROW]],
+            &[&[]],
+            &[&[], &[GARROW]],
+            &[&[GARROW], &[GARROW, MAREN]],
+            &[&[], &[MAREN]],
+        ];
+        let choices = [
+            Press::Aloud,
+            Press::To(GARROW.to_owned()),
+            Press::To(MAREN.to_owned()),
+        ];
+        for way in ways {
+            for closed in [false, true] {
+                for choice in &choices {
+                    let there = *way.last().unwrap();
+                    if matches!(choice, Press::To(to) if !there.contains(&to.as_str())) {
+                        continue;
+                    }
+                    let at = format!("{way:?}, closed: {closed}, then {choice:?}");
+                    let folder = tempfile::tempdir().unwrap();
+                    let mut app = whispering(folder.path());
+                    for there in way {
+                        if closed {
+                            drop(app);
+                            app = reopened(folder.path(), there);
+                        } else {
+                            meets(&mut app, there, Vec::new());
+                        }
+                        frame(&mut app, ctrl_enter());
+                        let composer = app.world().resource::<Composer>();
+                        assert!(!composer.sending(), "{at}: with {there:?} nothing is sent");
+                        let Form::Say(form) = shown_form(&app) else {
+                            panic!("{at}: the say's form");
+                        };
+                        let report = composer.report(&Form::Say(form.clone()), None);
+                        assert_eq!(report["for"], "whisper", "{at}: it stays a whisper");
+                        assert_eq!(report["lost"], MAREN, "{at}");
+                        assert_eq!(report["to"], Value::Null, "{at}");
+                        assert_eq!(report["ready"], false, "{at}");
+                        let status = report["status"].as_str().unwrap();
+                        assert!(status.starts_with(MAREN), "{at}: {status}");
+                        assert_eq!(report["words"], "He is lying.", "{at}");
+                    }
+                    // The chosen control is offered, and the owner's choice sends.
+                    app.world_mut().resource_mut::<Composer>().press(choice);
+                    frame(&mut app, Vec::new());
+                    let said = said_in(&app);
+                    let to = match choice {
+                        Press::To(to) => json!(to),
+                        _ => Value::Null,
+                    };
+                    assert_eq!(said["to"], to, "{at}");
+                    assert_eq!(said["words"], "He is lying.", "{at}");
+                    frame(&mut app, ctrl_enter());
+                    let composer = app.world().resource::<Composer>();
+                    assert!(composer.sending(), "{at}: chosen, it is sent");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn whom_the_words_can_be_whispered_to_is_offered_of_those_who_are_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = keyboard(folder.path());
+        let controls = |app: &mut App| {
+            let world = app.world_mut();
+            let mut named = world.query::<(&Named, &Press)>();
+            let mut names: Vec<String> = named
+                .iter(world)
+                .map(|(named, _)| named.0.clone())
+                .filter(|name| {
+                    [ALOUD, WHISPER].contains(&name.as_str()) || name.starts_with("composer:to:")
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        meets(&mut app, &[], Vec::new());
+        assert_eq!(controls(&mut app), Vec::<String>::new(), "Nobody is there");
+        meets(&mut app, &[MAREN], Vec::new());
+        press(&mut app, WHISPER);
+        frame(&mut app, Vec::new());
+        assert_eq!(controls(&mut app), [ALOUD, &to(MAREN), WHISPER]);
+        // Gone, she is offered no more, and the whisper waits for a choice.
+        frame(&mut app, Vec::new());
+        press(&mut app, &to(MAREN));
+        frame(&mut app, Vec::new());
+        meets(&mut app, &[], Vec::new());
+        assert_eq!(controls(&mut app), [ALOUD, WHISPER]);
+        press(&mut app, ALOUD);
+        frame(&mut app, Vec::new());
+        assert_eq!(controls(&mut app), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_say_on_its_way_as_the_last_companion_goes_is_kept_whole_or_spent_whole() {
+        for refused in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut app = drafted(folder.path());
+            frame(&mut app, ctrl_enter());
+            assert!(app.world().resource::<Composer>().sending(), "On its way");
+            meets(&mut app, &[], Vec::new());
+            let answer = if refused {
+                Err("Not now.".to_owned())
+            } else {
+                Ok("Said in beat 4.".to_owned())
+            };
+            app.world_mut().resource_mut::<Composer>().answered(answer);
+            frame(&mut app, Vec::new());
+            if refused {
+                let whole = format!("{SEEN}\n{TOLD}");
+                assert_eq!(attempt_fields(&mut app), [(HIDDEN_WORDS.to_owned(), whole)]);
+            } else {
+                had(&mut app);
+                let composer = app.world().resource::<Composer>();
+                assert_eq!(composer.draft, Say::default(), "Spent whole");
+            }
+        }
+    }
+
     /// The keyboard's say, `said` with a pass, sent with Ctrl+Enter.
     fn saying(folder: &std::path::Path, said: &str) -> App {
         let mut app = keyboard(folder);
@@ -3252,7 +3888,7 @@ mod tests {
         had(&mut app);
         let next = Say {
             words: " Alone.".to_owned(),
-            private: true,
+            whisper: true,
             to: Some("Maren Esk".to_owned()),
             ..Say::default()
         };

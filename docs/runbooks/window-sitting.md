@@ -268,7 +268,8 @@ def shown(response, count=6):
         lines.append(f"press: {act['choice']}{brings}")
     for entry in seen["stream"][-count:] if count else []:
         lines.append("> " + " | ".join(str(part) for part in entry.values() if part))
-    for name in ("title", "words", "choice", "ready", "status", "refusal", "waits"):
+    for name in ("title", "hears", "words", "choice", "attempt", "hidden", "ready", "status",
+                 "refusal", "waits"):
         value = (seen["composer"] or {}).get(name)
         if value not in (None, "", []):
             lines.append(f"composer {name}: {value}")

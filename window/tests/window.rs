@@ -16,7 +16,8 @@ mod agent_seat;
 use agent_seat::{AgentSeat, acts_of, panel_texts, rect, words_at};
 use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{
-    ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, PASS, PRIVATELY, QUESTION, SEND, WITHDRAW, WORDS,
+    ALOUD, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, HIDDEN_WORDS, PASS, QUESTION, SEND, WHISPER,
+    WITHDRAW, WORDS,
 };
 use campaign_window::theme::Theme;
 use campaign_window::tray::ROLL;
@@ -2162,10 +2163,9 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     assert_eq!(composer["beat"], 1);
     assert_eq!(composer["for"], "aloud");
     assert_eq!(
-        composer["hears"], "Heard by Garrow Teague, Maren Esk and the GM.",
+        composer["hears"], "heard by Garrow Teague, Maren Esk and the GM",
         "The form shows who will hear the words"
     );
-    assert_eq!(composer["sees"], "Everyone here sees the attempt.");
     assert_eq!(composer["focus"], WORDS, "The words have focus");
     assert_eq!(composer["ready"], false);
     assert_eq!(composer["status"], "Choose an attempt or a pass.");
@@ -2199,8 +2199,8 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     );
 
     // In a whisper to Garrow, with an attempt.
-    let composer = seat.presses_in_composer(PRIVATELY)["observation"]["composer"].clone();
-    assert_eq!(composer["for"], "privately");
+    let composer = seat.presses_in_composer(WHISPER)["observation"]["composer"].clone();
+    assert_eq!(composer["for"], "whisper");
     assert_eq!(
         composer["companions"],
         json!(["Garrow Teague", "Maren Esk"])
@@ -2209,10 +2209,7 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     let composer =
         seat.presses_in_composer("composer:to:Garrow Teague")["observation"]["composer"].clone();
     assert_eq!(composer["to"], "Garrow Teague");
-    assert_eq!(
-        composer["hears"],
-        "Heard by Garrow Teague and the GM alone."
-    );
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM alone");
     let composer = seat.presses_in_composer(ATTEMPT)["observation"]["composer"].clone();
     assert_eq!(composer["choice"], "attempt");
     assert_eq!(composer["focus"], ATTEMPT_WORDS, "The attempt takes focus");
@@ -2227,7 +2224,7 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     assert_eq!(composer["form"], "say", "Enter sent nothing");
     assert_eq!(composer["attempt"], attempt);
     assert_eq!(composer["words"], words);
-    assert_eq!(composer["sees"], "Everyone here sees the attempt.");
+    assert_eq!(composer["sees"], "What Garrow and Maren see you do");
     assert_eq!(composer["ready"], true);
     seat.captures(&moment.picture("a-say-composed-1280x720.png"));
 
@@ -2285,6 +2282,265 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     let _ = &mut moment.owner;
 }
 
+/// The window's pictures in both themes at its size, `size`, which end with the dark one.
+fn pictured_in_both_themes(seat: &Seat, folder: &Path, name: &str, size: &str) {
+    std::fs::create_dir_all(folder).unwrap();
+    for theme in ["light", "dark"] {
+        let folded = seat.settled()["table"]["sitting"]["folded"] == true;
+        seat.looks(&format!("theme-{theme}"));
+        if folded {
+            seat.keys("Escape");
+        }
+        seat.captures(&folder.join(format!("{name}-{theme}-{size}.png")));
+    }
+}
+
+/// The window's composer, whole, once it has settled.
+fn whole_composer(seat: &Seat) -> Value {
+    let settled = seat.settled();
+    assert_eq!(settled["table"]["composer"]["whole"], true, "{settled:#}");
+    settled["observation"]["composer"].clone()
+}
+
+/// How tall the composer is drawn.
+fn composer_height(seat: &Seat) -> f64 {
+    let settled = seat.settled();
+    settled["table"]["composer"]["height"].as_f64().unwrap()
+}
+
+/// Ilse's say through each change of who is there, at `size`: with both companions, with one,
+/// with the other in her place, with nobody, and with one who comes. The window is closed
+/// while they go, since the GM moves nobody while a say is owed, and open as one comes.
+fn a_say_for_those_who_are_there(size: &str) {
+    const LOFT: &str = "In the loft";
+    let words = "Who are you waiting for, ferryman?";
+    let seen = "Walk up to the ferryman, hands open.";
+    let told = "Get close enough to pull that coil from under his oilskin.";
+    let mut moment = Moment::opening(size);
+    let folder = pictures(&moment.data);
+    let composes = |seat: &Seat, beat: u64| {
+        seat.until("the say's form", |response| {
+            let composer = &response["observation"]["composer"];
+            composer["form"] == "say" && composer["beat"] == beat
+        });
+        whole_composer(seat)
+    };
+    let pictures = |seat: &Seat, name: &str| pictured_in_both_themes(seat, &folder, name, size);
+
+    // Both companions are there.
+    let composer = composes(&moment.seat, 1);
+    assert_eq!(
+        composer["hears"],
+        "heard by Garrow Teague, Maren Esk and the GM"
+    );
+    moment.seat.presses_in_composer(ATTEMPT);
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["sees"], "What Garrow and Maren see you do");
+    assert_eq!(composer["told"], "Only the GM is told");
+    pictures(&moment.seat, "together-nothing-written");
+    // What the GM alone is told is an attempt of its own.
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    let one_line = composer_height(&moment.seat);
+    moment
+        .seat
+        .types(HIDDEN_WORDS, "Watches the ferryman's hands.");
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["attempt"], "");
+    assert_eq!(composer["ready"], true, "{composer:#}");
+    assert!((composer_height(&moment.seat) - one_line).abs() < 1.0);
+    pictures(&moment.seat, "a-hidden-part-alone");
+    // Its field grows to the lines its text takes.
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    moment.seat.keys("End");
+    moment.seat.types(
+        HIDDEN_WORDS,
+        " Keeps one of her own on the silver, and turns her back to the light.",
+    );
+    assert!(composer_height(&moment.seat) > one_line + 10.0);
+    moment.seat.presses_in_composer(SEND);
+    moment.seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    let garrow = context(&mut moment.garrow);
+    assert!(
+        !holds(&garrow, "attempts") && !holds(&garrow, "ferryman"),
+        "{garrow}"
+    );
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    let gm = context(&mut moment.gm);
+    assert!(holds(&gm, "Watches the ferryman's hands"), "{gm}");
+    let resolved = told_to(&["Ilse"], narration("They are empty."));
+    acts(
+        &mut moment.gm,
+        "narrate_outcome",
+        outcome(1, "Ilse Varrow", &[resolved]),
+    );
+
+    // Garrow goes: Maren alone is there, as the board has it.
+    let rain = "The rain comes harder.";
+    let parts = [
+        goes(&["Garrow"], LOFT),
+        told_in(YARD, narration(rain)),
+        told_in(LOFT, narration("Dust, and old rope.")),
+    ];
+    acts(&mut moment.gm, "open_beat", opening(2, &parts));
+    let composer = composes(&moment.seat, 2);
+    assert_eq!(composer["hears"], "heard by Maren Esk and the GM");
+    assert_eq!(composer["companions"], json!(["Maren Esk"]));
+    moment.seat.presses_in_composer(WORDS);
+    moment.seat.types(WORDS, words);
+    moment.seat.presses_in_composer(ATTEMPT);
+    moment.seat.types(ATTEMPT_WORDS, seen);
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    moment.seat.types(HIDDEN_WORDS, told);
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["sees"], "What Maren sees you do");
+    pictures(&moment.seat, "apart");
+    moment.seat.presses_in_composer(ASK);
+    pictures(&moment.seat, "asking-the-gm");
+    moment.seat.presses_in_composer(BACK);
+    moment.seat.presses_in_composer(PASS);
+    pictures(&moment.seat, "a-pass");
+    moment.seat.presses_in_composer(ATTEMPT);
+    moment.seat.presses_in_composer(WHISPER);
+    pictures(&moment.seat, "a-whisper-for-nobody-yet");
+    moment.seat.presses_in_composer("composer:to:Maren Esk");
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["hears"], "heard by Maren Esk and the GM alone");
+    assert_eq!(composer["ready"], true, "{composer:#}");
+    pictures(&moment.seat, "a-whisper");
+
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        mut gm,
+        mut garrow,
+        mut maren,
+        seat,
+        _folder,
+        ..
+    } = moment;
+    // While the window is closed, Maren goes and Garrow comes back: the whisper is nobody's,
+    // and what was for the companions to see is for him now.
+    seat.closes(&mut owner);
+    owner_says(&mut owner, 2, "/pass");
+    says(&mut garrow, 2, json!({"pass": true}));
+    says(&mut maren, 2, json!({"pass": true}));
+    let parts = [
+        goes(&["Garrow"], YARD),
+        goes(&["Maren"], LOFT),
+        told_in(YARD, narration(rain)),
+    ];
+    acts(&mut gm, "open_beat", opening(3, &parts));
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let held = |seat: &Seat, beat: u64, companions: Value| {
+        let composer = composes(seat, beat);
+        assert_eq!(composer["for"], "whisper", "It stays a whisper");
+        assert_eq!(composer["lost"], "Maren Esk");
+        assert_eq!(composer["to"], Value::Null);
+        assert_eq!(composer["companions"], companions);
+        assert_eq!(composer["words"], words);
+        assert_eq!(composer["ready"], false);
+        assert_eq!(
+            composer["status"],
+            "Maren Esk is no longer with you. Choose again who hears your words."
+        );
+        seat.presses_in_composer(SEND);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(whole_composer(seat), composer, "Nothing is sent");
+        composer
+    };
+    let composer = held(&seat, 3, json!(["Garrow Teague"]));
+    assert_eq!(composer["sees"], "What Garrow sees you do");
+    assert_eq!([&composer["attempt"], &composer["hidden"]], [seen, told]);
+    pictures(&seat, "a-whisper-that-lost-its-companion");
+
+    // He goes too: nobody is there, and the attempt has one field, which holds all of it.
+    seat.closes(&mut owner);
+    owner_says(&mut owner, 3, "/pass");
+    says(&mut garrow, 3, json!({"pass": true}));
+    says(&mut maren, 3, json!({"pass": true}));
+    let parts = [goes(&["Garrow"], LOFT), told_in(YARD, narration(rain))];
+    acts(&mut gm, "open_beat", opening(4, &parts));
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let whole = format!("{seen}\n{told}");
+    let composer = held(&seat, 4, json!([]));
+    assert_eq!(composer["attempt"], Value::Null);
+    assert_eq!(composer["sees"], Value::Null);
+    assert_eq!(composer["hidden"], whole);
+    assert_eq!(composer["hears"], "Nobody is with you to whisper to.");
+    pictures(&seat, "a-whisper-that-lost-its-companion-alone");
+    seat.presses_in_composer(ALOUD);
+    let composer = whole_composer(&seat);
+    assert_eq!(composer["hears"], "heard by the GM");
+    assert_eq!(composer["ready"], true, "The owner chose");
+    pictures(&seat, "alone");
+
+    // She writes on with nobody there, and Garrow, who slipped in unseen, speaks.
+    seat.closes(&mut owner);
+    owner_says(&mut owner, 4, "/pass");
+    says(&mut garrow, 4, json!({"pass": true}));
+    says(&mut maren, 4, json!({"pass": true}));
+    let parts = [unnoticed(&["Ilse"], goes(&["Garrow"], YARD))];
+    acts(&mut gm, "open_beat", opening(5, &parts));
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    assert_eq!(composes(&seat, 5)["hears"], "heard by the GM");
+    seat.presses_in_composer(HIDDEN_WORDS);
+    for key in ["ArrowDown", "ArrowDown", "ArrowDown", "End"] {
+        seat.keys(key);
+    }
+    seat.types(HIDDEN_WORDS, " Runs");
+    says(
+        &mut garrow,
+        5,
+        json!({"words": "It is only me.", "pass": true}),
+    );
+    seat.until("Garrow there", |response| {
+        response["observation"]["composer"]["companions"] == json!(["Garrow Teague"])
+    });
+    seat.types(HIDDEN_WORDS, " for it.");
+    let composer = whole_composer(&seat);
+    let whole = format!("{whole} Runs for it.");
+    assert_eq!(composer["sees"], "What Garrow sees you do");
+    assert_eq!(
+        composer["attempt"], "",
+        "Nothing for the GM alone is visible"
+    );
+    assert_eq!(composer["hidden"], whole);
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM");
+    pictures(&seat, "somebody-came");
+    seat.presses_in_composer(SEND);
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    pictures(&seat, "the-say-had");
+    let heard = context(&mut garrow);
+    assert!(holds(&heard, words), "Aloud, he hears them:\n{heard}");
+    for part in ["hands open", "that coil", "Runs for it"] {
+        assert!(!holds(&heard, part), "Garrow is told {part:?}:\n{heard}");
+        assert!(holds(&context(&mut gm), part), "The GM is told {part:?}");
+    }
+    assert!(!holds(&context(&mut maren), words), "She is elsewhere");
+}
+
+#[test]
+fn the_composer_is_written_for_those_who_are_there_as_they_come_and_go_at_the_studies_size() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    a_say_for_those_who_are_there("3072x1728");
+}
+
+#[test]
+fn the_composer_is_written_for_those_who_are_there_as_they_come_and_go_in_the_smallest_window() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    a_say_for_those_who_are_there("1280x720");
+}
+
 #[test]
 fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the_window() {
     let _one = ONE_WINDOW
@@ -2297,14 +2553,17 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
     });
     let draft = "Who else hears the wheel at night";
     moment.seat.types(WORDS, draft);
-    moment.seat.presses_in_composer(PRIVATELY);
+    moment.seat.presses_in_composer(WHISPER);
     moment.seat.presses_in_composer("composer:to:Maren Esk");
     moment.seat.presses_in_composer(ATTEMPT);
-    let drafted = moment.seat.types(ATTEMPT_WORDS, "Climbs to the loft.");
+    moment.seat.types(ATTEMPT_WORDS, "Climbs to the loft.");
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    let drafted = moment.seat.types(HIDDEN_WORDS, "Looks for a way out.");
     let composer = drafted["observation"]["composer"].clone();
     assert_eq!(composer["words"], draft);
     assert_eq!(composer["to"], "Maren Esk");
     assert_eq!(composer["attempt"], "Climbs to the loft.");
+    assert_eq!(composer["hidden"], "Looks for a way out.");
     let pictured = moment.picture("a-draft-1280x720.png");
     moment.seat.captures(&pictured);
     let drafted_picture = composer_picture(&drafted, &pictured);

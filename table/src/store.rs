@@ -7,7 +7,8 @@ use crate::check::{Check, Difficulty};
 use crate::places::{Places, Went};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -200,8 +201,7 @@ fn read_only<T: rusqlite::types::FromSql>(
         return Ok(None);
     }
     let read = || -> rusqlite::Result<Option<T>> {
-        let connection =
-            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let has_table: bool = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
             [table],
@@ -219,7 +219,28 @@ impl Store {
     /// Open the store at `path`, starting `scene` in it when it is new. A store of an
     /// earlier schema is brought up to this one.
     pub fn open(path: &Path, scene: &'static Scene) -> Result<Self, StoreError> {
-        let mut connection = Connection::open(path)?;
+        Self::of(Connection::open(path)?, scene)
+    }
+
+    /// What the store at `path` holds of `scene`, to read and not to play on: a copy in memory,
+    /// which is brought up to this schema while the file stays byte for byte as it is, also
+    /// while a table plays on it.
+    pub fn read(path: &Path, scene: &'static Scene) -> Result<Self, StoreError> {
+        let kept = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut copy = Connection::open_in_memory()?;
+        // The whole of it at once, so that it is the store as it stood at one moment. SQLite
+        // waits a while for a change that is being written.
+        let copied = Backup::new(&kept, &mut copy)?.step(-1)?;
+        if copied != StepResult::Done {
+            return Err(StoreError(
+                "the table is changing it now, so ask again".to_owned(),
+            ));
+        }
+        Self::of(copy, scene)
+    }
+
+    /// The store that `connection` holds, brought up to this schema.
+    fn of(mut connection: Connection, scene: &'static Scene) -> Result<Self, StoreError> {
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS events (

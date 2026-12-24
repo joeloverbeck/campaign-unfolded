@@ -19,7 +19,9 @@ mod agent_seat;
 use agent_seat::{AgentSeat, acts_of, panel_texts, words_at};
 use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
-use campaign_window::composer::{ASK, ATTEMPT, ATTEMPT_WORDS, BACK, PASS, QUESTION, SEND, WORDS};
+use campaign_window::composer::{
+    ASK, ATTEMPT, ATTEMPT_WORDS, BACK, HIDDEN_WORDS, PASS, QUESTION, SEND, WORDS,
+};
 use campaign_window::tray::ROLL;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -1720,6 +1722,13 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.window.settled();
     let noted = mid.window.types("journal:note:1", PLANTED);
     assert_eq!(noted["observation"]["journal"]["notes"][1]["text"], PLANTED);
+    // And both parts of an attempt, beside the words drafted already.
+    let parts = ["Leans on the gate.", "Counts the lamps."];
+    for (name, part) in [ATTEMPT_WORDS, HIDDEN_WORDS].into_iter().zip(parts) {
+        let choice = if name == ATTEMPT_WORDS { ATTEMPT } else { name };
+        assert_eq!(mid.window.activates(choice)["status"], "activated");
+        mid.window.types(name, part);
+    }
     let closed = mid.window.ask(&json!({"op": "quit"}));
     assert_eq!(closed["status"], "bye", "{closed:#}");
     mid.left(&scene);
@@ -1743,6 +1752,8 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
             .contains("I watch the wheel."),
         "The reopened table shows the same beat"
     );
+    let composer = &reopened["observation"]["composer"];
+    assert_eq!([&composer["attempt"], &composer["hidden"]], parts);
     assert_eq!(
         reopened["observation"]["journal"]["notes"][1]["text"], PLANTED,
         "The journal is kept across leaving and coming back"
@@ -2445,6 +2456,72 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
     mid.machine.nothing_runs(&mid.sitting);
     assert!(!mid.machine.tmux_serves());
     assert!(!mid.machine.store().with_extension("sock").exists());
+}
+
+/// Every file under the scratch machine that holds `text`, as whoever reads it would find it.
+fn holding(machine: &Machine, text: &str) -> Vec<PathBuf> {
+    let files = walk(&machine.path("")).into_iter().map(|(path, _)| path);
+    files
+        .filter(|path| path.is_file())
+        .filter(|path| String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(text))
+        .collect()
+}
+
+/// The transcript, asked for in another terminal while the sitting runs: refused until the
+/// scene has ended, then written while the window is still open, with what the owner's
+/// character missed and without their journal. No seat and not the window is told of it, and
+/// the table's store stays as it is.
+#[test]
+fn the_whole_scene_is_written_for_the_owner_once_it_has_ended_while_the_window_is_open() {
+    let _place = Place::taken();
+    let mut mid = MidBeat::new();
+    let document = mid.machine.data().join("mill.transcript.md");
+    let pressed = mid.window.activates("journal:write");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    mid.window.settled();
+    let noted = mid.window.types("journal:note:1", PLANTED);
+    assert_eq!(noted["observation"]["journal"]["notes"][1]["text"], PLANTED);
+
+    let refused = mid.machine.starts(&["--transcript"]).fails();
+    assert!(refused.contains("has not ended"), "{refused}");
+    assert!(!refused.contains("wheel"), "{refused}");
+    assert!(!document.exists());
+
+    mid.sitting.types("/stop");
+    mid.sitting.sees("Every seat's client is closed.");
+    mid.window.until("the end", |response| {
+        response["observation"]["notice"]["title"] == "The scene has ended"
+    });
+    let store = std::fs::read(mid.machine.store()).unwrap();
+    let shown = mid.machine.starts(&["mill", "--transcript"]).ends();
+    assert!(shown.contains(document.to_str().unwrap()), "{shown}");
+    assert!(std::fs::read(mid.machine.store()).unwrap() == store);
+    let mode = std::fs::metadata(&document).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let written = std::fs::read_to_string(&document).unwrap();
+    let passes = "*(Between Maren Esk and the GM)* **Maren Esk passes.**";
+    for told in [MILL, "I watch the wheel.", passes, STOPPED] {
+        assert!(written.contains(told), "{told:?} in:\n{written}");
+    }
+    assert!(!written.contains(PLANTED), "{written}");
+    let journal = mid.machine.store().with_extension("journal");
+    assert!(holding(&mid.machine, PLANTED).contains(&journal));
+    for seat in ["gm", "garrow", "maren"] {
+        assert!(mid.machine.record(seat).contains(MILL), "{seat}'s record");
+    }
+    // What the seats and the window were given names the table's other files, and never it.
+    let mut told = holding(&mid.machine, "mill.journal");
+    assert!(!told.is_empty(), "The window is told where its journal is");
+    told = holding(&mid.machine, "transcript.md");
+    assert!(told.is_empty(), "{told:?}");
+    let now = mid.window.settled();
+    assert!(!now.to_string().contains("transcript"), "{now:#}");
+
+    assert_eq!(mid.window.presses("close-window")["status"], "exited");
+    let shown = mid.sitting.ends();
+    assert!(!shown.contains("transcript"), "{shown}");
+    mid.machine.nothing_runs(&mid.sitting);
 }
 
 #[test]
@@ -4361,7 +4438,7 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     assert_eq!(rail_status(&opened, "Garrow Teague"), "say owed");
     // Whom she can tell something is whoever is there.
     let composer = &shown["composer"];
-    assert_eq!(composer["hears"], "Heard by Garrow Teague and the GM.");
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM");
     assert_eq!(composer["companions"], json!(["Garrow Teague"]));
     in_both_themes(&machine, &window, "a-companion-elsewhere", |window| {
         window.settled()

@@ -90,6 +90,19 @@ pub struct Drawn {
     pub(crate) outline: Handle<Image>,
 }
 
+/// The dashed outline `outline`, white and tinted in `colour`, stretched round a box by its
+/// dashes and not by their length.
+pub(crate) fn dashes(outline: Handle<Image>, colour: Color) -> ImageNode {
+    ImageNode::new(outline)
+        .with_color(colour)
+        .with_mode(NodeImageMode::Sliced(TextureSlicer {
+            border: BorderRect::all(12.0),
+            center_scale_mode: SliceScaleMode::Stretch,
+            sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
+            max_corner_scale: 1.0,
+        }))
+}
+
 macro_rules! art {
     ($images:expr, $folder:literal, $name:literal) => {
         add(
@@ -574,14 +587,7 @@ impl Drawing<'_> {
     /// makes, as an empty seat's card and notice draw it.
     pub(crate) fn dashed(&self, parent: &mut ChildSpawnerCommands, colour: Color) {
         parent.spawn((
-            ImageNode::new(self.marks.outline.clone())
-                .with_color(colour)
-                .with_mode(NodeImageMode::Sliced(TextureSlicer {
-                    border: BorderRect::all(12.0),
-                    center_scale_mode: SliceScaleMode::Stretch,
-                    sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
-                    max_corner_scale: 1.0,
-                })),
+            dashes(self.marks.outline.clone(), colour),
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),

@@ -100,6 +100,19 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 
 > QUESTION Write your judgement down privately, and tell me only what you want on the ticket. Closing it is your acceptance.
 
+### 9. Read the whole scene
+
+*After they have judged, and only if they want it: it shows everything their character missed, also what a later scene may turn on.*
+
+> The window showed you only what your character perceived. To read everything that happened, also where your character was not:
+>
+> ```sh
+> cd CHECKOUT
+> target/debug/campaign --transcript
+> ```
+>
+> It prints where the document is. It shows everything your character missed, so leave it if you would rather not know. Only you can read the file, and it refuses until the scene has ended.
+
 ### If something goes wrong
 
 *Only when it does.*
