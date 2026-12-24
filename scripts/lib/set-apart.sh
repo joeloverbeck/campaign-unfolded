@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Split `cargo test` in two, so that side_by_side can run its longest program beside the
-# rest. Sourced by scripts/check-workspace; scripts/test-set-apart holds its cases.
+# rest. Sourced by scripts/lib/sitting-beside-others; scripts/test-set-apart holds its cases.
 
 # set_apart NAME CARGO_TEST_ARGUMENTS...
 #

@@ -26,9 +26,9 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 
 ## Repository changes
 
-1. Read the spec and tickets to understand the task graph.
+1. Read the spec and tickets to understand the task graph. When the spec has an appetite in hours, set the build time against it before the first ticket and tell the user if it does not fit: builds run one at a time, and each ticket took about 30 minutes of them. #205's 16 tickets and their repairs built for 8 and a half of 12 and a half hours, with an appetite of 9.
 
-2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
+2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo that `mktemp -d` made, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 
 3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing each ticket it completes, and the spec when it completes the spec.
 

@@ -46,6 +46,7 @@ if ((length > socket_bytes)); then
 fi
 
 cd "$(git rev-parse --show-toplevel)"
+[[ ${CAMPAIGN_TURN:-} == "$$" ]] || exec scripts/in-turn scripts/real-window
 # The table's programs, which the test starts beside the window's, and the test itself, so
 # the deadline below measures only the run.
 cargo build --locked -p campaign-table --bins

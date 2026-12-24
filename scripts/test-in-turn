@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Cases for scripts/in-turn, on stand-in commands in a repository of its own: that two
+# commands of two worktrees never run at once, that the waiting one says for whom, that a
+# command has its own exit status and signals, that one inside a turn does not wait for it,
+# that what a command leaves running does not keep the turn, and that a Cargo command started
+# without it is waited for. It takes a few seconds and builds nothing; scripts/check-workspace
+# runs it.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+work=$(realpath "$(mktemp -d)")
+left=()
+trap '((${#left[@]} == 0)) || kill "${left[@]}" 2>/dev/null || true; rm -rf "${work:?}"' EXIT
+# The cases take turns of their own, also when a whole check that has the turn runs them.
+unset CAMPAIGN_TURN
+failed=false
+wrong() {
+  echo "error: in-turn $1" >&2
+  failed=true
+}
+
+mkdir "$work/main" "$work/bin"
+git -C "$work/main" init -q -b main
+git -C "$work/main" -c user.name=test -c user.email=test@localhost commit -q --allow-empty -m scratch
+git -C "$work/main" worktree add -q "$work/other"
+in_turn=$PWD/scripts/in-turn
+# The cases see only the Cargo commands they start themselves: an agent's `cargo fmt` in
+# another worktree would hold one up.
+cat >"$work/bin/pgrep" <<EOF
+#!/usr/bin/env bash
+for pid in \$($(command -v pgrep) "\$@"); do
+  [[ \$(readlink "/proc/\$pid/exe") != "$work"/* ]] || echo "\$pid"
+done
+EOF
+chmod +x "$work/bin/pgrep"
+export PATH=$work/bin:$PATH
+# Wait up to 10 seconds until $1 is a file that holds something.
+until_written() {
+  local tries=0
+  until [[ -s $1 ]]; do
+    ((++tries < 200)) || { wrong "never wrote ${1##*/}"; return; }
+    sleep 0.05
+  done
+}
+
+# Six commands from two worktrees at once. Each notes its start and its end.
+for n in 1 2 3 4 5 6; do
+  folder=main
+  ((n % 2)) || folder=other
+  (cd "$work/$folder" && "$in_turn" bash -c "echo start $n >>'$work/notes'; sleep 0.1; echo end $n >>'$work/notes'" 2>/dev/null) &
+done
+wait
+awk '$1 == "start" { if (running) exit 1; running = $2 } $1 == "end" { if (running != $2) exit 1; running = "" }
+  END { if (NR != 12) exit 1 }' "$work/notes" || wrong "ran two commands at once: $(tr '\n' ' ' <"$work/notes")"
+
+# The one that waits says for whom, and then how long it waited. It waits though its
+# CAMPAIGN_TURN names the process that has the turn, as in what an ended command left.
+(cd "$work/main" && exec "$in_turn" bash -c "echo has it >'$work/first'; sleep 1; echo done >'$work/first'") &
+until_written "$work/first"
+(cd "$work/other" && CAMPAIGN_TURN=$! "$in_turn" bash -c "cat '$work/first' >'$work/second'") 2>"$work/said"
+wait
+grep -qE "^in-turn: waiting for bash -c echo has it .*, in $work/main, since [0-9]{2}:[0-9]{2}$" "$work/said" \
+  || wrong "did not say for whom it waited: $(<"$work/said")"
+[[ $(<"$work/second") == "done" ]] || wrong "took the turn of a command that it is not a part of"
+grep -qE '^in-turn: the turn came after [0-9]+ s$' "$work/said" || wrong "did not say how long it waited"
+# With nobody before it, it says nothing.
+(cd "$work/main" && "$in_turn" true) 2>"$work/said"
+[[ ! -s $work/said ]] || wrong "speaks though it did not wait: $(<"$work/said")"
+
+status=0
+(cd "$work/main" && "$in_turn" bash -c 'exit 7') || status=$?
+[[ $status -eq 7 ]] || wrong "exits $status for a command that exits 7"
+
+# A TERM to its process reaches the command, whose own answer to it counts.
+(cd "$work/main" && exec "$in_turn" bash -c "trap 'exit 9' TERM; echo ready >'$work/ready'; while :; do sleep 0.05; done") &
+until_written "$work/ready"
+kill -TERM $!
+status=0
+wait $! || status=$?
+[[ $status -eq 9 ]] || wrong "gives $status for a command that a TERM ends with 9"
+
+# A command that has the turn starts another. Waiting for itself, it would never end.
+(cd "$work/main" && timeout 10 "$in_turn" bash -c "'$in_turn' true; :") || wrong "waits for the turn it has itself"
+
+# A script that takes its turn by itself runs once, alone and within the turn of another.
+cat >"$work/own" <<EOF
+#!/usr/bin/env bash
+[[ \${CAMPAIGN_TURN:-} == "\$\$" ]] || exec "$in_turn" "\$0" "\$@"
+echo "own \$1"
+EOF
+chmod +x "$work/own"
+cd "$work/main"
+[[ $(timeout 10 "$work/own" alone) == "own alone" ]] || wrong "does not run a script that takes its own turn"
+[[ $(timeout 10 "$in_turn" bash -c "'$work/own' within; :") == "own within" ]] \
+  || wrong "does not run a script that takes its own turn within another's"
+cd "$OLDPWD"
+
+# What a command leaves running does not keep the turn.
+(cd "$work/main" && "$in_turn" bash -c "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo \$! >'$work/left'")
+left+=("$(<"$work/left")")
+kill -0 "${left[0]}" || wrong "left nothing running, so the next line shows nothing"
+(cd "$work/main" && timeout 10 "$in_turn" true) || wrong "waits for what an ended command left"
+
+# A Cargo command started without it is waited for in this repository, and in another one
+# when it shares this script's control group.
+git init -q "$work/elsewhere"
+mkdir "$work/cargo" "$work/apart"
+cat >"$work/cargo/cargo.c" <<'C'
+#include <unistd.h>
+int main(void) { sleep(60); return 0; }
+C
+cc -o "$work/cargo/cargo" "$work/cargo/cargo.c"
+# All that runs here shares one control group. This `cat` gives each other process one of its
+# own, for the cases that are `apart`.
+cat >"$work/apart/cat" <<EOF
+#!/usr/bin/env bash
+[[ \$1 != /proc/*/cgroup ]] || { echo 0::/another; exit; }
+exec $(command -v cat) "\$@"
+EOF
+chmod +x "$work/apart/cat"
+while read -r folder group waits words; do
+  read -ra words <<<"$words"
+  about="Cargo's ${words[*]} in $folder, $group"
+  # The words as a pattern: a toolchain's name starts with a plus.
+  shows=${words[*]//+/[+]}
+  (cd "$work/$folder" && exec "$work/cargo/cargo" "${words[@]}" --locked) &
+  cargo=$!
+  tries=0
+  until [[ $(cat "/proc/$cargo/comm" 2>/dev/null) == cargo ]]; do
+    ((++tries < 500)) || { wrong "has no process to wait for in the case of $about"; break; }
+    sleep 0.01
+  done
+  tools=$PATH
+  [[ $group == shared ]] || tools=$work/apart:$PATH
+  rm -f "$work/saw"
+  : >"$work/said"
+  (cd "$work/main" && PATH=$tools exec timeout 20 "$in_turn" bash -c \
+    "if kill -0 $cargo 2>/dev/null; then echo runs; else echo ended; fi >'$work/saw'") 2>"$work/said" &
+  turn=$!
+  if [[ $waits == waits ]]; then
+    until_written "$work/said"
+    grep -qE "^in-turn: waiting for a build outside the turn: .*/cargo[ ]$shows --locked" "$work/said" \
+      || wrong "does not say that it waits for $about: $(<"$work/said")"
+    kill "$cargo" 2>/dev/null || true
+    wait "$cargo" 2>/dev/null || true
+    wait "$turn" || wrong "fails after $about has ended"
+    [[ $(<"$work/saw") == ended ]] || wrong "runs its command beside $about"
+  else
+    wait "$turn" || wrong "waits for $about: $(<"$work/said")"
+    kill "$cargo" 2>/dev/null || true
+    wait "$cargo" 2>/dev/null || true
+  fi
+done <<'CASES'
+main apart waits test
+other apart waits build
+elsewhere shared waits test
+elsewhere apart passes test
+main apart waits +nightly run
+CASES
+
+if $failed; then exit 1; fi
+echo "test-in-turn: passed"

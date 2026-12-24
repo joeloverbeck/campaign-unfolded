@@ -3,7 +3,7 @@
 # stand-in Cargo and a home of its own: which program scripts/check-clients runs, when it
 # refuses, and what it records; which one all that scripts/check-workspace starts would find,
 # and which changes run a client's check there; and what scripts/check-pins says. Each
-# stand-in writes down that it ran. It takes about two seconds and builds nothing;
+# stand-in writes down that it ran. It takes a few seconds and builds nothing;
 # scripts/check-workspace runs it.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
@@ -35,8 +35,9 @@ declare -A kept=(
   [claude]="$home/.local/share/claude/versions/1.0.5"
   [codex]="$home/.codex/packages/standalone/releases/0.5.0-x86_64-unknown-linux-musl/bin/codex"
 )
+# Nothing here builds, so the scripts that take their turn at building have it from this one.
 in_checkout() {
-  (cd "$checkout" && env -i HOME="$home" PATH="$work/bin:/usr/bin:/bin" "$@")
+  (cd "$checkout" && env -i HOME="$home" PATH="$work/bin:/usr/bin:/bin" CAMPAIGN_TURN="$$" "$@")
 }
 in_checkout git init -q -b main
 in_checkout git add .
@@ -90,6 +91,13 @@ wrong() {
   cat "$work/printed" >&2
   failed=true
 }
+# Commit a change to the file $1.
+commit() {
+  mkdir -p "$(dirname "$checkout/$1")"
+  echo '// A change.' >>"$checkout/$1"
+  in_checkout git add "$1"
+  in_checkout git -c user.name=test -c user.email=test@localhost commit -q -m "a change to $1"
+}
 # Run the script $2... in the checkout, and expect the exit status $1.
 expect() {
   local status=0 wanted=$1
@@ -124,11 +132,24 @@ recorded $client"
   expect 0 scripts/check-clients "$client" --no-record
   expect_ran "kept $client ${pin[$client]}"
   expect_line "check-clients: $past Checking with ${pin[$client]}, which is still on disk: ${kept[$client]}"
-  # The pass is the pinned version's: it holds once that one is installed again.
+  # The pass is the pinned version's: it holds once that one is installed again, and for any
+  # commit that leaves the sources of its check as they were.
   stand_in "$client" "$work/bin/$client" "${pin[$client]}" installed
+  commit README.md
   expect 0 scripts/check-clients "$client" --no-record
   expect_ran ''
-  expect_line "check-clients: $client already passed for this clean tree; skipping (--force to rerun)."
+  expect_line "check-clients: $client already passed for these sources of its check; skipping (--force to rerun)."
+
+  # A change to a source needs a run of its own, and so do other versions or features of the
+  # dependencies. The pass for the sources as they were is kept beside the new ones.
+  for source in table/src/admission.rs Cargo.lock Cargo.toml table/Cargo.toml window/Cargo.toml; do
+    commit "$source"
+    expect 0 scripts/check-clients "$client" --no-record
+    expect_ran "installed $client ${pin[$client]}"
+  done
+  in_checkout git reset -q --hard origin/main
+  expect 0 scripts/check-clients "$client" --no-record
+  expect_ran ''
 
   # The launcher runs the installed client, so a record needs that one at its pin.
   case_of "$client past its pin, the pinned program on disk, in a run that records"
@@ -235,7 +256,7 @@ for client in claude codex; do
   update "$client"
   expect 1 scripts/check-pins
   expect_line "$past Move the pin first: docs/agents/clients.md#moving-a-pin"
-  expect_line "check-pins: put this right before a live run, and before work that changes a source of $client's check, listed in scripts/check-workspace: without the pinned program, such a branch cannot be checked. Other work can go on."
+  expect_line "check-pins: put this right before a live run, and before work that changes a source of $client's check, listed in scripts/lib/client-support.sh: without the pinned program, such a branch cannot be checked. Other work can go on."
 done
 
 if $failed; then exit 1; fi

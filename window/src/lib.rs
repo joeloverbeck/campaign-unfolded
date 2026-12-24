@@ -3,11 +3,11 @@
 //! the window joins the table with that file's credential and plays the owner's seat, so
 //! the console does not, until the window closes. It opens full screen, or maximized as the
 //! owner left it, and shows the conversation, in the theme and at the text size the owner
-//! chooses from its sitting panel and keyboard, at the approved studies' share of the window; it keeps the reader's
-//! place in it, which the wheel and the keyboard move; its composer has the seat's say. On
-//! a display it sleeps between frames, and its input and the table's answers wake it. With
-//! `--agent-seat` it sits an agent at the same window without a display, through the
-//! shared agent seat.
+//! chooses from its sitting panel and keyboard, at the approved studies' share of the
+//! window; it keeps the reader's place in it, which the wheel and the keyboard move; its
+//! composer has the seat's say. On a display it sleeps between frames, and its input and
+//! the table's answers wake it. With `--agent-seat` it sits an agent at the same window
+//! without a display, through the shared agent seat.
 
 pub mod chords;
 pub mod composer;

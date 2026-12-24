@@ -113,10 +113,10 @@ mod stand_in {
     //! `parts/<seat>.json`, with its `mode` (`plays`, `silent`, `refuses`, `ends`, `leaks`
     //! or `resembles`); the calls it is told to make, one JSON line each in
     //! `directions/<seat>-<epoch>`, or `{"drop": true}` to end; and, while a file `hold`, or
-    //! `hold-<seat>` for its seat alone, lies there, nothing at all. It logs, in `logs/<seat>-<epoch>`, the client it stands
-    //! for, its process, its arguments, its tool server's process, the line typed into it
-    //! or the opening it was given at launch, and each answer, as JSON lines in
-    //! `answers/<seat>-<epoch>`.
+    //! `hold-<seat>` for its seat alone, lies there, nothing at all. It logs, in
+    //! `logs/<seat>-<epoch>`, the client it stands for, its process, its arguments, its
+    //! tool server's process, the line typed into it or the opening it was given at launch,
+    //! and each answer, as JSON lines in `answers/<seat>-<epoch>`.
     //!
     //! It starts as its client does (`admission::started`): Claude Code finds its tool
     //! server in `mcp.json` in its folder, shows `❯` and takes a typed line, whether fresh
@@ -5012,7 +5012,8 @@ fn an_owner_who_handed_every_character_over_in_a_sitting_takes_one_back_by_the_c
 }
 
 /// What a study of direction F gives the journal, the conversation and the sitting panel of
-/// its window, each as its left edge and its width, in the study's own pixels. Read from the studies' build source, `board_merge` and `f_state` in
+/// its window, each as its left edge and its width, in the study's own pixels. Read from
+/// the studies' build source, `board_merge` and `f_state` in
 /// `art/rounds/02-journal/build/journal.py`, and not from the window's code.
 struct Study {
     window: [f64; 2],

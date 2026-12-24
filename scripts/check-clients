@@ -11,8 +11,9 @@
 # --no-record runs the checks and records nothing, as scripts/check-workspace does. It
 # checks a client that has updated past its pin with the pinned release's program, while the
 # client's installer still keeps that, and says so.
-# When the working tree is clean, --no-record reuses a pass already cached for the same
-# Git tree and client version under the shared .git directory; pass --force to rerun.
+# When the working tree is clean, --no-record takes a pass kept for the same sources of that
+# client's check and the same client version, under the shared .git directory; pass --force to
+# rerun. The sources are listed in scripts/lib/client-support.sh.
 #
 # --store names the table whose private data folder keeps the record, as it does for
 # campaign-table; by default, the default table's.
@@ -20,6 +21,7 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
+[[ ${CAMPAIGN_TURN:-} == "$$" ]] || exec scripts/in-turn scripts/check-clients "$@"
 which=${1:-all}
 [[ $# -gt 0 ]] && shift
 case $which in
@@ -48,25 +50,35 @@ done
 # the pinned release's program is gone.
 # shellcheck source=SCRIPTDIR/lib/pins.sh
 source scripts/lib/pins.sh
+# shellcheck source=SCRIPTDIR/lib/client-support.sh
+source scripts/lib/client-support.sh
 
 logs=target/tmp/check-clients
 mkdir -p "$logs"
 cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
 
-# Key a pass by the exact clean Git tree and the version of the client checked. A dirty tree, a
-# shortened Codex wait block, or a missing client is never cached.
+# Key a pass by the contents of the sources that scripts/check-workspace goes by when it asks
+# whether a branch needs the check at all, by the workspace's manifests and the dependencies'
+# versions, and by the version of the client checked. Like that question, it leaves out the
+# table's other modules, though the check builds them too: --force runs it all the same. The
+# passes of the last few sources are kept, since branches of one spec are checked in turn. A
+# dirty tree, a shortened Codex wait block, or a missing client is never cached.
+passes_kept=20
 cache_key() {
   local client=$1
+  local -n sources=${client}_sources
   [[ -z $(git status --porcelain) ]] || return 1
   if [[ $client == codex ]]; then
     local block=${CAMPAIGN_CODEX_LIVE_BLOCK:-300}
     [[ $block =~ ^[0-9]+$ ]] && (( block >= 300 )) || return 1
   fi
-  local tree version
-  tree=$(git rev-parse 'HEAD^{tree}') || return 1
+  local files version
+  local manifests=(Cargo.lock Cargo.toml table/Cargo.toml window/Cargo.toml)
+  # The tree is clean, so the index holds the commit's files.
+  files=$(git ls-files -s -- "${sources[@]}" "${manifests[@]}") || return 1
   version=$("$client" --version 2>/dev/null | head -n 1) || return 1
-  [[ -n $version ]] || return 1
-  printf 'tree=%s\nversion=%s\n' "$tree" "$version"
+  [[ -n $files && -n $version ]] || return 1
+  printf '%s\n%s\n' "$files" "$version" | sha256sum | cut -d' ' -f1
 }
 
 # Run the opt-in checks of client $1, keeping their output in $2. They pass only when
@@ -101,16 +113,17 @@ for client in "${clients[@]}"; do
   fi
   key=""
   if key=$(cache_key "$client"); then :; else key=""; fi
-  if [[ $record -eq 0 && $force -eq 0 && -n $key && -f "$cache_dir/$client.passed" ]] &&
-    [[ $(cat "$cache_dir/$client.passed") == "$key" ]]; then
-    echo "check-clients: $client already passed for this clean tree; skipping (--force to rerun)."
+  if [[ $record -eq 0 && $force -eq 0 && -n $key ]] &&
+    grep -qxF "$key" "$cache_dir/$client.passes" 2>/dev/null; then
+    echo "check-clients: $client already passed for these sources of its check; skipping (--force to rerun)."
     continue
   fi
   echo "check-clients: checking $client"
   if passes "$client" "$logs/$client.log"; then
     if [[ -n $key ]] && mkdir -p "$cache_dir" 2>/dev/null; then
-      printf '%s\n' "$key" > "$cache_dir/$client.passed.$$" \
-        && mv "$cache_dir/$client.passed.$$" "$cache_dir/$client.passed" || true
+      { grep -vxF "$key" "$cache_dir/$client.passes" 2>/dev/null || true; echo "$key"; } \
+        | tail -n "$passes_kept" >"$cache_dir/$client.passes.$$" \
+        && mv "$cache_dir/$client.passes.$$" "$cache_dir/$client.passes" || true
     fi
     if [[ $record -eq 1 ]]; then
       cargo run --locked --quiet -p campaign-table --bin campaign-table -- \

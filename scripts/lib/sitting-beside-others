@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Run the workspace's tests in two parts at once: the window's sittings beside all others. The
+# sitting's tests are the longest program, though two of them run at once (`AT_ONCE` in
+# window/tests/sitting.rs) (#183). On 2026-12-22 the whole check took about 3 minutes so, and
+# about 4 with one sitting at a time (#186). A script of its own, so that
+# scripts/check-workspace can run it beside the Codex check. Hosted CI has no window, and
+# runs the tests as they are.
+#
+# usage: scripts/lib/sitting-beside-others CARGO_PACKAGES...
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=SCRIPTDIR/side-by-side.sh
+source scripts/lib/side-by-side.sh
+# shellcheck source=SCRIPTDIR/set-apart.sh
+source scripts/lib/set-apart.sh
+set_apart sitting --locked "$@"
+side_by_side target/tmp/check-workspace/sitting.log "the sitting's tests" "the other tests" \
+  "${apart[@]}" -- "${rest[@]}" || exit 1

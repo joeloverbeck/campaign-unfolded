@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Run a command that builds, once no other build of this repository runs, and keep the turn
+# until it ends. Every worktree of the repository shares the one turn, so that several agents
+# queue for it instead of asking again and again: in #205's session they were refused a build
+# 148 times, and three times two whole checks still started within 15 seconds of each other.
+# Both checks of the last pair failed.
+#
+# usage: scripts/in-turn COMMAND [ARGUMENTS...]
+#
+# Run it in the background: it can wait for as long as the others build, and says for whom.
+# A time limit goes inside, as `scripts/in-turn timeout 900 cargo test …`, or it counts the
+# wait too. COMMAND takes this script's place, so its exit status and the signals sent to it
+# are its own. Inside a command that has the turn it runs its own at once. What such a
+# command leaves running when it ends has no turn, so the holder must not wait for a build
+# of its own there: each would wait for the other. scripts/check-workspace,
+# scripts/check-clients, scripts/real-window and scripts/measure-check take their turn by
+# themselves: each starts itself again through this one, unless CAMPAIGN_TURN says that this
+# one started it.
+#
+# It also waits for a Cargo command that was started without it in this repository, or in
+# the same control group, which shares its memory limit. A sitting's window started by `cargo
+# run` holds up nothing: once it is built, Cargo becomes it. scripts/test-in-turn holds the
+# cases.
+set -Eeuo pipefail
+trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
+
+if (($# == 0)); then
+  echo "usage: scripts/in-turn COMMAND [ARGUMENTS...]" >&2
+  exit 2
+fi
+
+# The processes above this one, and this one.
+above=' ' pid=$$ group=$(</proc/self/cgroup)
+while ((pid > 1)); do
+  above+="$pid "
+  pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status")
+done
+# The turn is this command's when the process that took it is one of those. What an ended
+# command left running has CAMPAIGN_TURN too, and waits like any other.
+if [[ -n ${CAMPAIGN_TURN:-} && $above == *" $CAMPAIGN_TURN "* ]]; then
+  export CAMPAIGN_TURN=$$
+  exec "$@"
+fi
+
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+lock=$common/in-turn.lock
+began=$SECONDS waited=false
+waits_for() {
+  waited=true
+  echo "in-turn: waiting for $1" >&2
+}
+
+# Opened without emptying it: it says who has the turn, once they have written it there.
+exec 9<>"$lock"
+if ! flock -w 0.2 9; then
+  waits_for "$(head -n 1 "$lock")"
+  flock 9
+fi
+printf '%s, in %s, since %s\n' "$(tr '\n' ' ' <<<"$*" | cut -c1-120 | sed 's/ *$//')" \
+  "$(git rev-parse --show-toplevel)" "$(date +%H:%M)" >"$lock"
+
+# The Cargo commands that build outside the turn, here or in this control group. One that runs
+# this script is not among them.
+outside() {
+  local pid folder words
+  for pid in $(pgrep -x cargo || true); do
+    [[ $above != *" $pid "* ]] || continue
+    folder=$(readlink "/proc/$pid/cwd") || continue
+    [[ $(cat "/proc/$pid/cgroup" 2>/dev/null) == "$group" ]] \
+      || [[ $(git -C "$folder" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) == "$common" ]] \
+      || continue
+    words=$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") || continue
+    echo "$words"
+  done
+}
+while running=$(outside) && [[ -n $running ]]; do
+  $waited || waits_for "a build outside the turn: $(head -n 1 <<<"$running" | cut -c1-120)"
+  sleep 1
+done
+if $waited; then echo "in-turn: the turn came after $((SECONDS - began)) s" >&2; fi
+
+# COMMAND takes this process, and the lock stays with a watcher that ends with it: a window
+# that a stopped test leaves would otherwise keep the lock it inherited. The watcher has a
+# session of its own, so that a signal to the command's group leaves it.
+setsid tail --pid=$$ -s 0.1 -f /dev/null </dev/null >/dev/null 2>&1 &
+export CAMPAIGN_TURN=$$
+exec "$@" 9>&-

@@ -24,7 +24,7 @@ for client in claude codex; do
   elif ! at_pin "$client" 2>&1; then
     off=true
     echo "check-pins: put this right before a live run, and before work that changes a source" \
-      "of $client's check, listed in scripts/check-workspace: without the pinned program," \
+      "of $client's check, listed in scripts/lib/client-support.sh: without the pinned program," \
       "such a branch cannot be checked. Other work can go on."
   fi
 done

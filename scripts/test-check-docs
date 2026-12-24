@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Offline regression suite for scripts/check-docs: its personal-path scanning (#172), and the length
-# of a glossary entry. The scanning exercises tracked/untracked files, raw non-UTF-8 binary bytes,
-# boundary near-misses, tracked/untracked/live symlinks, unreadable files and directories (chmod 000),
-# deleted tracked files, and the 32 MiB size bound in an isolated disposable Git checkout.
+# Offline regression suite for scripts/check-docs: its personal-path scanning (#172), and the
+# length of a glossary entry. The scanning exercises tracked/untracked files, raw non-UTF-8
+# binary bytes, boundary near-misses, tracked/untracked/live symlinks, unreadable files and
+# directories (chmod 000), deleted tracked files, and the 32 MiB size bound in an isolated
+# disposable Git checkout.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
