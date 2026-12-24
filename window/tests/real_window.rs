@@ -711,6 +711,8 @@ fn the_window_asks_for_full_screen_when_it_opens_and_fills_the_display_it_is_giv
 #[ignore = "needs an X11 display: run scripts/real-window"]
 fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_and_ctrl_t_turn_it() {
     let display = Display::connect();
+    // The whole window on the display: the composer stands at its foot.
+    let _grants = FullScreenGrants::start();
     let mut run = Run::opened(&display, true);
     std::thread::sleep(Duration::from_secs(1));
     let idle = run.drawn();
@@ -847,6 +849,7 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
 #[ignore = "needs an X11 display: run scripts/real-window"]
 fn a_whisper_with_both_parts_of_an_attempt_is_written_and_sent_with_real_keys_alone() {
     let display = Display::connect();
+    let _grants = FullScreenGrants::start();
     let mut run = Run::opened(&display, true);
     std::thread::sleep(Duration::from_secs(1));
     let mut shown = run.drawn();
