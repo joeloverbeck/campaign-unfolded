@@ -54,13 +54,15 @@ wait
 awk '$1 == "start" { if (running) exit 1; running = $2 } $1 == "end" { if (running != $2) exit 1; running = "" }
   END { if (NR != 12) exit 1 }' "$work/notes" || wrong "ran two commands at once: $(tr '\n' ' ' <"$work/notes")"
 
-# The one that waits says for whom, and then how long it waited.
-(cd "$work/main" && exec "$in_turn" bash -c "echo has it >'$work/first'; sleep 1.5; :") &
+# The one that waits says for whom, and then how long it waited. It waits though its
+# CAMPAIGN_TURN names the process that has the turn, as in what an ended command left.
+(cd "$work/main" && exec "$in_turn" bash -c "echo has it >'$work/first'; sleep 1; echo done >'$work/first'") &
 until_written "$work/first"
-(cd "$work/other" && "$in_turn" true) 2>"$work/said"
+(cd "$work/other" && CAMPAIGN_TURN=$! "$in_turn" bash -c "cat '$work/first' >'$work/second'") 2>"$work/said"
 wait
 grep -qE "^in-turn: waiting for bash -c echo has it .*, in $work/main, since [0-9]{2}:[0-9]{2}$" "$work/said" \
   || wrong "did not say for whom it waited: $(<"$work/said")"
+[[ $(<"$work/second") == "done" ]] || wrong "took the turn of a command that it is not a part of"
 grep -qE '^in-turn: the turn came after [0-9]+ s$' "$work/said" || wrong "did not say how long it waited"
 # With nobody before it, it says nothing.
 (cd "$work/main" && "$in_turn" true) 2>"$work/said"
@@ -79,7 +81,20 @@ wait $! || status=$?
 [[ $status -eq 9 ]] || wrong "gives $status for a command that a TERM ends with 9"
 
 # A command that has the turn starts another. Waiting for itself, it would never end.
-(cd "$work/main" && timeout 10 "$in_turn" "$in_turn" true) || wrong "waits for the turn it has itself"
+(cd "$work/main" && timeout 10 "$in_turn" bash -c "'$in_turn' true; :") || wrong "waits for the turn it has itself"
+
+# A script that takes its turn by itself runs once, alone and within the turn of another.
+cat >"$work/own" <<EOF
+#!/usr/bin/env bash
+[[ \${CAMPAIGN_TURN:-} == "\$\$" ]] || exec "$in_turn" "\$0" "\$@"
+echo "own \$1"
+EOF
+chmod +x "$work/own"
+cd "$work/main"
+[[ $(timeout 10 "$work/own" alone) == "own alone" ]] || wrong "does not run a script that takes its own turn"
+[[ $(timeout 10 "$in_turn" bash -c "'$work/own' within; :") == "own within" ]] \
+  || wrong "does not run a script that takes its own turn within another's"
+cd "$OLDPWD"
 
 # What a command leaves running does not keep the turn.
 (cd "$work/main" && "$in_turn" bash -c "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo \$! >'$work/left'")
@@ -109,7 +124,11 @@ while read -r folder group waits words; do
   about="Cargo's ${words[*]} in $folder, $group"
   (cd "$work/$folder" && exec "$work/cargo/cargo" "${words[@]}" --locked) &
   cargo=$!
-  until [[ $(cat "/proc/$cargo/comm" 2>/dev/null) == cargo ]]; do sleep 0.01; done
+  tries=0
+  until [[ $(cat "/proc/$cargo/comm" 2>/dev/null) == cargo ]]; do
+    ((++tries < 500)) || { wrong "has no process to wait for in the case of $about"; break; }
+    sleep 0.01
+  done
   tools=$PATH
   [[ $group == shared ]] || tools=$work/apart:$PATH
   rm -f "$work/saw"

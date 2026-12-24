@@ -12,7 +12,8 @@
 # too. COMMAND takes this script's place, so its exit status and the signals sent to it are its
 # own. Inside a command that has the turn it runs its own at once. scripts/check-workspace,
 # scripts/check-clients, scripts/real-window and scripts/measure-check take their turn by
-# themselves.
+# themselves: each starts itself again through this one, unless CAMPAIGN_TURN says that this
+# one started it.
 #
 # It also waits for a Cargo command that was started without it in this repository, or in
 # the same control group, which shares its memory limit, but not for `cargo run`, which may be
@@ -24,7 +25,19 @@ if (($# == 0)); then
   echo "usage: scripts/in-turn COMMAND [ARGUMENTS...]" >&2
   exit 2
 fi
-[[ -z ${CAMPAIGN_TURN:-} ]] || exec "$@"
+
+# The processes above this one, and this one.
+above=' ' pid=$$ group=$(</proc/self/cgroup)
+while ((pid > 1)); do
+  above+="$pid "
+  pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status")
+done
+# The turn is this command's when the process that took it is one of those. What an ended
+# command left running has CAMPAIGN_TURN too, and waits like any other.
+if [[ -n ${CAMPAIGN_TURN:-} && $above == *" $CAMPAIGN_TURN "* ]]; then
+  export CAMPAIGN_TURN=$$
+  exec "$@"
+fi
 
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 lock=$common/in-turn.lock
@@ -34,22 +47,17 @@ waits_for() {
   echo "in-turn: waiting for $1" >&2
 }
 
-# Opened without emptying it: it says who has the turn.
+# Opened without emptying it: it says who has the turn, once they have written it there.
 exec 9<>"$lock"
-if ! flock -n 9; then
+if ! flock -w 0.2 9; then
   waits_for "$(head -n 1 "$lock")"
   flock 9
 fi
 printf '%s, in %s, since %s\n' "$(tr '\n' ' ' <<<"$*" | cut -c1-120 | sed 's/ *$//')" \
   "$(git rev-parse --show-toplevel)" "$(date +%H:%M)" >"$lock"
 
-# The processes above this one: a Cargo that runs this script is not waited for.
-above=' ' pid=$$ group=$(</proc/self/cgroup)
-while ((pid > 1)); do
-  above+="$pid "
-  pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status")
-done
-# The Cargo commands that build outside the turn, here or in this control group.
+# The Cargo commands that build outside the turn, here or in this control group. One that runs
+# this script is not among them.
 outside() {
   local pid folder words
   for pid in $(pgrep -x cargo || true); do

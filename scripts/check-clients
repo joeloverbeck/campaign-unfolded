@@ -21,7 +21,7 @@ set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
-[[ -n ${CAMPAIGN_TURN:-} ]] || exec scripts/in-turn scripts/check-clients "$@"
+[[ ${CAMPAIGN_TURN:-} == "$$" ]] || exec scripts/in-turn scripts/check-clients "$@"
 which=${1:-all}
 [[ $# -gt 0 ]] && shift
 case $which in

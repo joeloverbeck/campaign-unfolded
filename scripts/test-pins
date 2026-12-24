@@ -35,8 +35,9 @@ declare -A kept=(
   [claude]="$home/.local/share/claude/versions/1.0.5"
   [codex]="$home/.codex/packages/standalone/releases/0.5.0-x86_64-unknown-linux-musl/bin/codex"
 )
+# Nothing here builds, so the scripts that take their turn at building have it from this one.
 in_checkout() {
-  (cd "$checkout" && env -i HOME="$home" PATH="$work/bin:/usr/bin:/bin" "$@")
+  (cd "$checkout" && env -i HOME="$home" PATH="$work/bin:/usr/bin:/bin" CAMPAIGN_TURN="$$" "$@")
 }
 in_checkout git init -q -b main
 in_checkout git add .

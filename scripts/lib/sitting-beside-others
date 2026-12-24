@@ -17,4 +17,4 @@ source scripts/lib/side-by-side.sh
 source scripts/lib/set-apart.sh
 set_apart sitting --locked "$@"
 side_by_side target/tmp/check-workspace/sitting.log "the sitting's tests" "the other tests" \
-  "${apart[@]}" -- "${rest[@]}"
+  "${apart[@]}" -- "${rest[@]}" || exit 1

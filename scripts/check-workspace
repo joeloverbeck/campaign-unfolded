@@ -14,7 +14,7 @@ trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
 cd "$(git rev-parse --show-toplevel)"
 # One check, build or probe of this repository at a time, its worktrees included.
-[[ -n ${CAMPAIGN_TURN:-} ]] || exec scripts/in-turn scripts/check-workspace "$@"
+[[ ${CAMPAIGN_TURN:-} == "$$" ]] || exec scripts/in-turn scripts/check-workspace "$@"
 # During a run on 2026-12-24 at most 153 MiB more of /tmp was in use than at its start. Three
 # times that is asked for, since other sessions write there too.
 # shellcheck source=SCRIPTDIR/lib/tmp-room.sh
@@ -150,9 +150,9 @@ step "scripts/mutate's cases"
 scripts/test-mutate
 # shellcheck source=SCRIPTDIR/lib/side-by-side.sh
 source scripts/lib/side-by-side.sh
-# Once a part has failed: the last line names it, after what the sweep says too.
+# Once the parts $@ have failed: the last line names them, after what the sweep says too.
 exit_for_failed_parts() {
-  end_left_windows "$target" "$running_before" || printf 'error: before that, %s failed\n' "${failed_parts[@]}" >&2
+  end_left_windows "$target" "$running_before" || printf 'error: before that, %s failed\n' "$@" >&2
   exit 1
 }
 if [[ " ${changed[*]} " == *" codex "* ]]; then
@@ -164,14 +164,11 @@ if [[ " ${changed[*]} " == *" codex "* ]]; then
   echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
     scripts/check-clients codex --no-record -- scripts/lib/sitting-beside-others "${packages[@]}" \
-    || exit_for_failed_parts
+    || exit_for_failed_parts "${failed_parts[@]}"
 elif [[ -z ${CI:-} ]]; then
   step "the sitting's tests beside the others"
-  # It names the part that failed itself.
-  scripts/lib/sitting-beside-others "${packages[@]}" || {
-    failed_parts=("the workspace's tests")
-    exit_for_failed_parts
-  }
+  # It says itself which of the two failed.
+  scripts/lib/sitting-beside-others "${packages[@]}" || exit_for_failed_parts "the workspace's tests"
 else
   step tests
   cargo test --locked "${packages[@]}"
