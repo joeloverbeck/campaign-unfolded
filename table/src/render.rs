@@ -159,13 +159,7 @@ fn words_of(entry: &Entry) -> String {
         Kind::Question => format!("{speaker} asks the GM: {}", entry.text),
         Kind::Answer => {
             let asker = entry.asker.as_deref().unwrap_or("someone");
-            let kind = match entry.reply {
-                Some(Reply::CanTell) => format!("What {asker} can tell"),
-                Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
-                Some(Reply::CannotBeDone) => "It cannot be done".to_owned(),
-                None => "The answer".to_owned(),
-            };
-            format!("The GM answers {asker}. {kind}: {}", entry.text)
+            format!("{}: {}", answers(asker, entry.reply), entry.text)
         }
         Kind::Clarification => format!(
             "The GM asks about {}'s attempt: {}",
@@ -215,6 +209,17 @@ fn words_of(entry: &Entry) -> String {
     }
 }
 
+/// That the GM answers the PC `asker`, and with which kind of answer.
+pub fn answers(asker: &str, reply: Option<Reply>) -> String {
+    let kind = match reply {
+        Some(Reply::CanTell) => format!("What {asker} can tell"),
+        Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
+        Some(Reply::CannotBeDone) => "It cannot be done".to_owned(),
+        None => "The answer".to_owned(),
+    };
+    format!("The GM answers {asker}. {kind}")
+}
+
 /// Who did not notice that a PC went or hid, in words for the GM, if anyone.
 fn unnoticed(entry: &Entry) -> String {
     if entry.unnoticed_by.is_empty() {
@@ -227,7 +232,7 @@ fn unnoticed(entry: &Entry) -> String {
 /// A speaker's `words` as they are printed: in the table's quotation marks, unless they
 /// open or close with quotation marks of their own, straight or curly, and so mark their
 /// speech themselves. Words that quote a phrase only inside them are speech the table marks.
-fn quoted(words: &str) -> String {
+pub fn quoted(words: &str) -> String {
     const MARKS: [char; 3] = ['"', '\u{201c}', '\u{201d}'];
     let trimmed = words.trim();
     if trimmed.starts_with(MARKS) || trimmed.ends_with(MARKS) {
