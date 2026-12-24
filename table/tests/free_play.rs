@@ -10,23 +10,18 @@ mod support;
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, Wakes, acts, after, args, at, ends, number_in, refused, reports, seated,
-    stands_in, until_sessions_wait, waits, woke_for, work,
+    ENDED, MILL, Wakes, acts, after, args, at, ends, follows, narration, number_in, opening,
+    outcome, refused, reports, seated, speech, stands_in, until_sessions_wait, waits, woke_for,
+    work,
 };
 use support::play::{Agent, Owner, PATIENCE};
 
 const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
 
 /// The GM opens beat `beat` with narration and Odile's plea.
-fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
-    acts(
-        gm,
-        "open_beat",
-        json!({"beat": beat, "parts": [
-            {"words": narration},
-            {"speaker": "Odile Fenn", "words": ODILE},
-        ]}),
-    )
+fn opens(gm: &mut Agent, beat: u64, words: &str) -> String {
+    let passages = [narration(words), speech("Odile Fenn", ODILE)];
+    acts(gm, "open_beat", opening(beat, &passages))
 }
 
 #[test]
@@ -54,17 +49,25 @@ fn a_whole_beat_plays_from_its_opening_through_says_in_any_order_to_the_next_ope
     let out_of_order = refused(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse climbs."}]}),
+        outcome(1, "Ilse Varrow", &[narration("Ilse climbs.")]),
     );
-    let first = acts(
+    let first = follows(
         &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The post bites, and the wheel lifts free of the rut."}]}),
+        1,
+        "Maren Esk",
+        "The post bites, and the wheel lifts free of the rut.",
     );
     let second = acts(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse reaches the loft door, soaked to the skin."}, {"speaker": "Odile Fenn", "words": "Mind the men up there!"}]}),
+        outcome(
+            1,
+            "Ilse Varrow",
+            &[
+                narration("Ilse reaches the loft door, soaked to the skin."),
+                speech("Odile Fenn", "Mind the men up there!"),
+            ],
+        ),
     );
     let to_open = acts(&mut gm, "get_context", json!({}));
     let next = opens(&mut gm, 2, "A shutter bangs open above the wheel.");
@@ -162,7 +165,7 @@ fn control_words(text: &str) -> Vec<&'static str> {
 fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_controller() {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
-    let speech_only = json!({"beat": 1, "parts": [{"speaker": "Odile Fenn", "words": ODILE}]});
+    let speech_only = opening(1, &[speech("Odile Fenn", ODILE)]);
     let mut refusals = Vec::new();
     let mut refuse = |agent: &mut Agent, tool: &str, arguments: Value| {
         let answer = refused(agent, tool, arguments);
@@ -171,13 +174,9 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
     };
 
     let first_unnarrated = refuse(&mut gm, "open_beat", speech_only);
-    let first_empty = refuse(&mut gm, "open_beat", json!({"beat": 1, "parts": []}));
+    let first_empty = refuse(&mut gm, "open_beat", opening(1, &[]));
     opens(&mut gm, 1, MILL);
-    let while_owed = refuse(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-    );
+    let while_owed = refuse(&mut gm, "open_beat", opening(2, &[narration("Dawn.")]));
     let neither = refuse(
         &mut maren,
         "say",
@@ -204,24 +203,16 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         "say",
         json!({"beat": 1, "attempt": "Lean on the barred door."}),
     );
-    let unresolved = refuse(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-    );
+    let unresolved = refuse(&mut gm, "open_beat", opening(2, &[narration("Dawn.")]));
     let out_of_order = refuse(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "The door gives."}]}),
+        outcome(1, "Garrow", &[narration("The door gives.")]),
     );
     for pc in ["Maren Esk", "Ilse Varrow", "Garrow Teague"] {
-        acts(
-            &mut gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": pc, "parts": [{"words": "It goes as hoped."}]}),
-        );
+        follows(&mut gm, 1, pc, "It goes as hoped.");
     }
-    let after_one_stood = refuse(&mut gm, "open_beat", json!({"beat": 2, "parts": []}));
+    let after_one_stood = refuse(&mut gm, "open_beat", opening(2, &[]));
     let closed_before_opening = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
     opens(&mut gm, 2, "The lamp in the loft goes out.");
     let closed = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
@@ -233,7 +224,7 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
     );
     owner.types("/pass");
     owner.sees("Said in beat 2.");
-    let unnarrated = acts(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    let unnarrated = acts(&mut gm, "open_beat", opening(3, &[]));
     owner.leaves();
 
     assert!(
@@ -514,15 +505,12 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
         };
         if let Some(beat) = work.strip_prefix("Open beat ") {
             let beat = number_in(beat);
-            let narration = format!("Beat {beat}: the rain does not let up.");
-            let parts = json!([{"words": narration}]);
-            acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+            let words = format!("Beat {beat}: the rain does not let up.");
+            acts(agent, "open_beat", opening(beat, &[narration(&words)]));
         } else if let Some(resolve) = work.strip_prefix("Resolve ") {
             let pc = &resolve[..at(resolve, "'s attempt in beat ")];
             let beat = number_in(after(resolve, "'s attempt in beat "));
-            let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-            let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-            acts(agent, "narrate_outcome", resolved);
+            follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
         } else if let Some(beat) = work.strip_prefix("Your say in beat ") {
             let beat = number_in(beat);
             let say = if name == "Garrow" {
@@ -684,6 +672,7 @@ fn the_report_of_waits_in_free_play_claims_no_count_of_lines_that_woke_nobody() 
 /// it, as `tests/waiting.rs` keeps one for the prepared scene: the binary always tells the
 /// time by the system's clock.
 mod in_hours {
+    use super::support::free::{narration, opening, request};
     use campaign_table::admission::Client;
     use campaign_table::scene::FREE_PLAY;
     use campaign_table::{Caller, Clock, Table};
@@ -741,8 +730,12 @@ mod in_hours {
         context(&mut table, &gm);
         let opened = ask(
             &mut table,
-            json!({"op": "open_beat", "identity": gm, "key": "open-1", "beat": 1,
-                "parts": [{"words": "Rain drums on the yard of Sallow Mill."}]}),
+            request(
+                "open_beat",
+                &gm,
+                "open-1",
+                opening(1, &[narration("Rain drums on the yard of Sallow Mill.")]),
+            ),
         );
         assert_eq!(opened["status"], "accepted", "{opened}");
         context(&mut table, &garrow);
@@ -965,11 +958,11 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
         "I'd call it \"luck\".",
     ];
 
-    let mut parts = vec![json!({"words": MILL})];
+    let mut passages = vec![narration(MILL)];
     for words in std::iter::once(plea).chain(quoting) {
-        parts.push(json!({"speaker": "Odile Fenn", "words": words}));
+        passages.push(speech("Odile Fenn", words));
     }
-    acts(&mut gm, "open_beat", json!({"beat": 1, "parts": parts}));
+    acts(&mut gm, "open_beat", opening(1, &passages));
     acts(
         &mut garrow,
         "say",

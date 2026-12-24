@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use support::free::{acts, at, waits};
+use support::free::{acts, at, follows, narration, opening, opens, speech, waits};
 use support::holds;
 use support::play::{Agent, Owner};
 
@@ -337,10 +337,16 @@ fn scripted_seats_play_the_public_sample_in_beats_each_given_its_own_alone() {
     let opened = acts(
         &mut gm,
         "open_beat",
-        json!({"beat": 1, "parts": [
-            {"words": "The barge groans against the gates as the water slackens."},
-            {"speaker": "Sabe Rook", "words": "Rope, hands, anything! She grounds by moonrise."},
-        ]}),
+        opening(
+            1,
+            &[
+                narration("The barge groans against the gates as the water slackens."),
+                speech(
+                    "Sabe Rook",
+                    "Rope, hands, anything! She grounds by moonrise.",
+                ),
+            ],
+        ),
     );
     console.push_str(&owner.sees("Needs your response: Your say in beat 1"));
     let gm_waits = waits(gm);
@@ -375,23 +381,23 @@ fn scripted_seats_play_the_public_sample_in_beats_each_given_its_own_alone() {
         gm_context.clone(),
         opened,
         gm_woken.clone(),
-        acts(
+        follows(
             &mut gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": "Garrow Teague", "parts":
-                [{"words": "Garrow reaches the bow chest deep and makes the line fast."}]}),
+            1,
+            "Garrow Teague",
+            "Garrow reaches the bow chest deep and makes the line fast.",
         ),
-        acts(
+        follows(
             &mut gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": "Ilse Varrow", "parts":
-                [{"words": "The lantern finds every stone under the water."}]}),
+            1,
+            "Ilse Varrow",
+            "The lantern finds every stone under the water.",
         ),
     ];
-    gm_told.push(acts(
+    gm_told.push(opens(
         &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "A shutter of the gatehouse opens a crack."}]}),
+        2,
+        "A shutter of the gatehouse opens a crack.",
     ));
     console.push_str(&owner.sees("Needs your response: Your say in beat 2"));
     owner.leaves();
