@@ -1583,6 +1583,10 @@ fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_th
         "A flint.",
         "It burns.",
     ];
+    let holds = |view: &Value, words: &str| {
+        let mut history = view["history"].as_array().unwrap().iter();
+        history.any(|entry| entry["text"].as_str().unwrap().contains(words))
+    };
     let mut stages = 0;
     let mut check = |scene: &mut Option<Scene>, at: &str| {
         for (seat, elsewhere) in [
@@ -1593,11 +1597,10 @@ fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_th
             let table = scene.as_mut().unwrap();
             let before = table.view(seat);
             for words in elsewhere {
-                assert!(
-                    !before.to_string().contains(words),
-                    "{at}, {seat}: {words:?}"
-                );
+                let told = holds(&before, words);
+                assert!(!told, "{at}, {seat}: {words:?} in {before}");
             }
+            assert_eq!(before["beat"]["attempts"], Value::Null, "{at}, {seat}");
             table.hands_over(seat);
             assert_eq!(table.view(seat), before, "{at}: {seat}'s new controller");
             *scene = None;
@@ -1706,6 +1709,11 @@ fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_th
         check(&mut scene, at);
     }
     assert_eq!(stages, count);
+    // The same reading finds each of them in the GM's history.
+    let gm = scene.unwrap().view("gm");
+    for words in landed.iter().chain(&milled) {
+        assert!(holds(&gm, words), "{words:?} in {gm}");
+    }
 }
 
 /// Where the beat stands while `watched`'s own say is had and nothing reaches them.

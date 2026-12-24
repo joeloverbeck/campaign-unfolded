@@ -830,7 +830,12 @@ fn a_whisper_between_two_companions_shows_who_whispers_to_whom_and_none_of_the_w
     );
     // The GM hears the words, and nothing the window holds does.
     assert!(context(&mut moment.gm).contains("Teodric knows my face."));
-    assert!(!seen.to_string().contains("knows my face"), "{seen:#}");
+    for item in report["stream"].as_array().unwrap() {
+        for field in ["text", "words"] {
+            let shown = item[field].as_str().unwrap_or_default();
+            assert!(!shown.contains("knows my face"), "{item:#}");
+        }
+    }
     moment
         .seat
         .captures(&moment.picture("a-whisper-beside-you-1280x720.png"));

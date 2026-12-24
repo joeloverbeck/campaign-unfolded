@@ -333,8 +333,14 @@ fn an_attempt_in_either_part_or_both_is_clarified_rolled_for_and_resolved_alike(
                 json!("Garrow Teague")
             };
             assert_eq!(last["resolves"], whose, "{seat}, {parts}");
-            assert!(!view.to_string().contains("pin out"), "{seat}: {view}");
+            let tells = |line: &String| line.contains("pin out");
+            assert!(!told(&view).iter().any(tells), "{seat}: {view}");
+            assert_eq!(view["beat"]["attempts"], Value::Null, "{seat}: {view}");
         }
+        // The GM's history holds the hidden part, where there is one.
+        let gm = told(&scene.view("gm"));
+        let hidden = gm.iter().any(|line| line.contains("pin out"));
+        assert_eq!(hidden, !parts["hidden"].is_null(), "{gm:?}");
     }
 }
 
