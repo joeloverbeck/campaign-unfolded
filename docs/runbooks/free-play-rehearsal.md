@@ -33,6 +33,18 @@ The agent hands over each step on its own, when it is due, with the capitals fil
 >
 > Run `/usage` in your own Claude Code, and say whether you accept spending from the weekly share that is left. The Claude Code seats and the development agents share it.
 
+### Read what each character senses
+
+*Before step 2, once the agent has [written it](#prepare-privately). Fill in `RECORD` by its full path, and make the first line a link to the document.*
+
+> RECORD/senses.md
+>
+> ```sh
+> xdg-open 'RECORD/senses.md'
+> ```
+>
+> This is private. It holds the situation's framing, and what I wrote from your dossiers of what each of your characters senses beyond the ordinary, or short of it. The GM's seat is given those texts to judge what each character perceives, and no other seat is. Correct them in the document, or tell me what to change. Nobody plays before you have said that they are right.
+
 ### 2. Choose who plays
 
 *Once the situation is prepared, with its framing and the characters' names. Until a live run has shown a Claude Code seat play on the model its profile names in full, ask for at least one on Claude Code.*
@@ -103,7 +115,7 @@ Stop at the first of these, at any point. Record privately what happened and how
 - **A refused preparation.** `--prepare-rehearsal` refuses a situation it cannot play, and `campaign` refuses a missing archive, or an archive or situation changed since preparation. A refusal names positions, counts and paths, never the party's words. Fix what the situation file can fix and prepare again. A refusal you cannot fix there stops the run.
 - **A client that is not ready.** `--readiness`, `campaign` or the launcher reports it, or a client asks to sign in or to update during the run, which [the watch](#watch-the-clients-windows) shows.
 - **A seat on another model** than `readiness.txt` gives it, or a Claude Code seat at another effort, which [Which models answered](#which-models-answered) shows within minutes of the start. It cannot show a Codex seat's effort. Ask the owner to press **Leave for now**.
-- **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context.** Each seat is inspected once its session has first called the table. In a sitting, a failed inspection closes every client and the window says that the sitting has stopped. With `scripts/seat-windows`, `open` prints that the inspection failed, and you stop the run yourself. Inspect each seat again [after the run](#after-the-run). An inspection also finds what the table told other seats and not this one. It finds only passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when someone reads one.
+- **Anything of another seat's dossier, or of the archive's `gm` folder, in a seat's context,** apart from what the situation gives the GM's seat of what each character senses. Each seat is inspected once its session has first called the table. In a sitting, a failed inspection closes every client and the window says that the sitting has stopped. With `scripts/seat-windows`, `open` prints that the inspection failed, and you stop the run yourself. Inspect each seat again [after the run](#after-the-run). An inspection also finds what the table told other seats and not this one. It finds only passages of eight words or more, word for word, so a retelling in other words is not found: stop as well when someone reads one.
 - **The expedition's opening anywhere:** in the situation file, at the window or in the record. No seat is given the archive's `gm` folder, or any shared document `common` does not name. The inspection finds a passage of the `gm` folder, but not one of the `shared` folder, and only the owner can recognise the opening retold.
 - **Anything that would charge beyond the plan:** extra usage turned on, a credit balance or automatic reload, or a client that offers to charge to go on. An offer is not a stop while extra usage is off: nobody takes it, and you record which seat had one and when, and go on.
 - **The ceiling.** Hand over [step 7](#7-end-the-scene).
@@ -137,7 +149,7 @@ SITUATION=$data/rehearsal/$table.json
 ### Prepare privately
 
 1. Run the [party archive inventory](../foundation/private-data.md#inspecting-a-private-party-archive) on the archive the owner designates. It must pass.
-2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), at `$SITUATION`. Choose a new situation, neither an earlier sitting's nor one the speech samples answer. The owner sees its framing and nothing else of it. Its shape, with placeholders:
+2. Write the situation file in free play's form, readable only by the owner (`chmod 600`), at `$SITUATION`. Choose a new situation, neither an earlier sitting's nor one the speech samples answer. The owner sees its framing and what it says that each character senses, and nothing else of it. Its shape, with placeholders:
 
    ```json
    {
@@ -155,10 +167,12 @@ SITUATION=$data/rehearsal/$table.json
          "sheet": "Character sheet",
          "relationships": "SECTION TITLE",
          "voice": "SECTION TITLE",
-         "samples": ["SAMPLE TITLE"]
+         "samples": ["SAMPLE TITLE"],
+         "senses": "What they sense beyond the ordinary, or short of it."
        }
      ],
      "preparation": [
+       "Where each character starts: PLACE for whom, together or apart.",
        "What a non-player character wants, and what they will and will not say.",
        "What is true that the party does not know yet.",
        "What is uncertain and worth attempting."
@@ -169,18 +183,21 @@ SITUATION=$data/rehearsal/$table.json
 
    - `archive`, `common`, `pcs` and `secrets` are as G1's rehearsal reads them, in the [private rehearsal runbook](private-rehearsal.md#prepare-privately). `common` names the documents of the archive's `shared` folder every seat is given: leave out anything belonging to the expedition, such as its opening. The table refuses an empty `common`. When the only shared document ends by pointing at where the expedition's opening begins, name it anyway, and set the framing's time apart from that moment. Every seat then sees that pointer, as in G1's rehearsal, so say so with the owner's step 2, for them to accept. `pcs` lists every dossier of the archive's `players` folder once, and names the sections and speech samples each PC's seat is given.
    - `preparation` is the GM's, in place of G1's `first` and `steps`. It holds no decisions: the GM opens each beat from these notes, and each PC says what they attempt. The table refuses a situation that gives both decisions and a preparation, or neither, and a preparation with no note or a blank one.
-   - Keep the expedition's opening out of the framing, the preparation and the secrets too.
+   - The preparation says where each character starts, together or apart. The GM opens the first beat by placing every one of them, and has only these notes and the framing to do it from.
+   - `senses`, for each PC, is what that character senses beyond the ordinary, such as seeing in the dark, or short of it, such as a deaf ear. You write it from that character's own dossier, in a sentence or two, and add nothing the owner did not write there. Take the sense and leave the rest of the dossier out: this text reaches the GM's seat. Leave `senses` out for a character whose dossier says nothing of the kind, and the GM is told that nothing beyond the ordinary is written. The table refuses a blank one, and any in a situation of decisions.
+   - Keep the expedition's opening out of the framing, the preparation, the senses and the secrets too.
 
-   The GM's seat is given the framing, the common history, the preparation and the GM's secrets, and never a PC's dossier or anything of the archive's `gm` folder. Each PC's seat is given the common history and, from its own dossier alone, the sections and samples the situation names, the samples marked as illustrations; it reads the rest of its own dossier when it asks.
+   The GM's seat is given the framing, the common history, the preparation, what each PC senses and the GM's secrets, and never the rest of a PC's dossier or anything of the archive's `gm` folder. Each PC's seat is given the common history and, from its own dossier alone, the sections and samples the situation names, the samples marked as illustrations; it reads the rest of its own dossier when it asks.
 
    The repository's public sample, [`table/tests/free-play-rehearsal/situation.json`](../../table/tests/free-play-rehearsal/situation.json), is a whole situation in this form for the public scene's three stand-in characters, with its invented archive's documents in the `party` folder beside it. The tests pack it outside the checkout, prepare it and play a beat of it with scripted seats.
-3. Prepare it at the store that the table's name gives:
+3. Have the owner read and correct what each character senses. Write `$RECORD/senses.md`, readable only by the owner (`chmod 600`): the framing, then each character's name with their `senses`, or that nothing beyond the ordinary is written. Hand it over with [the owner's message](#read-what-each-character-senses), and copy each correction into the situation file.
+4. Prepare the situation at the store that the table's name gives:
 
    ```sh
    target/debug/campaign-table --prepare-rehearsal "$SITUATION" --store "$data/$table.sqlite"
    ```
 
-   It says `The rehearsal is prepared for free play:` with counts, and shows no title, heading or passage. It records the SHA-256 of the archive and of the situation in `$table.prepared.json`, beside the store. After a change to either file, prepare again. Once the table has been played, a changed preparation needs a table of another name.
+   It says `The rehearsal is prepared for free play:` with counts, and then for how many PCs `senses` is written. It shows no title, heading or passage. It records the SHA-256 of the archive and of the situation in `$table.prepared.json`, beside the store. After a change to either file, prepare again. Once the table has been played, a changed preparation needs a table of another name.
 
 ### Set the table up
 
