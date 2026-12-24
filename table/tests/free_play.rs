@@ -138,12 +138,15 @@ fn a_whole_beat_plays_from_its_opening_through_says_in_any_order_to_the_next_ope
     // happened meanwhile.
     for told in [
         "Ilse Varrow attempts: Climb the wet mill wheel to the loft door.",
-        "Garrow Teague passes.",
         "What follows Ilse Varrow's attempt:",
         "Beat 2 opens.",
         "Needs your response: Your say in beat 2",
     ] {
         assert!(maren_woken.contains(told), "{told:?} in:\n{maren_woken}");
+    }
+    // His pass is between Garrow and the GM.
+    for told in [&maren_woken, &owner_next] {
+        assert!(!told.contains("Garrow Teague passes."), "{told}");
     }
 }
 
@@ -319,9 +322,8 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
     let garrow_after = acts(&mut garrow, "get_context", json!({}));
     let maren_after = acts(&mut maren, "get_context", json!({}));
     let gm_after = acts(&mut gm, "get_context", json!({}));
-    ilse_saw += &owner.sees("Garrow Teague passes.");
     owner.types("/seats");
-    ilse_saw += &owner.sees("> ");
+    ilse_saw += &owner.sees("Seats (only you see this):");
     owner.leaves();
 
     assert!(
@@ -980,7 +982,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
         "say",
         json!({"beat": 1, "words": maren_words, "to": "Garrow", "pass": true}),
     );
-    let mut ilse_saw = owner.sees("Maren Esk passes.");
+    let mut ilse_saw = owner.sees("You load her heavy?\"");
     owner.types(&format!("{ilse_words} /pass"));
     ilse_saw += &owner.sees("Ilse Varrow passes.");
     let gm_saw = acts(&mut gm, "get_context", json!({}));

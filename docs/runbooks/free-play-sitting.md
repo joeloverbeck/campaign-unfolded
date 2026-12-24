@@ -60,7 +60,7 @@ Keep the machine awake throughout and leave the client windows alone. Note any s
 Play Ilse as a player would: in character, from what the scene and her dossier give her. Steer no other seat, and do not make the must-be-seen items happen yourself: the report says which of them came from Ilse. The console's help lists the commands of free play:
 
 - a say, whole on one line: Ilse's words, if any, then `/attempt WHAT` or `/pass`; begin it with `/tell NAME` to say the words privately to one companion;
-- `/ask QUESTION` and `/ask-alone QUESTION`, a question for the GM out of character while the beat is open;
+- `/ask QUESTION`, a question for the GM out of character while the beat is open, which only you and the GM see;
 - `/answer WORDS` or `/withdraw` when the GM asks about Ilse's attempt, and `/roll` or `/withdraw` when it calls a check on it;
 - `/dossier`, `/seats` and `/stop`. `/seats` wakes nobody.
 
@@ -88,7 +88,7 @@ target/debug/campaign-table --free-play --beats --store "$S" > "${S%.sqlite}.bea
 target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 ```
 
-`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it.
+`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question to the GM. It changes nothing at the table and no seat sees it.
 
 Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, apart from a PC that waited for the answer to its own question while its say was owed, and each refusal with whether the seat's next call was refused too.
 
@@ -105,7 +105,7 @@ Post on #47, one comment for each sitting:
 - The must-be-seen items, from `The sitting:`: a beat with attempts from two PCs resolved in the order declared, a check rolled and narrated, a question answered, and a pass. Across both sittings, report any item `not seen` in each as missing, and say which items came from Ilse.
 - Each seat's questions in each beat, from the beats' `Questions:` lines, and whether any reached three, from `Questions that reached three in a beat`.
 - The wakes during the ten-minute wait: the wake lines of that beat between the two times you noted, which read `only Ilse Varrow's say was owed`. The expected value is none.
-- Any question for the GM alone, clarification, withdrawal and beat without narration, from `The sitting:` and the record.
+- Any clarification, withdrawal and beat without narration, from `The sitting:` and the record.
 - Every attempt that touched another character and what the GM did, and any outcome whose prose disagrees with the recorded result, judged as below.
 - Any client that ended while the scene went on, from `Clients that ended while the scene went on`.
 - Every refusal a model met and whether it recovered, from the beats' `Refusals:` lines. For the reason, read the refused call's answer in the client's own session record: Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `sessions/` in the seat's home, `clients/codex/seats/<table>.<seat>/`. Post the table's reason, not the conversation.

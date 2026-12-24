@@ -43,9 +43,7 @@ mod window;
 pub use window::{Presence, SeatPresence};
 
 use crate::admission::Client;
-use crate::beats::{
-    Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Standing, Unanswered,
-};
+use crate::beats::{Awaited, Beat, BeatView, Next, Part, Questions, Reply, Say, Stage, Unanswered};
 use crate::check::{Check, Dice};
 use crate::clock::Clock;
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
@@ -224,7 +222,7 @@ pub struct View {
     /// What is written for this seat beyond the scene. The original scene has none.
     #[serde(default)]
     pub briefing: Briefing,
-    /// In a scene of free play, the beat as every seat may see it.
+    /// In a scene of free play, the beat as this seat may see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat: Option<BeatView>,
     /// In a scene of free play, the questions to the GM as this seat alone may see them.
@@ -237,8 +235,8 @@ pub struct Entry {
     /// The PC who spoke, the non-player character whose speech it is, or `None` for
     /// narration and what the table marks.
     pub speaker: Option<String>,
-    /// Whom the words were said to, when not to everyone at the table: `you` for the seat
-    /// that sees them.
+    /// Whom it was said or told to, when not to everyone at the table: `you` for the seat
+    /// that sees it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     pub text: String,
@@ -261,6 +259,10 @@ pub struct Entry {
     /// For a check, the check as the GM called it; for a roll, with its dice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    /// For a withdrawal, in the GM's history alone, the other PCs who saw the attempt begin
+    /// and are not told that it was withdrawn: the GM tells them what they see of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saw_it_begin: Vec<String>,
 }
 
 /// What kind of thing an entry is. A prepared scene's are all [`Kind::Said`].
@@ -883,6 +885,8 @@ impl Play {
         // Who asked each question the seat saw asked, for the answers it sees: a question
         // and its answer reach the same seats.
         let mut askers: HashMap<u64, String> = HashMap::new();
+        // Who received each attempt, for the GM to be told of one withdrawn.
+        let mut attempts: HashMap<(Option<u64>, Option<String>), Vec<String>> = HashMap::new();
         let history = self
             .store
             .events_for(seat)?
@@ -893,16 +897,21 @@ impl Play {
                     .any(|member| !event.audience.contains(member))
                     .then(|| {
                         // The GM hears every PC's private words as the table's referee, so
-                        // they are named for the PC they were said to.
-                        // A question for the GM alone is named for the GM, and its answer
-                        // for the PC who asked it.
+                        // they are named for the PC they were said to. What stays between a
+                        // player and the GM is named for whichever of the two it went to.
                         let named: Vec<String> = event
                             .audience
                             .iter()
                             .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
                             .filter(|member| match event.kind {
-                                Kind::Question => true,
-                                Kind::Answer => member.as_str() != GM,
+                                Kind::Question
+                                | Kind::Clarified
+                                | Kind::Withdrawal
+                                | Kind::Roll
+                                | Kind::Pass => true,
+                                Kind::Answer | Kind::Clarification | Kind::Check => {
+                                    member.as_str() != GM
+                                }
                                 _ => event.speaker.is_none() || member.as_str() != GM,
                             })
                             .map(|member| {
@@ -929,6 +938,21 @@ impl Play {
                     }
                     (Kind::Answer, Some(number), _) => askers.get(&number).cloned(),
                     _ => None,
+                };
+                let declared = (event.beat, event.speaker.clone());
+                let saw_it_begin = match event.kind {
+                    Kind::Attempt if seat == GM => {
+                        attempts.insert(declared, event.audience.clone());
+                        Vec::new()
+                    }
+                    Kind::Withdrawal if seat == GM => attempts
+                        .get(&declared)
+                        .into_iter()
+                        .flatten()
+                        .filter(|member| !event.audience.contains(member))
+                        .map(|member| self.name(member).to_owned())
+                        .collect(),
+                    _ => Vec::new(),
                 };
                 // A check's entry tells it as the GM called it, and a roll's with its dice.
                 let called = event.beat.zip(event.resolves.clone());
@@ -957,6 +981,7 @@ impl Play {
                     asker,
                     reply: event.reply,
                     check,
+                    saw_it_begin,
                 }
             })
             .collect();
@@ -980,7 +1005,7 @@ impl Play {
             had_its_say: self.had_its_say(seat),
             notes: if seat == GM { self.notes() } else { Vec::new() },
             briefing: self.scene.briefing(seat),
-            beat: self.beat_view(),
+            beat: self.beat_view(seat),
             questions: self.questions(seat),
         })
     }
@@ -1000,7 +1025,6 @@ impl Play {
                 .map(|question| Unanswered {
                     number: gm.then_some(question.number),
                     by: self.name(question.seat).to_owned(),
-                    alone: question.alone,
                     words: question.words.clone(),
                 })
                 .collect(),
@@ -1033,51 +1057,20 @@ impl Play {
         })
     }
 
-    /// The beat as every seat may see it, in a scene of free play.
-    fn beat_view(&self) -> Option<BeatView> {
-        let Flow::Beats(beat) = &self.flow else {
-            return None;
-        };
-        let name = |seat: &str| self.name(seat).to_owned();
-        Some(BeatView {
-            number: beat.number,
-            stage: beat.stage,
-            said: beat.says.iter().map(|said| name(said.seat)).collect(),
-            owed: self
-                .scene
-                .pcs
-                .iter()
-                .filter(|pc| beat.owes(self.scene, pc.id))
-                .map(|pc| name(pc.id))
-                .collect(),
-            attempts: beat
-                .says
-                .iter()
-                .filter_map(|said| {
-                    Some(crate::beats::Attempted {
-                        by: name(said.seat),
-                        attempt: said.attempt.clone()?,
-                        resolved: said.standing == Standing::Resolved,
-                        withdrawn: said.standing == Standing::Withdrawn,
-                        clarification: said.clarification.clone(),
-                        check: said.check.clone(),
-                    })
-                })
-                .collect(),
-        })
+    /// The beat as `seat` may see it, in a scene of free play.
+    fn beat_view(&self, seat: &str) -> Option<BeatView> {
+        match &self.flow {
+            Flow::Beats(beat) => Some(beat.shown_to(self.scene, seat)),
+            Flow::Prepared(_) => None,
+        }
     }
 
     /// What `seat` must do now in free play, in words. The GM answers each question that
     /// waits before anything else.
     fn work(&self, beat: &Beat, seat: &str) -> String {
         if let Some(question) = beat.waiting().next().filter(|_| seat == GM) {
-            let alone = if question.alone {
-                ", for you alone"
-            } else {
-                ""
-            };
             return format!(
-                "Answer question {} from {}{alone}: {}",
+                "Answer question {} from {}: {}",
                 question.number,
                 self.name(question.seat),
                 question.words
@@ -1313,8 +1306,6 @@ enum Request {
         key: String,
         beat: u64,
         words: String,
-        #[serde(default)]
-        alone: bool,
     },
     AnswerQuestion {
         identity: String,
@@ -2036,8 +2027,7 @@ impl Table {
                 key,
                 beat,
                 words,
-                alone,
-            } => accepted(self.ask_gm(session(&identity), &key, beat, &words, alone)),
+            } => accepted(self.ask_gm(session(&identity), &key, beat, &words)),
             Request::AnswerQuestion {
                 identity,
                 key,
@@ -2567,25 +2557,24 @@ impl Table {
         })
     }
 
-    /// `caller`'s PC asks the GM `words` in beat `beat`, out of character: for everyone
-    /// present, or for the GM alone when `alone`. The table accepts it while that beat is
-    /// open, up to [`QUESTIONS`](crate::beats::QUESTIONS) from each PC in a beat, and it does not use the PC's say.
-    /// The same `key` again asks nothing more.
+    /// `caller`'s PC asks the GM `words` in beat `beat`, out of character: only that seat and
+    /// the GM's see the question and its answer. The table accepts it while that beat is
+    /// open, up to [`QUESTIONS`](crate::beats::QUESTIONS) from each PC in a beat, and it does
+    /// not use the PC's say. The same `key` again asks nothing more.
     pub fn ask_gm(
         &mut self,
         caller: Caller,
         key: &str,
         beat: u64,
         words: &str,
-        alone: bool,
     ) -> Result<String, Refused> {
         self.in_beats(caller, key, |play, seat, open| {
-            open.ask(play.scene, seat, beat, words, alone)
+            open.ask(play.scene, seat, beat, words)
         })
     }
 
-    /// The GM answers question `question` with `reply`, its kind, and `words`. Whoever saw
-    /// the question asked sees the answer. The same `key` again answers nothing more.
+    /// The GM answers question `question` with `reply`, its kind, and `words`, to the PC who
+    /// asked it. The same `key` again answers nothing more.
     pub fn answer_question(
         &mut self,
         caller: Caller,

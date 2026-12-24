@@ -2467,7 +2467,7 @@ mod tests {
             kept(3, "Ilse Varrow", 3, Some(&["Maren Esk", "the GM"])).privately(),
             Some("privately to Maren Esk".to_owned())
         );
-        // A question for the GM alone.
+        // A question for the GM.
         assert_eq!(
             kept(3, "Ilse Varrow", 3, Some(&["the GM"])).privately(),
             Some("privately to the GM".to_owned())

@@ -1,10 +1,11 @@
-//! The dice tray (#55): where a check called on any character's attempt stands, under the
-//! last say, in the selected direction's tray (`art/rounds/01-conversation`, G's further
-//! states and D's roll). It names who rolls, the attempt, how hard it is, the number needed
-//! and what is at risk. For the owner's own attempt it has "Roll the dice" and "Withdraw",
-//! and nothing rolls until the owner chooses: the window sends the choice as the seat's
-//! tools send it, and the table rolls and records the dice before anyone sees them. A
-//! companion's check stands in the same tray, with no controls.
+//! The dice tray (#55): where a check called on the attempt of the owner's character stands,
+//! under the last say, in the selected direction's tray (`art/rounds/01-conversation`, G's
+//! further states and D's roll). It names who rolls, the attempt, how hard it is, the number
+//! needed and what is at risk, with "Roll the dice" and "Withdraw". Nothing rolls until the
+//! owner chooses: the window sends the choice as the seat's tools send it, and the table
+//! rolls and records the dice before anyone sees them. The table tells the window's seat of no
+//! companion's check. One that stands in the history of a table from before that was so shows
+//! as the record of what came of it, and the tray never opens for it.
 //!
 //! When the table's record of the roll arrives while the tray is in view, the tray shows it
 //! in the order the studies stage it: the stakes, two dice thrown onto the felt and turning
@@ -200,7 +201,8 @@ pub struct Called {
     pub needs: u8,
     pub risk: String,
     pub rolled: Option<Rolled>,
-    /// Whether the table waits for the PC to roll or to withdraw.
+    /// Whether the table waits for the window's PC to roll or to withdraw: never at a
+    /// companion's check.
     pub waiting: bool,
 }
 
@@ -246,7 +248,9 @@ pub fn called(shown: &Shown) -> Vec<Called> {
                 success: roll.success,
             })
         });
-        let waiting = roll.is_none()
+        let yours = *rolls == view.pc;
+        let waiting = yours
+            && roll.is_none()
             && withdrawal.is_none()
             && view.beat.as_ref().is_some_and(|open| {
                 open.number == beat
@@ -264,7 +268,7 @@ pub fn called(shown: &Shown) -> Vec<Called> {
             withdrawal,
             beat,
             who: shown.whose(rolls),
-            yours: *rolls == view.pc,
+            yours,
             rolls: rolls.clone(),
             attempt,
             difficulty: check.difficulty,
@@ -412,7 +416,7 @@ fn pressed(
     let waits = shown.state() == State::Playing
         && called(&shown)
             .iter()
-            .any(|check| check.check == press.check && check.yours && check.waiting);
+            .any(|check| check.check == press.check && check.waiting);
     if rolling.choosing.is_some() || !waits {
         return;
     }
@@ -719,7 +723,7 @@ pub fn report(world: &World, report: &mut Value) {
         let choosing = rolling
             .choosing
             .filter(|choosing| choosing.check == check.check);
-        let controls: Vec<&str> = if check.yours && check.waiting && playing && choosing.is_none() {
+        let controls: Vec<&str> = if check.waiting && playing && choosing.is_none() {
             vec![Choice::Roll.label(), Choice::Withdraw.label()]
         } else {
             Vec::new()
@@ -769,9 +773,8 @@ fn difficulty(difficulty: Difficulty) -> &'static str {
     }
 }
 
-/// The tray's line about the choice: who makes it, or where it stands.
+/// The tray's line about the choice: where it stands.
 fn note(check: &Called, choosing: Option<Choosing>, playing: bool) -> String {
-    let first = first_name(&check.rolls);
     if let Some(choosing) = choosing {
         return match choosing.choice {
             Choice::Roll => "The table is rolling the dice.".to_owned(),
@@ -781,11 +784,12 @@ fn note(check: &Called, choosing: Option<Choosing>, playing: bool) -> String {
     if check.rolled.is_some() {
         "Rolled before anyone saw it.".to_owned()
     } else if check.withdrawal.is_some() {
-        format!("{first} withdrew the attempt. Nothing was rolled.")
-    } else if check.waiting && check.yours && playing {
+        format!(
+            "{} withdrew the attempt. Nothing was rolled.",
+            first_name(&check.rolls)
+        )
+    } else if check.waiting && playing {
         "Nothing is rolled until you choose.".to_owned()
-    } else if check.waiting && !check.yours {
-        format!("Nothing is rolled until {first} chooses.")
     } else {
         "Nothing was rolled.".to_owned()
     }
@@ -928,10 +932,9 @@ impl Drawing<'_> {
                             Some("Space shows the result at once.".to_owned()),
                         )
                     } else {
-                        let playing = check.yours && choosing.is_none();
                         let second = if let Some(refusal) = rolling.refused(check.check) {
                             Some(refusal.to_owned())
-                        } else if playing {
+                        } else if choosing.is_none() {
                             Some(
                                 "If you withdraw, your words stand and the attempt is not made."
                                     .to_owned(),
@@ -976,6 +979,7 @@ impl Drawing<'_> {
                 });
                 match (moving, check.rolled) {
                     (true, Some(rolled)) => self.thrown(felt, rolled),
+                    // Only the owner's own check waits here: see `called`.
                     _ => self.waiting(felt, check, choosing.is_none()),
                 }
             });
@@ -1031,7 +1035,7 @@ impl Drawing<'_> {
                 ));
             felt.spawn(self.placed(art.sheet(face), Some(cell(die, pose)), size, LYING[die]));
         }
-        if !(check.yours && can_choose) {
+        if !can_choose {
             return;
         }
         felt.spawn(Node {
@@ -1300,7 +1304,13 @@ mod tests {
     /// The tray in the window's report of a scene where the GM called a check on Garrow's
     /// attempt and he rolled `dice`, needing 8.
     fn tray_of_a_roll(dice: [u8; 2], success: bool) -> Value {
-        let view = json!({
+        tray_in(rolled(checked(), dice, success))
+    }
+
+    /// Ilse's view of a scene where the GM called a check on Garrow's attempt, which waits
+    /// for him, at a table that told everyone present of it, as a table before #207 did.
+    fn checked() -> Value {
+        json!({
             "scene": "The Night at Sallow Mill",
             "pc": "Ilse Varrow",
             "gm": false,
@@ -1311,16 +1321,74 @@ mod tests {
                 {"speaker": null, "text": "The bar splits loudly.", "kind": "check", "beat": 1,
                  "resolves": "Garrow Teague",
                  "check": {"difficulty": "uncertain", "needs": 8, "risk": "The bar splits loudly."}},
-                {"speaker": "Garrow Teague", "text": "", "kind": "roll", "beat": 1,
-                 "resolves": "Garrow Teague",
-                 "check": {"difficulty": "uncertain", "needs": 8, "risk": "The bar splits loudly.",
-                           "roll": {"dice": dice, "total": dice[0] + dice[1], "success": success}}},
             ],
             "pending": null,
             "ended": false,
             "notes": [],
-            "beat": {"number": 1, "stage": "resolving", "said": [], "owed": [], "attempts": []},
-        });
+            "beat": {"number": 1, "stage": "resolving", "said": [], "owed": [], "attempts": [
+                {"by": "Garrow Teague", "attempt": "Puts his shoulder to the barred door.",
+                 "resolved": false,
+                 "check": {"difficulty": "uncertain", "needs": 8, "risk": "The bar splits loudly."}},
+            ]},
+        })
+    }
+
+    /// The record of a roll on the check of [`checked`], which joins its history.
+    fn rolled(mut view: Value, dice: [u8; 2], success: bool) -> Value {
+        let roll = json!({"speaker": "Garrow Teague", "text": "", "kind": "roll", "beat": 1,
+            "resolves": "Garrow Teague",
+            "check": {"difficulty": "uncertain", "needs": 8, "risk": "The bar splits loudly.",
+                      "roll": {"dice": dice, "total": dice[0] + dice[1], "success": success}}});
+        view["history"].as_array_mut().unwrap().push(roll);
+        view
+    }
+
+    /// `view` with the check on the attempt of the window's own PC.
+    fn own(view: &Value) -> Value {
+        let own = view.to_string().replace("Garrow Teague", "Ilse Varrow");
+        serde_json::from_str(&own).unwrap()
+    }
+
+    /// Whether the window plays the owner's own roll when its record arrives while the check's
+    /// tray is drawn `top` below the top of a view 100 high.
+    fn plays_with_the_tray_at(top: f32) -> bool {
+        use bevy::ecs::system::RunSystemOnce as _;
+        let node = |height: f32, top: f32| {
+            let size = Vec2::new(100.0, height);
+            let node = ComputedNode {
+                size,
+                ..ComputedNode::default()
+            };
+            let centre = Vec2::new(0.0, top + height / 2.0);
+            (node, UiGlobalTransform::from_translation(centre))
+        };
+        let mut world = World::new();
+        world.insert_resource(Rolling::default());
+        world.insert_resource(Reading::default());
+        world.insert_resource(Time::<()>::default());
+        world.spawn((Viewport, node(100.0, 0.0)));
+        world.spawn((TrayOf(1), node(40.0, top)));
+        for view in [own(&checked()), own(&rolled(checked(), [5, 4], true))] {
+            let mut shown = Shown::default();
+            shown.hear(Heard::Seat(Box::new(serde_json::from_value(view).unwrap())));
+            world.insert_resource(shown);
+            world.run_system_once(arrive).unwrap();
+        }
+        let rolling = world.resource::<Rolling>();
+        assert_eq!(rolling.moving(), rolling.played == [1]);
+        rolling.moving()
+    }
+
+    #[test]
+    fn a_roll_whose_tray_the_reader_has_scrolled_away_from_is_not_played() {
+        assert!(plays_with_the_tray_at(30.0), "In view, the roll is played");
+        assert!(!plays_with_the_tray_at(-60.0), "Above the view");
+        assert!(!plays_with_the_tray_at(110.0), "Below the view");
+    }
+
+    /// The tray of the check in `view`, the second entry of its history, in the window's
+    /// report.
+    fn tray_in(view: Value) -> Value {
         let mut world = World::new();
         let mut shown = Shown::default();
         shown.hear(Heard::Seat(Box::new(serde_json::from_value(view).unwrap())));
@@ -1333,6 +1401,19 @@ mod tests {
         });
         super::report(&world, &mut report);
         report["stream"][1]["tray"].clone()
+    }
+
+    #[test]
+    fn a_companion_s_check_told_by_a_table_from_before_never_opens_the_tray() {
+        let companion_s = tray_in(checked());
+        assert_eq!(companion_s["state"], "not rolled", "{companion_s:#}");
+        assert_eq!(companion_s["controls"], json!([]));
+        assert_eq!(companion_s["note"], "Nothing was rolled.");
+
+        // The same check on the window's own PC waits for the owner.
+        let own = tray_in(own(&checked()));
+        assert_eq!(own["state"], "waiting", "{own:#}");
+        assert_eq!(own["controls"], json!(["Roll the dice", "Withdraw"]));
     }
 
     #[test]

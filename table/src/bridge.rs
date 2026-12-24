@@ -80,22 +80,24 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      knows stays theirs unless they choose to tell it.\n\n\
      Free play goes in beats. The GM opens each beat, and each PC present then has one say in \
      it, in any order. Give your say whole with `say`: your PC's words, if any, to everyone or \
-     privately to one companion, whom the GM hears too, and then an attempt or a pass, which \
-     everyone present sees. Nothing times out.\n\n\
+     privately to one companion, whom the GM hears too, and then an attempt, which everyone \
+     present sees, or a pass, which only the GM is told. Nothing times out.\n\n\
      An attempt has not happened until the GM resolves it, in the order the beat's attempts \
      were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
      after your say is yours to answer in the next beat. When the GM asks your PC by name how \
      they meet what another's attempt brings on them, answer in your next say.\n\n\
      While the beat is open, `ask_gm` asks the GM a question out of character: what your PC \
      perceives or knows, whether something can be done and how hard it looks, or how a rule \
-     works. A question is not your say and attempts nothing. You have three in each beat; \
-     everyone present sees each one and its answer unless you ask the GM alone.\n\n\
+     works. A question is not your say and attempts nothing. You have three in each beat.\n\n\
      Before resolving your attempt, the GM may ask you one clarification: answer it with \
      `answer_gm`, which makes the attempt exact and adds no other. When the outcome is \
      uncertain, the GM may call a check instead, naming how hard the attempt is and what your \
      PC can tell is at risk: roll with `roll_dice`. At either, `withdraw_attempt` makes a \
      withdrawal: the attempt is not made, your words stand, and your PC attempts nothing else \
      in that beat. Nothing is withdrawn after the roll; otherwise what is said is said.\n\n\
+     Your questions, the GM's clarification, checks, rolls and withdrawals, with every answer, \
+     stay between you and the GM. Your companions learn of them only what your PC tells them \
+     or what the GM narrates.\n\n\
      When nothing needs you, call `wait_for_event`: it returns when the next beat opens, when \
      the GM answers your question, asks about your attempt or calls a check on it, or when the \
      scene ends.";
@@ -113,8 +115,7 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      While a beat is open, your only act is to answer each question a PC asks you out of \
      character, with `answer_question`: what the character can tell, that they would have to \
      try it, or that it cannot be done, and your words. Whatever they would have to try is an \
-     attempt, which belongs in their say. A question for you alone and its answer reach that \
-     PC alone.\n\n\
+     attempt, which belongs in their say.\n\n\
      After the last say, answer any question still waiting, then resolve the attempts one at \
      a time, in the order they were declared; a later attempt that opposes an earlier one \
      does not undo it. Before resolving an attempt you may ask its player one clarification \
@@ -122,9 +123,13 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      unclear attempt against the player without asking. Then tell what follows with \
      `narrate_outcome`; when the outcome is uncertain, first call a check with `call_check`: \
      how hard it is and what the PC can tell is at risk. The player then rolls or withdraws. \
-     The table rolls the dice and shows everyone the result, and you tell what follows from \
-     it: you never roll or state dice. After a withdrawal the attempt is not made; go on to \
-     the next. Correct a mistake of yours in an answer or in your next narration.\n\n\
+     The table rolls the dice and shows you and that player the result, and you tell what \
+     follows from it: you never roll or state dice. After a withdrawal the attempt is not \
+     made; go on to the next. Correct a mistake of yours in an answer or in your next \
+     narration.\n\n\
+     A question, a clarification, a check, a roll, a withdrawal and a pass stay between you \
+     and that player: no other player is told of them. When others saw a withdrawn attempt \
+     begin, the table tells you who: tell them what they see of it the next time you narrate.\n\n\
      When an attempt would bring a consequence on another PC, stop where that PC is affected \
      and ask them by name. Settle the consequence only after their next say.\n\n\
      When every attempt is resolved or withdrawn, open the next beat. When nothing needs you, \
@@ -704,17 +709,11 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
             }))
         }),
         (Role::FreePc, "ask_gm") => beat().and_then(|beat| {
-            let alone = match &arguments["alone"] {
-                Value::Null => false,
-                Value::Bool(alone) => *alone,
-                _ => return Err("ask_gm's alone is true or false.".to_owned()),
-            };
             Ok(json!({
                 "op": "ask",
                 "key": format!("ask_gm/{arguments}"),
                 "beat": beat,
                 "words": text("words")?,
-                "alone": alone,
             }))
         }),
         (Role::FreeGm, "answer_question") => {
@@ -1058,10 +1057,10 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "name": "answer_question",
                 "description": "Answer a question a PC asked you, which `get_context` shows with \
                                 its number: what the character can tell, that they would have \
-                                to try it, or that it cannot be done, and your words. Whoever \
-                                saw the question sees the answer. Answer every question before \
-                                you ask about an attempt, call a check, resolve an attempt or \
-                                open a beat.",
+                                to try it, or that it cannot be done, and your words. Only \
+                                that PC sees the answer. Answer every question before you ask \
+                                about an attempt, call a check, resolve an attempt or open a \
+                                beat.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1084,7 +1083,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "name": "ask_about_attempt",
                 "description": "Before you resolve the attempt in hand, ask its player one \
                                 clarification: what they are after, or how they go about it. \
-                                Everyone present sees it. The player answers, which makes the \
+                                Only that player sees it. The player answers, which makes the \
                                 attempt exact and adds no other, or withdraws the attempt. Each \
                                 attempt has one clarification.",
                 "inputSchema": {
@@ -1104,7 +1103,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                 uncertain, instead of telling what follows: how hard it is and \
                                 what the PC can tell is at risk. Likely needs 6 or more on two \
                                 six-sided dice, uncertain 8 or more, unlikely 10 or more. \
-                                Everyone present sees it. The player rolls or withdraws the \
+                                Only that player sees it. The player rolls or withdraws the \
                                 attempt; the table rolls the dice. One attempt has at most one \
                                 check.",
                 "inputSchema": {
@@ -1160,9 +1159,9 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             {
                 "name": "say",
                 "description": "Have your PC's one say in the open beat, whole: its words, if \
-                                any, and then an attempt or a pass, which everyone present \
-                                sees. Name one companion in `to` to say the words to them \
-                                privately; the GM hears them too.",
+                                any, and then an attempt, which everyone present sees, or a \
+                                pass, which only the GM is told. Name one companion in `to` to \
+                                say the words to them privately; the GM hears them too.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1187,14 +1186,12 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                 before or after your say: what your PC perceives or knows, \
                                 whether something can be done and how hard it looks, or how a \
                                 rule works. It is not your say and attempts nothing. Three in \
-                                each beat. Everyone present sees it and its answer, unless you \
-                                ask the GM alone.",
+                                each beat. Only you and the GM see it and its answer.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "beat": beat,
                         "words": {"type": "string", "description": "Your question."},
-                        "alone": {"type": "boolean", "description": "True to ask the GM alone: only you and the GM see the question and its answer."},
                     },
                     "required": ["beat", "words"],
                     "additionalProperties": false,
@@ -1203,8 +1200,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             {
                 "name": "answer_gm",
                 "description": "Answer the GM's clarification of your attempt: what your PC is \
-                                after, or how they go about it. Everyone present sees it. It \
-                                makes the attempt exact and adds no other attempt.",
+                                after, or how they go about it. Only the GM sees it. It makes \
+                                the attempt exact and adds no other attempt.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1218,9 +1215,9 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             {
                 "name": "roll_dice",
                 "description": "Roll for the check the GM called on your attempt. The table \
-                                rolls two six-sided dice, records them and shows everyone \
-                                present the dice, the number needed and the result. The same \
-                                call again tells the same dice.",
+                                rolls two six-sided dice, records them and shows you and the \
+                                GM the dice, the number needed and the result. The same call \
+                                again tells the same dice.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"beat": beat},
@@ -1232,7 +1229,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "name": "withdraw_attempt",
                 "description": "Withdraw your attempt while the GM's clarification of it, or a \
                                 check called on it, waits for you. It is not made: your words \
-                                stand, everyone present sees the withdrawal, and your PC \
+                                stand, only the GM is told of the withdrawal, and your PC \
                                 attempts nothing else in this beat. Nothing is withdrawn after \
                                 the roll.",
                 "inputSchema": {

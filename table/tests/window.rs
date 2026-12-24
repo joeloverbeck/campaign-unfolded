@@ -176,7 +176,7 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
 }
 
 /// What the stand-in seat `name` does with what it reads of its seat, `seen`, when the PCs
-/// wait in the other orders a seat may: in each beat Garrow asks the GM alone before his say
+/// wait in the other orders a seat may: in each beat Garrow asks the GM before his say
 /// and waits while his question waits, then attempts something; Maren waits once before
 /// her say, then passes. The GM takes a moment over each question, so that its asker is
 /// waiting when the answer comes, then answers it; it opens each beat and resolves each
@@ -209,7 +209,7 @@ fn waits_in_each_order(
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
                 if name == "Garrow" && seen.contains(": 0 of 3.") {
-                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?", "alone": true});
+                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?"});
                     acts(agent, "ask_gm", question);
                 } else if name == "Garrow" && seen.contains("Your question ") {
                     // His question waits for the GM's answer: he waits for the answer.
@@ -268,7 +268,7 @@ fn stand_ins_and_the_window_that_wait_before_their_say_and_while_their_question_
         match say_owed(&view) {
             Some(beat) if asked == Some(0) => {
                 let ask = json!({"op": "ask", "key": format!("window-ask-{beat}"), "beat": beat,
-                    "words": "Is the loft door barred?", "alone": false});
+                    "words": "Is the loft door barred?"});
                 let asked = window.asks(ask);
                 assert_eq!(asked["status"], "accepted", "{asked}");
             }
@@ -852,7 +852,7 @@ fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     let gm_waits = support::free::waits(gm);
     until_sessions_wait(&mut owner, 1);
     seen.push(acts(&mut garrow, "get_context", json!({})));
-    let question = json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true});
+    let question = json!({"beat": 1, "words": "Is anyone watching the yard?"});
     seen.push(acts(&mut garrow, "ask_gm", question));
     let (mut gm, woke) = gm_waits.join().unwrap();
     seen.push(woke.clone());

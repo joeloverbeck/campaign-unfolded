@@ -3,9 +3,9 @@
 //! typing at its console as Ilse, and the real `campaign-seat` bridge driven by scripted MCP
 //! clients for the GM, Garrow and Maren. The GM calls a check on the attempt in hand with
 //! how hard it is and what is at risk; the player rolls or withdraws; the table rolls two
-//! six-sided dice, records them, and shows everyone present the dice, the number needed and
-//! the result (docs/foundation/time-and-recovery.md, PACE-17; spec #40, "The stand-in
-//! check"). A running table seeds each roll from the operating system, so what these tests
+//! six-sided dice, records them, and shows that player and the GM alone the dice, the number
+//! needed and the result (docs/foundation/time-and-recovery.md, PACE-17; spec #40, "The
+//! stand-in check", and spec #205, "Who is told"). A running table seeds each roll from the operating system, so what these tests
 //! know of its dice is the rule: two dice from 1 to 6, their total, and the number each
 //! difficulty needs. Named seeds, and the dice they give, are tried in this process.
 
@@ -83,7 +83,7 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_everyone_present_sees_the_recorded_roll()
+fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_its_player_and_the_gm_alone_see_the_recorded_roll()
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
@@ -113,17 +113,15 @@ fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_everyone_present_s
     );
     let maren_is_called = acts(&mut maren, "get_context", json!({}));
     let garrow_before = acts(&mut garrow, "get_context", json!({}));
-    let ilse_before = owner.sees(&format!("At risk: {RISK}"));
     let roll = acts(&mut maren, "roll_dice", json!({"beat": 1}));
     let gm_after = acts(&mut gm, "get_context", json!({}));
     let garrow_after = acts(&mut garrow, "get_context", json!({}));
-    let ilse_after = owner.sees(" against 8 or more: a ");
-    let ilse_after = ilse_after + &owner.sees("\n");
     let resolved = acts(
         &mut gm,
         "narrate_outcome",
         json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The post holds, or it does not."}]}),
     );
+    let ilse_saw = owner.sees("The post holds, or it does not.");
     let after = files(data.path());
     owner.leaves();
 
@@ -167,27 +165,32 @@ fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_everyone_present_s
         )),
         "{maren_is_called}"
     );
-    // Everyone present sees the check called, and no dice before the player's choice.
+    // Maren and the GM see the check called, and no dice before the player's choice. Nobody
+    // else is told of the check or the roll.
     let check_told = format!(
         "The GM calls a check on Maren Esk's attempt: uncertain, 8 or more on two dice. At \
          risk: {RISK}"
     );
+    assert!(
+        maren_is_called.contains(&check_told),
+        "Maren did not see the check:\n{maren_is_called}"
+    );
+    assert!(gm_after.contains(&check_told), "{gm_after}");
+    assert!(
+        !maren_is_called.contains("Maren Esk rolls "),
+        "Maren saw dice:\n{maren_is_called}"
+    );
     for (who, seen) in [
-        ("Maren", &maren_is_called),
         ("Garrow", &garrow_before),
-        ("Ilse", &ilse_before),
+        ("Garrow, after the roll", &garrow_after),
+        ("Ilse", &ilse_saw),
     ] {
-        assert!(
-            seen.contains(&check_told),
-            "{who} did not see the check:\n{seen}"
-        );
-        assert!(
-            !seen.contains("Maren Esk rolls "),
-            "{who} saw dice:\n{seen}"
-        );
+        for untold in ["a check", RISK, "Maren Esk rolls ", " on two dice"] {
+            assert!(!seen.contains(untold), "{who} was told {untold:?}:\n{seen}");
+        }
     }
-    // The roll follows the rule for an uncertain check, and everyone present sees the
-    // same dice.
+    assert!(ilse_saw.contains("What follows Maren Esk's attempt:"));
+    // The roll follows the rule for an uncertain check, and the GM sees the same dice.
     let told = rolled(&roll, "You rolled ");
     for die in told.dice {
         assert!((1..=6).contains(&die), "{roll}");
@@ -196,16 +199,10 @@ fn the_gm_calls_a_check_with_how_hard_and_what_is_at_risk_and_everyone_present_s
     assert_eq!(told.needs, 8, "{roll}");
     assert_eq!(told.success, told.total >= 8, "{roll}");
     assert!(
-        roll.contains("Everyone present sees the roll, and the GM tells what follows."),
+        roll.contains("Only you and the GM see the roll, and the GM tells what follows."),
         "{roll}"
     );
-    for (who, seen) in [
-        ("GM", &gm_after),
-        ("Garrow", &garrow_after),
-        ("Ilse", &ilse_after),
-    ] {
-        assert_eq!(rolled(seen, "Maren Esk rolls "), told, "{who}:\n{seen}");
-    }
+    assert_eq!(rolled(&gm_after, "Maren Esk rolls "), told, "{gm_after}");
     // The GM tells what follows from the record.
     assert!(
         gm_after
@@ -253,9 +250,9 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
         json!({"beat": 1, "words": AXLE, "attempt": LEVER}),
     );
     acts(&mut garrow, "say", json!({"beat": 1, "attempt": DOOR}));
-    let ilse_first = owner.sees("Needs your response: Your say in beat 1");
+    let ilse_sees = owner.sees("Needs your response: Your say in beat 1");
     owner.types("/pass");
-    let ilse_first = ilse_first + &owner.sees("Said in beat 1.");
+    let ilse_sees = ilse_sees + &owner.sees("Said in beat 1.");
     let check = |pc: &str, difficulty: &str| json!({"beat": 1, "pc": pc, "difficulty": difficulty, "risk": RISK});
     let ask = |pc: &str| json!({"beat": 1, "pc": pc, "words": "How, exactly?"});
 
@@ -289,8 +286,7 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
     let checked_again = refused(&mut gm, "call_check", check("Garrow", "likely"));
     let clarified_again = refused(&mut gm, "ask_about_attempt", ask("Garrow"));
     let gm_sees = acts(&mut gm, "get_context", json!({}));
-    let ilse_sees = ilse_first + &owner.sees("Garrow Teague rolls ");
-    let ilse_sees = ilse_sees + &owner.sees("\n");
+    let garrow_sees = acts(&mut garrow, "get_context", json!({}));
     acts(
         &mut gm,
         "narrate_outcome",
@@ -300,7 +296,7 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
     opens(&mut gm, 2, "The mule kicks at its traces.");
     acts(&mut maren, "say", json!({"beat": 2, "pass": true}));
     acts(&mut garrow, "say", json!({"beat": 2, "pass": true}));
-    owner.sees("Needs your response: Your say in beat 2");
+    let ilse_sees = ilse_sees + &owner.sees("Needs your response: Your say in beat 2");
     owner.types(&format!("/attempt {WHEEL}"));
     owner.sees("Said in beat 2.");
     acts(
@@ -385,19 +381,26 @@ fn a_withdrawal_at_a_check_leaves_the_words_and_nothing_is_withdrawn_clarified_o
         clarified_again.contains("a clarification comes before the check"),
         "{clarified_again}"
     );
-    // The withdrawn attempt's words stand, and everyone present sees the check and what
-    // came of it.
-    for (who, seen) in [("GM", &gm_sees), ("Ilse", &ilse_sees)] {
-        for told in [
-            format!("Maren Esk: \"{AXLE}\""),
-            format!("Maren Esk withdraws the attempt: {LEVER}"),
-            format!(
-                "The GM calls a check on Garrow Teague's attempt: unlikely, 10 or more on two dice. At risk: {RISK}"
-            ),
-        ] {
-            assert!(seen.contains(&told), "{who} did not see {told:?}:\n{seen}");
+    // The withdrawn attempt's words stand. The GM sees each check and what came of it, and
+    // each player their own alone.
+    let withdraws = format!("Maren Esk withdraws the attempt: {LEVER}");
+    let checked = format!(
+        "The GM calls a check on Garrow Teague's attempt: unlikely, 10 or more on two dice. At risk: {RISK}"
+    );
+    for (who, seen) in [
+        ("GM", &gm_sees),
+        ("Garrow", &garrow_sees),
+        ("Ilse", &ilse_sees),
+    ] {
+        let axle = format!("Maren Esk: \"{AXLE}\"");
+        assert!(seen.contains(&axle), "{who}:\n{seen}");
+        assert_eq!(seen.contains(&withdraws), who == "GM", "{who}:\n{seen}");
+        assert_eq!(seen.contains(&checked), who != "Ilse", "{who}:\n{seen}");
+        if who == "Ilse" {
+            assert!(!seen.contains("Garrow Teague rolls "), "{seen}");
+        } else {
+            assert_eq!(rolled(seen, "Garrow Teague rolls "), told, "{who}");
         }
-        assert_eq!(rolled(seen, "Garrow Teague rolls "), told, "{who}");
     }
     assert!(
         gm_sees.contains(&format!(
@@ -516,17 +519,15 @@ fn a_roll_asked_again_after_a_lost_answer_or_a_crash_tells_the_same_dice_and_wai
 
     let (lost, unanswered) = maren.calls("roll_dice", json!({"beat": 1}));
     let first = acts(&mut maren, "roll_dice", json!({"beat": 1}));
-    let ilse_saw = owner.sees("Maren Esk rolls ");
-    let ilse_saw = ilse_saw + &owner.sees("\n");
     // The table stops at once, before the GM tells what follows, and starts again.
     owner.table.kill().unwrap();
     owner.table.wait().unwrap();
     drop(owner);
     let mut owner = Owner::launch(data.path(), &args("--free-play --seat ilse"));
-    let ilse_again = owner.sees("Nothing needs your response now.");
+    owner.sees("Nothing needs your response now.");
     let again = acts(&mut maren, "roll_dice", json!({"beat": 1}));
     let gm_again = acts(&mut gm, "get_context", json!({}));
-    let garrow_again = acts(&mut garrow, "get_context", json!({}));
+    let maren_again = acts(&mut maren, "get_context", json!({}));
     acts(
         &mut gm,
         "narrate_outcome",
@@ -540,12 +541,7 @@ fn a_roll_asked_again_after_a_lost_answer_or_a_crash_tells_the_same_dice_and_wai
     let told = rolled(&first, "You rolled ");
     assert_eq!(rolled(&again, "You rolled "), told, "{again}");
     assert_eq!(again, first);
-    assert_eq!(rolled(&ilse_saw, "Maren Esk rolls "), told);
-    for (who, seen) in [
-        ("Ilse", &ilse_again),
-        ("GM", &gm_again),
-        ("Garrow", &garrow_again),
-    ] {
+    for (who, seen) in [("GM", &gm_again), ("Maren", &maren_again)] {
         assert_eq!(
             seen.matches("Maren Esk rolls ").count(),
             1,
@@ -916,7 +912,8 @@ mod named {
                 );
             }
         }
-        let seen = table.view(ILSE).unwrap();
+        let seen = ask(&mut table, json!({"op": "context", "identity": gm}))["view"].clone();
+        let seen: View = serde_json::from_value(seen).unwrap();
 
         let expected: Vec<Roll> = seeds
             .iter()
@@ -1133,8 +1130,8 @@ mod named {
     }
 
     #[test]
-    fn dice_the_store_cannot_take_reach_no_seat_and_the_recorded_dice_are_the_ones_every_seat_sees()
-    {
+    fn dice_the_store_cannot_take_reach_no_seat_and_the_recorded_dice_are_the_ones_their_player_and_the_gm_see()
+     {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1175,7 +1172,7 @@ mod named {
         assert_eq!(unseen, before, "Dice the store did not take reached a seat");
         assert_eq!(gm_unwoken, None, "Dice the store did not take woke the GM");
         // The dice of the first seed were never recorded, and nobody saw them: the roll that
-        // was recorded is the next seed's, 4 and 2, and it is what every seat sees.
+        // was recorded is the next seed's, 4 and 2, and it is what Garrow and the GM see.
         assert!(
             rolled.contains("You rolled 4 and 2, 6 against 8 or more: a failure."),
             "{rolled}"
@@ -1184,9 +1181,23 @@ mod named {
         let recorded = rule([4, 2], 8);
         let gm_saw: View = serde_json::from_value(gm_woken["view"].clone()).unwrap();
         assert_eq!(rolls(&gm_saw), std::slice::from_ref(&recorded));
-        for view in seen.iter().chain([&ilse_again]) {
-            let view: View = serde_json::from_value(view.clone()).unwrap();
-            assert_eq!(rolls(&view), std::slice::from_ref(&recorded), "{}", view.pc);
-        }
+        let seen = seen.iter().chain([&ilse_again]);
+        let seen: Vec<View> = seen
+            .map(|view| serde_json::from_value(view.clone()).unwrap())
+            .collect();
+        let of_each: Vec<(&str, Vec<Roll>)> = seen
+            .iter()
+            .map(|view| (view.pc.as_str(), rolls(view)))
+            .collect();
+        assert_eq!(
+            of_each,
+            [
+                ("the GM", vec![recorded.clone()]),
+                ("Garrow Teague", vec![recorded]),
+                ("Maren Esk", vec![]),
+                ("Ilse Varrow", vec![]),
+                ("Ilse Varrow", vec![]),
+            ]
+        );
     }
 }

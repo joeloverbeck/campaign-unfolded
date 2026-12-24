@@ -44,13 +44,12 @@ pub enum Choice {
     Pass,
 }
 
-/// The question's draft: its words, and whether it is for the GM alone or for everyone here.
+/// The question's draft: its words. A draft kept from when a question could be for everyone
+/// here may also say whom it was for, which is not read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub alone: bool,
 }
 
 impl Question {
@@ -130,13 +129,34 @@ mod tests {
             },
             question: Question {
                 words: "Is her sleeve wet from the rain?".to_owned(),
-                alone: true,
             },
             answer: Some(Answer {
                 beat: 3,
                 words: "Whether she is lying.".to_owned(),
             }),
         }
+    }
+
+    #[test]
+    fn a_question_kept_when_the_window_asked_who_sees_it_opens_with_its_words() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("free-play.drafts");
+        // Drafts as the window before #207 kept them: two seats', one with each choice.
+        let kept = r#"{
+          "Garrow Teague": {"say": {"words": "", "private": false, "to": null, "choice": null,
+            "attempt": ""}, "question": {"words": "Is the bar new?", "alone": false},
+            "answer": null},
+          "Ilse Varrow": {"say": {"words": "Who else is awake under this roof?\nAnswer me.",
+            "private": true, "to": "Garrow Teague", "choice": "attempt",
+            "attempt": "Watches her face while she answers."},
+            "question": {"words": "Is her sleeve wet from the rain?", "alone": true},
+            "answer": {"beat": 3, "words": "Whether she is lying."}}
+        }"#;
+        std::fs::write(&path, kept).unwrap();
+
+        let garrow = Drafts::new(&path, "Garrow Teague").seat().unwrap();
+        assert_eq!(garrow.question.words, "Is the bar new?");
+        assert_eq!(Drafts::new(&path, "Ilse Varrow").seat(), Ok(ilse()));
     }
 
     #[test]

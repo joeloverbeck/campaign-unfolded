@@ -2,9 +2,9 @@
 //! tools reach it: the `campaign-table` process on the public scene of free play, with the
 //! owner typing at its console as Ilse, and the real `campaign-seat` bridge driven by
 //! scripted MCP clients for the GM, Garrow and Maren. While a beat is open a PC may ask
-//! the GM a question out of character, for everyone present or for the GM alone, three in
-//! a beat; the GM answers each before it resolves an attempt or opens a beat
-//! (docs/foundation/time-and-recovery.md, PACE-14 and PACE-15).
+//! the GM a question out of character, which stays between them, three in a beat; the GM
+//! answers each before it resolves an attempt or opens a beat
+//! (docs/foundation/time-and-recovery.md, PACE-14 and PACE-15; spec #205, "Who is told").
 
 mod support;
 
@@ -21,14 +21,14 @@ use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
 
 #[test]
-fn everyone_present_sees_a_question_for_everyone_and_the_gms_answer_with_its_kind() {
+fn the_pc_who_asks_and_the_gm_alone_see_a_question_and_the_gms_answer_with_its_kind() {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
     let question = "How deep is the millrace by the cart?";
     let answer = "Waist deep and fast; the cart's near wheel hangs over it.";
 
     opens(&mut gm, 1, MILL);
-    owner.sees("Needs your response: Your say in beat 1");
+    let ilse_saw = owner.sees("Needs your response: Your say in beat 1");
     let asked = acts(&mut garrow, "ask_gm", json!({"beat": 1, "words": question}));
     let gm_work = acts(&mut gm, "get_context", json!({}));
     let answered = acts(
@@ -36,7 +36,9 @@ fn everyone_present_sees_a_question_for_everyone_and_the_gms_answer_with_its_kin
         "answer_question",
         json!({"question": 1, "kind": "can_tell", "words": answer}),
     );
-    let ilse_saw = owner.sees(answer);
+    let gm_after = acts(&mut gm, "get_context", json!({}));
+    owner.types("/pass");
+    let ilse_saw = ilse_saw + &owner.sees("Said in beat 1.");
     let garrow_after = acts(&mut garrow, "get_context", json!({}));
     let maren_after = acts(&mut maren, "get_context", json!({}));
     owner.leaves();
@@ -54,24 +56,30 @@ fn everyone_present_sees_a_question_for_everyone_and_the_gms_answer_with_its_kin
     );
     let asks = format!("Garrow Teague asks the GM: {question}");
     let tells = format!("The GM answers Garrow Teague. What Garrow Teague can tell: {answer}");
-    for (whose, seen) in [
-        ("Ilse", ilse_saw.as_str()),
-        ("Garrow", garrow_after.as_str()),
-        ("Maren", maren_after.as_str()),
-    ] {
+    for (whose, seen) in [("Garrow", &garrow_after), ("The GM", &gm_after)] {
         assert!(seen.contains(&asks), "{whose}:\n{seen}");
         assert!(seen.contains(&tells), "{whose}:\n{seen}");
     }
+    for (whose, seen) in [("Ilse", &ilse_saw), ("Maren", &maren_after)] {
+        for untold in [
+            "Garrow Teague asks the GM",
+            "The GM answers",
+            question,
+            answer,
+        ] {
+            assert!(!seen.contains(untold), "{whose}, {untold:?}:\n{seen}");
+        }
+    }
 }
 
-/// Ilse's question for the GM alone, and the GM's answer to it.
-const ALONE: &str = "Is the loft door barred from inside?";
-const ALONE_ANSWER: &str = "Barred, and the bar is new oak.";
+/// Ilse's question to the GM, and the GM's answer to it.
+const ASKED: &str = "Is the loft door barred from inside?";
+const ITS_WORDS: &str = "Barred, and the bar is new oak.";
 /// Maren's words, which resemble Ilse's question without being it.
-const LIKE_ALONE: &str = "Is the loft door barred, do you think?";
+const LIKE_IT: &str = "Is the loft door barred, do you think?";
 
 /// What Garrow's and Maren's seats received through one beat in which Ilse asks the GM
-/// alone, or does not, in order, with the GM's view and the owner's console for the table
+/// a question, or does not, in order, with the GM's view and the owner's console for the table
 /// with the question.
 struct Others {
     /// Every answer Garrow's and Maren's seats got, labelled.
@@ -80,8 +88,8 @@ struct Others {
     console: String,
 }
 
-/// Play one beat at a table of its own, in which Ilse asks the GM `ALONE` for it alone at
-/// the console and the GM answers, when `asks`: what the other seats received.
+/// Play one beat at a table of its own, in which Ilse asks the GM `ASKED` at the
+/// console and the GM answers, when `asks`: what the other seats received.
 fn one_beat(asks: bool) -> Others {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
@@ -112,22 +120,22 @@ fn one_beat(asks: bool) -> Others {
     let mut console = owner.sees("Garrow Teague attempts: Lean on the barred door.");
     let mut gm_saw = String::new();
     if asks {
-        owner.types(&format!("/ask-alone {ALONE}"));
-        console += &owner.sees("Asked the GM alone.");
+        owner.types(&format!("/ask {ASKED}"));
+        console += &owner.sees("Asked the GM.");
         gm_saw = acts(&mut gm, "get_context", json!({}));
         acts(
             &mut gm,
             "answer_question",
-            json!({"question": 1, "kind": "can_tell", "words": ALONE_ANSWER}),
+            json!({"question": 1, "kind": "can_tell", "words": ITS_WORDS}),
         );
-        console += &owner.sees(ALONE_ANSWER);
+        console += &owner.sees(ITS_WORDS);
     }
     seen.push((
         "Maren's say",
         acts(
             &mut maren,
             "say",
-            json!({"beat": 1, "words": LIKE_ALONE, "attempt": "Steady the wheel for Ilse."}),
+            json!({"beat": 1, "words": LIKE_IT, "attempt": "Steady the wheel for Ilse."}),
         ),
     ));
     seen.push((
@@ -135,11 +143,11 @@ fn one_beat(asks: bool) -> Others {
         refused(&mut maren, "say", json!({"beat": 1, "pass": true})),
     ));
     seen.push((
-        "Maren's question to the GM alone",
+        "Maren's question to the GM",
         acts(
             &mut maren,
             "ask_gm",
-            json!({"beat": 1, "words": "Does the wheel turn freely?", "alone": true}),
+            json!({"beat": 1, "words": "Does the wheel turn freely?"}),
         ),
     ));
     acts(
@@ -214,7 +222,7 @@ fn one_beat(asks: bool) -> Others {
 }
 
 #[test]
-fn a_question_for_the_gm_alone_leaves_every_other_seat_exactly_as_it_would_be_without_it() {
+fn a_question_leaves_every_other_seat_exactly_as_it_would_be_without_it() {
     let with = one_beat(true);
     let without = one_beat(false);
 
@@ -226,43 +234,40 @@ fn a_question_for_the_gm_alone_leaves_every_other_seat_exactly_as_it_would_be_wi
     }
     // The question and its answer reached the GM and the PC who asked, and nobody else.
     for (whose, text) in [("The GM", &with.gm), ("Ilse", &with.console)] {
-        assert!(holds(text, ALONE), "{whose}:\n{text}");
-        assert!(holds(text, ALONE_ANSWER), "{whose}:\n{text}");
+        assert!(holds(text, ASKED), "{whose}:\n{text}");
+        assert!(holds(text, ITS_WORDS), "{whose}:\n{text}");
     }
     assert!(
         with.console
-            .contains(&format!("Ilse Varrow asks the GM alone: {ALONE}")),
+            .contains(&format!("Ilse Varrow asks the GM: {ASKED}")),
         "{}",
         with.console
     );
     assert!(
         with.console.contains(&format!(
-            "The GM answers Ilse Varrow alone. What Ilse Varrow can tell: {ALONE_ANSWER}"
+            "The GM answers Ilse Varrow. What Ilse Varrow can tell: {ITS_WORDS}"
         )),
         "{}",
         with.console
     );
     for (what, seen) in &with.seen {
-        assert!(!holds(seen, ALONE), "{what}:\n{seen}");
-        assert!(!holds(seen, ALONE_ANSWER), "{what}:\n{seen}");
+        assert!(!holds(seen, ASKED), "{what}:\n{seen}");
+        assert!(!holds(seen, ITS_WORDS), "{what}:\n{seen}");
     }
     // The search finds the question in a line that quotes it, and stays quiet on innocent
     // text that resembles it: Maren's own words, which every seat heard, a fragment, the
     // words run into longer ones, and the table's own words for a question.
-    assert!(holds(
-        &format!("Ilse Varrow asks the GM alone: {ALONE}"),
-        ALONE
-    ));
-    assert!(with.seen.iter().any(|(_, seen)| seen.contains(LIKE_ALONE)));
+    assert!(holds(&format!("Ilse Varrow asks the GM: {ASKED}"), ASKED));
+    assert!(with.seen.iter().any(|(_, seen)| seen.contains(LIKE_IT)));
     for innocent in [
-        LIKE_ALONE,
+        LIKE_IT,
         "the loft door",
         "This the loft door barred from insides?",
         "Is the loft door barred from in side?",
         "Questions you have asked the GM in beat 1: 0 of 3.",
-        "asks the GM alone: The GM answers Ilse Varrow alone.",
+        "asks the GM: The GM answers Ilse Varrow.",
     ] {
-        assert!(!holds(innocent, ALONE), "{innocent}");
+        assert!(!holds(innocent, ASKED), "{innocent}");
     }
 }
 
@@ -295,7 +300,7 @@ mod whole_views {
         assert_eq!(answer["status"], "accepted", "{answer}");
     }
 
-    /// Two beats at a table where Ilse asks the GM alone in the first, when `asks`: Garrow's
+    /// Two beats at a table where Ilse asks the GM in the first, when `asks`: Garrow's
     /// and Maren's views, whole, as each beat opens and after each say.
     fn views(asks: bool) -> Vec<Value> {
         let dir = tempfile::tempdir().unwrap();
@@ -320,7 +325,7 @@ mod whole_views {
             look(&mut table);
             if asks && beat == 1 {
                 table
-                    .ask_gm(ILSE, "ask-1", 1, "Is the loft door barred?", true)
+                    .ask_gm(ILSE, "ask-1", 1, "Is the loft door barred?")
                     .unwrap();
                 accepted(
                     &mut table,
@@ -352,7 +357,7 @@ mod whole_views {
     }
 
     #[test]
-    fn a_question_for_the_gm_alone_moves_no_number_another_pcs_view_holds() {
+    fn a_question_moves_no_number_another_pcs_view_holds() {
         let with = views(true);
         let without = views(false);
 
@@ -441,11 +446,11 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         );
     }
     opens(&mut gm, 2, "The shutter bangs.");
-    // In beat 2 everyone passes while Maren's question to the GM alone waits.
+    // In beat 2 everyone passes while Maren's question waits.
     acts(
         &mut maren,
         "ask_gm",
-        json!({"beat": 2, "words": "Do I hear voices in the loft?", "alone": true}),
+        json!({"beat": 2, "words": "Do I hear voices in the loft?"}),
     );
     acts(&mut maren, "say", json!({"beat": 2, "pass": true}));
     acts(&mut garrow, "say", json!({"beat": 2, "pass": true}));
@@ -453,7 +458,7 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
     owner.sees("Said in beat 2.");
     let gm_holds = acts(&mut gm, "get_context", json!({}));
     let opening = refuse(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
-    let alone_answered = acts(
+    let answered_last = acts(
         &mut gm,
         "answer_question",
         json!({"question": 2, "kind": "can_tell", "words": "Two men, arguing about money."}),
@@ -499,13 +504,13 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         "{resolving}"
     );
     assert!(
-        answered.contains("Answered question 1, from Garrow Teague. Everyone present sees the answer. Resolve Maren Esk's attempt next."),
+        answered.contains("Answered question 1, from Garrow Teague. Only Garrow Teague and you see the answer. Resolve Maren Esk's attempt next."),
         "{answered}"
     );
     assert!(again.contains("Question 1 is answered already."), "{again}");
     assert!(
         gm_holds.contains(
-            "Needs your response: Answer question 2 from Maren Esk, for you alone: Do I hear \
+            "Needs your response: Answer question 2 from Maren Esk: Do I hear \
              voices in the loft?"
         ),
         "{gm_holds}"
@@ -518,13 +523,13 @@ fn a_question_is_asked_while_its_beat_is_open_leaves_the_say_unused_and_holds_th
         "{opening}"
     );
     assert!(
-        alone_answered.contains("Only Maren Esk and you see the answer. Open beat 3 next."),
-        "{alone_answered}"
+        answered_last.contains("Only Maren Esk and you see the answer. Open beat 3 next."),
+        "{answered_last}"
     );
     assert!(opened.contains("Beat 3 is open."), "{opened}");
     assert!(
         maren_after.contains(
-            "The GM answers Maren Esk alone. What Maren Esk can tell: Two men, arguing about \
+            "The GM answers Maren Esk. What Maren Esk can tell: Two men, arguing about \
              money."
         ),
         "{maren_after}"
@@ -540,9 +545,9 @@ fn each_pc_has_three_questions_a_beat_the_fourth_is_refused_and_its_count_is_its
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
     let questions = [
-        ("Does the wheel creak when it turns?", false),
-        ("Could I force the barred door?", false),
-        ("Do I know the men's names?", true),
+        "Does the wheel creak when it turns?",
+        "Could I force the barred door?",
+        "Do I know the men's names?",
     ];
     let answers = [
         ("can_tell", "It groans like a ship."),
@@ -555,11 +560,11 @@ fn each_pc_has_three_questions_a_beat_the_fourth_is_refused_and_its_count_is_its
 
     opens(&mut gm, 1, MILL);
     let mut asked = Vec::new();
-    for (words, alone) in questions {
+    for words in questions {
         asked.push(acts(
             &mut garrow,
             "ask_gm",
-            json!({"beat": 1, "words": words, "alone": alone}),
+            json!({"beat": 1, "words": words}),
         ));
     }
     let fourth = refused(
@@ -628,7 +633,7 @@ fn each_pc_has_three_questions_a_beat_the_fourth_is_refused_and_its_count_is_its
             "The GM answers Garrow Teague. What Garrow Teague can tell: It groans like a ship.",
             "The GM answers Garrow Teague. Garrow Teague would have to try: It is stout, and \
              the bar is new.",
-            "The GM answers Garrow Teague alone. It cannot be done: Not from here: you have \
+            "The GM answers Garrow Teague. It cannot be done: Not from here: you have \
              never heard them named.",
         ] {
             assert!(seen.contains(told), "{told:?} in {whose}:\n{seen}");
@@ -728,11 +733,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
     let maren_waits = holds_a_wait(maren);
     let (mut gm, gm_woken) = woken(gm_waits);
     acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
-    acts(
-        &mut garrow,
-        "ask_gm",
-        json!({"beat": 1, "words": teodric, "alone": true}),
-    );
+    acts(&mut garrow, "ask_gm", json!({"beat": 1, "words": teodric}));
     let garrow_waits = holds_a_wait(garrow);
     until_held(&mut owner, "Garrow Teague", WAITING, &garrow_waits.1);
     acts(
@@ -741,7 +742,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
         json!({"question": 1, "kind": "can_tell", "words": "Calm, and hungry."}),
     );
     let (maren, maren_woken) = woken(maren_waits);
-    // Maren's answer, which Garrow saw too, did not wake him.
+    // Maren's answer, of which Garrow was told nothing, did not wake him.
     let garrow_slept = garrow_waits.1.try_recv().is_err();
     until_held(&mut owner, "Garrow Teague", WAITING, &garrow_waits.1);
     acts(
@@ -750,13 +751,13 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
         json!({"question": 2, "kind": "can_tell", "words": "He is, at the loft door."}),
     );
     let (_garrow, garrow_woken) = woken(garrow_waits);
-    // Ilse asks the GM alone at the console while Maren and the GM wait.
+    // Ilse asks the GM at the console while Maren and the GM wait.
     let maren_waits = holds_a_wait(maren);
     let gm_waits = holds_a_wait(gm);
     until_held(&mut owner, "Maren Esk", WAITING, &maren_waits.1);
     until_held(&mut owner, "The GM", WAITING, &gm_waits.1);
-    owner.types("/ask-alone Can I reach the loft door from the wheel's top paddle?");
-    owner.sees("Asked the GM alone.");
+    owner.types("/ask Can I reach the loft door from the wheel's top paddle?");
+    owner.sees("Asked the GM.");
     let (mut gm, gm_woken_again) = woken(gm_waits);
     acts(
         &mut gm,
@@ -790,7 +791,7 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
     assert!(garrow_slept, "Maren's answer woke Garrow");
     assert!(
         garrow_woken.contains(
-            "The GM answers Garrow Teague alone. What Garrow Teague can tell: He is, at the \
+            "The GM answers Garrow Teague. What Garrow Teague can tell: He is, at the \
              loft door."
         ),
         "{garrow_woken}"
@@ -813,8 +814,8 @@ fn a_question_wakes_the_gm_and_its_answer_wakes_the_pc_who_asked_and_no_other_se
 
 /// What the stand-in seat `name` does with what it reads of its seat, `seen`: the GM
 /// answers each question it is asked, opens each beat with narration and resolves each
-/// attempt. In each beat Garrow asks the GM alone, then attempts something; Maren passes,
-/// then asks before everyone present while the beat is open. Whether it did anything.
+/// attempt. In each beat Garrow asks the GM, then attempts something; Maren passes, then
+/// asks while the beat is open. Whether it did anything.
 fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 'static {
     move |agent, seen| {
         let asking = seen.contains(": 0 of 3.");
@@ -839,7 +840,7 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
                 if name == "Garrow" && asking {
-                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?", "alone": true});
+                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?"});
                     acts(agent, "ask_gm", question);
                 } else if name == "Garrow" {
                     let say = json!({"beat": beat, "attempt": "Try the barred door again."});
@@ -951,7 +952,6 @@ fn after_a_restart_a_seat_that_waits_again_is_woken_by_its_own_work_and_not_by_w
     // their say. Ilse holds hers, and every seat falls quiet: the GM waits only once no
     // question waits for it.
     owner.sees("Needs your response: Your say in beat 1");
-    owner.sees("The GM answers Maren Esk.");
     until_sessions_wait(&mut owner, 3);
     // The owner restarts the table: each seat's wait is answered that the table has closed,
     // and each waits again once the table runs again.
@@ -1071,8 +1071,9 @@ fn the_gm_answers_every_waiting_question_before_asking_about_an_attempt() {
     assert_eq!(garrow_after, garrow_before);
     assert_eq!(gm_after, gm_before);
     assert!(
-        answered
-            .ends_with("Everyone present sees the answer. Resolve Garrow Teague's attempt next."),
+        answered.ends_with(
+            "Only Maren Esk and you see the answer. Resolve Garrow Teague's attempt next."
+        ),
         "{answered}"
     );
     assert!(
@@ -1101,20 +1102,15 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
     let mule = "Is the mule calm enough to pull?";
     let teodric = "Is Teodric among the men in grey?";
 
-    // Beat 1: Maren asks before everyone present and Garrow asks the GM alone. Garrow, who
+    // Beat 1: Maren asks the GM and so does Garrow. Garrow, who
     // still owes his say, waits for his answer, and the owner sees what he waits for.
     opens(&mut gm, 1, MILL);
     acts(&mut maren, "ask_gm", json!({"beat": 1, "words": mule}));
     acts(&mut garrow, "get_context", json!({}));
-    acts(
-        &mut garrow,
-        "ask_gm",
-        json!({"beat": 1, "words": teodric, "alone": true}),
-    );
+    acts(&mut garrow, "ask_gm", json!({"beat": 1, "words": teodric}));
     let (garrow_waits, garrow_woke) = holds_a_wait(garrow);
     until_held(&mut owner, "Garrow Teague", FOR_ITS_ANSWER, &garrow_woke);
-    // Maren's say, Ilse's, and the answer to Maren's question, which Garrow sees, leave him
-    // waiting.
+    // Maren's say, Ilse's, and the answer to Maren's question leave him waiting.
     acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
     owner.types("/pass");
     owner.sees("Said in beat 1.");
@@ -1144,7 +1140,7 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
     acts(
         &mut garrow,
         "ask_gm",
-        json!({"beat": 2, "words": "Is the bolt drawn?", "alone": true}),
+        json!({"beat": 2, "words": "Is the bolt drawn?"}),
     );
     let maren_waits = holds_a_wait(maren);
     let garrow_waits = holds_a_wait(garrow);
@@ -1168,7 +1164,7 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
     );
     assert!(
         woke.contains(
-            "The GM answers Garrow Teague alone. What Garrow Teague can tell: He is, at the \
+            "The GM answers Garrow Teague. What Garrow Teague can tell: He is, at the \
              loft door."
         ),
         "{woke}"
@@ -1238,8 +1234,8 @@ fn a_pc_that_asks_while_it_owes_its_say_waits_for_its_answer_and_is_woken_once_b
 /// What the stand-in seat `name` does with what it reads of its seat, `seen`, when each PC
 /// asks before its say and waits for the answer: the GM takes a moment over each question
 /// it is asked, so that its asker is waiting when the answer comes, then answers it; it
-/// opens each beat with narration and resolves each attempt. In each beat Garrow asks the
-/// GM alone and Maren asks before everyone present; each waits for the answer, and then
+/// opens each beat with narration and resolves each attempt. In each beat Garrow and
+/// Maren each ask the GM; each waits for the answer, and then
 /// Garrow attempts something and Maren passes. Whether it did anything.
 fn asks_and_waits(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 'static {
     move |agent, seen| {
@@ -1265,8 +1261,7 @@ fn asks_and_waits(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + 
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
                 if seen.contains(": 0 of 3.") {
-                    let alone = name == "Garrow";
-                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?", "alone": alone});
+                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?"});
                     acts(agent, "ask_gm", question);
                 } else if seen.contains("Your question ") {
                     // Its question waits for the GM's answer: it waits for the answer.

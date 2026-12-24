@@ -356,7 +356,7 @@ impl Store {
     /// answer, in the order they were asked.
     fn questions(&self, beat: u64) -> Result<Vec<Question>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT number, beat, seat, alone, words, told, reply FROM questions
+            "SELECT number, beat, seat, words, told, reply FROM questions
              WHERE beat = ?1 OR reply IS NULL ORDER BY number",
         )?;
         let rows = statement.query_map([stored(beat)], |row| {
@@ -364,15 +364,14 @@ impl Store {
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         let mut questions = Vec::new();
         for row in rows {
-            let (number, beat, seat, alone, words, told, reply) = row?;
+            let (number, beat, seat, words, told, reply) = row?;
             let reply = match reply {
                 Some(reply) => Some(Reply::named(&reply).ok_or_else(|| {
                     StoreError(format!(
@@ -385,7 +384,6 @@ impl Store {
                 number: number.unsigned_abs(),
                 beat: beat.unsigned_abs(),
                 seat: self.seat(&seat)?.id,
-                alone,
                 words,
                 told: told.unsigned_abs(),
                 reply,
@@ -655,15 +653,17 @@ impl Store {
                 )?;
             }
             for question in &moved.questions {
+                // Each question is between its player and the GM, which is what `alone` says.
+                // One asked before that was so keeps what its row says.
                 transaction.execute(
-                    "INSERT OR REPLACE INTO questions
+                    "INSERT INTO questions
                      (number, beat, seat, alone, words, told, reply)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)
+                     ON CONFLICT (number) DO UPDATE SET reply = excluded.reply",
                     params![
                         stored(question.number),
                         stored(question.beat),
                         question.seat,
-                        question.alone,
                         question.words,
                         stored(question.told),
                         question.reply.map(Reply::name)

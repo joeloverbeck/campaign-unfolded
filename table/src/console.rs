@@ -21,9 +21,8 @@ const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one li
                             say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
                             `/tell NAME` to say the words privately to one companion (the GM \
                             hears them too). While the beat is open, `/ask QUESTION` asks the \
-                            GM a question out of character before everyone present, and \
-                            `/ask-alone QUESTION` asks the GM alone; a question is not your \
-                            say, and you have three in each beat. When the GM asks about your \
+                            GM a question out of character, which only you and the GM see; it \
+                            is not your say, and you have three in each beat. When the GM asks about your \
                             attempt, `/answer WORDS` answers it and `/withdraw` withdraws the \
                             attempt; when it calls a check on your attempt, `/roll` rolls the \
                             dice and `/withdraw` withdraws the attempt. `/dossier` or \
@@ -541,9 +540,8 @@ impl Console {
             .beat
             .filter(|_| !line.is_empty() && !admin.contains(&command))
         {
-            if let ("/ask" | "/ask-alone", question) = (command, rest) {
-                let alone = command == "/ask-alone";
-                return Some(match table.ask_gm(caller, &key, beat, question, alone) {
+            if let ("/ask", question) = (command, rest) {
+                return Some(match table.ask_gm(caller, &key, beat, question) {
                     Ok(text) => format!("{text}\n"),
                     Err(refused) => format!("{}\n", refused.0),
                 });

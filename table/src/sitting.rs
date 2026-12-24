@@ -3,13 +3,13 @@
 //! seat and what each seat was refused, from the owner's diagnostics of the seats' calls
 //! ([`crate::waits`]).
 //!
-//! **The owner's alone.** It holds every seat's private words and every question for the
-//! GM alone. It is printed for the owner and reaches no seat: it reads the table's store and
+//! **The owner's alone.** It holds every seat's private words and every question to the
+//! GM. It is printed for the owner and reaches no seat: it reads the table's store and
 //! the diagnostics kept beside it, and changes neither.
 //!
-//! **What it counts.** What the table decides: each PC's questions in each beat, questions
-//! for the GM alone, clarifications, withdrawals, checks and their dice, beats opened
-//! without narration, and which beats were resolved. From the seats' calls: each seat's
+//! **What it counts.** What the table decides: each PC's questions in each beat,
+//! clarifications, withdrawals, checks and their dice, beats opened without narration, and
+//! which beats were resolved. From the seats' calls: each seat's
 //! wakes in each beat and what woke it, the wakes while one PC alone owed its say, a seat's
 //! wait while it owed a response, which the table answered at once, apart from a PC's wait
 //! for the answer to its own question while its say was owed, which the table held, and
@@ -48,8 +48,8 @@ struct Beat<'a> {
     record: Vec<&'a Entry>,
     /// Whether the GM opened it with narration.
     narrated: bool,
-    /// Who asked each question, and whether they asked the GM alone.
-    questions: Vec<(String, bool)>,
+    /// Who asked each question.
+    questions: Vec<String>,
     answered: usize,
     attempts: Vec<Attempted>,
     passes: Vec<String>,
@@ -122,8 +122,8 @@ fn beats(history: &[Entry]) -> Vec<Beat<'_>> {
         match entry.kind {
             Kind::Narration if opening => beat.narrated = true,
             Kind::Question => {
-                let asker = entry.speaker.clone().unwrap_or_default();
-                beat.questions.push((asker, entry.to.is_some()));
+                beat.questions
+                    .push(entry.speaker.clone().unwrap_or_default());
             }
             Kind::Answer => beat.answered += 1,
             Kind::Attempt => beat.attempts.push(Attempted {
@@ -185,7 +185,7 @@ pub fn report(
 
     let mut out = format!(
         "The owner's report of {}, kept in {}. Only you see it: it holds every seat's private \
-         words and every question for the GM alone. Times are UTC.\n",
+         words and every question to the GM. Times are UTC.\n",
         record.scene,
         store.display()
     );
@@ -262,21 +262,17 @@ fn questions(beat: &Beat, scene: &Scene) -> String {
         .pcs
         .iter()
         .map(|pc| {
-            let asked: Vec<&(String, bool)> = beat
+            let asked = beat
                 .questions
                 .iter()
-                .filter(|(asker, _)| asker == pc.name)
-                .collect();
-            let alone = asked.iter().filter(|(_, alone)| *alone).count();
-            let mut told = match asked.len() {
+                .filter(|asker| *asker == pc.name)
+                .count();
+            let mut told = match asked {
                 0 => format!("{} none", pc.name),
                 asked => format!("{} {asked}", pc.name),
             };
-            if asked.len() as u64 >= QUESTIONS {
+            if asked as u64 >= QUESTIONS {
                 told.push_str(", as many as a beat allows");
-            }
-            if alone > 0 {
-                told.push_str(&format!(", {alone} of them for the GM alone"));
             }
             told
         })
@@ -697,7 +693,7 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
     let mut three = Vec::new();
     for beat in beats {
         for pc in scene.pcs {
-            let asked = beat.questions.iter().filter(|(asker, _)| asker == pc.name);
+            let asked = beat.questions.iter().filter(|asker| *asker == pc.name);
             if asked.count() as u64 >= QUESTIONS {
                 three.push(format!("{} in beat {}", pc.name, beat.number));
             }
@@ -707,7 +703,6 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
         "  Questions that reached three in a beat: {}.\n",
         or_none(&list(&three))
     ));
-    let alone = total(&|beat| beat.questions.iter().filter(|(_, alone)| *alone).count());
     let clarified = total(&|beat| {
         beat.attempts
             .iter()
@@ -720,7 +715,6 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
             .filter(|attempt| attempt.withdrawn)
             .count()
     });
-    out.push_str(&format!("  Questions for the GM alone: {alone}.\n"));
     out.push_str(&format!("  Clarifications: {clarified}.\n"));
     out.push_str(&format!("  Withdrawals: {withdrawn}.\n"));
     out.push_str(&format!(

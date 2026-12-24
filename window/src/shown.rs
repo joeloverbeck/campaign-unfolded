@@ -430,7 +430,6 @@ impl Shown {
         let (speaker, who) = self.who(pcs, entry.speaker.as_deref(), entry.kind);
         let resolves = entry.resolves.as_deref().unwrap_or("someone");
         let asker = entry.asker.as_deref().unwrap_or("someone");
-        let alone = if entry.to.is_some() { " alone" } else { "" };
         let check = entry.check.as_ref();
         let (words, label, text) = match entry.kind {
             Kind::Said | Kind::Narration => ("narrates".to_owned(), None, entry.text.clone()),
@@ -456,12 +455,12 @@ impl Shown {
                 entry.text.clone(),
             ),
             Kind::Question => (
-                format!("asks the GM{alone}, not a say"),
+                "asks the GM, not a say".to_owned(),
                 Some("A question for the GM".to_owned()),
                 quoted(&entry.text),
             ),
             Kind::Answer => (
-                format!("answers {asker}{alone}"),
+                format!("answers {asker}"),
                 Some(match entry.reply {
                     Some(Reply::CanTell) => format!("What {asker} can tell"),
                     Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
@@ -608,18 +607,16 @@ impl Shown {
             .beat
             .as_ref()
             .filter(|beat| beat.stage == Stage::Resolving)?;
-        // The attempt in hand: the first neither resolved nor withdrawn, in declared order.
-        let in_hand = beat
+        let own = beat
             .attempts
             .iter()
-            .find(|attempt| !attempt.resolved && !attempt.withdrawn)
-            .filter(|attempt| attempt.by == view.pc)?;
+            .find(|attempt| attempt.by == view.pc && !attempt.resolved && !attempt.withdrawn)?;
         // The table calls no check on an attempt while its clarification waits.
-        let clarification = in_hand
+        let clarification = own
             .clarification
             .as_ref()
             .filter(|clarification| clarification.answer.is_none())?;
-        Some((clarification.asked.clone(), in_hand.attempt.clone()))
+        Some((clarification.asked.clone(), own.attempt.clone()))
     }
 
     /// What the table asks of the window's own seat, which the window does not take yet:
@@ -761,11 +758,7 @@ fn beat_waits(beat: &BeatView) -> Vec<String> {
         Stage::Open if beat.owed.is_empty() => Vec::new(),
         Stage::Open => vec![format!("Waiting for the say of {}.", listed(&beat.owed))],
         Stage::Resolving => {
-            let in_hand = beat
-                .attempts
-                .iter()
-                .find(|attempt| !attempt.resolved && !attempt.withdrawn);
-            vec![match in_hand {
+            vec![match beat.in_hand() {
                 Some(attempt)
                     if attempt
                         .clarification
