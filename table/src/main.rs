@@ -38,9 +38,9 @@ runs, agent seats reach it on a socket beside PATH. While nobody holds the GM's 
 the scene's prepared words stand in for the GM.
 
 --free-play plays the public scene of free play instead, with the same three PCs: the GM
-opens each beat, each PC present has one say, and the GM resolves what they attempted.
-Nothing in it is prepared as a decision, so nothing stands in for the GM: hand the GM's
-seat over, and play a PC at the console. Its table is kept by default in
+opens each beat, each PC has one say, wherever they are, and the GM resolves what they
+attempted. Nothing in it is prepared as a decision, so nothing stands in for the GM: hand
+the GM's seat over, and play a PC at the console. Its table is kept by default in
 $XDG_DATA_HOME/campaign-unfolded/free-play.sqlite.
 
 --prepare-rehearsal reads the private situation file SITUATION and the party archive it

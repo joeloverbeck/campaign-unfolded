@@ -460,8 +460,8 @@ fn players_beat(view: &View, beat: &PlayersBeat) -> String {
 /// What a seat is told of beat `number` while it is open for says.
 fn open_beat(number: u64) -> String {
     format!(
-        "Beat {number} is open: each PC present has one say, their words if any and then an \
-         attempt or a pass.\n"
+        "Beat {number} is open: each PC has one say, wherever they are, their words if any and \
+         then an attempt or a pass.\n"
     )
 }
 

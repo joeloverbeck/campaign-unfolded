@@ -870,7 +870,7 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
                     acts(agent, "say", json!({"beat": beat, "pass": true}));
                 }
             }
-            _ if name == "Maren" && asking && seen.contains("is open: each PC present") => {
+            _ if name == "Maren" && asking && seen.contains("is open: each PC has one say") => {
                 let beat = number_in(after(seen, "Questions you have asked the GM in beat "));
                 let question = json!({"beat": beat, "words": "Does the mule stand still?"});
                 // The next beat may open before the question arrives: the table says so.
