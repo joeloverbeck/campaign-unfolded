@@ -139,9 +139,9 @@ recorded $client"
   expect_ran ''
   expect_line "check-clients: $client already passed for these sources of its check; skipping (--force to rerun)."
 
-  # A change to a source needs a run of its own, and so do other versions of the
+  # A change to a source needs a run of its own, and so do other versions or features of the
   # dependencies. The pass for the sources as they were is kept beside the new ones.
-  for source in table/src/admission.rs Cargo.lock; do
+  for source in table/src/admission.rs Cargo.lock Cargo.toml table/Cargo.toml; do
     commit "$source"
     expect 0 scripts/check-clients "$client" --no-record
     expect_ran "installed $client ${pin[$client]}"

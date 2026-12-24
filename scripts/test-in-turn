@@ -103,7 +103,7 @@ kill -0 "${left[0]}" || wrong "left nothing running, so the next line shows noth
 (cd "$work/main" && timeout 10 "$in_turn" true) || wrong "waits for what an ended command left"
 
 # A Cargo command started without it is waited for in this repository, and in another one
-# when it shares this script's control group. `cargo run` is not.
+# when it shares this script's control group.
 git init -q "$work/elsewhere"
 mkdir "$work/cargo" "$work/apart"
 cat >"$work/cargo/cargo.c" <<'C'
@@ -122,6 +122,8 @@ chmod +x "$work/apart/cat"
 while read -r folder group waits words; do
   read -ra words <<<"$words"
   about="Cargo's ${words[*]} in $folder, $group"
+  # The words as a pattern: a toolchain's name starts with a plus.
+  shows=${words[*]//+/[+]}
   (cd "$work/$folder" && exec "$work/cargo/cargo" "${words[@]}" --locked) &
   cargo=$!
   tries=0
@@ -138,7 +140,7 @@ while read -r folder group waits words; do
   turn=$!
   if [[ $waits == waits ]]; then
     until_written "$work/said"
-    grep -qE "^in-turn: waiting for a build outside the turn: .*/cargo[ ]${words[*]} --locked" "$work/said" \
+    grep -qE "^in-turn: waiting for a build outside the turn: .*/cargo[ ]$shows --locked" "$work/said" \
       || wrong "does not say that it waits for $about: $(<"$work/said")"
     kill "$cargo" 2>/dev/null || true
     wait "$cargo" 2>/dev/null || true
@@ -154,8 +156,7 @@ main apart waits test
 other apart waits build
 elsewhere shared waits test
 elsewhere apart passes test
-main shared passes run
-main shared passes +nightly run
+main apart waits +nightly run
 CASES
 
 if $failed; then exit 1; fi

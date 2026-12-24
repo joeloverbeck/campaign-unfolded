@@ -57,9 +57,10 @@ logs=target/tmp/check-clients
 mkdir -p "$logs"
 cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
 
-# Key a pass by what decides it: the contents of the sources that scripts/check-workspace
-# goes by when it asks whether a branch needs the check at all, the dependencies' versions, and
-# the version of the client checked. The passes of the last few sources are kept, since
+# Key a pass by the contents of the sources that scripts/check-workspace goes by when it asks
+# whether a branch needs the check at all, by the manifests and versions of the dependencies,
+# and by the version of the client checked. Like that question, it leaves out the table's
+# other modules, though the check builds them too: --force runs it all the same. The passes of the last few sources are kept, since
 # branches of one spec are checked in turn. A dirty tree, a shortened Codex wait block, or a
 # missing client is never cached.
 passes_kept=20
@@ -73,7 +74,7 @@ cache_key() {
   fi
   local files version
   # The tree is clean, so the index holds the commit's files.
-  files=$(git ls-files -s -- "${sources[@]}" Cargo.lock) || return 1
+  files=$(git ls-files -s -- "${sources[@]}" Cargo.lock Cargo.toml table/Cargo.toml) || return 1
   version=$("$client" --version 2>/dev/null | head -n 1) || return 1
   [[ -n $files && -n $version ]] || return 1
   printf '%s\n%s\n' "$files" "$version" | sha256sum | cut -d' ' -f1

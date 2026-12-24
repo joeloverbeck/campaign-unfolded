@@ -117,7 +117,7 @@ scripts/test-tmp-room
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module they are not run for, and
-# comments past the line's end.
+# lines of comment over 100 characters.
 scripts/check-tests
 
 step 'rustfmt and Clippy'
@@ -159,7 +159,8 @@ if [[ " ${changed[*]} " == *" codex "* ]]; then
   # The Codex check holds one wait for five minutes, so it runs beside the tests: on
   # 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
   # (#162). The tests were one part here until they took longer than the Codex check, in 13
-  # of 18 runs of #205's session.
+  # of 18 runs of #205's session. In two parts they took 382 s beside its 470, and 552 s
+  # beside its 495 with other sessions at work, on 2026-12-24.
   step 'tests beside the Codex check'
   echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
   side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \

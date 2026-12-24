@@ -16,8 +16,9 @@
 # one started it.
 #
 # It also waits for a Cargo command that was started without it in this repository, or in
-# the same control group, which shares its memory limit, but not for `cargo run`, which may be
-# a sitting's window. scripts/test-in-turn holds its cases.
+# the same control group, which shares its memory limit. A sitting's window started by `cargo
+# run` holds up nothing: once it is built, Cargo becomes it. scripts/test-in-turn holds the
+# cases.
 set -Eeuo pipefail
 trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
 
@@ -67,7 +68,6 @@ outside() {
       || [[ $(git -C "$folder" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) == "$common" ]] \
       || continue
     words=$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") || continue
-    [[ ! $words =~ ^[^\ ]+\ (\+[^\ ]+\ )?(run|r)\  ]] || continue
     echo "$words"
   done
 }
