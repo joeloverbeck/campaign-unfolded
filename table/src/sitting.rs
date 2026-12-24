@@ -22,6 +22,9 @@
 //! whether the GM stopped there and asked that PC first, and whether an outcome's words
 //! agree with the roll recorded before it. The record is printed whole for the reader to
 //! judge them.
+//!
+//! **Places.** Each beat's opening names the places and who is in each, each entry the place
+//! it was told, said or attempted in, and who goes where stands where the GM said so.
 
 use crate::Clock;
 use crate::beats::QUESTIONS;
@@ -116,7 +119,8 @@ fn beats(history: &[Entry]) -> Vec<Beat<'_>> {
         };
         beat.record.push(entry);
         // The opening's parts follow it, before anything a PC does.
-        let part = matches!(entry.kind, Kind::Narration | Kind::Speech) && entry.resolves.is_none();
+        let part = matches!(entry.kind, Kind::Narration | Kind::Speech | Kind::Goes)
+            && entry.resolves.is_none();
         opening = entry.kind == Kind::Opening || (opening && part);
         let whose = entry.resolves.as_ref().or(entry.speaker.as_ref());
         match entry.kind {

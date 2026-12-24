@@ -4,6 +4,9 @@
 //! are compared by every answer that seat gets, whole (`table/tests/scene`), at a table in
 //! this process that answers it as the running table does. One of the seats compared is a
 //! session's, and the other is the owner's at the window.
+//!
+//! [`apart`] plays a scene whose party is divided, in which everything that differs is done in
+//! another place than the compared seats' characters are in.
 
 mod scene;
 mod support;
@@ -14,6 +17,10 @@ use scene::{
     FAILS, SUCCEEDS, Scene, Step, Watched, kinds, once_said, probes, quietly, same, store,
 };
 use serde_json::{Value, json};
+use std::path::Path;
+use support::QUIT_AGAIN;
+use support::free::{YARD, acts, args, goes, narration, opening, outcome, seated, told_in, waits};
+use support::play::{Agent, Owner};
 
 /// A point of [`played`] at which the others and the GM do something of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +302,664 @@ fn two_scenes_that_differ_only_in_what_passes_between_one_player_and_the_gm_are_
     same_to_both("What the GM asked before a withdrawal", &asked, &checked);
 }
 
+const MILL: &str = "In the mill";
+
+/// Whose seats are compared, all in the mill, and who else there is, all at the landing.
+struct Party {
+    compared: &'static [&'static str],
+    elsewhere: &'static [&'static str],
+}
+
+/// Maren alone, Ilse alone, the owner's at the window, and the two of them together.
+const PARTIES: [Party; 3] = [
+    Party {
+        compared: &["maren"],
+        elsewhere: &["garrow", "ilse"],
+    },
+    Party {
+        compared: &["ilse"],
+        elsewhere: &["garrow", "maren"],
+    },
+    Party {
+        compared: &["maren", "ilse"],
+        elsewhere: &["garrow"],
+    },
+];
+
+/// What happens at the landing, where the compared seats' characters are not. Every step is
+/// done there, and [`apart`] checks after each that it changed nothing in the mill.
+#[derive(Clone)]
+struct Elsewhere {
+    what: &'static str,
+    /// What the GM tells there as beat 1 opens, and as beat 2 does.
+    opens: [Vec<Value>; 2],
+    /// Before the compared seats' says, and after them.
+    before: Vec<Step>,
+    after: Vec<Step>,
+    /// While the GM resolves: before the compared attempts, and after them.
+    first: Vec<Step>,
+    last: Vec<Step>,
+    seed: u64,
+    /// Words the GM's view holds, and the plain scene's does not.
+    shows: Vec<&'static str>,
+}
+
+fn landing(words: &str) -> Value {
+    told_in(LANDING, narration(words))
+}
+
+const LANDING: &str = "At the landing";
+
+fn say(seat: &'static str, say: Value) -> Step {
+    let mut say = say;
+    say["beat"] = json!(1);
+    (seat, "say", say)
+}
+
+fn passes(seat: &'static str) -> Step {
+    say(seat, json!({"pass": true}))
+}
+
+fn told_garrow(parts: &[Value]) -> Step {
+    ("gm", "resolve", outcome(1, "Garrow", parts))
+}
+
+/// The plain scene: the landing is told of the rain, and everyone there passes.
+fn plain(party: &Party) -> Elsewhere {
+    Elsewhere {
+        what: "plain",
+        opens: [vec![landing("Rain on the river.")], vec![]],
+        before: party.elsewhere.iter().map(|seat| passes(seat)).collect(),
+        after: vec![],
+        first: vec![],
+        last: vec![],
+        seed: SUCCEEDS,
+        shows: vec![],
+    }
+}
+
+/// The scenes compared with the plain one, each with one thing more or another at the landing.
+fn differences(party: &Party) -> Vec<Elsewhere> {
+    let plain = plain(party);
+    let other = party.elsewhere.get(1).copied();
+    // What Garrow does, before anyone in the mill has their say or after it, and whoever is
+    // with him passes.
+    let garrow = |what, his: Step, late: bool| {
+        let mut before: Vec<Step> = other.map(passes).into_iter().collect();
+        let mut after = Vec::new();
+        if late { &mut after } else { &mut before }.push(his);
+        Elsewhere {
+            what,
+            before,
+            after,
+            ..plain.clone()
+        }
+    };
+    let swims = || say("garrow", json!({"attempt": "Swim to the raft."}));
+    let holds = || told_garrow(&[landing("He drags it in.")]);
+    let mut all = vec![
+        garrow("Garrow has his say last", passes("garrow"), true),
+        Elsewhere {
+            shows: vec!["Who has the rope?"],
+            ..garrow(
+                "Garrow speaks",
+                say(
+                    "garrow",
+                    json!({"words": "Who has the rope?", "pass": true}),
+                ),
+                false,
+            )
+        },
+        Elsewhere {
+            last: vec![holds()],
+            shows: vec!["Swim to the raft.", "He drags it in."],
+            ..garrow("Garrow attempts something after their say", swims(), true)
+        },
+        Elsewhere {
+            before: [
+                vec![("garrow", "ask", json!({"beat": 1, "words": "Is it deep?"}))],
+                vec![("gm", "answer_question", json!({"words": "Waist deep."}))],
+                plain.before.clone(),
+            ]
+            .concat(),
+            first: asks("garrow", "Is it cold?"),
+            last: asks("garrow", "Is it far?"),
+            shows: vec!["Is it deep?", "Is it cold?", "Is it far?"],
+            what: "Garrow asks at each stage",
+            ..plain.clone()
+        },
+        Elsewhere {
+            first: vec![clarifies(), clarified(), calls_a_check(), rolls(), holds()],
+            shows: vec!["To break it.", "The bar cracks."],
+            ..garrow("Garrow clarifies, rolls and succeeds", swims(), false)
+        },
+        Elsewhere {
+            first: vec![calls_a_check(), rolls(), holds()],
+            seed: FAILS,
+            shows: vec!["The bar cracks.", "\"success\":false"],
+            ..garrow("Garrow rolls and fails", swims(), false)
+        },
+        Elsewhere {
+            first: vec![clarifies(), withdraws()],
+            shows: vec!["withdrawal"],
+            ..garrow("Garrow withdraws", swims(), false)
+        },
+        Elsewhere {
+            first: vec![told_garrow(&[
+                landing("He goes under."),
+                goes(&["Garrow"], "On the raft"),
+                told_in("On the raft", narration("He climbs up.")),
+            ])],
+            shows: vec!["He goes under.", "On the raft", "He climbs up."],
+            ..garrow("Garrow goes to a third place", swims(), false)
+        },
+        Elsewhere {
+            what: "The landing is told something else as each beat opens",
+            opens: [
+                vec![landing("Fog on the river."), landing("A bell.")],
+                vec![landing("The raft drifts.")],
+            ],
+            shows: vec!["Fog on the river.", "A bell.", "The raft drifts."],
+            ..plain.clone()
+        },
+        Elsewhere {
+            what: "Garrow goes to a third place as beat 2 opens",
+            opens: [
+                vec![landing("Rain on the river.")],
+                vec![goes(&["Garrow"], "On the road")],
+            ],
+            shows: vec!["On the road"],
+            ..plain.clone()
+        },
+    ];
+    if let Some(other) = other {
+        all.push(Elsewhere {
+            what: "Garrow whispers",
+            shows: vec!["She drinks."],
+            before: vec![
+                say(
+                    "garrow",
+                    json!({"words": "She drinks.", "to": scene_name(other), "pass": true}),
+                ),
+                passes(other),
+            ],
+            ..plain.clone()
+        });
+        all.push(Elsewhere {
+            what: "Two at the landing attempt something, in the other order, one of them late",
+            shows: vec!["Swim to the raft.", "Haul the rope."],
+            before: vec![say(other, json!({"attempt": "Haul the rope."}))],
+            after: vec![swims()],
+            first: vec![(
+                "gm",
+                "resolve",
+                outcome(1, scene_name(other), &[landing("It snaps.")]),
+            )],
+            last: vec![holds()],
+            ..plain.clone()
+        });
+    }
+    all
+}
+
+/// What the compared seats were given through one scene, and the GM's view as it ended.
+struct Apart {
+    watched: Vec<Watched>,
+    gm: Value,
+}
+
+/// A beat in which each of the compared seats, in the mill, asks a question, attempts
+/// something, is asked about it, rolls and is told what follows, and the opening of the next,
+/// in which they pass; then a new controller of each and a table that starts again. What
+/// `elsewhere` does changes nothing they are given at any step.
+fn apart(store: &Path, party: &Party, elsewhere: &Elsewhere) -> Apart {
+    let window = party.compared.contains(&"ilse");
+    let seated = |store: &Path| {
+        if window {
+            Scene::with_window(store, elsewhere.seed, "ilse")
+        } else {
+            Scene::new(store, elsewhere.seed)
+        }
+    };
+    let names =
+        |seats: &[&str]| -> Vec<&'static str> { seats.iter().map(|it| scene_name(it)).collect() };
+    let opens = |beat: usize, first: Vec<Value>, words: &str| {
+        let theirs = vec![told_in(MILL, narration(words))];
+        [first, elsewhere.opens[beat - 1].clone(), theirs].concat()
+    };
+    let mut scene = seated(store);
+    let mut watched: Vec<Watched> = party
+        .compared
+        .iter()
+        .map(|seat| Watched::new(seat))
+        .collect();
+    let notes = |scene: &mut Scene, watched: &mut [Watched], at: &str, beat: u64| {
+        for watched in watched {
+            watched.notes(scene, at, beat);
+        }
+    };
+
+    notes(&mut scene, &mut watched, "before the first beat", 0);
+    for watched in &mut watched {
+        watched.waits(&mut scene);
+    }
+    let places = vec![
+        goes(&names(party.elsewhere), LANDING),
+        goes(&names(party.compared), MILL),
+    ];
+    scene.opens_with(1, &opens(1, places, "Dust in the mill."));
+    notes(&mut scene, &mut watched, "the beat opens", 1);
+    quietly(&mut scene, &mut watched, 1, elsewhere.before.clone());
+    for watched in &mut watched {
+        watched.does(&mut scene, "ask", json!({"beat": 1, "words": "Is it dry?"}));
+        scene.gm_answers("Bone dry.");
+        let own = json!({"beat": 1, "words": "Quiet.", "attempt": "Light a lamp."});
+        watched.does(&mut scene, "say", own);
+    }
+    notes(&mut scene, &mut watched, "their says", 1);
+    for watched in &mut watched {
+        watched.waits(&mut scene);
+    }
+    quietly(&mut scene, &mut watched, 1, elsewhere.after.clone());
+    quietly(&mut scene, &mut watched, 1, elsewhere.first.clone());
+    for (index, seat) in party.compared.iter().enumerate() {
+        let of = |mut more: Value| {
+            more["beat"] = json!(1);
+            more["pc"] = json!(scene_name(seat));
+            more
+        };
+        scene.does(
+            "gm",
+            "ask_about_attempt",
+            of(json!({"words": "With what?"})),
+        );
+        notes(&mut scene, &mut watched, "the GM asks", 1);
+        watched[index].does(
+            &mut scene,
+            "answer_gm",
+            json!({"beat": 1, "words": "A flint."}),
+        );
+        let check = json!({"difficulty": "uncertain", "risk": "Dust burns."});
+        scene.does("gm", "call_check", of(check));
+        notes(&mut scene, &mut watched, "the GM calls a check", 1);
+        // The dice, too, are the same whatever was rolled elsewhere before.
+        watched[index].does(&mut scene, "roll_dice", json!({"beat": 1}));
+        let told = [told_in(MILL, narration("It catches."))];
+        scene.does("gm", "resolve", outcome(1, scene_name(seat), &told));
+        notes(&mut scene, &mut watched, "what follows", 1);
+    }
+    for watched in &mut watched {
+        watched.waits(&mut scene);
+    }
+    quietly(&mut scene, &mut watched, 1, elsewhere.last.clone());
+    scene.opens_with(2, &opens(2, vec![], "The lamp gutters."));
+    notes(&mut scene, &mut watched, "the next beat opens", 2);
+    for watched in &mut watched {
+        watched.does(&mut scene, "say", json!({"beat": 2, "pass": true}));
+    }
+    notes(&mut scene, &mut watched, "their next says", 2);
+    let gm = scene.view("gm");
+
+    for seat in party.compared.iter().filter(|seat| **seat != "ilse") {
+        scene.hands_over(seat);
+    }
+    notes(&mut scene, &mut watched, "a new controller", 2);
+    drop(scene);
+    let mut scene = seated(store);
+    notes(&mut scene, &mut watched, "a table that started again", 2);
+    Apart { watched, gm }
+}
+
+#[test]
+fn two_scenes_that_differ_only_in_another_place_are_the_same_to_every_seat_that_is_not_there() {
+    let compares = |party: &Party| {
+        let played = |elsewhere: &Elsewhere| {
+            let (_dir, store) = store();
+            apart(&store, party, elsewhere)
+        };
+        let plain = played(&plain(party));
+        for difference in differences(party) {
+            let what = format!("{:?}: {}", party.compared, difference.what);
+            let differs = played(&difference);
+            let [with, without] = [&differs.gm, &plain.gm].map(Value::to_string);
+            assert_ne!(with, without, "{what}: nothing happened elsewhere");
+            for shows in &difference.shows {
+                assert!(
+                    with.contains(shows),
+                    "{what}: the GM is not shown {shows:?}: {with}"
+                );
+                assert!(
+                    !without.contains(shows),
+                    "{what}: {shows:?} in the plain scene too"
+                );
+            }
+            for (one, other) in differs.watched.iter().zip(&plain.watched) {
+                same(&what, one, other);
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for party in &PARTIES {
+            scope.spawn(move || compares(party));
+        }
+    });
+}
+
+/// Everything Maren's session was answered, in order: what it called, and the whole answer.
+type Answers = Vec<(String, String, bool)>;
+
+/// A scene at the running table, with Maren alone in the mill on the real bridge, and
+/// Garrow's session and the owner as Ilse at the landing: a beat and the opening of the next,
+/// then a new controller of her seat and a table that starts again. What `busy` has the
+/// others do is nothing she is told of. Her answers, and what the owner was shown.
+fn at_the_running_table(busy: bool) -> (Answers, String) {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, maren) = seated(data.path());
+    let mut given: Answers = Vec::new();
+    let calls = |maren: &mut Agent, given: &mut Answers, tool: &str, arguments: Value| {
+        let (answer, refused) = maren.calls(tool, arguments.clone());
+        given.push((format!("{tool} {arguments}"), answer, refused));
+    };
+    let looks = |maren: &mut Agent, given: &mut Answers, beat: u64| {
+        calls(maren, given, "get_context", json!({}));
+        for (tool, arguments) in [
+            ("ask_gm", json!({"beat": beat + 1, "words": "Is it lit?"})),
+            ("say", json!({"beat": beat + 1, "pass": true})),
+            ("answer_gm", json!({"beat": beat, "words": "Yes."})),
+            ("roll_dice", json!({"beat": beat})),
+            ("withdraw_attempt", json!({"beat": beat})),
+        ] {
+            calls(maren, given, tool, arguments);
+        }
+    };
+    let mut maren = maren;
+    let mut opens = vec![
+        goes(&["Garrow", "Ilse"], LANDING),
+        goes(&["Maren"], MILL),
+        landing("Rain on the river."),
+        told_in(MILL, narration("Dust in the mill.")),
+    ];
+    if busy {
+        opens.push(landing("A bell."));
+    }
+    acts(&mut gm, "open_beat", opening(1, &opens));
+    owner.sees("Needs your response: Your say in beat 1");
+    looks(&mut maren, &mut given, 1);
+    if busy {
+        acts(
+            &mut garrow,
+            "ask_gm",
+            json!({"beat": 1, "words": "Is it deep?"}),
+        );
+        acts(
+            &mut gm,
+            "answer_question",
+            json!({"question": 1, "kind": "can_tell", "words": "Waist deep."}),
+        );
+        let swims = json!({"beat": 1, "words": "Hold this.", "attempt": "Swim to the raft."});
+        acts(&mut garrow, "say", swims);
+    } else {
+        acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
+    }
+    looks(&mut maren, &mut given, 1);
+    let own = json!({"beat": 1, "words": "Quiet.", "attempt": "Light a lamp."});
+    calls(&mut maren, &mut given, "say", own);
+    looks(&mut maren, &mut given, 1);
+    owner.types(if busy {
+        "/tell Garrow Mind the cold. /attempt Haul the rope."
+    } else {
+        "/pass"
+    });
+    owner.sees("Said in beat 1.");
+    looks(&mut maren, &mut given, 1);
+    if busy {
+        let of = json!({"beat": 1, "pc": "Garrow", "difficulty": "likely", "risk": "The cold."});
+        acts(&mut gm, "call_check", of);
+    }
+    looks(&mut maren, &mut given, 1);
+    if busy {
+        acts(&mut garrow, "roll_dice", json!({"beat": 1}));
+        let told = [
+            landing("He goes under."),
+            goes(&["Garrow"], "On the raft"),
+            told_in("On the raft", narration("He climbs up.")),
+        ];
+        acts(&mut gm, "narrate_outcome", outcome(1, "Garrow", &told));
+    }
+    looks(&mut maren, &mut given, 1);
+    let told = [told_in(MILL, narration("It catches."))];
+    acts(&mut gm, "narrate_outcome", outcome(1, "Maren", &told));
+    looks(&mut maren, &mut given, 1);
+    // Her session waits while the others go on, and is woken by the next beat alone.
+    let waiting = waits(maren);
+    owner.until_seats("Maren Esk: handed over, held by a session: waiting for the table");
+    if busy {
+        acts(
+            &mut gm,
+            "narrate_outcome",
+            outcome(1, "Ilse", &[landing("It snaps.")]),
+        );
+        acts(
+            &mut garrow,
+            "ask_gm",
+            json!({"beat": 1, "words": "Is it far?"}),
+        );
+        acts(
+            &mut gm,
+            "answer_question",
+            json!({"question": 2, "kind": "can_tell", "words": "No."}),
+        );
+        owner.until_seats("Maren Esk: handed over, held by a session: waiting for the table");
+    }
+    let mut opens = vec![told_in(MILL, narration("The lamp gutters."))];
+    if busy {
+        opens.push(goes(&["Ilse"], "On the road"));
+    }
+    acts(&mut gm, "open_beat", opening(2, &opens));
+    let (mut maren, woken) = waiting.join().unwrap();
+    given.push(("wait_for_event".to_owned(), woken, false));
+    looks(&mut maren, &mut given, 2);
+
+    owner.types("/hand-over maren");
+    let mut incoming = Agent::launch(&owner.seat_file("Maren Esk"));
+    looks(&mut incoming, &mut given, 2);
+    calls(&mut maren, &mut given, "get_context", json!({}));
+    owner.types("/quit");
+    owner.sees(QUIT_AGAIN);
+    owner.types("/quit");
+    assert!(owner.table.wait().unwrap().success());
+    let shown = owner.everything();
+    let mut owner = Owner::launch(data.path(), &args("--free-play --seat ilse"));
+    owner.sees("handed over here.\n> ");
+    looks(&mut incoming, &mut given, 2);
+    owner.leaves();
+    (given, shown)
+}
+
+#[test]
+fn at_the_running_table_too_a_seat_is_answered_the_same_whatever_happens_in_another_place() {
+    let (quiet, _) = at_the_running_table(false);
+    let (busy, shown) = at_the_running_table(true);
+
+    // It happened: the owner's character saw it, and then went to a place of her own.
+    for happened in [
+        "A bell.",
+        "Garrow Teague attempts: Swim to the raft.",
+        "He goes under.",
+        "It snaps.",
+        "Beat 2 opens. Where you are: On the road.",
+    ] {
+        assert!(shown.contains(happened), "{happened:?} in:\n{shown}");
+    }
+    for (one, other) in busy.iter().zip(&quiet) {
+        assert_eq!(one, other);
+    }
+    assert_eq!(busy.len(), quiet.len());
+    let (_, woken, _) = quiet
+        .iter()
+        .find(|(tool, ..)| tool == "wait_for_event")
+        .unwrap();
+    for told in [
+        "Beat 2 opens. Where you are: In the mill.",
+        "The lamp gutters.",
+        "Where you are: In the mill.\nWho can hear you: the GM.\n\
+         Elsewhere: Ilse Varrow and Garrow Teague.\n",
+    ] {
+        assert!(woken.contains(told), "{told:?} in:\n{woken}");
+    }
+}
+
+#[test]
+fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_the_same_and_nothing_of_elsewhere()
+ {
+    let (_dir, store) = store();
+    let mut scene = Some(Scene::new(&store, SUCCEEDS));
+    // Everything told, said and done in each place, for no seat of the other to be shown.
+    let landed = [
+        "Rain.",
+        "Hold on.",
+        "Untie the raft.",
+        "By hand?",
+        "With a knife.",
+        "It goes.",
+        "The knot parts.",
+        "The raft drifts.",
+        "Is it deep?",
+        "Waist deep.",
+    ];
+    let milled = [
+        "Dust.",
+        "Anyone?",
+        "Light a lamp.",
+        "What with?",
+        "A flint.",
+        "It burns.",
+    ];
+    let mut stages = 0;
+    let mut check = |scene: &mut Option<Scene>, at: &str| {
+        for (seat, elsewhere) in [
+            ("ilse", &milled[..]),
+            ("garrow", &milled[..]),
+            ("maren", &landed[..]),
+        ] {
+            let table = scene.as_mut().unwrap();
+            let before = table.view(seat);
+            for words in elsewhere {
+                assert!(
+                    !before.to_string().contains(words),
+                    "{at}, {seat}: {words:?}"
+                );
+            }
+            table.hands_over(seat);
+            assert_eq!(table.view(seat), before, "{at}: {seat}'s new controller");
+            *scene = None;
+            let table = scene.insert(Scene::new(&store, SUCCEEDS));
+            assert_eq!(table.view(seat), before, "{at}: {seat} at another table");
+        }
+        stages += 1;
+    };
+    let of = |pc: &str, mut more: Value| {
+        more["beat"] = json!(1);
+        more["pc"] = json!(pc);
+        more
+    };
+    let mill = |words: &str| told_in(MILL, narration(words));
+    let opens = [
+        goes(&["Ilse", "Garrow"], LANDING),
+        goes(&["Maren"], MILL),
+        landing("Rain."),
+        mill("Dust."),
+    ];
+    let steps: Vec<(&str, &'static str, &'static str, Value)> = vec![
+        ("the beat opens", "gm", "open_beat", opening(1, &opens)),
+        (
+            "a question waits",
+            "garrow",
+            "ask",
+            json!({"beat": 1, "words": "Is it deep?"}),
+        ),
+        (
+            "it is answered",
+            "gm",
+            "answer_question",
+            json!({"question": 1, "kind": "can_tell", "words": "Waist deep."}),
+        ),
+        (
+            "Ilse's say",
+            "ilse",
+            "say",
+            json!({"beat": 1, "words": "Hold on.", "attempt": "Untie the raft."}),
+        ),
+        (
+            "Maren's say",
+            "maren",
+            "say",
+            json!({"beat": 1, "words": "Anyone?", "attempt": "Light a lamp."}),
+        ),
+        (
+            "the last say",
+            "garrow",
+            "say",
+            json!({"beat": 1, "pass": true}),
+        ),
+        (
+            "a clarification waits",
+            "gm",
+            "ask_about_attempt",
+            of("Ilse", json!({"words": "By hand?"})),
+        ),
+        (
+            "it is given",
+            "ilse",
+            "answer_gm",
+            json!({"beat": 1, "words": "With a knife."}),
+        ),
+        (
+            "a check waits",
+            "gm",
+            "call_check",
+            of("Ilse", json!({"difficulty": "likely", "risk": "It goes."})),
+        ),
+        ("it is rolled", "ilse", "roll_dice", json!({"beat": 1})),
+        (
+            "what follows",
+            "gm",
+            "resolve",
+            outcome(1, "Ilse", &[landing("The knot parts.")]),
+        ),
+        (
+            "the other's clarification",
+            "gm",
+            "ask_about_attempt",
+            of("Maren", json!({"words": "What with?"})),
+        ),
+        (
+            "it is given",
+            "maren",
+            "answer_gm",
+            json!({"beat": 1, "words": "A flint."}),
+        ),
+        (
+            "the next beat waits",
+            "gm",
+            "resolve",
+            outcome(1, "Maren", &[mill("It burns.")]),
+        ),
+        (
+            "the next beat opens",
+            "gm",
+            "open_beat",
+            opening(2, &[landing("The raft drifts.")]),
+        ),
+    ];
+    let count = steps.len();
+    for (at, seat, op, arguments) in steps {
+        scene.as_mut().unwrap().does(seat, op, arguments);
+        check(&mut scene, at);
+    }
+    assert_eq!(stages, count);
+}
+
 /// Where the beat stands while `watched`'s own say is had and nothing reaches them.
 #[test]
 fn after_its_say_a_seat_is_given_the_same_until_something_reaches_it_but_for_a_companions_card() {
@@ -435,11 +1100,11 @@ fn a_player_is_shown_its_own_part_of_the_beat_and_the_gm_the_whole_of_it() {
     let own = json!({"by": "Maren Esk", "attempt": "Free the wheel.", "resolved": false});
     assert_eq!(
         beat(&mut scene, "maren"),
-        json!({"number": 1, "party": party([false, true, true]), "attempt": own})
+        json!({"number": 1, "place": YARD, "party": party([false, true, true]), "attempt": own})
     );
     assert_eq!(
         beat(&mut scene, "ilse"),
-        json!({"number": 1, "party": party([false, true, true])})
+        json!({"number": 1, "place": YARD, "party": party([false, true, true])})
     );
     assert_eq!(
         beat(&mut scene, "gm"),
@@ -447,6 +1112,8 @@ fn a_player_is_shown_its_own_part_of_the_beat_and_the_gm_the_whole_of_it() {
         "owed": ["Ilse Varrow"], "attempts": [
             own,
             {"by": "Garrow Teague", "attempt": "Shoulder the door.", "resolved": false},
+        ], "places": [
+            {"place": YARD, "pcs": ["Ilse Varrow", "Garrow Teague", "Maren Esk"]},
         ]})
     );
 }

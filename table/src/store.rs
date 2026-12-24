@@ -1,16 +1,17 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
 use crate::admission::Client;
-use crate::beats::{Beat, Clarification, Question, Reply, Said, Stage, Standing};
+use crate::beats::{Beat, Began, Clarification, Question, Reply, Said, Stage, Standing};
 use crate::bridge::Role;
 use crate::check::{Check, Difficulty};
+use crate::places::{Places, Went};
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use std::path::Path;
 
-const SCHEMA: &str = "5";
+const SCHEMA: &str = "6";
 
 /// The role a PC's seat is played in.
 const PC: &str = "pc";
@@ -54,6 +55,9 @@ pub struct Event {
     pub question: Option<u64>,
     /// For an answer, its kind.
     pub reply: Option<Reply>,
+    /// In free play, the place it belongs to when it is for whoever is there, or the place a
+    /// PC goes to. None for what goes to particular seats, and in a table from before places.
+    pub place: Option<String>,
 }
 
 impl Event {
@@ -69,6 +73,7 @@ impl Event {
             resolves: None,
             question: None,
             reply: None,
+            place: None,
         }
     }
 }
@@ -215,7 +220,8 @@ impl Store {
                  npc TEXT,
                  resolves TEXT,
                  question INTEGER,
-                 reply TEXT
+                 reply TEXT,
+                 place TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -243,7 +249,7 @@ impl Store {
             }
             (Some(_), Some(SCHEMA)) => {}
             // Each earlier schema is brought up one step at a time.
-            (Some(_), Some(schema @ ("1" | "2" | "3" | "4"))) => {
+            (Some(_), Some(schema @ ("1" | "2" | "3" | "4" | "5"))) => {
                 // Schema 1 recorded no role, and every seat it knew was a PC's.
                 if schema == "1" {
                     transaction.execute_batch(
@@ -253,10 +259,10 @@ impl Store {
                 if matches!(schema, "1" | "2") {
                     before_the_gm(&transaction)?;
                 }
-                if schema != "4" {
+                if matches!(schema, "1" | "2" | "3") {
                     the_gm_hears_confidences(&transaction)?;
                 }
-                before_free_play(&transaction)?;
+                before_places(&transaction)?;
                 transaction.execute(
                     "UPDATE meta SET value = ?1 WHERE key = 'schema'",
                     params![SCHEMA],
@@ -356,6 +362,7 @@ impl Store {
             says: self.says(last)?,
             questions: self.questions(last)?,
             asked: asked.unsigned_abs(),
+            places: Places::after(&self.went()?),
         })
     }
 
@@ -399,13 +406,48 @@ impl Store {
         Ok(questions)
     }
 
-    /// Whether an attempt stood in beat `beat`: one was declared and resolved.
-    pub fn stood(&self, beat: u64) -> Result<bool, StoreError> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM says WHERE beat = ?1 AND state = ?2)",
-            params![stored(beat), RESOLVED],
-            |row| row.get(0),
-        )?)
+    /// Every time a PC went to a place, in order.
+    pub fn went(&self) -> Result<Vec<Went>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT speaker, place, beat, resolves IS NULL FROM events
+             WHERE kind = ?1 ORDER BY seq",
+        )?;
+        let rows = statement.query_map([Kind::Goes.name()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get(1)?,
+                row.get::<_, i64>(2)?,
+                row.get(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (seat, place, beat, as_it_opened) = row?;
+            Ok(Went {
+                seat: self.seat(&seat)?.id,
+                place,
+                beat: beat.unsigned_abs(),
+                as_it_opened,
+            })
+        })
+        .collect()
+    }
+
+    /// Where each attempt in beat `beat` began and who saw it begin, by its PC's seat.
+    fn began(&self, beat: u64) -> Result<HashMap<String, Began>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT speaker, place, audience FROM events WHERE kind = ?1 AND beat = ?2")?;
+        let rows = statement.query_map(params![Kind::Attempt.name(), stored(beat)], |row| {
+            let audience: String = row.get(2)?;
+            Ok((
+                row.get(0)?,
+                Began {
+                    place: row.get(1)?,
+                    seen: audience.split(',').map(str::to_owned).collect(),
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The says given in beat `beat`, in the order they were declared, each with the GM's
@@ -429,6 +471,7 @@ impl Store {
                 checked(row, 6)?,
             ))
         })?;
+        let mut began = self.began(beat)?;
         let mut says = Vec::new();
         for row in rows {
             let ((seat, declared, attempt, state, asked, answer), check) = row?;
@@ -446,6 +489,7 @@ impl Store {
                 seat: self.seat(&seat)?.id,
                 declared: declared.unsigned_abs(),
                 attempt,
+                began: began.remove(&seat).unwrap_or_default(),
                 standing,
                 clarification: asked.map(|asked| Clarification { asked, answer }),
                 check: check.into_check()?,
@@ -603,8 +647,8 @@ impl Store {
             let kind = (event.kind != Kind::Said).then(|| event.kind.name());
             transaction.execute(
                 "INSERT INTO events
-                 (speaker, audience, text, kind, beat, npc, resolves, question, reply)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (speaker, audience, text, kind, beat, npc, resolves, question, reply, place)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     event.speaker,
                     event.audience.join(","),
@@ -614,7 +658,8 @@ impl Store {
                     event.npc,
                     event.resolves,
                     event.question.map(stored),
-                    event.reply.map(Reply::name)
+                    event.reply.map(Reply::name),
+                    event.place
                 ],
             )?;
         }
@@ -700,7 +745,7 @@ impl Store {
     /// Every event `seat` received, in order.
     pub fn events_for(&self, seat: &str) -> Result<Vec<Event>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply
+            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply, place
              FROM events ORDER BY seq",
         )?;
         let events = statement.query_map([], |row| {
@@ -716,6 +761,7 @@ impl Store {
                     resolves: row.get(6)?,
                     question: row.get::<_, Option<i64>>(7)?.map(i64::unsigned_abs),
                     reply: None,
+                    place: row.get(9)?,
                 },
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(8)?,
@@ -926,10 +972,10 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// A store from before free play: its events gain what free play records of each, and
-/// it gains the tables of the beat, which its prepared scene never fills. What it has of
-/// them already it keeps.
-fn before_free_play(transaction: &Transaction) -> Result<(), StoreError> {
+/// A store from before free play, or from before places: its events gain what free play now
+/// records of each, and it gains the tables of the beat, which a prepared scene never fills.
+/// What it has of them already it keeps: no entry gains a place, and none changes readers.
+fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM pragma_table_info('events')")?;
     let columns = statement
         .query_map([], |row| row.get::<_, String>(0))?
@@ -942,6 +988,7 @@ fn before_free_play(transaction: &Transaction) -> Result<(), StoreError> {
         ("resolves", "TEXT"),
         ("question", "INTEGER"),
         ("reply", "TEXT"),
+        ("place", "TEXT"),
     ] {
         if !columns.iter().any(|known| known == column) {
             transaction

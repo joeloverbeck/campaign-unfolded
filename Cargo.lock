@@ -1948,6 +1948,7 @@ dependencies = [
  "campaign-table",
  "image",
  "parley",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

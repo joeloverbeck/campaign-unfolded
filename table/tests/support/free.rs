@@ -131,15 +131,58 @@ pub fn speech(speaker: &str, words: &str) -> Value {
     json!({"speaker": speaker, "words": words})
 }
 
-/// What `open_beat` is given to open beat `beat` with `passages`, in order.
-pub fn opening(beat: u64, passages: &[Value]) -> Value {
-    json!({"beat": beat, "parts": passages})
+/// Where everyone is in a test that does not speak of places.
+pub const YARD: &str = "In the yard";
+
+/// The PCs `who`, by first name, go to `place` from this point of what the GM tells, for
+/// [`opening`] and [`outcome`].
+pub fn goes(who: &[&str], place: &str) -> Value {
+    json!({"who": who, "goes_to": place})
 }
 
-/// What `narrate_outcome` is given to tell, with `passages` in order, what follows the
-/// attempt of `pc` in beat `beat`.
-pub fn outcome(beat: u64, pc: &str, passages: &[Value]) -> Value {
-    json!({"beat": beat, "pc": pc, "parts": passages})
+/// `passage`, for everyone in `place`.
+pub fn told_in(place: &str, mut passage: Value) -> Value {
+    passage["place"] = json!(place);
+    passage
+}
+
+/// `passage`, for the PCs `readers` alone, by first name.
+pub fn told_to(readers: &[&str], mut passage: Value) -> Value {
+    passage["to"] = json!(readers);
+    passage
+}
+
+/// `parts` as the GM gives them, with each passage that does not say whom it is for told in
+/// the [`YARD`].
+fn read_in_the_yard(parts: &[Value]) -> Vec<Value> {
+    let unsaid = |part: &Value| ["place", "to", "who"].iter().all(|key| part[key].is_null());
+    let parts = parts.iter().cloned();
+    parts
+        .map(|part| {
+            if unsaid(&part) {
+                told_in(YARD, part)
+            } else {
+                part
+            }
+        })
+        .collect()
+}
+
+/// What `open_beat` is given to open beat `beat` with `parts`, in order. A passage that does
+/// not say whom it is for is told in the [`YARD`], where the first beat finds everyone unless
+/// `parts` say who goes where.
+pub fn opening(beat: u64, parts: &[Value]) -> Value {
+    let mut told = read_in_the_yard(parts);
+    if beat == 1 && told.iter().all(|part| part["who"].is_null()) {
+        told.insert(0, goes(&["Ilse", "Garrow", "Maren"], YARD));
+    }
+    json!({"beat": beat, "parts": told})
+}
+
+/// What `narrate_outcome` is given to tell, with `parts` in order, what follows the attempt
+/// of `pc` in beat `beat`. A passage that does not say whom it is for is told in the [`YARD`].
+pub fn outcome(beat: u64, pc: &str, parts: &[Value]) -> Value {
+    json!({"beat": beat, "pc": pc, "parts": read_in_the_yard(parts)})
 }
 
 /// The request line that asks the table itself for `op` as the session `identity`, under

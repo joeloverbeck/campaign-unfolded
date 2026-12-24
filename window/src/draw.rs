@@ -639,14 +639,21 @@ impl Drawing<'_> {
             // The scene's name stays on one line: where the seats leave it too little room,
             // as in the smallest window at the largest steps, its end is cut, and the beat
             // stays whole.
+            // The place the owner's PC is in stands under it, cut the same way.
             left.spawn(Node {
                 min_width: px(0),
+                flex_direction: FlexDirection::Column,
                 overflow: Overflow::clip(),
                 ..default()
             })
             .with_children(|name| {
+                let one_line = || TextLayout::new(Justify::Left, LineBreak::NoWrap);
                 self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.4)
-                    .insert(TextLayout::new(Justify::Left, LineBreak::NoWrap));
+                    .insert(one_line());
+                if let Some(place) = shown.place() {
+                    self.text_with(name, SMALL, palette.soft, place, Justify::Left, 1.4)
+                        .insert(one_line());
+                }
             });
             if let Some(beat) = shown.beat() {
                 left.spawn((
@@ -931,7 +938,9 @@ impl Drawing<'_> {
             let entry = Entry(index);
             match (item, tray) {
                 (_, Some(tray)) => self.tray(stream, tray, rolling, reach),
-                (Item::Beat(number), None) => self.rule(stream, entry, number),
+                (Item::Beat(number, place), None) => {
+                    self.rule(stream, entry, number, place.as_deref());
+                }
                 (Item::Line(line), None) => self.line(stream, entry, &line),
             }
         }
@@ -948,9 +957,19 @@ impl Drawing<'_> {
         }
     }
 
-    /// The rule across the stream where a beat opens.
-    fn rule(&self, stream: &mut ChildSpawnerCommands, entry: Entry, number: u64) {
+    /// The rule across the stream where a beat opens, with the place the window's PC was in.
+    fn rule(
+        &self,
+        stream: &mut ChildSpawnerCommands,
+        entry: Entry,
+        number: u64,
+        place: Option<&str>,
+    ) {
         let palette = self.palette;
+        let words = match place {
+            Some(place) => format!("Beat {number} \u{b7} {place}"),
+            None => format!("Beat {number}"),
+        };
         stream
             .spawn((
                 entry,
@@ -973,7 +992,7 @@ impl Drawing<'_> {
                     )
                 };
                 rule.spawn(line());
-                self.caps(rule, palette.soft, &format!("Beat {number}"));
+                self.caps(rule, palette.soft, &words);
                 rule.spawn(line());
             });
     }
@@ -1279,7 +1298,12 @@ impl Drawing<'_> {
             Kind::Outcome => {
                 self.label(content, self.marks.outcome.clone(), palette.soft, label);
             }
-            Kind::Said | Kind::Opening | Kind::Narration | Kind::Speech | Kind::Words => {
+            Kind::Said
+            | Kind::Opening
+            | Kind::Narration
+            | Kind::Speech
+            | Kind::Words
+            | Kind::Goes => {
                 self.said(content, SAID, palette.ink, index, &line.text);
             }
         }

@@ -868,7 +868,12 @@ mod named {
         let dir = tempfile::tempdir().unwrap();
         let (mut table, sessions) = seated(
             &dir.path().join("free-play.sqlite"),
-            Dice::named(seeds.map(|(seed, ..)| seed)),
+            // Each PC rolls once in each beat, in this order, from a list of its own.
+            Dice::named([
+                ("garrow", [seeds[0].0, seeds[3].0]),
+                ("maren", [seeds[1].0, seeds[4].0]),
+                ("ilse", [seeds[2].0, seeds[5].0]),
+            ]),
         );
         let [gm, garrow, maren] = sessions.clone();
         let mut told = Vec::new();
@@ -964,7 +969,10 @@ mod named {
     #[test]
     fn the_gm_answers_every_waiting_question_before_calling_a_check() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut table, sessions) = seated(&dir.path().join("free-play.sqlite"), Dice::named([7]));
+        let (mut table, sessions) = seated(
+            &dir.path().join("free-play.sqlite"),
+            Dice::named([("garrow", [7])]),
+        );
         let [gm, garrow, maren] = sessions.clone();
         accepts(
             &mut table,
@@ -1014,7 +1022,10 @@ mod named {
     #[test]
     fn the_table_lets_only_the_gm_call_a_check_and_only_the_attempts_player_roll_it() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut table, sessions) = seated(&dir.path().join("free-play.sqlite"), Dice::named([7]));
+        let (mut table, sessions) = seated(
+            &dir.path().join("free-play.sqlite"),
+            Dice::named([("garrow", [7])]),
+        );
         let [gm, garrow, maren] = sessions.clone();
         attempts(&mut table, &sessions, 1);
         let maren_calls = ask(
@@ -1078,7 +1089,7 @@ mod named {
         let dir = tempfile::tempdir().unwrap();
         let store = dir.path().join("free-play.sqlite");
         // No seed at all: the GM still calls the check, because nothing is rolled for it.
-        let (mut table, sessions) = seated(&store, Dice::named([]));
+        let (mut table, sessions) = seated(&store, Dice::named([("garrow", [])]));
         let gm_waits = called(&mut table, &sessions);
         let garrow = &sessions[1];
         let before = views(&mut table, &sessions);
@@ -1090,7 +1101,7 @@ mod named {
         let gm_woken = answered(&gm_waits);
         drop(table);
 
-        let mut table = open(&store, Dice::named([89]));
+        let mut table = open(&store, Dice::named([("garrow", [89])]));
         let garrow = joined(&mut table, "garrow");
         let waits = ask(&mut table, json!({"op": "context", "identity": garrow}))["view"].clone();
         let rolled = accepts(
@@ -1132,7 +1143,7 @@ mod named {
         let folder = dir.path().join("table");
         std::fs::create_dir(&folder).unwrap();
         let store = folder.join("free-play.sqlite");
-        let (mut table, sessions) = seated(&store, Dice::named([7, 11]));
+        let (mut table, sessions) = seated(&store, Dice::named([("garrow", [7, 11])]));
         let gm_waits = called(&mut table, &sessions);
         let garrow = &sessions[1];
         let before = views(&mut table, &sessions);
@@ -1152,7 +1163,7 @@ mod named {
         let gm_woken = answered(&gm_waits).expect("The roll woke the GM");
         let seen = views(&mut table, &sessions);
         drop(table);
-        let table = open(&store, Dice::named([]));
+        let table = open(&store, Dice::named([("garrow", [])]));
         let ilse_again = serde_json::to_value(table.view(ILSE).unwrap()).unwrap();
 
         assert_eq!(unrecorded["status"], "refused", "{unrecorded}");

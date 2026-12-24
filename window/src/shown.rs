@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 pub const GM: &str = "The GM";
 
 /// Whom an entry or a seat is: the GM, a non-player character the GM voices, or a PC,
-/// numbered from the one the window plays, which is 0, in the order the table lists them.
+/// numbered from the one the window plays, which is 0, then in the party's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Gm,
@@ -41,8 +41,9 @@ impl Who {
 /// One thing the stream shows, from top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    /// The rule across the stream where a beat opens.
-    Beat(u64),
+    /// The rule across the stream where a beat opens: its number, and the place the window's PC
+    /// was in, if the GM had named one.
+    Beat(u64, Option<String>),
     Line(Line),
 }
 
@@ -264,22 +265,31 @@ impl Shown {
         self.players_beat().map(|beat| beat.number.unwrap_or(1))
     }
 
+    /// In free play, the place the PC the window plays is in, once the GM has named it.
+    pub fn place(&self) -> Option<&str> {
+        self.players_beat()?.place.as_deref()
+    }
+
     /// How many entries the seat's history holds, once the table has sent its view: the
     /// stream shows one item for each.
     pub fn entries(&self) -> Option<usize> {
         self.view.as_ref().map(|view| view.history.len())
     }
 
-    /// The PCs at the table: the window's own first, then the others as the table lists
-    /// who hears its seat.
+    /// The PCs at the table: the window's own first, then the others in the party's order,
+    /// wherever they are, so that each keeps its token when somebody goes elsewhere.
     fn pcs(&self) -> Vec<String> {
         let Some(view) = &self.view else {
             return Vec::new();
         };
+        let others: Vec<&String> = match self.players_beat() {
+            Some(beat) => beat.party.iter().map(|companion| &companion.name).collect(),
+            None => view.hearers.iter().filter(|name| !is_gm(name)).collect(),
+        };
         let mut pcs = vec![view.pc.clone()];
-        for hearer in &view.hearers {
-            if !is_gm(hearer) && !pcs.contains(hearer) {
-                pcs.push(hearer.clone());
+        for pc in others {
+            if !pcs.contains(pc) {
+                pcs.push(pc.clone());
             }
         }
         pcs
@@ -364,6 +374,7 @@ impl Shown {
             away: None,
         };
         let pcs = self.pcs();
+        let elsewhere = beat.map(PlayersBeat::elsewhere).unwrap_or_default();
         let mut cards = vec![gm];
         for (index, pc) in pcs.iter().enumerate() {
             // Once the window no longer plays its seat, it shows the seat as no longer its own.
@@ -385,6 +396,8 @@ impl Shown {
                     "has had their say".to_owned()
                 } else if over {
                     SCENE_ENDED.to_owned()
+                } else if elsewhere.contains(pc) {
+                    "elsewhere".to_owned()
                 } else {
                     String::new()
                 },
@@ -428,7 +441,7 @@ impl Shown {
         view.history
             .iter()
             .map(|entry| match entry.kind {
-                Kind::Opening => Item::Beat(entry.beat.unwrap_or_default()),
+                Kind::Opening => Item::Beat(entry.beat.unwrap_or_default(), entry.place.clone()),
                 _ => Item::Line(self.line(&pcs, entry)),
             })
             .collect()
@@ -525,6 +538,12 @@ impl Shown {
                 String::new(),
             ),
             Kind::Opening => ("opens the beat".to_owned(), None, String::new()),
+            // Only the GM's seat is told it, which no window plays in free play.
+            Kind::Goes => (
+                "goes to another place".to_owned(),
+                None,
+                entry.place.clone().unwrap_or_default(),
+            ),
         };
         let roll = check.and_then(|check| {
             check.roll.as_ref().map(|roll| Rolled {
@@ -703,7 +722,10 @@ impl Shown {
             .stream()
             .into_iter()
             .map(|item| match item {
-                Item::Beat(number) => json!({"rule": format!("Beat {number}")}),
+                Item::Beat(number, None) => json!({"rule": format!("Beat {number}")}),
+                Item::Beat(number, Some(place)) => {
+                    json!({"rule": format!("Beat {number}"), "place": shown(&place)})
+                }
                 Item::Line(line) => json!({
                     "speaker": shown(&line.speaker), "shape": line.who.shape(),
                     "kind": kind_name(line.kind), "words": line.words,
@@ -719,6 +741,7 @@ impl Shown {
             "scene": self.scene(),
             "plays": self.plays(),
             "beat": self.beat(),
+            "place": self.place().map(&shown),
             "rail": rail,
             "stream": stream,
             "waiting": self.waiting(),
@@ -746,6 +769,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Withdrawal => "withdrawal",
         Kind::Check => "check",
         Kind::Roll => "roll",
+        Kind::Goes => "goes",
     }
 }
 

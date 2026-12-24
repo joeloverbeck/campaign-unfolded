@@ -31,7 +31,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use support::files::{Held, fails_naming, read_at, walk};
-use support::free::{narration, opening, outcome, speech};
+use support::free::{goes, narration, opening, outcome, speech, told_in, told_to};
 
 /// How many sittings run at once: each window renders on the GPU. On 2026-12-22 the tests
 /// here took about 2 minutes so, and about 4 one at a time. More were not tried: the tests
@@ -3984,6 +3984,159 @@ impl Machine {
         serde_json::from_str(&std::fs::read_to_string(self.data().join("tables.json")).unwrap())
             .unwrap()
     }
+}
+
+/// Put the table that `sql` keeps, from before places, where `machine` keeps its own, whose
+/// seats and their clients stay as the sitting set them up.
+fn kept_from_before(machine: &Machine, sql: &str) {
+    let before = machine.path("before.sqlite");
+    let store = rusqlite::Connection::open(&before).unwrap();
+    store.execute_batch(sql).unwrap();
+    let own = machine.store();
+    store
+        .execute_batch(&format!(
+            "ATTACH '{}' AS own; DELETE FROM controls;
+             INSERT INTO controls SELECT * FROM own.controls; DETACH own;",
+            own.display()
+        ))
+        .unwrap();
+    drop(store);
+    std::fs::rename(before, own).unwrap();
+}
+
+/// What the window at `response` shows of the scene, entry by entry: the words of each, or
+/// the rule where a beat opens.
+fn words_shown(response: &Value) -> Vec<String> {
+    let stream = response["observation"]["stream"].as_array().unwrap();
+    let entries = stream.iter().filter(|item| item["mark"].is_null());
+    entries
+        .map(|item| {
+            let words = item["rule"].as_str().or(item["text"].as_str());
+            words.unwrap_or_default().to_owned()
+        })
+        .collect()
+}
+
+/// A scene that ended before places, and one left in the middle of a beat, as the table's
+/// programs of that time wrote them (`table/tests/from_before.rs` says how), each opened with
+/// the one command: both read as they did, and the unfinished one goes on.
+#[test]
+fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on() {
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.ask(&json!({"op": "quit"}));
+    all_closed(&machine, &mut sitting);
+
+    // The one left in the middle of a beat: nobody is elsewhere, and there is no place.
+    kept_from_before(
+        &machine,
+        include_str!("../../table/tests/from_before/unfinished.sql"),
+    );
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("The table mill is open");
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    let shown = window.until("the scene as it was", |response| {
+        response["observation"]["composer"]["form"] == "say"
+    });
+    let was = [
+        "Beat 1",
+        MILL,
+        "",
+        "",
+        "We are here to help.",
+        "Knock at the barred door.",
+        "",
+        "Nobody answers her knock.",
+        "Beat 2",
+        "A shutter bangs open above the wheel.",
+        "Who opened it?",
+        "Up there!",
+        "Free the stuck wheel.",
+    ];
+    let words = |response: &Value| -> Vec<String> {
+        let curly = |words: String| words.replace(['\u{201c}', '\u{201d}'], "");
+        words_shown(response).into_iter().map(curly).collect()
+    };
+    assert_eq!(words(&shown), was);
+    assert!(shown["observation"]["place"].is_null(), "{shown:#}");
+    for (name, status) in [
+        ("Ilse Varrow", "say owed"),
+        ("Garrow Teague", "say owed"),
+        ("Maren Esk", "has had their say"),
+    ] {
+        assert_eq!(rail_status(&shown, name), status, "{name}");
+    }
+    // It goes on: the beat ends, and the next one says where each character is.
+    machine.plays(
+        "gm",
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "Nobody you can see."}),
+    );
+    machine.plays("garrow", "say", json!({"beat": 2, "pass": true}));
+    window.passes();
+    let told = told_to(&["Ilse", "Garrow", "Maren"], narration("It turns."));
+    machine.plays("gm", "narrate_outcome", outcome(2, "Maren", &[told]));
+    let parts = [
+        goes(&["Ilse", "Garrow"], "In the yard"),
+        goes(&["Maren"], "In the loft"),
+        told_in("In the yard", narration("Straw falls.")),
+    ];
+    machine.plays("gm", "open_beat", opening(3, &parts));
+    let opened = window.until("the next beat", |response| {
+        response["observation"]["beat"] == 3
+    });
+    let shown = &opened["observation"];
+    assert_eq!(shown["place"], "In the yard", "{shown:#}");
+    assert_eq!(rail_status(&opened, "Maren Esk"), "elsewhere");
+    assert_eq!(rail_status(&opened, "Garrow Teague"), "say owed");
+    // Whom she can tell something is whoever is there.
+    let composer = &shown["composer"];
+    assert_eq!(composer["hears"], "Heard by Garrow Teague and the GM.");
+    assert_eq!(composer["companions"], json!(["Garrow Teague"]));
+    in_both_themes(&machine, &window, "a-companion-elsewhere", |window| {
+        window.settled()
+    });
+    assert_eq!(
+        words(&opened)[was.len()..],
+        ["", "", "It turns.", "Beat 3", "Straw falls."]
+    );
+    let rules = shown["stream"].as_array().unwrap().iter();
+    let rules = rules.filter(|item| !item["rule"].is_null());
+    let places: Vec<&Value> = rules.map(|rule| &rule["place"]).collect();
+    assert_eq!(places, [&Value::Null, &Value::Null, &json!("In the yard")]);
+    window.ask(&json!({"op": "quit"}));
+    all_closed(&machine, &mut sitting);
+
+    // The one that had ended opens for reading.
+    kept_from_before(
+        &machine,
+        include_str!("../../table/tests/from_before/ended.sql"),
+    );
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("The scene has ended: the window opens for you to read it");
+    let window = Window::opened(&machine);
+    let shown = window.until("the whole scene", |response| {
+        response["observation"]["notice"]["title"] == "The scene has ended"
+    });
+    let kept: Value =
+        serde_json::from_str(include_str!("../../table/tests/from_before/ended.json")).unwrap();
+    let kept = kept["ilse"].as_array().unwrap();
+    let words = words(&shown);
+    // A roll stands in its check's tray, so its own words stand nowhere else.
+    assert_eq!(words.len(), kept.len());
+    for (shown, entry) in words.iter().zip(kept) {
+        let told = entry["text"].as_str().unwrap();
+        assert!(shown.contains(told), "{told:?} in {shown:?}");
+    }
+    assert!(shown["observation"]["place"].is_null(), "{shown:#}");
+    window.ask(&json!({"op": "quit"}));
+    all_closed(&machine, &mut sitting);
 }
 
 /// The seats' first calls in a sitting of `SET_UP`: each seat's client is up and its

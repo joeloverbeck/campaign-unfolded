@@ -1,13 +1,36 @@
 //! A seat's view in words, the same for the owner's console and a seat's tools.
 
-use crate::beats::{BeatView, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat};
+use crate::beats::{BeatView, InPlace, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat};
 use crate::scene::Part;
 use crate::table::{Entry, Kind, View};
 
+/// One entry of a seat's history. The GM's says in brackets which place it was told, said or
+/// attempted in.
 pub fn entry(entry: &Entry) -> String {
+    let told = words_of(entry);
+    match &entry.place {
+        Some(place) if !matches!(entry.kind, Kind::Opening | Kind::Goes) => {
+            format!("[{place}] {told}")
+        }
+        _ => told,
+    }
+}
+
+fn words_of(entry: &Entry) -> String {
     let speaker = entry.speaker.as_deref().unwrap_or("Someone");
     match entry.kind {
-        Kind::Opening => format!("Beat {} opens.", entry.beat.unwrap_or_default()),
+        Kind::Opening => {
+            let opens = format!("Beat {} opens.", entry.beat.unwrap_or_default());
+            match &entry.place {
+                Some(place) => format!("{opens} Where you are: {place}."),
+                None if entry.places.is_empty() => opens,
+                None => format!("{opens} The places: {}.", in_each(&entry.places)),
+            }
+        }
+        Kind::Goes => format!(
+            "{speaker} goes to \"{}\".",
+            entry.place.as_deref().unwrap_or_default()
+        ),
         Kind::Attempt => format!("{speaker} attempts: {}", entry.text),
         Kind::Pass => format!("{speaker} passes."),
         Kind::Outcome => format!(
@@ -184,7 +207,7 @@ pub fn news(new: &[Entry], view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, who hears it, what it alone was given to know, what needs its
+/// Whom the seat plays, where its PC is and who hears it, or for the GM who is where, what it alone was given to know, what needs its
 /// response and, for the GM, its preparation for that.
 pub fn status(view: &View) -> String {
     let mut out = if view.gm {
@@ -192,10 +215,29 @@ pub fn status(view: &View) -> String {
     } else {
         format!("You are playing {}.\n", view.pc)
     };
-    if view.hearers.is_empty() {
-        out.push_str("Nobody can hear you.\n");
-    } else {
-        out.push_str(&format!("Who can hear you: {}.\n", list(&view.hearers)));
+    match &view.beat {
+        // Whoever is in a place hears what the GM tells it, and nobody else does.
+        Some(BeatView::Whole(beat)) if !beat.places.is_empty() => {
+            out.push_str("Who is where:\n");
+            for there in &beat.places {
+                out.push_str(&format!("  - {}: {}\n", there.place, list(&there.pcs)));
+            }
+        }
+        beat => {
+            let beat = beat.as_ref().and_then(BeatView::players);
+            if let Some(place) = beat.and_then(|beat| beat.place.as_ref()) {
+                out.push_str(&format!("Where you are: {place}.\n"));
+            }
+            if view.hearers.is_empty() {
+                out.push_str("Nobody can hear you.\n");
+            } else {
+                out.push_str(&format!("Who can hear you: {}.\n", list(&view.hearers)));
+            }
+            let elsewhere = beat.map(PlayersBeat::elsewhere).unwrap_or_default();
+            if !elsewhere.is_empty() {
+                out.push_str(&format!("Elsewhere: {}.\n", list(&elsewhere)));
+            }
+        }
     }
     if !view.knows.is_empty() {
         out.push_str("What you know:\n");
@@ -391,6 +433,14 @@ fn questions_status(view: &View, questions: &crate::beats::Questions) -> String 
         });
     }
     out
+}
+
+/// Each place and who is in it, in words: `"The mill", with Ilse; "The yard", with Garrow`.
+pub fn in_each(places: &[InPlace]) -> String {
+    let each = places
+        .iter()
+        .map(|there| format!("\"{}\", with {}", there.place, list(&there.pcs)));
+    each.collect::<Vec<_>>().join("; ")
 }
 
 pub fn list(names: &[String]) -> String {

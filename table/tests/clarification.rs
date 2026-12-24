@@ -184,8 +184,6 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_alone_is_told_and_
     let gm_next = acts(&mut gm, "get_context", json!({}));
     let garrow_sees = acts(&mut garrow, "get_context", json!({}));
     follows(&mut gm, 1, "Garrow Teague", "The bar holds.");
-    // Garrow's attempt stood in beat 1, so beat 2 needs narration.
-    let after_one_stood = refused(&mut gm, "open_beat", opening(2, &[]));
     opens(&mut gm, 2, "A shutter bangs open above the wheel.");
     // In beat 2 every attempt is withdrawn: Maren's, and Ilse's at the console.
     acts(
@@ -264,10 +262,6 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_alone_is_told_and_
         "{gm_next}"
     );
     assert!(
-        after_one_stood.contains("An attempt stood in beat 1"),
-        "{after_one_stood}"
-    );
-    assert!(
         ilse_asked
             .contains("The GM asks about Ilse Varrow's attempt: From which side of the race?"),
         "{ilse_asked}"
@@ -280,7 +274,7 @@ fn a_withdrawn_attempt_is_not_made_its_words_stand_and_the_gm_alone_is_told_and_
         gm_after.contains("Ilse Varrow withdraws the attempt: Climb the wet mill wheel."),
         "{gm_after}"
     );
-    // A beat in which every attempt was withdrawn is one in which no attempt stood.
+    // Once every attempt is withdrawn the next beat may open, without narration too.
     assert!(
         gm_after.contains("Needs your response: Open beat 3."),
         "{gm_after}"

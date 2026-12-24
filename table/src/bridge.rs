@@ -75,13 +75,18 @@ const STOP: &str = "Your seat keeps its place. End your turn now, and do not cal
      again until you are asked to return to it.";
 
 const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in free play. \
-     `get_context` shows your PC, who hears you, what your PC knows, the beat and what needs \
-     your response; `read_dossier` reads more of what is written about your PC. What your PC \
-     knows stays theirs unless they choose to tell it.\n\n\
-     Free play goes in beats. The GM opens each beat, and each PC present then has one say in \
-     it, in any order. Give your say whole with `say`: your PC's words, if any, to everyone or \
-     privately to one companion, whom the GM hears too, and then an attempt, which everyone \
-     present sees, or a pass, which only the GM is told. Nothing times out.\n\n\
+     `get_context` shows your PC, the place they are in, who hears you, who is elsewhere, what \
+     your PC knows, the beat and what needs your response; `read_dossier` reads more of what is \
+     written about your PC. What your PC knows stays theirs unless they choose to tell it.\n\n\
+     What you are given is what your PC perceives. Your companions know only what they \
+     perceived or were told, as your PC does. When characters who were apart meet again, nobody \
+     is brought up to date: what one of them missed, the others may tell.\n\n\
+     Free play goes in beats. The GM opens each beat, and each PC then has one say in it, \
+     wherever they are, in any order. Give your say whole with `say`: your PC's words, if any, \
+     to everyone in the same place or privately to one companion there, whom the GM hears too, \
+     and then an attempt, which everyone there sees, or a pass, which only the GM is told. A PC \
+     who attempts to leave is there until the GM resolves it. A beat may open with nothing new \
+     for your PC: go on from what they know. Nothing times out.\n\n\
      An attempt has not happened until the GM resolves it, in the order the beat's attempts \
      were declared. A later say may oppose an earlier attempt but cannot undo it; one declared \
      after your say is yours to answer in the next beat. When the GM asks your PC by name how \
@@ -102,19 +107,31 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      When nothing needs you, call `wait_for_event`: it returns when the next beat opens, when \
      the GM answers your question, asks about your attempt or calls a check on it, or when the \
      scene ends. From your say until something reaches your PC, the table tells you which \
-     companions have had theirs and that it waits for the others, and nothing of how far they \
-     or the GM have come.";
+     companions with you have had theirs and that it waits for the others, and nothing of how \
+     far they or the GM have come.";
 
 const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. \
-     `get_context` shows the scene, your preparation, the beat and what needs your response. \
+     `get_context` shows the scene, your preparation, who is where, the beat and what needs \
+     your response. \
      The PCs' players decide what their PCs say and attempt. You hear what one PC tells \
      another privately; the other PCs do not, and the world's people know it only if the \
      fiction lets them.\n\n\
-     Free play goes in beats. Open each beat with `open_beat`: your narration, and what the \
-     world's people say, in order. The first beat needs narration, and so does one after a \
-     beat in which an attempt stood; otherwise you may open it without narration, so that the \
-     PCs go on talking. Each PC present then has one say: their words, if any, and an attempt or a \
-     pass. Nothing times out.\n\n\
+     Every PC is in exactly one place: where characters can ordinarily see and hear each other. \
+     You name the places. What you tell and who goes where is one list, in order, as you open a \
+     beat and as you tell an outcome. Each passage, your narration or what one of the world's \
+     people says, names whom it is for: a `place`, for everyone in it at that point of the \
+     list, or in `to` one or more PCs. Between passages, `who` go to a place, `goes_to`, and a \
+     new name makes a new place. So you can tell the landing that one of them walks off, have \
+     them go, and then tell them what they find. Tell each passage to those who perceive it, \
+     and to nobody else. Never tell a reader that something is kept from them, or that they \
+     missed something. What a PC says aloud or attempts reaches everyone in their place. A PC \
+     who attempts to leave is there until you resolve it and say where they go.\n\n\
+     Free play goes in beats. Open each beat with `open_beat`. The first beat needs narration, \
+     says which place each PC is in, together or apart, and tells each of them something. After \
+     that, tell those who have something new to notice, and tell the others nothing. When no PC \
+     has anything new to notice, open the beat without telling anything, also after a beat with \
+     attempts, so that the PCs go on talking. Each PC then has one say, wherever they are: \
+     their words, if any, and an attempt or a pass. Nothing times out.\n\n\
      A PC may ask you a question out of character from a beat's opening until the next beat \
      opens, also while you wait for a player's clarification or roll. Answer each with \
      `answer_question` before you do anything else: what the character can tell, that they \
@@ -126,7 +143,8 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      does not undo it. Before resolving an attempt you may ask its player one clarification \
      with `ask_about_attempt`: what they are after, or how they go about it. Do not settle an \
      unclear attempt against the player without asking. Then tell what follows with \
-     `narrate_outcome`; when the outcome is uncertain, first call a check with `call_check`: \
+     `narrate_outcome`: always tell the PC who made the attempt, and show those who saw it \
+     begin what became of it, as they perceive it. When the outcome is uncertain, first call a check with `call_check`: \
      how hard it is and what the PC can tell is at risk. The player then rolls or withdraws. \
      The table rolls the dice and shows you and that player the result, and you tell what \
      follows from it: you never roll or state dice. After a withdrawal the attempt is not \
@@ -688,8 +706,9 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
         let parts = arguments["parts"].clone();
         serde_json::from_value::<Vec<crate::beats::Part>>(parts).map_err(|_| {
             format!(
-                "{tool}'s parts are a list, each with its words and, for what a non-player \
-                 character says, their name as its speaker."
+                "{tool}'s parts are a list, in order. A passage has its words, whom it is for, \
+                 a place or PCs in to, and for what a non-player character says, their name as \
+                 its speaker. PCs who go to a place have who and goes_to, and no words."
             )
         })
     };
@@ -867,13 +886,14 @@ fn tools(role: Role) -> Value {
                          happened in your hearing and the decision that needs your response.",
             Role::Gm => "Your seat at the table: everything that has happened, who hears you, \
                          what needs your response and your preparation for it.",
-            Role::FreePc => "Your seat at the table: the PC you play, who hears you, what has \
-                             happened in your hearing, the last beat to open, which PCs have \
-                             had their say in it and what needs your response.",
-            Role::FreeGm => "Your seat at the table: everything that has happened, the beat \
-                             and its stage, who has had their say, whose say is owed, the \
-                             attempts in the order they were declared, what needs your \
-                             response and your preparation.",
+            Role::FreePc => "Your seat at the table: the PC you play, the place they are in, \
+                             who hears you, who is elsewhere, what your PC has perceived, the \
+                             last beat to open, which PCs with you have had their say in it \
+                             and what needs your response.",
+            Role::FreeGm => "Your seat at the table: everything that has happened, each place \
+                             and who is in it, the beat and its stage, who has had their say, \
+                             whose say is owed, the attempts in the order they were declared, \
+                             what needs your response and your preparation.",
         },
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     });
@@ -1027,14 +1047,35 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             "items": {
                 "type": "object",
                 "properties": {
-                    "words": {"type": "string", "description": "What is told or said."},
+                    "words": {"type": "string", "description": "A passage: what is told or said."},
                     "speaker": {
                         "type": "string",
                         "description": "The non-player character who says the words, by \
                                         name. Leave it out for narration.",
                     },
+                    "place": {
+                        "type": "string",
+                        "description": "The place the passage is for: everyone in it at this \
+                                        point of the list. Give this or `to`, not both.",
+                    },
+                    "to": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "The PCs the passage is for, by name, when it is not \
+                                        for everyone in a place.",
+                    },
+                    "who": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Instead of a passage: the PCs who go to the place in \
+                                        `goes_to`, by name.",
+                    },
+                    "goes_to": {
+                        "type": "string",
+                        "description": "The name of the place they go to, or are in as the \
+                                        first beat opens. A new name makes a new place.",
+                    },
                 },
-                "required": ["words"],
                 "additionalProperties": false,
             },
         })
@@ -1044,15 +1085,16 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             get_context,
             {
                 "name": "open_beat",
-                "description": "Open the beat `get_context` names, with your narration and \
-                                what the world's people say, in order. The first beat needs \
-                                narration, and so does a beat after one in which an attempt \
-                                stood; otherwise no parts lets the PCs go on talking.",
+                "description": "Open the beat `get_context` names, with your narration, what \
+                                the world's people say, and who goes where, in order. The first \
+                                beat needs narration, a place for each PC and something told to \
+                                each. After that, tell only those who have something new to \
+                                notice; when nobody has, no parts lets the PCs go on talking.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "beat": beat,
-                        "parts": parts("Narration, and what named non-player characters say, in order."),
+                        "parts": parts("In order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place."),
                     },
                     "required": ["beat", "parts"],
                     "additionalProperties": false,
@@ -1131,14 +1173,15 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                 "name": "narrate_outcome",
                 "description": "Resolve the attempt in hand, the first unresolved one in the \
                                 order the beat's attempts were declared: tell what follows \
-                                it, in your own words. When dice were rolled for it, tell what \
-                                follows from the recorded result.",
+                                it, in your own words, to the PC who made it and to whoever \
+                                perceives it. When dice were rolled for it, tell what follows \
+                                from the recorded result.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "beat": beat,
                         "pc": {"type": "string", "description": "The PC whose attempt this resolves, by name."},
-                        "parts": parts("What follows the attempt: narration, and what named non-player characters say, in order."),
+                        "parts": parts("What follows the attempt, in order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place."),
                     },
                     "required": ["beat", "pc", "parts"],
                     "additionalProperties": false,
@@ -1164,9 +1207,10 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             {
                 "name": "say",
                 "description": "Have your PC's one say in the open beat, whole: its words, if \
-                                any, and then an attempt, which everyone present sees, or a \
-                                pass, which only the GM is told. Name one companion in `to` to \
-                                say the words to them privately; the GM hears them too.",
+                                any, and then an attempt, which everyone in the same place \
+                                sees, or a pass, which only the GM is told. Name one companion \
+                                who is there in `to` to say the words to them privately; the GM \
+                                hears them too.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1174,9 +1218,9 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "words": {"type": "string", "description": "What your PC says, if anything."},
                         "to": {
                             "type": "string",
-                            "description": "One companion's name, to say the words to them \
-                                            privately; the GM hears them too. Leave it out \
-                                            to say them to everyone present.",
+                            "description": "The name of one companion in the same place, to \
+                                            say the words to them privately; the GM hears them \
+                                            too. Leave it out to say them to everyone there.",
                         },
                         "attempt": {"type": "string", "description": "What your PC attempts. Give this or pass, not both."},
                         "pass": {"type": "boolean", "description": "True when your PC attempts nothing this beat."},

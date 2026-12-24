@@ -10,9 +10,9 @@ mod support;
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, Wakes, acts, after, args, at, ends, follows, narration, number_in, opening,
-    outcome, refused, reports, seated, speech, stands_in, until_sessions_wait, waits, woke_for,
-    work,
+    ENDED, MILL, Wakes, YARD, acts, after, args, at, ends, follows, goes, narration, number_in,
+    opening, outcome, refused, reports, seated, speech, stands_in, told_in, until_sessions_wait,
+    waits, woke_for, work,
 };
 use support::play::{Agent, Owner, PATIENCE};
 
@@ -215,7 +215,6 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
     for pc in ["Maren Esk", "Ilse Varrow", "Garrow Teague"] {
         follows(&mut gm, 1, pc, "It goes as hoped.");
     }
-    let after_one_stood = refuse(&mut gm, "open_beat", opening(2, &[]));
     let closed_before_opening = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
     opens(&mut gm, 2, "The lamp in the loft goes out.");
     let closed = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
@@ -267,10 +266,6 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         "{out_of_order}"
     );
     assert!(
-        after_one_stood.contains("An attempt stood in beat 1"),
-        "{after_one_stood}"
-    );
-    assert!(
         closed_before_opening.contains(
             "You have had your say in beat 1. Each PC has one say in a beat: wait for the next."
         ),
@@ -280,8 +275,7 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         closed.contains("Beat 1 has closed. Beat 2 is open: have your say in it."),
         "{closed}"
     );
-    // After a beat in which nobody attempted anything, the GM may open the next without
-    // narration.
+    // The GM may open any beat but the first without narration.
     assert!(unnarrated.contains("Beat 3 is open."), "{unnarrated}");
     refusals.push(second_at_console);
     for refusal in &refusals {
@@ -308,7 +302,7 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
     owner.types(&format!(
         "/tell Maren {to_maren} /attempt Climb the wet mill wheel."
     ));
-    let ilse_said = owner.sees("Everyone present sees your attempt.");
+    let ilse_said = owner.sees("Your attempt is seen by Garrow Teague, Maren Esk and the GM.");
     ilse_saw += &ilse_said;
     let garrow_before = acts(&mut garrow, "get_context", json!({}));
     let garrow_said = acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
@@ -366,6 +360,44 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
             !seen.contains(&format!("{by}, privately")),
             "{third}:\n{seen}"
         );
+    }
+}
+
+#[test]
+fn the_console_shows_where_the_character_is_and_who_is_elsewhere_whom_no_whisper_reaches() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, _garrow, mut maren) = seated(data.path());
+    let parts = [
+        goes(&["Ilse", "Garrow"], YARD),
+        goes(&["Maren"], "In the loft"),
+        narration(MILL),
+        told_in("In the loft", narration("Straw and dust.")),
+    ];
+    acts(&mut gm, "open_beat", opening(1, &parts));
+    let shown = owner.sees("Needs your response: Your say in beat 1");
+    owner.types("/tell Maren Come down. /pass");
+    let refused = owner.sees("and with you: Garrow Teague.");
+    owner.types("/tell Garrow She is up there. /pass");
+    let whispered = owner.sees("Only the GM is told that you pass.");
+    let loft = acts(&mut maren, "get_context", json!({}));
+    owner.leaves();
+
+    for told in [
+        "Beat 1 opens. Where you are: In the yard.\n",
+        "Where you are: In the yard.\nWho can hear you: Garrow Teague and the GM.\n\
+         Elsewhere: Maren Esk.\n",
+        "Say owed: Ilse Varrow and Garrow Teague.\n",
+    ] {
+        assert!(shown.contains(told), "{told:?} in:\n{shown}");
+    }
+    assert!(!shown.contains("Straw and dust."), "{shown}");
+    assert!(refused.contains("Maren Esk is elsewhere."), "{refused}");
+    assert!(
+        whispered.contains("Your words were heard privately by Garrow Teague and the GM."),
+        "{whispered}"
+    );
+    for untold in [MILL, "Come down.", "She is up there."] {
+        assert!(!loft.contains(untold), "{untold:?} in:\n{loft}");
     }
 }
 

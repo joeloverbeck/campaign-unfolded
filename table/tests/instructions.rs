@@ -406,6 +406,49 @@ fn each_seat_is_told_what_stays_between_one_player_and_the_gm_and_asking_offers_
 }
 
 #[test]
+fn each_seat_is_told_how_places_and_perspectives_work_and_no_player_s_part_names_a_character() {
+    let (gm, pcs) = every_seat_told();
+
+    for (_, pc) in &pcs {
+        for words in [
+            "What you are given is what your PC perceives.",
+            "Your companions know only what they perceived or were told, as your PC does.",
+            "When characters who were apart meet again, nobody is brought up to date",
+            "A PC who attempts to leave is there until the GM resolves it.",
+        ] {
+            assert!(pc.part.contains(words), "{words:?} in:\n{}", pc.part);
+        }
+        // The same for every character, whose name its context gives.
+        for name in ["Ilse", "Garrow", "Maren"] {
+            assert!(!pc.part.contains(name), "{name} in:\n{}", pc.part);
+        }
+    }
+    for words in [
+        "Every PC is in exactly one place",
+        "a new name makes a new place",
+        "Tell each passage to those who perceive it, and to nobody else.",
+        "Never tell a reader that something is kept from them, or that they missed something.",
+        "show those who saw it begin what became of it",
+        "When no PC has anything new to notice, open the beat without telling anything, also \
+         after a beat with attempts",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
+    }
+    // Both acts of the GM's take the same list.
+    for tool in ["open_beat", "narrate_outcome"] {
+        let takes = gm.tools.iter().find(|offered| offered["name"] == tool);
+        let part = &takes.unwrap()["inputSchema"]["properties"]["parts"]["items"]["properties"];
+        let mut takes: Vec<&String> = part.as_object().unwrap().keys().collect();
+        takes.sort();
+        assert_eq!(
+            takes,
+            ["goes_to", "place", "speaker", "to", "who", "words"],
+            "{tool}"
+        );
+    }
+}
+
+#[test]
 fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answers_in_its_next_say()
 {
     let (gm, pcs) = every_seat_told();

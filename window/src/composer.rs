@@ -548,6 +548,7 @@ impl Composer {
             Some(Choice::Pass) => {
                 format!("Only the GM is told that {} passes.", first_name(&form.pc))
             }
+            _ if form.companions.is_empty() => "Only the GM sees the attempt.".to_owned(),
             _ => "Everyone here sees the attempt.".to_owned(),
         }
     }
@@ -2111,6 +2112,19 @@ mod tests {
             Form::Say(form) => form,
             other => panic!("Not the say's form: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_character_alone_is_told_that_the_gm_alone_hears_and_sees_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut view = view(&[], Value::Null, true);
+        view["hearers"] = json!(["the GM"]);
+        let form = say_form(&shown_of(view));
+        let mut composer = composer(folder.path());
+        composer.press(&Press::Attempt);
+        assert_eq!(form.companions, Vec::<String>::new());
+        assert_eq!(composer.hears(&form), "Heard by the GM.");
+        assert_eq!(composer.sees(&form), "Only the GM sees the attempt.");
     }
 
     #[test]

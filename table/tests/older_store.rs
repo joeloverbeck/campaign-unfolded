@@ -111,7 +111,7 @@ fn a_store_from_before_free_play_is_brought_up_to_the_new_schema_and_its_prepare
     let reopened = again.sees("The scene has ended.");
     again.leaves();
 
-    assert_eq!(migrated, "5");
+    assert_eq!(migrated, "6");
     for (seen, told) in [
         (&resumed, "Ilse Varrow: \"Hold the lantern high, Garrow.\""),
         (&resumed, "Halfway across, the guide rope snaps."),
