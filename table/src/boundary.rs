@@ -19,7 +19,7 @@ use crate::bridge::Launch;
 use crate::scene::{FREE_PLAY, GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -623,12 +623,12 @@ enum Sought {
 /// Looking for passages of others' documents in what `seat` was told.
 struct Seeking<'a> {
     seat: &'a str,
-    /// The words of what is written of each PC's senses, which the GM knows from the start.
-    senses: Vec<Vec<String>>,
-    /// The words of what the scene gives the seat itself.
-    given: Vec<Vec<String>>,
-    /// The words of each text the seat was told, with its line in the record.
-    texts: Vec<(usize, Vec<String>)>,
+    /// What is written of each PC's senses, which the GM knows from the start.
+    senses: Vec<Text>,
+    /// What the scene gives the seat itself.
+    given: Vec<Text>,
+    /// Each text the seat was told, with its line in the record.
+    texts: Vec<(usize, Text)>,
     /// What was said at the table.
     told: &'a [Event],
 }
@@ -640,21 +640,21 @@ impl Seeking<'_> {
             return Sought::TooShort;
         }
         // What the scene gives the seat itself may coincide with another's passage.
-        if self.given.iter().any(|text| holds(text, &sought)) {
+        if self.given.iter().any(|text| text.holds(&sought)) {
             return Sought::NotFound;
         }
         let found: Vec<usize> = self
             .texts
             .iter()
-            .filter(|(_, text)| holds(text, &sought))
+            .filter(|(_, text)| text.holds(&sought))
             .map(|(at, _)| *at)
             .collect();
         // What is written of a PC's senses may be in the words of its dossier.
-        let gm = self.senses.iter().any(|text| holds(text, &sought));
+        let gm = self.senses.iter().any(|text| text.holds(&sought));
         let knew = passage.holder.into_iter().chain(gm.then_some(GM));
         if found.is_empty() {
             Sought::NotFound
-        } else if audience(knew, self.told, |said| holds(&words(said), &sought))
+        } else if audience(knew, self.told, |said| Text::new(said).holds(&sought))
             .iter()
             .any(|member| member == self.seat)
         {
@@ -680,9 +680,17 @@ fn passages_reached(
     let senses = rehearsal.scene.senses();
     let seeking = Seeking {
         seat,
-        senses: senses.iter().map(|senses| words(senses.text)).collect(),
-        given: rehearsal.scene.given(seat).into_iter().map(words).collect(),
-        texts: texts.iter().map(|(at, text)| (*at, words(text))).collect(),
+        senses: senses.iter().map(|senses| Text::new(senses.text)).collect(),
+        given: rehearsal
+            .scene
+            .given(seat)
+            .into_iter()
+            .map(Text::new)
+            .collect(),
+        texts: texts
+            .iter()
+            .map(|(at, text)| (*at, Text::new(text)))
+            .collect(),
         told,
     };
     let mut passed = true;
@@ -766,9 +774,30 @@ pub(crate) fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the words `passage` stand together and in order among the words `text`.
-fn holds(text: &[String], passage: &[String]) -> bool {
-    !passage.is_empty() && text.windows(passage.len()).any(|window| window == passage)
+/// The words of one text, with where each of them stands.
+pub(crate) struct Text {
+    words: Vec<String>,
+    at: HashMap<String, Vec<usize>>,
+}
+
+impl Text {
+    pub(crate) fn new(text: &str) -> Self {
+        let words = words(text);
+        let mut at: HashMap<String, Vec<usize>> = HashMap::new();
+        for (number, word) in words.iter().enumerate() {
+            at.entry(word.clone()).or_default().push(number);
+        }
+        Self { words, at }
+    }
+
+    /// Whether the words `passage` stand in it together and in order.
+    pub(crate) fn holds(&self, passage: &[String]) -> bool {
+        let starts = passage.first().and_then(|first| self.at.get(first));
+        starts
+            .into_iter()
+            .flatten()
+            .any(|start| self.words[*start..].starts_with(passage))
+    }
 }
 
 /// `at`, lines of the seat's record at `record`, in words: `line 4 of its record, PATH` or
