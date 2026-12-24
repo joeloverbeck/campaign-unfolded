@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use support::QUIT_AGAIN;
 use support::free::{
-    YARD, acts, args, goes, narration, opening, outcome, seated, told_in, told_to, waits,
+    YARD, acts, args, goes, hides, narration, notices, opening, outcome, seated, told_in, told_to,
+    unnoticed, waits,
 };
 use support::play::{Agent, Owner};
 
@@ -964,6 +965,364 @@ fn two_scenes_that_differ_only_in_details_told_to_a_companion_are_the_same_to_th
     }
     for (one, other) in told.iter().zip(&plain) {
         same("Details told to Garrow", one, other);
+    }
+}
+
+/// Who is compared, who is unseen by them or slips away from them, and who else is there.
+type Three = [&'static str; 3];
+
+/// Ilse is the owner's at the window, and Maren a session's.
+const THREES: [Three; 2] = [["ilse", "maren", "garrow"], ["maren", "garrow", "ilse"]];
+
+/// What the second of [`Three`] does that the first cannot tell.
+struct Unseen {
+    what: &'static str,
+    /// What the GM tells, after what the yard is told of it, as what follows their attempt in
+    /// beat 1: where they hide or go.
+    then: Vec<Value>,
+    /// Their say in beat 2, and what the GM and they do about it, in which nobody else has a
+    /// part.
+    says: Value,
+    about: Vec<Step>,
+    /// Words the GM's view holds, and that of the scene it is compared with does not.
+    shows: Vec<&'static str>,
+}
+
+/// Two beats and the opening of a third in the yard, where all three are at first and `one`
+/// happens in it, then a new controller of the compared seat and a table that starts again.
+/// In beat 2 the compared character has `own` say, early or once the other two have had
+/// theirs. What their seat was given throughout, and the GM's view as it ended.
+fn unseen(three: Three, one: &Unseen, own: &Value, early: bool) -> (Watched, Value) {
+    let [compared, other, third] = three;
+    let (_dir, store) = store();
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    let mut watched = Watched::new(compared);
+    let of = |say: &Value| {
+        let mut say = say.clone();
+        say["beat"] = json!(2);
+        say
+    };
+    watched.waits(&mut scene);
+    scene.opens(1, "Rain drums on the yard.");
+    watched.notes(&mut scene, "the beat opens", 1);
+    scene.does(other, "say", attempts("Lean on the cart."));
+    watched.does(&mut scene, "say", json!({"beat": 1, "pass": true}));
+    scene.does(third, "say", json!({"beat": 1, "pass": true}));
+    watched.waits(&mut scene);
+    let told = [vec![narration("The cart creaks.")], one.then.clone()].concat();
+    scene.does("gm", "resolve", outcome(1, scene_name(other), &told));
+    watched.notes(&mut scene, "what follows it", 1);
+    scene.opens_with(2, &[]);
+    watched.notes(&mut scene, "beat 2 opens", 2);
+    watched.waits(&mut scene);
+    if early {
+        watched.does(&mut scene, "say", of(own));
+        watched.notes(&mut scene, "their own say", 2);
+    }
+    let (op, his) = ("say", of(&one.says));
+    scene.does(other, op, his);
+    watched.notes(&mut scene, "the other's say", 2);
+    scene.does(third, "say", json!({"beat": 2, "pass": true}));
+    watched.notes(&mut scene, "the third's say", 2);
+    if !early {
+        watched.does(&mut scene, "say", of(own));
+        watched.notes(&mut scene, "their own say", 2);
+    }
+    // The GM resolves the compared character's attempt, if they made one, before or after.
+    let resolves_own = |scene: &mut Scene, watched: &mut Watched| {
+        if own.get("attempt").is_some() {
+            let told = [narration("It gives.")];
+            scene.does("gm", "resolve", outcome(2, scene_name(compared), &told));
+            watched.notes(scene, "what follows their own attempt", 2);
+        }
+    };
+    if early {
+        resolves_own(&mut scene, &mut watched);
+    }
+    quietly(
+        &mut scene,
+        std::slice::from_mut(&mut watched),
+        2,
+        one.about.clone(),
+    );
+    if !early {
+        resolves_own(&mut scene, &mut watched);
+    }
+    watched.notes(&mut scene, "the next beat waits", 2);
+    scene.opens(3, "The shutter bangs.");
+    watched.notes(&mut scene, "beat 3 opens", 3);
+    let gm = scene.view("gm");
+    if compared != "ilse" {
+        scene.hands_over(compared);
+        watched.notes(&mut scene, "a new controller", 3);
+    }
+    drop(scene);
+    let mut scene = Scene::with_window(&store, SUCCEEDS, "ilse");
+    watched.notes(&mut scene, "a table that started again", 3);
+    (watched, gm)
+}
+
+/// Check that `plain` and each of `others` are the same to the compared seat of `three`, with
+/// each of `own` as its say, had early and late.
+fn cannot_be_told_apart(three: Three, plain: &Unseen, others: &[Unseen], own: &[Value]) {
+    for own in own {
+        for early in [true, false] {
+            let (without, gm) = unseen(three, plain, own, early);
+            let gm = gm.to_string();
+            for other in others {
+                let what = format!("{three:?}, {own}, early {early}: {}", other.what);
+                let (with, shown) = unseen(three, other, own, early);
+                let shown = shown.to_string();
+                for words in &other.shows {
+                    assert!(shown.contains(words), "{what}: {words:?} in {shown}");
+                    assert!(!gm.contains(words), "{what}: {words:?} in {gm}");
+                }
+                same(&what, &with, &without);
+            }
+        }
+    }
+}
+
+/// What the GM and the player of `pc` do about their attempt in beat 2, whatever it is.
+fn about(pc: &'static str, ends: Option<Vec<Value>>) -> Vec<Step> {
+    let of = |mut more: Value| {
+        more["beat"] = json!(2);
+        more["pc"] = json!(scene_name(pc));
+        more
+    };
+    let mut steps = vec![
+        (
+            "gm",
+            "ask_about_attempt",
+            of(json!({"words": "To break it?"})),
+        ),
+        (pc, "answer_gm", json!({"beat": 2, "words": "To lift it."})),
+        (
+            "gm",
+            "call_check",
+            of(json!({"difficulty": "likely", "risk": "It creaks."})),
+        ),
+    ];
+    steps.push(match ends {
+        Some(_) => (pc, "roll_dice", json!({"beat": 2})),
+        None => (pc, "withdraw_attempt", json!({"beat": 2})),
+    });
+    let ends = ends.map(|told| ("gm", "resolve", outcome(2, scene_name(pc), &told)));
+    steps.extend(ends);
+    steps
+}
+
+#[test]
+fn a_hidden_companion_s_silent_attempts_change_nothing_a_character_who_does_not_see_them_is_given()
+{
+    for three in THREES {
+        let [compared, other, third] = three;
+        let (name, by) = (scene_name(other), [scene_name(compared)]);
+        let hides = vec![hides(&[name], &by)];
+        let told = || Some(vec![told_to(&[name], narration("It is loose."))]);
+        let one = |what, says: Value, about: Vec<Step>, shows: &[&'static str]| Unseen {
+            what,
+            then: hides.clone(),
+            says,
+            about,
+            shows: shows.to_vec(),
+        };
+        let resolved = |told| {
+            let told: Option<Vec<Value>> = told;
+            let told = outcome(2, name, &told.unwrap());
+            vec![("gm", "resolve", told)]
+        };
+        let plain = one("A pass", json!({"pass": true}), vec![], &[]);
+        let axe = "Reach for the axe.";
+        let others = [
+            one(
+                "An attempt only the third can see",
+                json!({"attempt": axe}),
+                resolved(told()),
+                &[axe, "It is loose."],
+            ),
+            one(
+                "An attempt in both parts, of which the third is told what follows",
+                json!({"attempt": axe, "hidden": "Cut the strap."}),
+                about(
+                    other,
+                    Some(vec![told_to(
+                        &[name, scene_name(third)],
+                        narration("It is loose."),
+                    )]),
+                ),
+                &[axe, "Cut the strap.", "To lift it.", "It creaks."],
+            ),
+            one(
+                "A hidden attempt",
+                json!({"hidden": axe}),
+                resolved(told()),
+                &[axe],
+            ),
+            one(
+                "An attempt withdrawn",
+                json!({"attempt": axe}),
+                about(other, None),
+                &[axe, "withdrawal"],
+            ),
+            one(
+                "A whisper to the third",
+                json!({"words": "Hush.", "to": scene_name(third), "attempt": axe}),
+                resolved(told()),
+                &["Hush.", axe],
+            ),
+        ];
+        let own = [
+            json!({"words": "Where are they?", "attempt": "Look about."}),
+            json!({"words": "Gone?", "to": scene_name(third), "pass": true}),
+        ];
+        cannot_be_told_apart(three, &plain, &others, &own);
+    }
+}
+
+#[test]
+fn a_companion_who_slipped_away_is_the_same_to_whom_they_left_as_one_who_stayed_and_did_nothing() {
+    for three in THREES {
+        let [compared, other, third] = three;
+        let name = scene_name(other);
+        let slips = |by: &[&str]| {
+            vec![
+                unnoticed(by, goes(&[name], MILL)),
+                told_in(MILL, narration("Dust.")),
+            ]
+        };
+        let from = [scene_name(compared)];
+        let from_both = [scene_name(compared), scene_name(third)];
+        let one = |what, then, says: Value, about: Vec<Step>, shows: &[&'static str]| Unseen {
+            what,
+            then,
+            says,
+            about,
+            shows: shows.to_vec(),
+        };
+        let pass = || json!({"pass": true});
+        let plain = one("They stay", vec![], pass(), vec![], &[]);
+        let lamp = json!({"words": "Anyone?", "attempt": "Light a lamp."});
+        let others = [
+            one("They pass there", slips(&from), pass(), vec![], &[MILL]),
+            one(
+                "The third does not notice either",
+                slips(&from_both),
+                pass(),
+                vec![],
+                &[MILL],
+            ),
+            one(
+                "They speak and attempt something there",
+                slips(&from),
+                lamp.clone(),
+                about(other, Some(vec![told_in(MILL, narration("It catches."))])),
+                &["Anyone?", "Light a lamp.", "It creaks.", "It catches."],
+            ),
+            one(
+                "They go further, from there",
+                slips(&from_both),
+                lamp,
+                vec![(
+                    "gm",
+                    "resolve",
+                    outcome(
+                        2,
+                        name,
+                        &[
+                            told_in(MILL, narration("It catches.")),
+                            goes(&[name], LANDING),
+                        ],
+                    ),
+                )],
+                &["Light a lamp.", LANDING],
+            ),
+        ];
+        let own = [
+            json!({"words": "Are you there?", "to": name, "attempt": "Look about."}),
+            json!({"words": "Quiet.", "to": scene_name(third), "pass": true}),
+            json!({"words": "Quiet.", "attempt": "Look about.", "hidden": "Count the sacks."}),
+        ];
+        cannot_be_told_apart(three, &plain, &others, &own);
+    }
+}
+
+#[test]
+fn a_character_in_hiding_is_shown_nothing_of_who_has_noticed_them() {
+    let everyone = ["Ilse", "Garrow", "Maren"];
+    // Maren hides from both, or comes into the yard unnoticed by both.
+    let ways = [
+        vec![
+            goes(&everyone, YARD),
+            hides(&["Maren"], &["Ilse", "Garrow"]),
+        ],
+        vec![
+            goes(&everyone, YARD),
+            goes(&["Maren"], MILL),
+            unnoticed(&["Ilse", "Garrow"], goes(&["Maren"], YARD)),
+        ],
+    ];
+    let played = |way: &[Value], noticed: Option<&[&str]>| {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        let mut watched = Watched::new("maren");
+        let of = |beat: u64, mut say: Value| {
+            say["beat"] = json!(beat);
+            say
+        };
+        watched.waits(&mut scene);
+        let rain = told_to(&everyone, narration("Rain."));
+        let notices = noticed.map(|by| notices(by, &["Maren"]));
+        let opens = [way.to_vec(), notices.into_iter().collect(), vec![rain]];
+        scene.opens_with(1, &opens.concat());
+        watched.notes(&mut scene, "the beat opens", 1);
+        let whisper = json!({"words": "Hush.", "to": "Garrow", "attempt": "Reach for the axe."});
+        watched.does(&mut scene, "say", of(1, whisper));
+        for seat in ["ilse", "garrow"] {
+            scene.does(seat, "say", of(1, json!({"pass": true})));
+            watched.notes(&mut scene, "another's say", 1);
+        }
+        let told = |readers: &[&str]| told_to(readers, narration("The strap gives."));
+        let told = [told(&["Maren", "Garrow"]), told(&["Maren"])];
+        scene.does("gm", "resolve", outcome(1, "Maren", &told));
+        watched.notes(&mut scene, "what follows it", 1);
+        scene.opens_with(2, &[]);
+        watched.notes(&mut scene, "beat 2 opens", 2);
+        let ilse = scene.view("ilse")["hearers"].to_string();
+        (watched, ilse)
+    };
+    for way in &ways {
+        let (unnoticed, ilse) = played(way, None);
+        assert!(!ilse.contains("Maren"), "{ilse}");
+        for by in [&["Ilse"][..], &["Garrow"], &["Ilse", "Garrow"]] {
+            let (noticed, ilse) = played(way, Some(by));
+            assert_eq!(ilse.contains("Maren"), by.contains(&"Ilse"), "{ilse}");
+            same(&format!("Noticed by {by:?}"), &noticed, &unnoticed);
+        }
+        let mut given = unnoticed.given.iter();
+        let (_, said) = given.find(|(at, _)| at.contains("'s say ")).unwrap();
+        assert_eq!(
+            said["text"],
+            "Said in beat 1. Your whisper was heard by Garrow Teague and the GM. Whoever else \
+             there knows that you are there can see that the two of you whisper, and cannot hear \
+             the words. Your attempt is seen by the GM and by whoever there knows that you are \
+             there."
+        );
+        // One of them hidden from the other, a passage for the two names neither.
+        let (_, last) = unnoticed
+            .given
+            .iter()
+            .rfind(|(at, _)| at.ends_with("context"))
+            .unwrap();
+        let history = last["view"]["history"].as_array().unwrap().iter();
+        let told: Vec<&Value> = history
+            .filter(|it| it["text"] == "The strap gives.")
+            .collect();
+        assert_eq!(told.len(), 2);
+        assert!(
+            told.iter().all(|it| it["noticed_with"] == json!([])),
+            "{told:?}"
+        );
     }
 }
 

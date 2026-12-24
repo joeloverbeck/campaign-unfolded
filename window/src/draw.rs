@@ -1305,7 +1305,9 @@ impl Drawing<'_> {
             | Kind::Words
             | Kind::Whisper
             | Kind::Whispering
-            | Kind::Goes => {
+            | Kind::Goes
+            | Kind::Hides
+            | Kind::Notices => {
                 // What only some of those there notice says so. #217 draws it.
                 if !label.is_empty() {
                     self.label(content, self.marks.private.clone(), palette.soft, label);

@@ -140,6 +140,22 @@ pub fn goes(who: &[&str], place: &str) -> Value {
     json!({"who": who, "goes_to": place})
 }
 
+/// `goes`, unnoticed by the PCs `by`, by first name.
+pub fn unnoticed(by: &[&str], mut goes: Value) -> Value {
+    goes["unnoticed_by"] = json!(by);
+    goes
+}
+
+/// The PCs `who`, by first name, hide where they are, unseen by those of `from` who are there.
+pub fn hides(who: &[&str], from: &[&str]) -> Value {
+    json!({"who": who, "hides_from": from})
+}
+
+/// The PCs `who`, by first name, notice where the PCs `whom` are.
+pub fn notices(who: &[&str], whom: &[&str]) -> Value {
+    json!({"who": who, "notice": whom})
+}
+
 /// `passage`, for everyone in `place`.
 pub fn told_in(place: &str, mut passage: Value) -> Value {
     passage["place"] = json!(place);

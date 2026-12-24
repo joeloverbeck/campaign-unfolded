@@ -11,7 +11,9 @@ use campaign_table::scene::FREE_PLAY;
 use campaign_table::sitting;
 use scene::{SEATS, SUCCEEDS, Scene, store};
 use serde_json::{Value, json};
-use support::free::{goes, heard, narration, opening, outcome, speech, told_in, told_to};
+use support::free::{
+    goes, heard, hides, narration, notices, opening, outcome, speech, told_in, told_to, unnoticed,
+};
 
 const LANDING: &str = "At the landing";
 const MILL: &str = "In the mill";
@@ -49,6 +51,14 @@ fn told(view: &Value) -> Vec<String> {
                 .flat_map(Value::as_str)
                 .collect();
             told += &format!(" @ {} {}", there["place"].as_str().unwrap(), pcs.join(", "));
+        }
+        for (before, field) in [("unnoticed", "unnoticed_by"), ("missed", "missed_by")] {
+            for by in entry[field].as_array().into_iter().flatten() {
+                told += &format!(" {before} by {}", by.as_str().unwrap());
+            }
+        }
+        if entry["unheard"] == true {
+            told += " unheard";
         }
         if let Some(others) = entry["noticed_with"].as_array() {
             told += " ! only you";
@@ -196,6 +206,72 @@ fn together_and_apart(scene: &mut Scene) {
     }
     let tires = told_to(&["Ilse"], narration("Your arms give out."));
     resolves(scene, 4, "Ilse", &[tires]);
+    hidden_and_slipped_away(scene);
+}
+
+/// The rest of that scene. In beat 5 Garrow is back at the landing, where Maren hides from
+/// Ilse, and he slips away from Ilse to the mill as her attempt is resolved. In beat 6 Ilse
+/// whispers to him, and notices then that he is gone. In beat 7 she believes that she is alone
+/// until Maren speaks. In beat 8 he looks in and slips away from both, and Maren sees Ilse
+/// whisper to him.
+fn hidden_and_slipped_away(scene: &mut Scene) {
+    let say = |beat: u64, mut say: Value| {
+        say["beat"] = json!(beat);
+        say
+    };
+    let pass = || json!({"pass": true});
+    scene.opens_with(
+        5,
+        &[goes(&["Garrow"], LANDING), hides(&["Maren"], &["Ilse"])],
+    );
+    let creeps = json!({"words": "Hush.", "to": "Garrow", "attempt": "Creep to the raft.",
+        "hidden": "Reach for the axe."});
+    scene.does("maren", "say", say(5, creeps));
+    let looks = json!({"words": "Where is she?", "attempt": "Look under the tarp."});
+    scene.does("ilse", "say", say(5, looks));
+    let whisper = json!({"words": "Stay down.", "to": "Maren", "pass": true});
+    scene.does("garrow", "say", say(5, whisper));
+    let dips = told_to(&["Garrow", "Maren"], narration("The raft dips."));
+    resolves(scene, 5, "Maren", &[dips, landing("A splash.")]);
+    let slips = unnoticed(&["Ilse"], goes(&["Garrow"], MILL));
+    resolves(scene, 5, "Ilse", &[slips, landing("Only rope.")]);
+
+    scene.opens_with(6, &[]);
+    let asks = json!({"words": "Hear that?", "to": "Garrow", "attempt": "Strike a match."});
+    scene.does("ilse", "say", say(6, asks));
+    let bars = json!({"words": "Dark.", "attempt": "Bar the door."});
+    scene.does("garrow", "say", say(6, bars));
+    scene.does("maren", "say", say(6, pass()));
+    let gone = [
+        notices(&["Ilse"], &["Garrow"]),
+        told_to(&["Ilse"], narration("Nobody answers.")),
+    ];
+    resolves(scene, 6, "Ilse", &gone);
+    resolves(scene, 6, "Garrow", &[mill("The bar drops.")]);
+
+    scene.opens_with(7, &[]);
+    scene.does("ilse", "say", say(7, json!({"attempt": "Cut the rope."})));
+    let leaps = json!({"words": "Don't.", "attempt": "Grab the knife."});
+    scene.does("maren", "say", say(7, leaps));
+    scene.does("garrow", "say", say(7, pass()));
+    let sees = told_to(&["Maren"], narration("She saws at the rope."));
+    resolves(scene, 7, "Ilse", &[sees, landing("It holds.")]);
+    resolves(scene, 7, "Maren", &[landing("You both hold it.")]);
+
+    let slips = unnoticed(&["Ilse", "Maren"], goes(&["Garrow"], MILL));
+    scene.opens_with(
+        8,
+        &[
+            goes(&["Garrow"], LANDING),
+            landing("Garrow looks in."),
+            slips,
+        ],
+    );
+    let whisper = json!({"words": "Stay close.", "to": "Garrow", "pass": true});
+    scene.does("ilse", "say", say(8, whisper));
+    for seat in ["garrow", "maren"] {
+        scene.does(seat, "say", say(8, pass()));
+    }
 }
 
 #[test]
@@ -239,6 +315,31 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- outcome:  of Ilse Varrow",
         // Maren is beside her, and is not told it.
         "- narration: Your arms give out. of Ilse Varrow ! only you",
+        // Nothing of Maren, who hides from her, until she is told of a splash.
+        "- opening:  @ At the landing",
+        "Ilse Varrow words: Where is she?",
+        "Ilse Varrow attempt: Look under the tarp.",
+        "- narration: A splash.",
+        "- outcome:  of Ilse Varrow",
+        "- narration: Only rope. of Ilse Varrow",
+        "- opening:  @ At the landing",
+        "Ilse Varrow whisper: Hear that? > Garrow Teague",
+        "Ilse Varrow attempt: Strike a match.",
+        "- outcome:  of Ilse Varrow",
+        // She believes now that nobody is there who could miss it.
+        "- narration: Nobody answers. of Ilse Varrow",
+        "- opening:  @ At the landing",
+        "Ilse Varrow attempt: Cut the rope.",
+        "Maren Esk words: Don't.",
+        "Maren Esk attempt: Grab the knife.",
+        "- outcome:  of Ilse Varrow",
+        "- narration: It holds. of Ilse Varrow",
+        "- outcome:  of Maren Esk",
+        "- narration: You both hold it. of Maren Esk",
+        "- opening:  @ At the landing",
+        "- narration: Garrow looks in.",
+        "Ilse Varrow whisper: Stay close. > Garrow Teague",
+        "Ilse Varrow pass:  > the GM",
     ];
     let garrow = [
         "- opening:  @ At the landing",
@@ -270,6 +371,27 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "Garrow Teague pass:  > the GM",
         "- opening:  @ In the mill",
         "Garrow Teague pass:  > the GM",
+        "- opening:  @ At the landing",
+        "Maren Esk whisper: Hush. > you",
+        "Maren Esk attempt: Creep to the raft.",
+        "Ilse Varrow words: Where is she?",
+        "Ilse Varrow attempt: Look under the tarp.",
+        "Garrow Teague whisper: Stay down. > Maren Esk",
+        "Garrow Teague pass:  > the GM",
+        "- narration: The raft dips. ! only you and Maren Esk",
+        "- outcome:  of Maren Esk",
+        "- narration: A splash. of Maren Esk",
+        // He saw Ilse's attempt begin, and has gone before what followed was told there.
+        "- opening:  @ In the mill",
+        "Garrow Teague words: Dark.",
+        "Garrow Teague attempt: Bar the door.",
+        "- outcome:  of Garrow Teague",
+        "- narration: The bar drops. of Garrow Teague",
+        "- opening:  @ In the mill",
+        "Garrow Teague pass:  > the GM",
+        "- opening:  @ In the mill",
+        "- narration: Garrow looks in.",
+        "Garrow Teague pass:  > the GM",
     ];
     let maren = [
         "- opening:  @ At the landing",
@@ -299,6 +421,34 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: An echo.",
         "- opening:  @ At the landing",
         "Ilse Varrow attempt: Haul the rope.",
+        "Maren Esk pass:  > the GM",
+        "- opening:  @ At the landing",
+        "Maren Esk whisper: Hush. > Garrow Teague",
+        "Maren Esk attempt: Creep to the raft.",
+        "Maren Esk hidden: Reach for the axe. > the GM",
+        "Ilse Varrow words: Where is she?",
+        "Ilse Varrow attempt: Look under the tarp.",
+        "Garrow Teague whisper: Stay down. > you",
+        "- outcome:  of Maren Esk",
+        // In hiding, she is not told who else there notices it.
+        "- narration: The raft dips. of Maren Esk ! only you",
+        "- narration: A splash. of Maren Esk",
+        "- outcome:  of Ilse Varrow",
+        "- narration: Only rope. of Ilse Varrow",
+        // She knows that Garrow has gone, so she sees nobody whisper to him.
+        "- opening:  @ At the landing",
+        "Ilse Varrow attempt: Strike a match.",
+        "Maren Esk pass:  > the GM",
+        "- opening:  @ At the landing",
+        "Maren Esk words: Don't.",
+        "Maren Esk attempt: Grab the knife.",
+        "- narration: She saws at the rope. ! only you",
+        "- narration: It holds.",
+        "- outcome:  of Maren Esk",
+        "- narration: You both hold it. of Maren Esk",
+        "- opening:  @ At the landing",
+        "- narration: Garrow looks in.",
+        "Ilse Varrow whispering:  > Garrow Teague",
         "Maren Esk pass:  > the GM",
     ];
     let gm = [
@@ -359,6 +509,53 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "Maren Esk pass:  > you",
         "- outcome:  of Ilse Varrow",
         "- narration: Your arms give out. > Ilse Varrow of Ilse Varrow",
+        "- opening:  @ At the landing Ilse Varrow, Garrow Teague, Maren Esk",
+        "Garrow Teague goes:  @ At the landing",
+        "Maren Esk hides:  @ At the landing unnoticed by Ilse Varrow",
+        // Ilse does not know that Maren is there to whisper, nor that anybody whispers to her.
+        "Maren Esk whisper: Hush. > Garrow Teague @ At the landing",
+        "Maren Esk attempt: Creep to the raft. @ At the landing missed by Ilse Varrow",
+        "Maren Esk hidden: Reach for the axe. > you",
+        "Ilse Varrow words: Where is she? @ At the landing",
+        "Ilse Varrow attempt: Look under the tarp. @ At the landing",
+        "Garrow Teague whisper: Stay down. > Maren Esk @ At the landing",
+        "Garrow Teague pass:  > you",
+        "- outcome:  of Maren Esk",
+        "- narration: The raft dips. > Garrow Teague and Maren Esk of Maren Esk",
+        "- narration: A splash. of Maren Esk @ At the landing",
+        "- outcome:  of Ilse Varrow",
+        "Garrow Teague goes:  of Ilse Varrow @ In the mill unnoticed by Ilse Varrow",
+        "- narration: Only rope. of Ilse Varrow @ At the landing",
+        "- opening:  @ At the landing Ilse Varrow, Maren Esk @ In the mill Garrow Teague",
+        "Ilse Varrow whisper: Hear that? > Garrow Teague @ At the landing unheard",
+        "Ilse Varrow attempt: Strike a match. @ At the landing",
+        "Garrow Teague words: Dark. @ In the mill",
+        "Garrow Teague attempt: Bar the door. @ In the mill",
+        "Maren Esk pass:  > you",
+        "- outcome:  of Ilse Varrow",
+        "Ilse Varrow notices:  > Garrow Teague of Ilse Varrow",
+        "- narration: Nobody answers. > Ilse Varrow of Ilse Varrow",
+        "- outcome:  of Garrow Teague",
+        "- narration: The bar drops. of Garrow Teague @ In the mill",
+        "- opening:  @ At the landing Ilse Varrow, Maren Esk @ In the mill Garrow Teague",
+        "Ilse Varrow attempt: Cut the rope. @ At the landing missed by Maren Esk",
+        "Maren Esk words: Don't. @ At the landing",
+        "Maren Esk attempt: Grab the knife. @ At the landing",
+        "Garrow Teague pass:  > you",
+        "- outcome:  of Ilse Varrow",
+        "- narration: She saws at the rope. > Maren Esk of Ilse Varrow",
+        "- narration: It holds. of Ilse Varrow @ At the landing",
+        "- outcome:  of Maren Esk",
+        "- narration: You both hold it. of Maren Esk @ At the landing",
+        "- opening:  @ At the landing Ilse Varrow, Maren Esk @ In the mill Garrow Teague",
+        "Garrow Teague goes:  @ At the landing",
+        "- narration: Garrow looks in. @ At the landing",
+        "Garrow Teague goes:  @ In the mill unnoticed by Ilse Varrow unnoticed by Maren Esk",
+        "Ilse Varrow whisper: Stay close. > Garrow Teague @ At the landing unheard",
+        "Ilse Varrow whispering:  > Garrow Teague @ At the landing seen by Maren Esk",
+        "Ilse Varrow pass:  > you",
+        "Garrow Teague pass:  > you",
+        "Maren Esk pass:  > you",
     ];
     let expected: [(&str, &[&str]); 4] = [
         ("ilse", &ilse),
@@ -668,6 +865,14 @@ fn the_owners_report_shows_who_is_where_and_which_place_each_thing_was_told_said
          \"In the mill\", with Maren Esk.",
         "Beat 3, opened without narration:",
         "    [In the mill] Garrow Teague: \"There you are.\"",
+        "    [At the landing] Maren Esk hides, unnoticed by Ilse Varrow.",
+        "    [At the landing] Maren Esk attempts: Creep to the raft. (Ilse Varrow is there and is \
+         not shown it: tell them what they perceive of it.)",
+        "    Garrow Teague goes to \"In the mill\", unnoticed by Ilse Varrow.",
+        "    [At the landing] Ilse Varrow whispers to Garrow Teague: \"Hear that?\" (Garrow \
+         Teague is not there, and does not hear it: tell Ilse Varrow what they notice.)",
+        "    Ilse Varrow notices that Garrow Teague is not with them.",
+        "    Garrow Teague goes to \"In the mill\", unnoticed by Ilse Varrow and Maren Esk.",
     ] {
         let held = report.lines().any(|held| held == line);
         assert!(held, "{line:?} in:\n{report}");

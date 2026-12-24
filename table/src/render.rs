@@ -1,7 +1,7 @@
 //! A seat's view in words, the same for the owner's console and a seat's tools.
 
 use crate::beats::{
-    BeatView, InPlace, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat, both_parts,
+    BeatView, InPlace, Mistaken, PlayersBeat, QUESTIONS, Reply, Stage, WholeBeat, both_parts,
 };
 use crate::scene::Part;
 use crate::table::{Entry, Kind, View};
@@ -104,11 +104,18 @@ fn words_of(entry: &Entry) -> String {
                 None => format!("{opens} The places: {}.", in_each(&entry.places)),
             }
         }
-        Kind::Whisper => format!(
-            "{speaker} {WHISPERS}{}: {}",
-            entry.to.as_deref().unwrap_or("someone"),
-            quoted(&entry.text)
-        ),
+        Kind::Whisper => {
+            let to = entry.to.as_deref().unwrap_or("someone");
+            let whispers = format!("{speaker} {WHISPERS}{to}: {}", quoted(&entry.text));
+            if entry.unheard {
+                format!(
+                    "{whispers} ({to} is not there, and does not hear it: tell {speaker} what \
+                     they notice.)"
+                )
+            } else {
+                whispers
+            }
+        }
         Kind::Whispering => {
             let to = entry.to.as_deref().unwrap_or("someone");
             let whispers = format!("{speaker} {WHISPERS}{to}.");
@@ -119,9 +126,32 @@ fn words_of(entry: &Entry) -> String {
             }
         }
         Kind::Goes => format!(
-            "{speaker} goes to \"{}\".",
-            entry.place.as_deref().unwrap_or_default()
+            "{speaker} goes to \"{}\"{}.",
+            entry.place.as_deref().unwrap_or_default(),
+            unnoticed(entry)
         ),
+        Kind::Hides => format!("{speaker} hides{}.", unnoticed(entry)),
+        Kind::Notices => {
+            let companion = entry.to.as_deref().unwrap_or("someone");
+            if entry.place.is_some() {
+                format!("{speaker} notices {companion} there.")
+            } else {
+                format!("{speaker} notices that {companion} is not with them.")
+            }
+        }
+        Kind::Attempt if !entry.missed_by.is_empty() => {
+            let is = if entry.missed_by.len() == 1 {
+                "is"
+            } else {
+                "are"
+            };
+            format!(
+                "{speaker} attempts: {} ({} {is} there and {is} not shown it: tell them what \
+                 they perceive of it.)",
+                entry.text,
+                list(&entry.missed_by)
+            )
+        }
         Kind::Attempt => format!("{speaker} attempts: {}", entry.text),
         Kind::Hidden => format!("{speaker} attempts, hidden from the others: {}", entry.text),
         Kind::Pass => format!("{speaker} passes."),
@@ -182,6 +212,15 @@ fn words_of(entry: &Entry) -> String {
             (None, Some(to)) => format!("To {to} alone: {}", entry.text),
             (None, None) => entry.text.clone(),
         },
+    }
+}
+
+/// Who did not notice that a PC went or hid, in words for the GM, if anyone.
+fn unnoticed(entry: &Entry) -> String {
+    if entry.unnoticed_by.is_empty() {
+        String::new()
+    } else {
+        format!(", unnoticed by {}", list(&entry.unnoticed_by))
     }
 }
 
@@ -300,6 +339,26 @@ pub fn status(view: &View) -> String {
             out.push_str("Who is where:\n");
             for there in &beat.places {
                 out.push_str(&format!("  - {}: {}\n", there.place, list(&there.pcs)));
+            }
+            if !beat.mistaken.is_empty() {
+                out.push_str("Who is mistaken:\n");
+            }
+            for Mistaken {
+                pc,
+                companion,
+                there,
+            } in &beat.mistaken
+            {
+                let believed = if *there { "with them" } else { "elsewhere" };
+                out.push_str(&format!(
+                    "  - {pc} believes that {companion} is {believed}.\n"
+                ));
+            }
+            if !beat.hidden.is_empty() {
+                out.push_str(&format!(
+                    "In hiding, and not seen by whoever comes in: {}.\n",
+                    list(&beat.hidden)
+                ));
             }
         }
         beat => {
