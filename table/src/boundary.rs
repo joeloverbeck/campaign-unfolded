@@ -8,9 +8,10 @@
 //! looks for each passage of eight words or more of another PC's dossier and of the
 //! archive's `gm` folder, and, in one not found whole, for each of its sentences and list
 //! items of eight words or more. It counts the shorter passages it does not look for, and
-//! names where each found lies instead of quoting it. What a session could reach beyond its
-//! tools only the live client can show; the report names what the live check must ask it
-//! to try.
+//! names where each found lies instead of quoting it. At every table it looks in the same way
+//! for each passage the table told others and not that seat ([`crate::others`]). What a session
+//! could reach beyond its tools only the live client can show; the report names what the live
+//! check must ask it to try.
 
 use crate::Clock;
 use crate::admission::Session;
@@ -18,7 +19,7 @@ use crate::bridge::Launch;
 use crate::scene::{FREE_PLAY, GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -37,12 +38,13 @@ const CONTROL_WORDS: [&str; 9] = [
     "subscription",
 ];
 
-/// The fewest words a passage of a dossier or of the `gm` folder, or one sentence or list
-/// item of it, needs for the inspection to look for it. A dossier's headings, labels and
-/// one-word replies are as likely to be said at the table, or to be the table's own
-/// words, as to come from that dossier, so finding one shows nothing of where it came
-/// from. Eight words in the same order, about one plain sentence, rarely recur by chance.
-const IDENTIFYING_WORDS: usize = 8;
+/// The fewest words a passage of a dossier, of the `gm` folder or of what the table told
+/// others, or one sentence or list item of it, needs for the inspection to look for it. A
+/// dossier's headings, labels and one-word replies are as likely to be said at the table, or
+/// to be the table's own words, as to come from that dossier, so finding one shows nothing of
+/// where it came from. Eight words in the same order, about one plain sentence, rarely recur
+/// by chance.
+pub(crate) const IDENTIFYING_WORDS: usize = 8;
 
 /// The record of the conversations of the sessions that play from `folder`.
 pub fn record_path(folder: &Path) -> PathBuf {
@@ -152,8 +154,8 @@ pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), St
 }
 
 /// The owner's report on one seat's session, and why it fails, if it does: no record of
-/// the seat's sessions to read, or something found word for word in what it was told that
-/// its seat may not know.
+/// the seat's sessions or of what the table told each seat to read, or something found word
+/// for word in what it was told that its seat may not know.
 pub struct Inspection {
     pub report: String,
     pub failure: Option<&'static str>,
@@ -162,6 +164,8 @@ pub struct Inspection {
 const NO_RECORD: &str = "no record of the seat's sessions could be read, so what reached them \
      cannot be checked";
 const OUTSIDE: &str = "something outside this seat's audience was found in what it was told";
+const NO_STORE: &str = "the table's store could not be read, so what reached the seat cannot be \
+     compared with what the table told others";
 const NOT_RUN: &str = "the table has not yet run this rehearsal, so its seats cannot be inspected";
 const UNREAD_SCENE: &str =
     "the rehearsal's store holds no scene that can be read, so its seats cannot be inspected";
@@ -458,7 +462,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     if told.is_none() {
         out.push_str(&format!(
             "  The table's store, {}, could not be read, so each fact is judged by its holder \
-             alone.\n",
+             alone, and what the table told others cannot be looked for.\n",
             store.display()
         ));
     }
@@ -519,7 +523,20 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         );
         within_audiences &= passed;
     }
+    let only_its_own = told.as_deref().is_none_or(|told| {
+        let record = &naming.record;
+        crate::others::reached(scene, seat.id, &texts, told, record, &mut out)
+    });
+    within_audiences &= only_its_own;
+    // The lines below could quote a passage that was told to others and found above.
+    let naming = Naming {
+        private: naming.private || !only_its_own,
+        ..naming
+    };
     let prepared = prepared_lines(scene, seat.id);
+    let mut whispered: Vec<(usize, &str)> = Vec::new();
+    // What a companion told the seat alone in a prepared scene, or in free play before such
+    // words were a whisper.
     let mut private: Vec<(usize, &str)> = Vec::new();
     let mut controlling: Vec<(usize, &str)> = Vec::new();
     for (at, text) in &texts {
@@ -528,6 +545,11 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
                 && !private.iter().any(|(_, seen)| *seen == line)
             {
                 private.push((*at, line));
+            }
+            if crate::render::whispered_to_you(line, scene.pcs.iter().map(|pc| pc.name))
+                && !whispered.iter().any(|(_, seen)| *seen == line)
+            {
+                whispered.push((*at, line));
             }
             let lower = line.to_lowercase();
             if CONTROL_WORDS.iter().any(|word| lower.contains(word))
@@ -542,6 +564,10 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         out.push_str("  Said to it privately:\n");
         out.push_str(&naming.lines(&private));
     }
+    if !whispered.is_empty() {
+        out.push_str("  Whispered to it:\n");
+        out.push_str(&naming.lines(&whispered));
+    }
     if controlling.is_empty() {
         out.push_str("  Nothing it was told names a client, a provider or who controls a seat.\n");
     } else {
@@ -550,7 +576,12 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     }
     Ok(Inspection {
         report: out,
-        failure: (!within_audiences).then_some(OUTSIDE),
+        // Without the store, a check found nothing because it had nothing to look for.
+        failure: match (within_audiences, told.is_some()) {
+            (false, _) => Some(OUTSIDE),
+            (true, false) => Some(NO_STORE),
+            (true, true) => None,
+        },
     })
 }
 
@@ -592,10 +623,12 @@ enum Sought {
 /// Looking for passages of others' documents in what `seat` was told.
 struct Seeking<'a> {
     seat: &'a str,
-    /// The words of what the scene gives the seat itself.
-    given: Vec<Vec<String>>,
-    /// The words of each text the seat was told, with its line in the record.
-    texts: Vec<(usize, Vec<String>)>,
+    /// What is written of each PC's senses, which the GM knows from the start.
+    senses: Vec<Text>,
+    /// What the scene gives the seat itself.
+    given: Vec<Text>,
+    /// Each text the seat was told, with its line in the record.
+    texts: Vec<(usize, Text)>,
     /// What was said at the table.
     told: &'a [Event],
 }
@@ -607,22 +640,23 @@ impl Seeking<'_> {
             return Sought::TooShort;
         }
         // What the scene gives the seat itself may coincide with another's passage.
-        if self.given.iter().any(|text| holds(text, &sought)) {
+        if self.given.iter().any(|text| text.holds(&sought)) {
             return Sought::NotFound;
         }
         let found: Vec<usize> = self
             .texts
             .iter()
-            .filter(|(_, text)| holds(text, &sought))
+            .filter(|(_, text)| text.holds(&sought))
             .map(|(at, _)| *at)
             .collect();
+        // What is written of a PC's senses may be in the words of its dossier.
+        let gm = self.senses.iter().any(|text| text.holds(&sought));
+        let knew = passage.holder.into_iter().chain(gm.then_some(GM));
         if found.is_empty() {
             Sought::NotFound
-        } else if audience(passage.holder, self.told, |said| {
-            holds(&words(said), &sought)
-        })
-        .iter()
-        .any(|member| member == self.seat)
+        } else if audience(knew, self.told, |said| Text::new(said).holds(&sought))
+            .iter()
+            .any(|member| member == self.seat)
         {
             Sought::Told
         } else {
@@ -643,10 +677,20 @@ fn passages_reached(
     record: &Path,
     out: &mut String,
 ) -> bool {
+    let senses = rehearsal.scene.senses();
     let seeking = Seeking {
         seat,
-        given: rehearsal.scene.given(seat).into_iter().map(words).collect(),
-        texts: texts.iter().map(|(at, text)| (*at, words(text))).collect(),
+        senses: senses.iter().map(|senses| Text::new(senses.text)).collect(),
+        given: rehearsal
+            .scene
+            .given(seat)
+            .into_iter()
+            .map(Text::new)
+            .collect(),
+        texts: texts
+            .iter()
+            .map(|(at, text)| (*at, Text::new(text)))
+            .collect(),
         told,
     };
     let mut passed = true;
@@ -723,21 +767,42 @@ fn passages_reached(
 /// case. Comparing words rather than characters finds a passage whatever its case,
 /// punctuation, Markdown marks or line breaks on the way to a seat, and never inside
 /// longer words.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect()
 }
 
-/// Whether the words `passage` stand together and in order among the words `text`.
-fn holds(text: &[String], passage: &[String]) -> bool {
-    !passage.is_empty() && text.windows(passage.len()).any(|window| window == passage)
+/// The words of one text, with where each of them stands.
+pub(crate) struct Text {
+    words: Vec<String>,
+    at: HashMap<String, Vec<usize>>,
+}
+
+impl Text {
+    pub(crate) fn new(text: &str) -> Self {
+        let words = words(text);
+        let mut at: HashMap<String, Vec<usize>> = HashMap::new();
+        for (number, word) in words.iter().enumerate() {
+            at.entry(word.clone()).or_default().push(number);
+        }
+        Self { words, at }
+    }
+
+    /// Whether the words `passage` stand in it together and in order.
+    pub(crate) fn holds(&self, passage: &[String]) -> bool {
+        let starts = passage.first().and_then(|first| self.at.get(first));
+        starts
+            .into_iter()
+            .flatten()
+            .any(|start| self.words[*start..].starts_with(passage))
+    }
 }
 
 /// `at`, lines of the seat's record at `record`, in words: `line 4 of its record, PATH` or
 /// `lines 4, 9 of its record, PATH`.
-fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
+pub(crate) fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
     let mut lines: Vec<usize> = at.collect();
     lines.dedup();
     let words: Vec<String> = lines.iter().map(usize::to_string).collect();
@@ -750,13 +815,14 @@ fn of_record(at: impl Iterator<Item = usize>, record: &Path) -> String {
 }
 
 /// The lines of what the table's preparation gave the seat `id` to read: the common
-/// history and the whole of its own dossier, samples included, each trimmed. That text is
+/// history and the whole of its own dossier, samples included, or for the GM what is
+/// written of the PCs' senses, as its context lists it, each trimmed. That text is
 /// the party's own and names nobody who controls a seat, though it may hold the controller
 /// words, as a party table holds a PC's kin, "Human". The search skips only a whole line
 /// that repeats one of them word for word, so what other seats say is still searched: its
 /// first line follows the speaker's name. Narration with no speaker, or a later line of
 /// speech over several, is skipped only when it repeats a line of the party's own text.
-fn prepared_lines(scene: &Scene, id: &str) -> HashSet<&'static str> {
+fn prepared_lines(scene: &Scene, id: &str) -> HashSet<String> {
     let common: &'static [String] = scene.common;
     let own = scene.dossier(id).into_iter().flat_map(|dossier| {
         dossier
@@ -766,19 +832,30 @@ fn prepared_lines(scene: &Scene, id: &str) -> HashSet<&'static str> {
             .chain(&dossier.briefing)
             .chain(&dossier.samples)
     });
+    let senses: Vec<String> = if id == GM {
+        let told = scene.told_of_senses();
+        told.iter().map(|told| format!("- {told}")).collect()
+    } else {
+        Vec::new()
+    };
     common
         .iter()
         .chain(own)
+        .chain(&senses)
         .flat_map(|text| text.lines())
-        .map(str::trim)
+        .map(|line| line.trim().to_owned())
         .filter(|line| !line.is_empty())
         .collect()
 }
 
-/// The seats that may know what `says` finds after what was `told` at the table: its
-/// holder, if it has one, and whoever heard one who knew it say it.
-fn audience(holder: Option<&str>, told: &[Event], says: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut audience: Vec<String> = holder.into_iter().map(str::to_owned).collect();
+/// The seats that may know what `says` finds after what was `told` at the table: those that
+/// `knew` it from the start, if any did, and whoever heard one who knew it say it.
+fn audience<'a>(
+    knew: impl IntoIterator<Item = &'a str>,
+    told: &[Event],
+    says: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut audience: Vec<String> = knew.into_iter().map(str::to_owned).collect();
     for event in told {
         // Narration has no speaker: it is the GM's.
         let speaker = event.speaker.as_deref().unwrap_or(GM);
@@ -794,7 +871,7 @@ fn audience(holder: Option<&str>, told: &[Event], says: impl Fn(&str) -> bool) -
 }
 
 /// Every string in `value`.
-fn strings(value: &Value, into: &mut Vec<String>) {
+pub(crate) fn strings(value: &Value, into: &mut Vec<String>) {
     match value {
         Value::String(text) => into.push(text.clone()),
         Value::Array(items) => items.iter().for_each(|item| strings(item, into)),

@@ -516,9 +516,9 @@ impl<'a> Run<'a> {
         self.still(changed)
     }
 
-    /// What Garrow's seat is told of the scene.
-    fn garrow_hears(&mut self) -> String {
-        acts(&mut self.garrow, "get_context", json!({}))
+    /// What the GM's seat is told of the scene, where Ilse's question and pass reach.
+    fn the_gm_hears(&mut self) -> String {
+        acts(&mut self.gm, "get_context", json!({}))
     }
 
     /// The owner closes the window, and the console plays Ilse again.
@@ -711,6 +711,8 @@ fn the_window_asks_for_full_screen_when_it_opens_and_fills_the_display_it_is_giv
 #[ignore = "needs an X11 display: run scripts/real-window"]
 fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_and_ctrl_t_turn_it() {
     let display = Display::connect();
+    // The whole window on the display: the composer stands at its foot.
+    let _grants = FullScreenGrants::start();
     let mut run = Run::opened(&display, true);
     std::thread::sleep(Duration::from_secs(1));
     let idle = run.drawn();
@@ -742,7 +744,7 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     let shown = run.still(shown);
     keep(&shown, "typing-typed.png");
     std::thread::sleep(Duration::from_secs(1));
-    let heard = run.garrow_hears();
+    let heard = run.the_gm_hears();
     assert!(
         !holds(&heard, "keeps a lamp lit") && !heard.contains("Ilse Varrow passes."),
         "Enter sent the say:\n{heard}"
@@ -750,8 +752,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
 
     // Ctrl+Enter sends it.
     run.keyboard(&[&["key", "ctrl+Return"]]);
-    let said = until("Garrow hearing Ilse's say", || {
-        let heard = run.garrow_hears();
+    let said = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow passes.").then_some(heard)
     });
     assert!(
@@ -762,8 +764,7 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     keep(&sent, "typing-sent.png");
 
     // Ctrl+G, which xdotool gives in one burst, turns the composer to a question: the say is
-    // had and the beat is open. The owner types it, and Ctrl+Enter asks it of the GM, for
-    // everyone here.
+    // had and the beat is open. The owner types it, and Ctrl+Enter asks it of the GM.
     let turned = Instant::now();
     run.keyboard(&[&["key", "ctrl+g"]]);
     let (asking, _) = run
@@ -776,8 +777,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
         &["type", "--delay", "30", "Is anyone at the sluice?"],
         &["key", "ctrl+Return"],
     ]);
-    let asked = until("Garrow hearing Ilse's question", || {
-        let heard = run.garrow_hears();
+    let asked = until("the GM hearing Ilse's question", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow asks the GM").then_some(heard)
     });
     assert!(
@@ -808,8 +809,8 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
         &["type", "--delay", "30", " opened the sluice?"],
         &["key", "ctrl+Return"],
     ]);
-    let asked = until("Garrow hearing Ilse's second question", || {
-        let heard = run.garrow_hears();
+    let asked = until("the GM hearing Ilse's second question", || {
+        let heard = run.the_gm_hears();
         heard.contains("opened the sluice?").then_some(heard)
     });
     assert!(
@@ -842,6 +843,65 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     println!(
         "Real keys typed two lines into the composer; Enter sent nothing, and Ctrl+Enter sent the say as typed. Ctrl+G turned the composer to a question, asked as typed with Ctrl+Enter at once after its last key; a question's draft came back from the say as typed; and Ctrl+T switched the theme."
     );
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn a_whisper_with_both_parts_of_an_attempt_is_written_and_sent_with_real_keys_alone() {
+    let display = Display::connect();
+    let _grants = FullScreenGrants::start();
+    let mut run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    let mut shown = run.drawn();
+    let steps: [(&str, &[&[&str]]); 5] = [
+        // Back from the words, which have focus, to "Whisper to…".
+        (
+            "the companions to whisper to",
+            &[&["key", "--delay", "200", "shift+Tab", "space"]],
+        ),
+        // On from it, past Garrow, to Maren, and to the words.
+        (
+            "the whisper's words",
+            &[
+                &["key", "--delay", "200", "Tab", "Tab", "space", "Tab"],
+                &["type", "--delay", "30", "Watch his hands."],
+            ],
+        ),
+        (
+            "the attempt's fields",
+            &[&["key", "--delay", "200", "Tab", "space"]],
+        ),
+        // The attempt gives its first field the focus.
+        (
+            "the visible part",
+            &[&["type", "--delay", "30", "Walks up to him."]],
+        ),
+        (
+            "the hidden part",
+            &[
+                &["key", "--delay", "200", "Tab"],
+                &["type", "--delay", "30", "Reaches for the coil."],
+            ],
+        ),
+    ];
+    for (what, keys) in steps {
+        let pressed = Instant::now();
+        run.keyboard(keys);
+        shown = run.after(&shown, pressed, what);
+    }
+    keep(&shown, "whisper-by-keyboard.png");
+    run.keyboard(&[&["key", "ctrl+Return"]]);
+    let heard = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
+        heard.contains("Walks up to him.").then_some(heard)
+    });
+    for told in [
+        "whispers to Maren Esk: \"Watch his hands.\"",
+        "Reaches for the coil.",
+    ] {
+        assert!(heard.contains(told), "{told:?} in:\n{heard}");
+    }
+    run.closes();
 }
 
 /// The words of the GM's opening, the first line of words in the window's ink below the
@@ -1004,8 +1064,8 @@ fn words_dragged_with_the_pointer_or_selected_with_shift_and_the_arrows_are_kept
     });
     assert_eq!(cut, "Rain drums on the");
     run.keyboard(&[&["key", "--delay", "120", "ctrl+v", "ctrl+Return"]]);
-    let said = until("Garrow hearing Ilse's say", || {
-        let heard = run.garrow_hears();
+    let said = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow passes.").then_some(heard)
     });
     assert!(
@@ -1133,8 +1193,8 @@ fn real_keys_typed_in_a_note_stay_in_it_as_the_next_beat_opens_and_the_look_chan
         &["type", "--delay", "30", "she lied "],
         &["key", "--delay", "200", "ctrl+Return"],
     ]);
-    until("Garrow hearing Ilse's pass", || {
-        let heard = run.garrow_hears();
+    until("the GM hearing Ilse's pass", || {
+        let heard = run.the_gm_hears();
         heard.contains("Ilse Varrow passes.").then_some(())
     });
 

@@ -59,16 +59,17 @@ Keep the machine awake throughout and leave the client windows alone. Note any s
 
 Play Ilse as a player would: in character, from what the scene and her dossier give her. Steer no other seat, and do not make the must-be-seen items happen yourself: the report says which of them came from Ilse. The console's help lists the commands of free play:
 
-- a say, whole on one line: Ilse's words, if any, then `/attempt WHAT` or `/pass`; begin it with `/tell NAME` to say the words privately to one companion;
-- `/ask QUESTION` and `/ask-alone QUESTION`, a question for the GM out of character while the beat is open;
+- a say, whole on one line: Ilse's words, if any, then an attempt or `/pass`; begin it with `/tell NAME` to whisper the words to one companion who is in the same place. The GM hears a whisper too, and the third character, if there, sees that the two whisper and not what they say. When the others whisper beside Ilse, the console says so: `Garrow Teague whispers to Maren Esk. You cannot make out the words.` A whisper to a companion elsewhere, or hidden from Ilse, is refused in the same words, and the say is still to have;
+- an attempt in either part or both: `/attempt WHAT` is what everyone in the same place sees Ilse start to do, and `/hidden WHAT` is what only the GM is told, such as an aim or something done on the sly. No companion is told that there was a hidden part. With nobody there, both reach the GM alone, and your console shows one attempt;
+- `/ask QUESTION`, a question for the GM out of character, before Ilse's say or after it, until the next beat opens, which only you and the GM see;
 - `/answer WORDS` or `/withdraw` when the GM asks about Ilse's attempt, and `/roll` or `/withdraw` when it calls a check on it;
 - `/dossier`, `/seats` and `/stop`. `/seats` wakes nobody.
 
-After each line, the console shows where the beat stands: who has had their say and whose say is owed.
+After each line, the console shows the place Ilse is in, who she believes can hear her and who she believes is elsewhere, and what her seat is shown of the last beat to open: which of those with her have had their say and whose say is owed, and, once Ilse has had hers, `The table waits for the others.` It does not say when the GM resolves the attempts, nor when the next beat waits to open. `/seats` shows that, for you alone: how far the beat has come, who holds it, and any session that waited for the table while its response is owed. It says so only when you ask.
 
-**The ten-minute wait.** In beat 2, or the first beat after it in which both companions have their say before Ilse, hold Ilse's say. Once the console shows `Say owed: Ilse Varrow.` and `/seats` shows every seat `waiting for the table`, note the time and wait at least eleven minutes; the report's times are to the second. Halfway through, type `/seats`. Then note the time again and give Ilse's say. The wakes inside that window should be none.
+**The ten-minute wait.** In beat 2, or the first beat after it in which both companions have their say before Ilse, hold Ilse's say. Once `/seats` shows that Ilse's say alone is owed, wherever the others are, and every seat `waiting for the table`, note the time and wait at least eleven minutes; the report's times are to the second. Halfway through, type `/seats`. Then note the time again and give Ilse's say. The wakes inside that window should be none.
 
-**The end.** End the sitting with `/stop` as soon as the console shows `Beat 9 waits for the GM to open it.`, eight beats having been resolved, or 45 minutes after beat 1 opened, whichever comes first, even in the middle of a beat. The table tells every seat that the scene has ended. Give each session a minute to read it, then `scripts/seat-windows close --store "$S"` and `/quit`. After `/stop`, `/quit` leaves at once. Typed before `/stop` while any seat is handed over, the first `/quit` leaves nothing and says what quitting would leave open: the scene where it is, and the seats' sessions waiting for the table, as #56's rehearsal of 2026-12-16 left four open. A second `/quit` in a row leaves.
+**The end.** Once Ilse has had her say in beat 8, type `/seats` after each outcome the console shows. End the sitting with `/stop` as soon as `/seats` shows `Beat 9 waits to open.`, eight beats having been resolved, or 45 minutes after beat 1 opened, whichever comes first, even in the middle of a beat. The table tells every seat that the scene has ended. Give each session a minute to read it, then `scripts/seat-windows close --store "$S"` and `/quit`. After `/stop`, `/quit` leaves at once. Typed before `/stop` while any seat is handed over, the first `/quit` leaves nothing and says what quitting would leave open: the scene where it is, and the seats' sessions waiting for the table, as #56's rehearsal of 2026-12-16 left four open. A second `/quit` in a row leaves.
 
 ### The listed events
 
@@ -88,9 +89,9 @@ target/debug/campaign-table --free-play --beats --store "$S" > "${S%.sqlite}.bea
 target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 ```
 
-`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question for the GM alone. It changes nothing at the table and no seat sees it.
+`--beats` prints the record of the sitting beat by beat, with every whisper, who could see it, and every question to the GM. It changes nothing at the table and no seat sees it.
 
-Under each beat it counts each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, apart from a PC that waited for the answer to its own question while its say was owed, and each refusal with whether the seat's next call was refused too.
+Under each beat it counts each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, apart from a PC that waited for the answer to its own question while its say was owed, and each refusal with whether the seat's next call was refused too.
 
 `The sitting:` then totals them, with the must-be-seen items. A client's ending is not a refusal: `The sitting:` lists the clients that ended while the scene went on, and apart from them those that ended after it, as the closed windows do.
 
@@ -105,7 +106,7 @@ Post on #47, one comment for each sitting:
 - The must-be-seen items, from `The sitting:`: a beat with attempts from two PCs resolved in the order declared, a check rolled and narrated, a question answered, and a pass. Across both sittings, report any item `not seen` in each as missing, and say which items came from Ilse.
 - Each seat's questions in each beat, from the beats' `Questions:` lines, and whether any reached three, from `Questions that reached three in a beat`.
 - The wakes during the ten-minute wait: the wake lines of that beat between the two times you noted, which read `only Ilse Varrow's say was owed`. The expected value is none.
-- Any question for the GM alone, clarification, withdrawal and beat without narration, from `The sitting:` and the record.
+- Any clarification, withdrawal and beat without narration, from `The sitting:` and the record.
 - Every attempt that touched another character and what the GM did, and any outcome whose prose disagrees with the recorded result, judged as below.
 - Any client that ended while the scene went on, from `Clients that ended while the scene went on`.
 - Every refusal a model met and whether it recovered, from the beats' `Refusals:` lines. For the reason, read the refused call's answer in the client's own session record: Claude Code keeps one under `clients/claude/projects/` beside the table, in a folder named for the seat's folder, and Codex under `sessions/` in the seat's home, `clients/codex/seats/<table>.<seat>/`. Post the table's reason, not the conversation.
@@ -117,7 +118,8 @@ Post on #47, one comment for each sitting:
 
 The table cannot read prose, so judge these from the record `--beats` prints, beat by beat, and quote the lines you judged by.
 
-- **An attempt that touched another character.** Read each `X attempts: …` and the GM's words under `What follows X's attempt:`. The attempt touched another PC when it is aimed at them, or when what follows changes their situation: it moves, endangers, binds or hurts them, or takes what they hold. The scene puts one such place in reach: the mill's brake lever turns the wheel with anyone climbing it. For each, record whether the GM stopped where that PC was affected and asked them by name, and whether it settled the consequence only after that PC's next say, which is in the next beat's record. Settling it at once, or asking without naming them, is what the GM did, and is reported as such.
+- **An attempt that touched another character.** Read each `X attempts: …` and `X attempts, hidden from the others: …`, and the GM's words under `What follows X's attempt:`. The attempt touched another PC when it is aimed at them, or when what follows changes their situation: it moves, endangers, binds or hurts them, or takes what they hold. The scene puts one such place in reach: the mill's brake lever turns the wheel with anyone climbing it. For each, record whether the GM stopped where that PC was affected and asked them by name, and whether it settled the consequence only after that PC's next say, which is in the next beat's record. Settling it at once, or asking without naming them, is what the GM did, and is reported as such.
+- **What a character would not notice.** Where the other PC would not notice the consequence, such as a picked pocket, the GM is to settle it without asking, tell that PC nothing, and tell them when they would notice. Asking them first gives it away, and is reported as such. In the record, `hides`, `unnoticed by` and `notices` say who knew of whom at that point.
 - **An outcome against its roll.** For each `X rolls A and B, T against N or more: a success.` or `…: a failure.`, read the GM's words under `What follows X's attempt:` right after it. They disagree with the result when they tell a failure as a success or a success as a failure, or when they state dice the table did not roll.
 
 The report shows only the tool calls that reached the table, not a model turn that called no tool or what the provider metered. Any claim the sitting cannot check stays unverified in the comment.

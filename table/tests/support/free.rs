@@ -120,12 +120,128 @@ pub fn seated(data: &Path) -> (Owner, Agent, Agent, Agent) {
     )
 }
 
-/// The GM opens beat `beat` with `narration`.
-pub fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
+/// A passage in the GM's own voice, `words`, for [`opening`] and [`outcome`].
+pub fn narration(words: &str) -> Value {
+    json!({"words": words})
+}
+
+/// A passage in which the non-player character `speaker` says `words`, for [`opening`] and
+/// [`outcome`].
+pub fn speech(speaker: &str, words: &str) -> Value {
+    json!({"speaker": speaker, "words": words})
+}
+
+/// Where everyone is in a test that does not speak of places.
+pub const YARD: &str = "In the yard";
+
+/// The PCs `who`, by first name, go to `place` from this point of what the GM tells, for
+/// [`opening`] and [`outcome`].
+pub fn goes(who: &[&str], place: &str) -> Value {
+    json!({"who": who, "goes_to": place})
+}
+
+/// `goes`, unnoticed by the PCs `by`, by first name.
+pub fn unnoticed(by: &[&str], mut goes: Value) -> Value {
+    goes["unnoticed_by"] = json!(by);
+    goes
+}
+
+/// The PCs `who`, by first name, hide where they are, unseen by those of `from` who are there.
+pub fn hides(who: &[&str], from: &[&str]) -> Value {
+    json!({"who": who, "hides_from": from})
+}
+
+/// The PCs `who`, by first name, notice where the PCs `whom` are.
+pub fn notices(who: &[&str], whom: &[&str]) -> Value {
+    json!({"who": who, "notice": whom})
+}
+
+/// `passage`, for everyone in `place`.
+pub fn told_in(place: &str, mut passage: Value) -> Value {
+    passage["place"] = json!(place);
+    passage
+}
+
+/// Two places of the scenes that part the party.
+pub const LANDING: &str = "At the landing";
+pub const IN_THE_MILL: &str = "In the mill";
+
+/// The GM tells whoever is at the landing `words`.
+pub fn landing(words: &str) -> Value {
+    told_in(LANDING, narration(words))
+}
+
+/// The GM tells whoever is in the mill `words`.
+pub fn mill(words: &str) -> Value {
+    told_in(IN_THE_MILL, narration(words))
+}
+
+/// `passage`, for the PCs `readers` alone, by first name.
+pub fn told_to(readers: &[&str], mut passage: Value) -> Value {
+    passage["to"] = json!(readers);
+    passage
+}
+
+/// `passage`, heard or seen from another place, `from`.
+pub fn heard(from: &str, mut passage: Value) -> Value {
+    passage["from"] = json!(from);
+    passage
+}
+
+/// `parts` as the GM gives them, with each passage that does not say whom it is for told in
+/// the [`YARD`].
+fn read_in_the_yard(parts: &[Value]) -> Vec<Value> {
+    let unsaid = |part: &Value| ["place", "to", "who"].iter().all(|key| part[key].is_null());
+    let parts = parts.iter().cloned();
+    parts
+        .map(|part| {
+            if unsaid(&part) {
+                told_in(YARD, part)
+            } else {
+                part
+            }
+        })
+        .collect()
+}
+
+/// What `open_beat` is given to open beat `beat` with `parts`, in order. A passage that does
+/// not say whom it is for is told in the [`YARD`], where the first beat finds everyone unless
+/// `parts` say who goes where.
+pub fn opening(beat: u64, parts: &[Value]) -> Value {
+    let mut told = read_in_the_yard(parts);
+    if beat == 1 && told.iter().all(|part| part["who"].is_null()) {
+        told.insert(0, goes(&["Ilse", "Garrow", "Maren"], YARD));
+    }
+    json!({"beat": beat, "parts": told})
+}
+
+/// What `narrate_outcome` is given to tell, with `parts` in order, what follows the attempt
+/// of `pc` in beat `beat`. A passage that does not say whom it is for is told in the [`YARD`].
+pub fn outcome(beat: u64, pc: &str, parts: &[Value]) -> Value {
+    json!({"beat": beat, "pc": pc, "parts": read_in_the_yard(parts)})
+}
+
+/// The request line that asks the table itself for `op` as the session `identity`, under
+/// `key`, with an [`opening`] or an [`outcome`] as its `arguments`.
+pub fn request(op: &str, identity: &str, key: &str, mut arguments: Value) -> Value {
+    arguments["op"] = json!(op);
+    arguments["identity"] = json!(identity);
+    arguments["key"] = json!(key);
+    arguments
+}
+
+/// The GM opens beat `beat` with narration alone, `words`.
+pub fn opens(gm: &mut Agent, beat: u64, words: &str) -> String {
+    acts(gm, "open_beat", opening(beat, &[narration(words)]))
+}
+
+/// The GM tells what follows the attempt of `pc` in beat `beat` with narration alone,
+/// `words`.
+pub fn follows(gm: &mut Agent, beat: u64, pc: &str, words: &str) -> String {
     acts(
         gm,
-        "open_beat",
-        json!({"beat": beat, "parts": [{"words": narration}]}),
+        "narrate_outcome",
+        outcome(beat, pc, &[narration(words)]),
     )
 }
 

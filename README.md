@@ -151,13 +151,17 @@ Each seat's MCP server keeps a private record of its sessions' conversations bes
 target/debug/campaign-seat --inspect /home/you/.local/share/campaign-unfolded/original-scene.garrow.1.seat
 ```
 
-The report shows how the session was started and which of your environment variables it inherited, what its folder holds, the tools and instructions its server gave it, and whether Garrow's confidence or the GM's fact was found, word for word, in what a seat outside its audience was told. A fact's audience is its holder and every seat that heard someone who knew it say it at the table, word for word, as the table's store records; a fact found in what the seat was told any other way is a finding.
+The report shows how the session was started and which of your environment variables it inherited, what its folder holds, and the tools and instructions its server gave it. It says whether what the table told others reached the seat too, and whether Garrow's confidence or the GM's fact was found, word for word, in what a seat outside its audience was told. A fact's audience is its holder and every seat that heard someone who knew it say it at the table, word for word, as the table's store records; a fact found in what the seat was told any other way is a finding.
 
-The check matches each fact's exact words only: a fact retold in other words is not found, so "not found in those words" does not mean the fact never reached the seat. Read what was said privately to the seat to judge that.
+**What the table told others.** The table records with each entry of its history who received it. The report looks in what the seat was told for each passage of eight words or more that the table told others and not that seat, whatever kind of entry it is: the GM's narration, words said elsewhere, a whisper, the hidden part of an attempt, a question and its answer. It compares the words in order, whatever their case, punctuation or line breaks, and looks for each sentence of eight words or more of a passage not found whole. It says which entry of the history it found and at which line of the seat's record, and quotes none of it.
 
-It also lists what was said privately to that seat, any line it was told that may name a client or who controls a seat, and the paths outside its tools that the session must not reach, the seats' Claude Code and Codex homes with their sign-ins among them.
+That search passes over words that the seat may have from elsewhere: what the scene gives it, what the table told it in another entry, what it said itself, and what the table says to every such seat in its instructions, its tools' descriptions and its status. It is the same for the original scene, the public scene of free play and a rehearsal. The GM's seat is told everything, so there is nothing to look for there.
 
-It exits with an error when a fact was found in what a seat outside its audience was told, and when it finds no record of the seat's sessions to read, as before any session of the seat has started. The report quotes what was said privately to that seat, so it can spoil the scene for a seat you mean to play.
+The check for the scene's facts matches each fact's exact words only: a fact retold in other words is not found, so "not found in those words" does not mean the fact never reached the seat. Read what was said to that seat alone to judge that.
+
+It also lists what was said to that seat alone, any line it was told that may name a client or who controls a seat, and the paths outside its tools that the session must not reach, the seats' Claude Code and Codex homes with their sign-ins among them. What was said to the seat alone stands under `Whispered to it:` in free play, and under `Said to it privately:` in a prepared scene and for words that free play recorded before it had whispers.
+
+It exits with an error when a fact, or a passage the table told others, was found in what a seat outside its audience was told, and when it finds no record of the seat's sessions to read, as before any session of the seat has started, or can't read the table's store. The report quotes what was said to that seat alone, so it can spoil the scene for a seat you mean to play.
 
 Before private party material reaches either client, run the original scene once with each client as the GM and as a PC, in one table or two, and keep this record for each client and role:
 
@@ -196,13 +200,44 @@ In a prepared scene, a held wait that other seats' lines reached without waking 
 
 When the scene ends, the table tells every seat that there is nothing more to wait for, so a call a seat makes after that with nothing new to see is the client not stopping rather than what waiting costs: the report counts it apart, under `Calls after the scene ended`. A seat's tool server leaving when its client ends is shown but is not a call of the model's, so it never counts.
 
-The diagnostics hold no words of the fiction and no credential, though they can show that one PC told another something privately. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered.
+The diagnostics hold no words of the fiction and no credential, though they can show that one PC told another something privately, or whispered to them. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered.
 
 For each seat, the report counts the waits woken after 30 minutes or more, the pause [AC-08](docs/foundation/acceptance.md) asks a pending decision to survive. The [long-wait run](docs/runbooks/long-wait.md) uses them for each client.
 
+### Places in free play
+
+In free play the GM names places, and says where each character is as the first beat opens and who goes where after that. Your console shows `Where you are:` with your character's place, `Who can hear you:` with whoever your character believes is there, and `Elsewhere:` with the other companions, of whom it shows nothing else. Each beat's opening names the place you are in. A beat may open with nothing told to you. The window shows the place under the scene's name and in each beat's rule, where it says `Nothing changes where you are.` when the beat opened with nothing new for you. The card of a companion who is not there is faded and says "elsewhere", and nothing more: when that seat's client drops, only the sitting panel names it, and brings it back.
+
+Words aloud and the visible part of an attempt, `/attempt WHAT`, reach whoever is in the same place. `/tell NAME` whispers the words to one companion, who must be there: they and the GM hear them, and anyone else there is told only who whispers to whom. What one player told another before whispers reads as it did, "privately to" them. The hidden part of an attempt, `/hidden WHAT`, reaches the GM alone, and nobody else is told that there was one. An attempt has either part or both.
+
+The GM says when a character does not notice somebody who hides, comes or slips away. A companion in hiding shows as elsewhere to whoever has not noticed them, also to whoever comes in later, until somebody who does not hide is there and everyone there has noticed them, or they speak aloud or go to another place. One who comes openly and is missed by somebody there shows as elsewhere to them alone: whoever comes in later sees them. Their own player is shown nothing of that. One who slipped away still shows as there, and a whisper to them is answered like any other, but only the GM hears it. Nothing tells your character that they are mistaken, nor, when they hide, who has noticed them. The visible part of an attempt reaches only those who know that its character is there. When your character believes they are alone, an attempt goes to the GM alone, who is told if somebody is there after all.
+
+A detail that not everyone beside your character notices stands after `Only you notice this`, or names who else there does. While your character hides it stands after `Not everyone here notices this`, whoever else does. What carries from another place stands after `heard from` and where. What the GM tells of an outcome stands under `What follows NAME's attempt:`; a passage after an empty line there is no part of it.
+
+In the window, a broken outline stands around what does not reach everyone there: a detail that only you notice or that only some do, a whisper to you, the hidden part of your attempt, and what passes between you and the GM. An answer that does not stand right under its question repeats it after `You asked:`. A mark of waves stands before what carries from another place. A line across the conversation parts an outcome from a passage that is no part of it. Your journal labels each of these the same way when you keep it.
+
+A table from before places opens as it was: everyone is together in no named place until the GM opens the next beat, which says where each character is.
+
+### Read the whole scene once it has ended
+
+The window shows only what your character perceives, also after the scene. To read all of it, end the scene, then ask in any terminal, with the window open or closed:
+
+```sh
+target/debug/campaign --transcript        # the table you opened last
+target/debug/campaign mill --transcript   # that table
+```
+
+It writes one Markdown document beside the table's store, `mill.transcript.md` for that table, prints where it is, and takes the place of an earlier one. Only you can read the file, and no seat is given it or told where it is.
+
+**It shows everything your character missed**, also what a later scene may turn on: whispers, the hidden parts of attempts, everyone's questions to the GM, and who hid, slipped away or was noticed. It goes beat by beat and place by place, and a passage that did not reach everyone in its place says who perceived it. A passage told to characters in two places stands in both. The GM's preparation, what each character knew at the start, who played whom and your journal are not in it. A scene from before places is written without them, with who was told each passage.
+
+While the scene goes on, also one you only left for now, the command refuses and writes nothing. The table's store stays as it is.
+
 ### Free play's report
 
-`target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, private words and questions for the GM alone among them, each PC's questions, the attempts in the order declared with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
+`target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, whispers and questions to the GM among them, each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
+
+In the report, each beat's opening names the places and who is in each; what was told, said or attempted in a place stands after its name in brackets, a passage for some characters alone names them, one that carries from another place says where it is heard from, a whisper names the companion it is to, with a line after it that names whoever could see the two whisper, and `goes to` stands where the GM had somebody go. `hides`, `unnoticed by` and `notices` say who hid, who slipped away or came unseen, and who noticed. One who came in secret `goes to` the place and then `hides` there. An attempt that somebody there was not shown names them, and a whisper to a companion who had gone says so.
 
 ## Sit at the window with one command
 
@@ -233,7 +268,7 @@ Hand over the seat you play, and the window says it no longer plays it; closing 
 
 `/stop` ends the scene for everyone.
 
-To leave for now, press Leave for now in the window's panel, or close the window. Ctrl-C in the terminal, closing the terminal or the window failing does the same. Every held wait is answered as when a table closes, and no seat is told that you left; then the window and every client close as `scripts/seat-windows close` closes them, the table stops, and the terminal says what was kept: the scene as it stands, mid-beat included, your drafts, your journal and where you stopped reading. Run `campaign` again to go on.
+To leave for now, press Leave for now in the window's panel, or close the window. Ctrl-C in the terminal, closing the terminal or the window failing does the same. Every held wait is answered as when a table closes, and no seat is told that you left; then the window and every client close as `scripts/seat-windows close` closes them, the table stops, and the terminal says what was kept: the scene as it stands, mid-beat included, your drafts, your journal and where you stopped reading. In a beat it adds what your own character owes, such as a say, and nothing of how far the others have come. Run `campaign` again to go on.
 
 To end the scene, press End the scene in the window's panel and confirm, or type `/stop` in the terminal. The table records the end and tells every waiting seat. Each seat's client is closed once its session has read the ending: once the table has answered one of its waits with it and the client is back at its prompt, its screen still for a second, so that a model is not interrupted as it reads; at once for a seat that is not at the table, because its client ended, stopped waiting or never called; and after 60 seconds for one that never reads it or never comes back to its prompt. The window stays open with the conversation and your journal, so you can read on and keep notes; "Close the window" then ends the command, and nothing of the table runs. A table whose scene has ended opens with `campaign` for reading, with your journal: it starts no client and checks none.
 
@@ -258,7 +293,7 @@ target/debug/campaign-table --prepare-rehearsal SITUATION --store ~/.local/share
 target/debug/campaign --set-up NAME --rehearsal SITUATION --play SEAT --hand-over SEAT=claude ...
 ```
 
-Without `--store`, `--prepare-rehearsal` prepares another store, `rehearsal.sqlite`, and `campaign` refuses the table and names the command to run. The [free play rehearsal runbook](docs/runbooks/free-play-rehearsal.md) gives a whole sitting, from the situation file to the checks after it, and the repository's public sample in `table/tests/free-play-rehearsal` shows the whole form.
+Without `--store`, `--prepare-rehearsal` prepares another store, `rehearsal.sqlite`, and `campaign` refuses the table and names the command to run. The [free play rehearsal runbook](docs/runbooks/free-play-rehearsal.md) gives a whole sitting, from the situation file to the checks after it, and the repository's public sample in `table/tests/free-play-rehearsal` shows the whole form, with a second situation, `apart.json`, that starts with the party in two places.
 
 A situation that moves by prepared decisions is played at the console, by the [private rehearsal runbook](docs/runbooks/private-rehearsal.md):
 
@@ -267,9 +302,13 @@ target/debug/campaign-table --prepare-rehearsal SITUATION
 target/debug/campaign-table --rehearsal SITUATION --seat SEAT --hand-over SEAT=claude ...
 ```
 
-In either form, preparation checks the situation against the archive and records the SHA-256 of both privately. It reads the archive whole to identify it, but leaves the documents of its `gm` folder unpacked, and no seat is given any of them. The rehearsal plays only the archive copy and the situation file it was prepared from; without the archive, the rehearsal does not start and the original scene still plays. Each PC's controller is given, before its first decision and after every hand-over, the common history the situation names and, from that PC's own dossier, its quick guide, sheet, relationships, voice direction and chosen speech samples, marked as illustrations rather than events. It can read more of its own dossier, never another PC's. The GM is given the common history and the situation's preparation. The rehearsal keeps its own history, apart from the original scene's, and a store keeps the history of one preparation alone: the runbook gives each run a store of its own.
+In either form, preparation checks the situation against the archive and records the SHA-256 of both privately. It reads the archive whole to identify it, but leaves the documents of its `gm` folder unpacked, and no seat is given any of them. The rehearsal plays only the archive copy and the situation file it was prepared from; without the archive, the rehearsal does not start and the original scene still plays. Each PC's controller is given, before its first decision and after every hand-over, the common history the situation names and, from that PC's own dossier, its quick guide, sheet, relationships, voice direction and chosen speech samples, marked as illustrations rather than events. It can read more of its own dossier, never another PC's. The GM is given the common history and the situation's preparation.
 
-`campaign-seat --inspect` on a rehearsal seat's launch file also looks, word for word, for each passage of another PC's dossier and of the archive's `gm` folder in what the seat was told: each heading, paragraph, quotation, list or code block of eight words or more, its words in the archive's order whatever their case, punctuation or line breaks, and, in a passage not found whole, each sentence and list item of eight words or more.
+In free play's form the situation can also say what each PC senses beyond the ordinary, or short of it, such as seeing in the dark. The GM's seat alone is given that, to judge what each of them perceives, and is told where nothing is written. The session that prepares a sitting writes it from your dossiers, and you read and correct it beforehand. Preparation says for how many PCs it is written and quotes none of it.
+
+The rehearsal keeps its own history, apart from the original scene's, and a store keeps the history of one preparation alone: the runbook gives each run a store of its own.
+
+On a rehearsal seat's launch file, `campaign-seat --inspect` also looks, word for word, for each passage of another PC's dossier and of the archive's `gm` folder in what the seat was told: each heading, paragraph, quotation, list or code block of eight words or more, its words in the archive's order whatever their case, punctuation or line breaks, and, in a passage not found whole, each sentence and list item of eight words or more. What the situation says that each PC senses counts as given to the GM's seat, in a dossier's own words too.
 
 A shorter passage, such as a heading, a label or a one-word reply, is too short to show where it came from, so it is not looked for, and the report says how many were not. A shorter sentence or list item, or part of a sentence such as a clause, is found only within its whole passage, and is not counted. A passage retold in other words is not found either.
 

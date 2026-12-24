@@ -16,7 +16,7 @@ mod agent_seat;
 use agent_seat::{AgentSeat, acts_of, panel_texts, rect, words_at};
 use bevy::color::{Color, ColorToPacked};
 use campaign_window::composer::{
-    ALONE, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, EVERYONE, PASS, PRIVATELY, QUESTION, SEND,
+    ALOUD, ANSWER, ASK, ATTEMPT, ATTEMPT_WORDS, BACK, HIDDEN_WORDS, PASS, QUESTION, SEND, WHISPER,
     WITHDRAW, WORDS,
 };
 use campaign_window::theme::Theme;
@@ -30,7 +30,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::free::{MILL, SEATED, acts, args, opens};
+use support::free::{
+    MILL, SEATED, YARD, acts, args, follows, goes, heard, hides, narration, opening, opens,
+    outcome, speech, told_in, told_to, unnoticed,
+};
 use support::holds;
 use support::play::{Agent, Owner};
 use unfolded_seat_client::Connection;
@@ -416,24 +419,32 @@ fn owner_says(owner: &mut Owner, beat: u64, line: &str) {
     owner.sees(&format!("Said in beat {beat}."));
 }
 
-/// The GM tells what follows `pc`'s attempt in `beat`.
-fn follows(gm: &mut Agent, beat: u64, pc: &str, parts: Value) {
-    acts(
-        gm,
-        "narrate_outcome",
-        json!({"beat": beat, "pc": pc, "parts": parts}),
+/// Put in `data` the program the console starts: the window, sitting an agent seat of `size` on
+/// `socket` in place of a display. It is given none: what it copies stays out of the desktop's
+/// clipboard.
+fn installs_window(data: &Path, socket: &Path, size: &str) -> PathBuf {
+    let program = data.join("window-program");
+    support::install_script(
+        &program,
+        &format!(
+            "#!/usr/bin/env bash\nexec env -u DISPLAY -u WAYLAND_DISPLAY '{}' \"$@\" \
+             --agent-seat --seat-size {size} --socket '{}'\n",
+            env!("CARGO_BIN_EXE_campaign-window"),
+            socket.display()
+        ),
     );
+    program
 }
 
 impl Moment {
     /// Beat 3 has finished and beat 4 is open, as the studies' moment has it, at Sallow
     /// Mill: in beat 3 the GM narrated and Odile Fenn spoke in the GM's voice; Ilse asked
-    /// the GM a question and was answered; Maren spoke and passed; Garrow spoke privately
+    /// the GM a question and was answered; Maren spoke and passed; Garrow whispered
     /// to Ilse and declared an attempt; Ilse spoke aloud and declared an attempt, the GM
     /// called a check on it, the table rolled, and the GM told what followed. In beat 4 the
     /// GM has spoken and Maren has had her say; the table waits for Garrow's and Ilse's.
-    /// Beat 2 holds what the studies do not: a clarification and its answer, a check
-    /// withdrawn and another PC's outcome.
+    /// Beat 2 holds what the studies do not: a clarification of Ilse's attempt and its
+    /// answer, a check at which she withdraws it, and another PC's outcome.
     fn studies_moment(owner: &mut Owner, gm: &mut Agent, garrow: &mut Agent, maren: &mut Agent) {
         // Beat 1: everyone passes.
         opens(gm, 1, "Rain drums on the yard of Sallow Mill.");
@@ -441,8 +452,8 @@ impl Moment {
         says(maren, 1, json!({"pass": true}));
         owner_says(owner, 1, "/pass");
 
-        // Beat 2: Maren's attempt is resolved; the GM asks Garrow about his, calls a
-        // check on it, and Garrow withdraws it.
+        // Beat 2: Maren's attempt is resolved; the GM asks Ilse about hers, calls a check
+        // on it, and Ilse withdraws it.
         opens(
             gm,
             2,
@@ -453,45 +464,49 @@ impl Moment {
             2,
             json!({"attempt": "Climbs the ladder to the loft to look over the yard."}),
         );
-        says(
-            garrow,
+        says(garrow, 2, json!({"pass": true}));
+        owner_says(
+            owner,
             2,
-            json!({"words": "Someone has barred this from inside.",
-                   "attempt": "Puts his shoulder to the barred door."}),
+            "Someone has barred this from inside. /attempt Puts her shoulder to the barred door.",
         );
-        owner_says(owner, 2, "/pass");
         follows(
             gm,
             2,
             "Maren Esk",
-            json!([{"words": "From the loft Maren sees one lamp lit, in the miller\u{2019}s house."}]),
+            "From the loft Maren sees one lamp lit, in the miller\u{2019}s house.",
         );
         acts(
             gm,
             "ask_about_attempt",
-            json!({"beat": 2, "pc": "Garrow Teague", "words": "Do you mean to break it, or only to test it?"}),
+            json!({"beat": 2, "pc": "Ilse Varrow", "words": "Do you mean to break it, or only to test it?"}),
         );
-        acts(
-            garrow,
-            "answer_gm",
-            json!({"beat": 2, "words": "Only to test it; I do not want the house woken."}),
-        );
+        owner.sees("Needs your response: Answer the GM about your attempt in beat 2");
+        owner.types("/answer Only to test it; I do not want the house woken.");
+        owner.sees("Your answer is recorded with your attempt in beat 2.");
         acts(
             gm,
             "call_check",
-            json!({"beat": 2, "pc": "Garrow Teague", "difficulty": "unlikely",
+            json!({"beat": 2, "pc": "Ilse Varrow", "difficulty": "unlikely",
                    "risk": "The bar splits loudly and wakes the house."}),
         );
-        acts(garrow, "withdraw_attempt", json!({"beat": 2}));
+        owner.sees("Needs your response: Roll the dice for your attempt in beat 2");
+        owner.types("/withdraw");
+        owner.sees("You withdrew your attempt in beat 2.");
 
         // Beat 3: the studies' first beat.
         acts(
             gm,
             "open_beat",
-            json!({"beat": 3, "parts": [
-                {"words": "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; her sleeve is wet to the elbow."},
-                {"words": "Whatever you want, it can wait for daylight.", "speaker": "Odile Fenn"},
-            ]}),
+            opening(
+                3,
+                &[
+                    narration(
+                        "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; her sleeve is wet to the elbow.",
+                    ),
+                    speech("Odile Fenn", "Whatever you want, it can wait for daylight."),
+                ],
+            ),
         );
         owner.sees("Needs your response: Your say in beat 3");
         owner.types("/ask Is her sleeve wet from the rain, or from the race?");
@@ -523,7 +538,7 @@ impl Moment {
             gm,
             3,
             "Garrow Teague",
-            json!([{"words": "Behind her, the great wheel turns though the sluice should be shut."}]),
+            "Behind her, the great wheel turns though the sluice should be shut.",
         );
         acts(
             gm,
@@ -534,14 +549,17 @@ impl Moment {
         owner.sees("Needs your response: Roll the dice for your attempt in beat 3");
         owner.types("/roll");
         owner.sees("the GM tells what follows.");
-        follows(
+        acts(
             gm,
-            3,
-            "Ilse Varrow",
-            json!([
-                {"words": "She answers too quickly, and her eyes go to the wheel and back."},
-                {"words": "No one. My brother sleeps like the dead.", "speaker": "Odile Fenn"},
-            ]),
+            "narrate_outcome",
+            outcome(
+                3,
+                "Ilse Varrow",
+                &[
+                    narration("She answers too quickly, and her eyes go to the wheel and back."),
+                    speech("Odile Fenn", "No one. My brother sleeps like the dead."),
+                ],
+            ),
         );
 
         // Beat 4: the GM has spoken and Maren has had her say.
@@ -605,18 +623,7 @@ impl Moment {
         let folder = tempfile::Builder::new().prefix("cw-").tempdir().unwrap();
         let data = folder.path();
         let socket = data.join("window.sock");
-        let program = data.join("window-program");
-        // The program the console starts: the window, sitting an agent seat in place of
-        // a display. It is given none: what it copies stays out of the desktop's clipboard.
-        support::install_script(
-            &program,
-            &format!(
-                "#!/usr/bin/env bash\nexec env -u DISPLAY -u WAYLAND_DISPLAY '{}' \"$@\" \
-                 --agent-seat --seat-size {size} --socket '{}'\n",
-                env!("CARGO_BIN_EXE_campaign-window"),
-                socket.display()
-            ),
-        );
+        let program = installs_window(data, &socket, size);
         let mut owner = Owner::launch_with(
             data,
             &args(SEATED),
@@ -703,36 +710,32 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
         [
             "-- Beat 1 --",
             "The GM (hexagon): narration",
-            "Garrow Teague (rounded square): pass",
-            "Maren Esk (triangle): pass",
-            "Ilse Varrow (circle): pass",
+            "Ilse Varrow (circle): pass, private",
             "-- Beat 2 --",
             "The GM (hexagon): narration",
             "Maren Esk (triangle): attempt",
-            "Garrow Teague (rounded square): words",
-            "Garrow Teague (rounded square): attempt",
-            "Ilse Varrow (circle): pass",
+            "Ilse Varrow (circle): words",
+            "Ilse Varrow (circle): attempt",
             "The GM (hexagon): outcome",
             "The GM (hexagon): narration",
-            "The GM (hexagon): clarification",
-            "Garrow Teague (rounded square): clarified",
-            "The GM (hexagon): check",
-            "Garrow Teague (rounded square): withdrawal",
+            "The GM (hexagon): clarification, private",
+            "Ilse Varrow (circle): clarified, private",
+            "The GM (hexagon): check, private",
+            "Ilse Varrow (circle): withdrawal, private",
             "-- Beat 3 --",
             "The GM (hexagon): narration",
             "Odile Fenn (diamond): speech",
-            "Ilse Varrow (circle): question",
-            "The GM (hexagon): answer",
+            "Ilse Varrow (circle): question, private",
+            "The GM (hexagon): answer, private",
             "Maren Esk (triangle): words",
-            "Maren Esk (triangle): pass",
-            "Garrow Teague (rounded square): words, private",
+            "Garrow Teague (rounded square): whisper, private",
             "Garrow Teague (rounded square): attempt",
             "Ilse Varrow (circle): words",
             "Ilse Varrow (circle): attempt",
             "The GM (hexagon): outcome",
             "The GM (hexagon): narration",
-            "The GM (hexagon): check",
-            "Ilse Varrow (circle): roll",
+            "The GM (hexagon): check, private",
+            "Ilse Varrow (circle): roll, private",
             "The GM (hexagon): outcome",
             "The GM (hexagon): narration",
             "Odile Fenn (diamond): speech",
@@ -741,15 +744,17 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
             "Maren Esk (triangle): words",
             "Maren Esk (triangle): attempt",
         ],
-        "Each entry has its speaker's shape and name, and its kind"
+        "Each entry has its speaker's shape and name, and its kind, and what passes between \
+         another player and the GM is not among them"
     );
     // Words only some seats see name who sees them.
     let private = report["stream"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| !item["sees"].is_null())
+        .find(|item| item["kind"] == "whisper")
         .unwrap();
+    assert_eq!(private["words"], "whispers to you");
     assert_eq!(private["sees"], json!(["you", "Garrow Teague", "the GM"]));
     assert_eq!(
         private["text"],
@@ -784,31 +789,293 @@ fn the_window_shows_each_kind_of_entry_with_its_speaker_and_new_entries_as_they_
         .seat
         .captures(&moment.picture("the-studies-moment-1280x720.png"));
 
-    // A new entry appears as it arrives: Maren asks the GM a question, and it is answered.
-    acts(
-        &mut moment.maren,
-        "ask_gm",
-        json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
+    // A new entry appears as it arrives: Garrow has his say.
+    says(
+        &mut moment.garrow,
+        4,
+        json!({"words": "There is a hoist door on the yard side.", "pass": true}),
     );
-    moment.seat.until("Maren's question", |response| {
+    let said = moment.seat.until("Garrow's say", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Maren Esk (triangle): question")
+            == Some("Garrow Teague (rounded square): words")
     });
-    acts(
-        &mut moment.gm,
-        "answer_question",
-        json!({"question": 2, "kind": "can_tell", "words": "There is a hoist door on the yard side, shut."}),
-    );
-    let answered = moment.seat.until("the GM's answer to Maren", |response| {
-        entries(&response["observation"]).last().map(String::as_str)
-            == Some("The GM (hexagon): answer")
-    });
-    assert_eq!(answered["table"]["follows_newest"], true);
-    let _ = &mut moment.garrow;
+    assert_eq!(said["table"]["follows_newest"], true);
 }
 
 #[test]
-fn another_characters_question_for_the_gm_alone_is_in_neither_the_report_nor_the_picture() {
+fn a_whisper_between_two_companions_shows_who_whispers_to_whom_and_none_of_the_words() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::rebuilt("1280x720");
+    let whisper = json!({"words": "Teodric knows my face.", "to": "Maren Esk",
+        "attempt": "Pulls his hood up."});
+    says(&mut moment.garrow, 4, whisper);
+    let seen = moment.seat.until("Garrow's say", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Garrow Teague (rounded square): attempt")
+    });
+    let report = &seen["observation"];
+    let entry = by_entry(report).len() - 2;
+    let whispers = &by_entry(report)[entry];
+    assert_eq!(whispers["speaker"], "Garrow Teague");
+    assert_eq!(whispers["kind"], "whispering");
+    assert_eq!(whispers["words"], "whispers to Maren Esk");
+    let told = "They whisper together. You can\u{2019}t make out the words.";
+    assert_eq!(whispers["text"], told);
+    assert_eq!(
+        whispers["sees"],
+        Value::Null,
+        "It is no secret of the owner's"
+    );
+    // The GM hears the words, and nothing the window holds does.
+    assert!(context(&mut moment.gm).contains("Teodric knows my face."));
+    for item in report["stream"].as_array().unwrap() {
+        for field in ["text", "words"] {
+            let shown = item[field].as_str().unwrap_or_default();
+            assert!(!shown.contains("knows my face"), "{item:#}");
+        }
+    }
+    moment
+        .seat
+        .captures(&moment.picture("a-whisper-beside-you-1280x720.png"));
+
+    let kept = moment.seat.keeps(entry);
+    let note = notes(&kept).last().unwrap().clone();
+    assert_eq!(note["label"], "Garrow Teague \u{b7} beat 4");
+    assert_eq!(note["text"], told);
+    assert_eq!(note["privately"], Value::Null, "{note:#}");
+    assert_eq!(note["signed"], "whispers to Maren", "{note:#}");
+}
+
+/// Every kind of entry that the characters' perspectives brought, and the owner's own hidden
+/// part, pass and question, each kept in the journal under its label and with words that can be
+/// picked and copied from it. The states no study draws are pictured in both themes at the
+/// studies' size: a passage for Ilse and one other, and her attempt with a hidden part alone.
+#[test]
+fn what_the_character_perceives_stands_in_the_conversation_and_the_journal_as_such_and_its_words_can_be_copied()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const BANK: &str = "Up the bank";
+    let mut moment = Moment::played("1280x3400", |owner, gm, garrow, maren| {
+        let parts = [
+            narration(MILL),
+            told_to(&["Ilse"], narration("The latch is wet, and warm.")),
+        ];
+        acts(gm, "open_beat", opening(1, &parts));
+        says(
+            garrow,
+            1,
+            json!({"words": "Watch both her hands.", "to": "Ilse Varrow",
+                   "attempt": "Steps past the lamp."}),
+        );
+        says(
+            maren,
+            1,
+            json!({"words": "Teodric knows my face.", "to": "Garrow Teague",
+                   "attempt": "Pulls her hood up."}),
+        );
+        owner_says(
+            owner,
+            1,
+            "Who else is awake? /attempt Holds her eye all the while. /hidden Keeps a hand on \
+             the silver.",
+        );
+        // A loss told to Ilse by name is no part of what follows Garrow's attempt.
+        let parts = [
+            narration("The lamp swings on its hook."),
+            told_to(&["Ilse"], narration("Your belt hangs lighter now.")),
+            narration("Odile does not turn round."),
+        ];
+        acts(gm, "narrate_outcome", outcome(1, "Garrow Teague", &parts));
+        follows(gm, 1, "Maren Esk", "The hood drips.");
+        follows(gm, 1, "Ilse Varrow", "She looks away first.");
+
+        let parts = [goes(&["Garrow"], BANK), narration("Garrow goes to listen.")];
+        acts(gm, "open_beat", opening(2, &parts));
+        says(
+            garrow,
+            2,
+            json!({"words": "Riders! Two of them!", "pass": true}),
+        );
+        says(maren, 2, json!({"pass": true}));
+        owner.sees("Needs your response: Your say in beat 2");
+        owner.types("/ask Is there another door?");
+        owner.sees("Asked the GM");
+        acts(
+            gm,
+            "answer_question",
+            json!({"question": 1, "kind": "can_tell", "words": "One, on the yard side."}),
+        );
+        owner_says(owner, 2, "I heard nothing yet. /pass");
+
+        let parts = [
+            heard(
+                "up the bank",
+                told_in(YARD, speech("Garrow", "Riders! Two of them!")),
+            ),
+            heard(
+                "the road",
+                told_in(YARD, narration("Hooves, on wet stone.")),
+            ),
+            goes(&["Garrow"], YARD),
+            narration("Garrow comes back at a run."),
+            told_to(
+                &["Ilse", "Maren"],
+                narration("There is fresh mud on his knees."),
+            ),
+        ];
+        acts(gm, "open_beat", opening(3, &parts));
+        owner_says(owner, 3, "/hidden Turns the key behind her back.");
+    });
+    let shown = moment.seat.until("Ilse's last say", |response| {
+        let last = last_entry(&response["observation"]);
+        last["kind"] == "hidden" && last["text"] == "Turns the key behind her back."
+    });
+    let stream = by_entry(&shown["observation"]);
+    let null = Value::Null;
+    // Each entry's words, what the conversation says of them, and the journal's label after who
+    // said them and when: whom they were private with, and where they came from.
+    let label = |private: &str| (json!(private), null.clone());
+    let signed = |words: &str| (null.clone(), json!(words));
+    let to_you = "Only you notice this";
+    let two = "Only you and Maren Esk notice this";
+    for (text, stands, (privately, sign)) in [
+        (
+            "The latch is wet, and warm.",
+            json!(["The GM", "narrates, to you", to_you, null]),
+            label("only you notice this"),
+        ),
+        (
+            "\u{201c}Watch both her hands.\u{201d}",
+            json!([
+                "Garrow Teague",
+                "whispers to you",
+                "Only you hear this",
+                null
+            ]),
+            label("whispered to you"),
+        ),
+        (
+            "They whisper together. You can\u{2019}t make out the words.",
+            json!(["Maren Esk", "whispers to Garrow", null, "whisper"]),
+            signed("whispers to Garrow"),
+        ),
+        (
+            "Keeps a hand on the silver.",
+            json!(["Ilse Varrow", "you", "Only the GM is told", null]),
+            label("only the GM is told"),
+        ),
+        (
+            "Your belt hangs lighter now.",
+            json!(["The GM", "narrates, to you", to_you, null]),
+            label("only you notice this"),
+        ),
+        (
+            "\u{201c}Is there another door?\u{201d}",
+            json!([
+                "Ilse asks the GM",
+                "a question, not a say",
+                "Between you and the GM",
+                null
+            ]),
+            label("between you and the GM"),
+        ),
+        (
+            "One, on the yard side.",
+            json!(["The GM", "answers you", "Between you and the GM", null]),
+            label("between you and the GM"),
+        ),
+        (
+            "\u{201c}Riders! Two of them!\u{201d}",
+            json!(["Garrow Teague", "heard from up the bank", null, "heard"]),
+            signed("heard from up the bank"),
+        ),
+        (
+            "Hooves, on wet stone.",
+            json!(["The GM", "you hear, from the road", null, "heard"]),
+            signed("you hear, from the road"),
+        ),
+        (
+            "There is fresh mud on his knees.",
+            json!(["The GM", "narrates, to you", two, null]),
+            label("only you and Maren Esk notice this"),
+        ),
+        (
+            "Turns the key behind her back.",
+            json!([
+                "Ilse Varrow",
+                "you",
+                "Attempts \u{b7} only the GM is told",
+                null
+            ]),
+            label("only the GM is told"),
+        ),
+    ] {
+        let index = stream
+            .iter()
+            .position(|item| item["text"] == text)
+            .unwrap_or_else(|| panic!("No {text:?} in {stream:#?}"));
+        let found = &stream[index]["stands"];
+        let found = ["name", "under", "frame", "sign"].map(|part| &found[part]);
+        assert_eq!(json!(found), stands, "{text}");
+        let kept = moment.seat.keeps(index);
+        let note = notes(&kept).last().unwrap().clone();
+        assert_eq!(note["text"], text, "{note:#}");
+        assert_eq!(note["privately"], privately, "{note:#}");
+        assert_eq!(note["signed"], sign, "{note:#}");
+        // Words of it are picked with the pointer, and copied as they were said.
+        moment.seat.selects_words(index);
+        let copied = moment.seat.presses_in_composer("selection:copy");
+        let words: Vec<&str> = text.split(' ').take(3).collect();
+        assert_eq!(
+            selection(&copied)["copied"]["words"],
+            words.join(" "),
+            "{text}"
+        );
+        moment.seat.keys("Escape");
+    }
+    // Ilse's pass has no words of its own.
+    let pass = stream.iter().position(|item| item["kind"] == "pass");
+    let kept = moment.seat.keeps(pass.expect("Ilse's pass"));
+    let note = notes(&kept).last().unwrap().clone();
+    assert_eq!(note["text"], "Passes");
+    assert_eq!(note["privately"], "only the GM is told");
+    // What was told to Ilse alone is told apart from what follows Garrow's attempt, which then
+    // goes on under its mark.
+    let above = |text: &str| {
+        let item = stream.iter().find(|item| item["text"] == text);
+        item.unwrap()["stands"]["above"].clone()
+    };
+    assert_eq!(above("The lamp swings on its hook."), null);
+    assert_eq!(above("Your belt hangs lighter now."), "a break");
+    assert_eq!(
+        above("Odile does not turn round."),
+        "What follows Garrow Teague\u{2019}s attempt"
+    );
+    // The words kept last have landed in the journal.
+    moment.seat.advances(45);
+    in_both_themes(&moment.seat, &moment.pictures, "every-new-entry");
+
+    moment.seat.closes(&mut moment.owner);
+    installs_window(&moment.data, &moment.socket, "3072x1728");
+    let seat = Seat::opened(&mut moment.owner, &moment.data, &moment.socket);
+    to_the_newest(&seat);
+    let name = "for-you-and-one-other-and-a-hidden-part-alone";
+    in_both_themes(&seat, &moment.pictures, name);
+}
+
+/// The stream of a report, and what the composer and the waiting line say.
+fn beside_the_rail(response: &Value) -> Value {
+    let report = &response["observation"];
+    json!([report["stream"], report["composer"], report["waiting"]])
+}
+
+#[test]
+fn what_passes_between_another_player_and_the_gm_is_in_neither_the_report_nor_the_picture_and_opens_no_tray()
+ {
     let _one = ONE_WINDOW
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -819,13 +1086,13 @@ fn another_characters_question_for_the_gm_alone_is_in_neither_the_report_nor_the
     });
     let pictured = moment
         .seat
-        .captures(&moment.picture("before-the-question-alone.png"));
+        .captures(&moment.picture("before-the-question.png"));
 
-    // Garrow asks the GM alone, and the GM answers him alone.
+    // Garrow asks the GM, and the GM answers him.
     acts(
         &mut moment.garrow,
         "ask_gm",
-        json!({"beat": 4, "words": "Does Odile carry a knife?", "alone": true}),
+        json!({"beat": 4, "words": "Does Odile carry a knife?"}),
     );
     acts(
         &mut moment.gm,
@@ -837,37 +1104,342 @@ fn another_characters_question_for_the_gm_alone_is_in_neither_the_report_nor_the
     let after = moment.seat.until("what the table told it", |_| true);
     assert_eq!(
         after["observation"], before["observation"],
-        "Garrow's question for the GM alone is not in the window's report"
+        "Garrow's question is not in the window's report"
     );
     assert!(
         moment
             .seat
-            .captures(&moment.picture("after-the-question-alone.png"))
+            .captures(&moment.picture("after-the-question.png"))
             == pictured,
-        "Garrow's question for the GM alone is not in the window's picture"
+        "Garrow's question is not in the window's picture"
     );
 
-    // The control: Garrow asks the GM a question everyone sees, the same way.
-    acts(
-        &mut moment.garrow,
-        "ask_gm",
-        json!({"beat": 4, "words": "Does Odile carry a knife, that we can all see?"}),
-    );
+    // Garrow passes, which the stream does not tell, and Ilse attempts something: the GM
+    // resolves Maren's attempt first.
+    let stream = after["observation"]["stream"].clone();
+    says(&mut moment.garrow, 4, json!({"pass": true}));
     std::thread::sleep(Duration::from_millis(500));
-    let asked = moment.seat.until("what the table told it", |_| true);
+    let passed = moment.seat.until("what the table told it", |_| true);
     assert_eq!(
-        entries(&asked["observation"]).last().map(String::as_str),
-        Some("Garrow Teague (rounded square): question"),
-        "A question everyone sees reaches the report"
+        passed["observation"]["stream"], stream,
+        "Garrow's pass is not in the window's conversation"
     );
+    moment.seat.presses_in_composer(ATTEMPT);
+    moment
+        .seat
+        .types(ATTEMPT_WORDS, "Listens at the foot of the stair.");
+    moment.seat.activates(SEND);
+    let had = moment.seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    let pictured = moment
+        .seat
+        .captures(&moment.picture("before-maren-s-check.png"));
+
+    // The GM asks Maren about her attempt, she answers, the GM calls a check and she rolls:
+    // the window stays as it was at each step.
+    let of = |more: Value| {
+        let mut arguments = json!({"beat": 4, "pc": "Maren Esk"});
+        for (name, value) in more.as_object().unwrap() {
+            arguments[name] = value.clone();
+        }
+        arguments
+    };
+    let asked = of(json!({"words": "Between them, or on the stair itself?"}));
+    let check = of(json!({"difficulty": "likely", "risk": "Odile shoves past you."}));
+    for (seat, tool, arguments) in [
+        ("gm", "ask_about_attempt", asked),
+        (
+            "maren",
+            "answer_gm",
+            json!({"beat": 4, "words": "On the lowest step."}),
+        ),
+        ("gm", "call_check", check),
+        ("maren", "roll_dice", json!({"beat": 4})),
+    ] {
+        let agent = match seat {
+            "gm" => &mut moment.gm,
+            _ => &mut moment.maren,
+        };
+        acts(agent, tool, arguments);
+        std::thread::sleep(Duration::from_millis(500));
+        let after = moment.seat.until("what the table told it", |_| true);
+        assert_eq!(
+            after["observation"], had["observation"],
+            "Maren's {tool} is in the window's report"
+        );
+    }
     assert!(
         moment
             .seat
-            .captures(&moment.picture("after-a-question-for-everyone.png"))
-            != pictured,
-        "A question everyone sees changes the picture"
+            .captures(&moment.picture("after-maren-s-roll.png"))
+            == pictured,
+        "Maren's check or roll is in the window's picture"
     );
-    let _ = (&mut moment.owner, &mut moment.maren);
+
+    // The control: the GM tells what follows Maren's attempt, the same way.
+    follows(
+        &mut moment.gm,
+        4,
+        "Maren Esk",
+        "Odile stops short of the stair.",
+    );
+    let told = moment
+        .seat
+        .until("what follows Maren's attempt", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
+                == Some("The GM (hexagon): narration")
+        });
+    assert_ne!(told["observation"]["stream"], had["observation"]["stream"]);
+    assert!(
+        moment
+            .seat
+            .captures(&moment.picture("after-maren-s-outcome.png"))
+            != pictured,
+        "What everyone is told changes the picture"
+    );
+}
+
+#[test]
+fn what_the_owner_alone_notices_and_what_is_heard_from_elsewhere_are_marked_as_such() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        let bank = "On the bank";
+        let parts = [
+            goes(&["Ilse", "Maren"], YARD),
+            goes(&["Garrow"], bank),
+            narration(MILL),
+            told_in(bank, narration("Reeds.")),
+            told_to(&["Ilse"], narration("The mule limps.")),
+            told_to(&["Ilse", "Maren"], narration("It is cold.")),
+        ];
+        acts(gm, "open_beat", opening(1, &parts));
+        says(
+            garrow,
+            1,
+            json!({"words": "Riders! Two of them.", "pass": true}),
+        );
+        says(maren, 1, json!({"pass": true}));
+        owner_says(owner, 1, "/pass");
+        let parts = [
+            heard("up the bank", told_in(YARD, speech("Garrow", "riders"))),
+            heard("the road", told_in(YARD, narration("Hooves."))),
+            heard("the road", told_in(YARD, speech("Odile Fenn", "Who goes?"))),
+            heard("the mill", told_to(&["Ilse"], narration("A board creaks."))),
+        ];
+        acts(gm, "open_beat", opening(2, &parts));
+    });
+    let response = moment.seat.until("what the GM told last", |response| {
+        response["observation"]["stream"]
+            .as_array()
+            .and_then(|stream| stream.last())
+            .is_some_and(|item| item["text"] == "A board creaks.")
+    });
+    let shown: Vec<Value> = response["observation"]["stream"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "narration" || item["kind"] == "speech")
+        .map(|item| {
+            json!([
+                item["speaker"],
+                item["shape"],
+                item["words"],
+                item["label"],
+                item["text"]
+            ])
+        })
+        .collect();
+    let alone = "Only you notice this";
+    let gm = "The GM";
+    assert_eq!(
+        json!(shown),
+        json!([
+            [gm, "hexagon", "narrates", null, MILL],
+            [gm, "hexagon", "narrates, to you", alone, "The mule limps."],
+            [gm, "hexagon", "narrates", null, "It is cold."],
+            [
+                "Garrow Teague",
+                "rounded square",
+                "heard from up the bank",
+                null,
+                "\u{201c}Riders!\u{201d}"
+            ],
+            [gm, "hexagon", "you hear, from the road", null, "Hooves."],
+            [
+                "Odile Fenn",
+                "diamond",
+                "heard from the road, voiced by the GM",
+                null,
+                "\u{201c}Who goes?\u{201d}"
+            ],
+            [
+                gm,
+                "hexagon",
+                "you hear, from the mill",
+                alone,
+                "A board creaks."
+            ],
+        ])
+    );
+    moment
+        .seat
+        .captures(&moment.picture("noticed-and-heard-1280x720.png"));
+}
+
+#[test]
+fn a_companion_s_withdrawal_shows_nothing_and_the_owner_s_own_clarification_and_check_still_open() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        opens(gm, 1, MILL);
+        says(garrow, 1, json!({"attempt": "Tries the barred door."}));
+        says(maren, 1, json!({"pass": true}));
+        owner_says(
+            owner,
+            1,
+            &format!("Mistress Fenn, who else is awake? /attempt {HER_ATTEMPT}"),
+        );
+    });
+    let seat = &moment.seat;
+    let before = seat.until("Ilse's attempt", |response| {
+        response["observation"]["composer"]["form"] == "had"
+            && entries(&response["observation"]).last().map(String::as_str)
+                == Some("Ilse Varrow (circle): attempt")
+    });
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Garrow Teague", "words": "Break it, or ease it?"}),
+    );
+    acts(&mut moment.garrow, "withdraw_attempt", json!({"beat": 1}));
+    std::thread::sleep(Duration::from_millis(500));
+    let after = seat.until("what the table told it", |_| true);
+    assert_eq!(beside_the_rail(&after), beside_the_rail(&before));
+    assert_eq!(after["observation"], before["observation"]);
+
+    // Ilse's own attempt is in hand: the GM's clarification of it takes the composer, the
+    // check on it opens the tray, and the window waits for her, not for Garrow.
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Ilse Varrow", "words": "From where do you watch her?"}),
+    );
+    let asked = seat.until("the GM's clarification", |response| {
+        response["observation"]["composer"]["form"] == "clarification"
+    });
+    assert_eq!(
+        asked["observation"]["waiting"],
+        json!(["Waiting for Ilse Varrow to answer the GM\u{2019}s question about the attempt."])
+    );
+    seat.types(ANSWER, "From the door.");
+    seat.activates(SEND);
+    seat.until("her answer", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): clarified, private")
+    });
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+    );
+    let called = seat.until("the tray waiting for Ilse", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
+    });
+    assert_eq!(
+        tray(&called["observation"], "Ilse Varrow")["controls"],
+        json!(["Roll the dice", "Withdraw"])
+    );
+    assert_eq!(
+        called["observation"]["waiting"],
+        json!(["Waiting for Ilse Varrow to roll the dice or withdraw the attempt."])
+    );
+    let _ = &mut moment.owner;
+}
+
+#[test]
+fn the_window_shows_the_owner_the_hidden_part_of_their_own_attempt_wherever_it_shows_the_attempt() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The console takes both parts, and the window shows them.
+    let hidden = "Keeps a hand on the silver.";
+    let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
+        opens(gm, 1, MILL);
+        says(garrow, 1, json!({"hidden": "Palms the key."}));
+        says(maren, 1, json!({"pass": true}));
+        let say = format!("Who else is awake? /attempt {HER_ATTEMPT} /hidden {hidden}");
+        owner_says(owner, 1, &say);
+    });
+    let seat = &moment.seat;
+    let said = seat.until("Ilse's say", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    // Garrow's hidden part, like a pass, is nowhere in it.
+    assert_eq!(
+        entries(&said["observation"])[2..],
+        [
+            "Ilse Varrow (circle): words",
+            "Ilse Varrow (circle): attempt",
+            "Ilse Varrow (circle): hidden, private",
+        ]
+    );
+    let own = last_entry(&said["observation"]);
+    assert_eq!(own["label"], "The hidden part of the attempt");
+    assert_eq!(own["text"], hidden);
+    assert_eq!(own["sees"], json!(["you", "the GM"]));
+    seat.captures(&moment.picture("your-hidden-part-1280x720.png"));
+    seat.looks("theme-light");
+    seat.captures(&moment.picture("your-hidden-part-light-1280x720.png"));
+    seat.looks("theme-dark");
+
+    // What the GM asks of the attempt, its check and its withdrawal show both parts.
+    let whole = format!("{HER_ATTEMPT} (hidden part: {hidden})");
+    acts(
+        &mut moment.gm,
+        "narrate_outcome",
+        outcome(
+            1,
+            "Garrow Teague",
+            &[told_to(&["Garrow"], narration("It is cold."))],
+        ),
+    );
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Ilse Varrow", "words": "Which hand?"}),
+    );
+    let asked = seat.until("the GM's clarification", |response| {
+        response["observation"]["composer"]["form"] == "clarification"
+    });
+    assert_eq!(asked["observation"]["composer"]["attempt"], whole);
+    seat.types(ANSWER, "The left.");
+    seat.activates(SEND);
+    seat.until("her answer", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): clarified, private")
+    });
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+    );
+    let called = seat.until("the tray waiting for Ilse", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
+    });
+    assert_eq!(
+        tray(&called["observation"], "Ilse Varrow")["attempt"],
+        whole
+    );
+    seat.activates(campaign_window::tray::WITHDRAW);
+    let withdrawn = seat.until("the withdrawal", |response| {
+        last_entry(&response["observation"])["kind"] == "withdrawal"
+    });
+    assert_eq!(last_entry(&withdrawn["observation"])["text"], whole);
+    let _ = &mut moment.owner;
 }
 
 #[test]
@@ -921,9 +1493,10 @@ fn the_waiting_words_name_characters_and_the_gm_and_are_the_same_whoever_holds_t
     seat.closes(&mut owner);
     owner_says(&mut owner, 4, "/pass");
     let seat = Seat::opened(&mut owner, &data, &socket);
-    let gm_waited = json!(["Waiting for the GM to resolve Maren Esk\u{2019}s attempt."]);
+    // From the say on, the window waits for the others and names none of them.
+    let others = json!(["Waiting for the others."]);
     let gm_held = seat.until("the GM awaited", |response| {
-        response["observation"]["waiting"] == gm_waited
+        response["observation"]["waiting"] == others
     });
     let pictured = seat.captures(&picture("the-gm-held-by-a-session.png"));
     support::free::ends(gm);
@@ -997,6 +1570,522 @@ fn inside(inner: [f64; 4], outer: [f64; 4]) -> bool {
         && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
 }
 
+/// The place under the scene's name and the rail's seats with their statuses, in `response`.
+fn where_everyone_is(response: &Value) -> Value {
+    let report = &response["observation"];
+    let rail = report["rail"].as_array().unwrap().iter();
+    let rail = rail.map(|card| json!([card["name"], card["status"]]));
+    json!([report["place"], rail.collect::<Vec<_>>()])
+}
+
+/// Take the reader to the newest entry.
+fn to_the_newest(seat: &Seat) {
+    if !seat.settled()["observation"]["below"].is_null() {
+        seat.presses("new-below");
+    }
+}
+
+/// Each beat's rule in `response`'s stream: its number, the place it names, and what stands
+/// under it when it opened with nothing new.
+fn rules(response: &Value) -> Vec<Value> {
+    let stream = response["observation"]["stream"].as_array().unwrap().iter();
+    stream
+        .filter(|item| !item["rule"].is_null())
+        .map(|item| json!([item["rule"], item["place"], item["quiet"]]))
+        .collect()
+}
+
+/// How the rail in the window's `picture`, drawn in `theme`, shows where everyone is: whether
+/// the place under the scene's name is written in the colour of what asks for the owner,
+/// whether a card has an outline or words in it, and whether Garrow's and Maren's tokens have
+/// their full colours. The rail is the window's top, 60 of the smallest window's 720 pixels
+/// high, and the cards leave its first quarter to the scene.
+fn drawn_in_the_rail(picture: &Path, theme: Theme) -> [bool; 4] {
+    let picture = image::open(picture)
+        .expect("The window's picture")
+        .to_rgb8();
+    let (rail, scene) = (picture.height() * 60 / 720, picture.width() / 4);
+    let holds = |from: u32, to: u32, colour: [u8; 3]| {
+        let pixels = picture.enumerate_pixels();
+        let within = pixels.filter(|(x, y, _)| *y < rail && (from..to).contains(x));
+        within.filter(|(_, _, pixel)| pixel.0 == colour).count() > 100
+    };
+    let token = |name: &str| {
+        let own = if theme == Theme::Light { "light/" } else { "" };
+        let art = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("art/{own}{name}.png"));
+        let token = image::open(art).unwrap().to_rgb8();
+        token.get_pixel(token.width() / 2, token.height() / 2).0
+    };
+    let (open, end) = (rgb(theme.palette().open), picture.width());
+    // In the dark theme Ilse's token has that colour too, so there her card always holds it.
+    [
+        holds(0, scene, open),
+        theme == Theme::Light && holds(scene, end, open),
+        holds(scene, end, token("token-second")),
+        holds(scene, end, token("token-third")),
+    ]
+}
+
+/// What the window says under the rule of a beat that opened with nothing new.
+const NOTHING_CHANGES: &str = "Nothing changes where you are.";
+
+/// The moments of `art/rounds/03-perspective`, rebuilt in the public scene, each in both themes
+/// at the studies' size and at the smallest window's: the party together in beat 4, apart in
+/// beat 6, and Ilse alone in beat 9.
+#[test]
+fn the_window_says_where_the_character_is_and_who_is_with_them_together_apart_and_alone() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const RACE: &str = "Down by the race";
+    const BARGE: &str = "On the barge";
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        mut gm,
+        mut garrow,
+        mut maren,
+        seat,
+        pictures,
+        _folder,
+        ..
+    } = Moment::rebuilt("3072x1728");
+    // Pictures of `name` at both sizes, once the seats stand as `stands` has them: what the
+    // window shows, the same at both. The window is closed after it.
+    let shows = |owner: &mut Owner, seat: Seat, name: &str, stands: Value| {
+        let shown = seat.until(name, |response| where_everyone_is(response) == stands);
+        to_the_newest(&seat);
+        in_both_themes(&seat, &pictures, name);
+        seat.closes(owner);
+        installs_window(&data, &socket, "1280x720");
+        let small = Seat::opened(owner, &data, &socket);
+        let shown_small = small.until(name, |response| where_everyone_is(response) == stands);
+        assert_eq!(rules(&shown_small), rules(&shown));
+        to_the_newest(&small);
+        in_both_themes(&small, &pictures, name);
+        small.closes(owner);
+        installs_window(&data, &socket, "3072x1728");
+        shown
+    };
+    // The place, whether a card asks for the owner, which only the light theme tells, and
+    // whether Garrow and Maren stand out, as each theme's picture of `name` draws them.
+    let drawn = |name: &str| {
+        [Theme::Dark, Theme::Light].map(|theme| {
+            let picture = pictures.join(format!("{name}-{}-3072x1728.png", theme.name()));
+            drawn_in_the_rail(&picture, theme)
+        })
+    };
+    let had = "has had their say";
+
+    // Beat 4: everyone is in the yard, and Garrow whispers to Maren.
+    says(
+        &mut garrow,
+        4,
+        json!({"words": "If I am not back, do not wait.", "to": "Maren Esk",
+               "attempt": "Leaves the yard and goes down to the race, toward the sound."}),
+    );
+    let stands = json!([
+        YARD,
+        [
+            ["The GM", "opened beat 4"],
+            ["Ilse Varrow", "say owed"],
+            ["Garrow Teague", had],
+            ["Maren Esk", had]
+        ]
+    ]);
+    let shown = shows(&mut owner, seat, "together", stands);
+    let quiet = Value::Null;
+    assert_eq!(
+        rules(&shown),
+        (1..=4)
+            .map(|beat| json!([format!("Beat {beat}"), YARD, quiet]))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        drawn("together"),
+        [[true, false, true, true], [true, true, true, true]]
+    );
+
+    // Garrow leaves in beat 4's outcome. In beat 5 Ilse keeps part of her attempt to the GM.
+    owner_says(
+        &mut owner,
+        4,
+        "Whose weight is that, mistress? /attempt Lights the lamp again.",
+    );
+    follows(&mut gm, 4, "Maren Esk", "Odile stops short of the stair.");
+    let leaves = [
+        narration("Garrow goes down toward the race. Ten paces, and the rain has him."),
+        goes(&["Garrow"], RACE),
+        told_in(RACE, narration("The water is loud, and a lamp is coming.")),
+    ];
+    acts(
+        &mut gm,
+        "narrate_outcome",
+        outcome(4, "Garrow Teague", &leaves),
+    );
+    follows(&mut gm, 4, "Ilse Varrow", "The wick takes.");
+    opens(&mut gm, 5, "The board above does not creak again.");
+    says(
+        &mut maren,
+        5,
+        json!({"words": "He should have taken the lantern.", "pass": true}),
+    );
+    says(
+        &mut garrow,
+        5,
+        json!({"words": "Riders! Two, with a lamp!", "pass": true}),
+    );
+    owner_says(
+        &mut owner,
+        5,
+        "Let him listen first. /attempt Turns the lamp on the stair. /hidden Keeps a hand on \
+         the silver.",
+    );
+    follows(
+        &mut gm,
+        5,
+        "Ilse Varrow",
+        "There are wet prints on the stair, going up. Odile sees you looking, and takes one \
+         step back along the wall.",
+    );
+    // Beat 6: Ilse alone notices something, and hears Garrow.
+    let parts = [
+        told_to(
+            &["Ilse"],
+            narration("There is a coil of new rope under her shawl, dry."),
+        ),
+        heard(
+            "down by the race",
+            told_in(YARD, speech("Garrow", "Riders! Two, with a lamp!")),
+        ),
+    ];
+    acts(&mut gm, "open_beat", opening(6, &parts));
+    says(
+        &mut maren,
+        6,
+        json!({"words": "You heard him.",
+               "attempt": "Turns the lantern down and steps off into the orchard."}),
+    );
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let stands = json!([
+        YARD,
+        [
+            ["The GM", "opened beat 6"],
+            ["Ilse Varrow", "say owed"],
+            ["Garrow Teague", "elsewhere"],
+            ["Maren Esk", had]
+        ]
+    ]);
+    let shown = shows(&mut owner, seat, "apart", stands);
+    assert_eq!(
+        rules(&shown)[4..],
+        [
+            json!(["Beat 5", YARD, quiet]),
+            json!(["Beat 6", YARD, quiet])
+        ]
+    );
+    assert_eq!(
+        drawn("apart"),
+        [[true, false, false, true], [true, true, false, true]],
+        "Garrow is faded"
+    );
+
+    // Maren leaves too, and Ilse goes onto the barge as beat 8 opens.
+    says(&mut garrow, 6, json!({"pass": true}));
+    owner_says(
+        &mut owner,
+        6,
+        "Who are you waiting for, mistress? /attempt Walks up to her, hands open.",
+    );
+    let leaves = [
+        goes(&["Maren"], "In the orchard"),
+        told_to(&["Maren"], narration("Wet leaves, and no light.")),
+    ];
+    acts(&mut gm, "narrate_outcome", outcome(6, "Maren Esk", &leaves));
+    follows(&mut gm, 6, "Ilse Varrow", "She lets the rope go.");
+    opens(
+        &mut gm,
+        7,
+        "Behind you the orchard has closed over Maren and the light.",
+    );
+    for companion in [&mut garrow, &mut maren] {
+        says(companion, 7, json!({"pass": true}));
+    }
+    owner_says(
+        &mut owner,
+        7,
+        "Take me over. Now, and only me. /attempt Steps onto the barge.",
+    );
+    follows(&mut gm, 7, "Ilse Varrow", "Odile takes the pole.");
+    let parts = [
+        goes(&["Ilse"], BARGE),
+        told_in(
+            BARGE,
+            narration("She pushes off, and the rain closes over the yard."),
+        ),
+        heard(
+            "the yard",
+            told_in(
+                BARGE,
+                narration("A horse, hard on the stones. Somebody laughs."),
+            ),
+        ),
+    ];
+    acts(&mut gm, "open_beat", opening(8, &parts));
+    for companion in [&mut garrow, &mut maren] {
+        says(companion, 8, json!({"pass": true}));
+    }
+    owner_says(
+        &mut owner,
+        8,
+        "You cut your own rope. Why? /attempt Sits down between her and the pole.",
+    );
+    let sits = told_in(BARGE, narration("She looks at the rope, and not at you."));
+    let told = told_in(
+        BARGE,
+        speech(
+            "Odile Fenn",
+            "Because I was told what comes over behind you.",
+        ),
+    );
+    acts(
+        &mut gm,
+        "narrate_outcome",
+        outcome(8, "Ilse Varrow", &[sits, told]),
+    );
+    // Beat 9 opens for the others alone.
+    let parts = [told_in(RACE, narration("The riders have dismounted."))];
+    acts(&mut gm, "open_beat", opening(9, &parts));
+    owner_says(&mut owner, 9, "Told by whom? /pass");
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let stands = json!([
+        BARGE,
+        [
+            ["The GM", "opened beat 9"],
+            ["Ilse Varrow", had],
+            ["Garrow Teague", "elsewhere"],
+            ["Maren Esk", "elsewhere"]
+        ]
+    ]);
+    let shown = shows(&mut owner, seat, "alone", stands);
+    assert_eq!(
+        rules(&shown)[6..],
+        [
+            json!(["Beat 7", YARD, quiet]),
+            json!(["Beat 8", BARGE, quiet]),
+            json!(["Beat 9", BARGE, NOTHING_CHANGES])
+        ]
+    );
+    // Ilse has had her say, so her card no longer stands out.
+    assert_eq!(drawn("alone"), [[true, false, false, false]; 2]);
+}
+
+/// The states no study draws: a companion in hiding looks like one elsewhere, one who slipped
+/// away like one who is there, and nothing marks Ilse when she hides herself. A companion who
+/// comes back has their card where it was, and one elsewhere as the scene ends stays so.
+#[test]
+fn a_companion_in_hiding_is_elsewhere_and_one_who_slipped_away_is_there_and_the_cards_keep_their_order()
+ {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const LOFT: &str = "Up in the hay loft over the miller\u{2019}s house, behind the sacks";
+    let mut moment = Moment::played("3072x1728", |_, gm, _, _| {
+        let parts = [
+            goes(&["Ilse", "Garrow", "Maren"], YARD),
+            hides(&["Garrow"], &["Ilse"]),
+            narration(MILL),
+        ];
+        acts(gm, "open_beat", opening(1, &parts));
+    });
+    let seat = &moment.seat;
+    let shows = |what: &str, stands: Value| {
+        seat.until(what, |response| where_everyone_is(response) == stands)
+    };
+    // The rail in `beat`, with the statuses of the PCs in the party's order.
+    let rail = |place: &str, beat: u64, [ilse, garrow, maren]: [&str; 3]| {
+        json!([
+            place,
+            [
+                ["The GM", format!("opened beat {beat}")],
+                ["Ilse Varrow", ilse],
+                ["Garrow Teague", garrow],
+                ["Maren Esk", maren]
+            ]
+        ])
+    };
+    let (owed, had, elsewhere) = ("say owed", "has had their say", "elsewhere");
+    shows("Garrow in hiding", rail(YARD, 1, [owed, elsewhere, owed]));
+    in_both_themes(seat, &moment.pictures, "a-companion-in-hiding");
+    let passes = || {
+        seat.presses_in_composer(PASS);
+        seat.activates(SEND);
+        seat.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    // Every seat but Ilse passes in `beat`, and then she does.
+    let mut pass = |beat: u64, [garrow, maren]: [&str; 2]| {
+        says(&mut moment.garrow, beat, json!({"pass": true}));
+        says(&mut moment.maren, beat, json!({"pass": true}));
+        shows("their says", rail(YARD, beat, [owed, garrow, maren]));
+        passes();
+    };
+    pass(1, [elsewhere, had]);
+
+    // Garrow is noticed as he goes to the loft and comes back.
+    let mut gm = |beat: u64, parts: &[Value]| {
+        acts(&mut moment.gm, "open_beat", opening(beat, parts));
+    };
+    let comes = [
+        goes(&["Garrow"], LOFT),
+        goes(&["Garrow"], YARD),
+        narration("Garrow climbs down from the loft."),
+    ];
+    gm(2, &comes);
+    shows("Garrow back", rail(YARD, 2, [owed; 3]));
+    pass(2, [had; 2]);
+
+    // He slips away, and Ilse does not notice: he has his say like Maren.
+    gm(3, &[unnoticed(&["Ilse"], goes(&["Garrow"], LOFT))]);
+    says(
+        &mut moment.garrow,
+        3,
+        json!({"words": "It is dry up here.", "pass": true}),
+    );
+    let slipped = shows("Garrow's say", rail(YARD, 3, [owed, had, owed]));
+    assert_eq!(rules(&slipped)[2], json!(["Beat 3", YARD, NOTHING_CHANGES]));
+    in_both_themes(seat, &moment.pictures, "a-companion-who-slipped-away");
+    says(&mut moment.maren, 3, json!({"pass": true}));
+    shows("Maren's say", rail(YARD, 3, [owed, had, had]));
+    passes();
+
+    // Ilse hides from Maren: the window shows her what she is told, and marks her no other way.
+    let hidden = [
+        hides(&["Ilse"], &["Maren"]),
+        told_to(
+            &["Ilse"],
+            narration("You are behind the wheel, and Maren has not seen you."),
+        ),
+    ];
+    acts(&mut moment.gm, "open_beat", opening(4, &hidden));
+    let hiding = shows("Ilse in hiding", rail(YARD, 4, [owed; 3]));
+    assert_eq!(rules(&hiding)[3], json!(["Beat 4", YARD, null]));
+    // Neither what she is told nor the composer says who has noticed her, or that anybody has.
+    let stream = hiding["observation"]["stream"].as_array().unwrap();
+    assert_eq!(
+        stream.last().unwrap()["stands"]["frame"],
+        "Not everyone here notices this"
+    );
+    seat.presses_in_composer(ATTEMPT);
+    assert_eq!(whole_composer(seat)["sees"], "What can be seen of it");
+    in_both_themes(seat, &moment.pictures, "your-own-character-in-hiding");
+    for companion in [&mut moment.garrow, &mut moment.maren] {
+        says(companion, 4, json!({"pass": true}));
+    }
+    shows("their says", rail(YARD, 4, [owed, had, had]));
+    passes();
+
+    // She goes to the loft, of which the GM tells her nothing: the rule alone says so, whole,
+    // and not that nothing changed.
+    acts(
+        &mut moment.gm,
+        "open_beat",
+        opening(5, &[goes(&["Ilse"], LOFT)]),
+    );
+    let went = shows("Ilse in the loft", rail(LOFT, 5, [owed, owed, elsewhere]));
+    assert_eq!(rules(&went)[4], json!(["Beat 5", LOFT, null]));
+    in_both_themes(seat, &moment.pictures, "a-place-with-a-long-name");
+
+    // The scene ends, and Maren is elsewhere still.
+    moment.owner.types("/stop");
+    let ended = seat.until("the scene's end", |response| {
+        response["observation"]["state"] == "ended"
+    });
+    let ends = "scene ended";
+    assert_eq!(
+        where_everyone_is(&ended)[1],
+        json!([
+            ["The GM", ends],
+            ["Ilse Varrow", ends],
+            ["Garrow Teague", ends],
+            ["Maren Esk", elsewhere]
+        ])
+    );
+    in_both_themes(seat, &moment.pictures, "the-scene-has-ended-apart");
+}
+
+/// Two questions of Ilse's wait at once, and the GM answers the first first; then a companion
+/// leaves without a word to her, and the next beat brings her nothing.
+#[test]
+fn each_answer_is_shown_with_its_own_question_and_a_beat_in_which_a_companion_left_is_not_quiet() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::played("3072x1728", |owner, gm, _, _| {
+        let parts = [goes(&["Ilse", "Garrow", "Maren"], YARD), narration(MILL)];
+        acts(gm, "open_beat", opening(1, &parts));
+        owner.sees("Needs your response: Your say in beat 1");
+        for (number, question) in ["Is it late?", "Is the mule lame?"].iter().enumerate() {
+            owner.types(&format!("/ask {question}"));
+            owner.sees(&format!("You have asked {} of", number + 1));
+        }
+        for (number, words) in [(1, "Past nine."), (2, "Only tired.")] {
+            let answer = json!({"question": number, "kind": "can_tell", "words": words});
+            acts(gm, "answer_question", answer);
+        }
+    });
+    let seat = &moment.seat;
+    let shown = seat.until("both answers", |response| {
+        let stream = response["observation"]["stream"].as_array().unwrap().iter();
+        stream.filter(|item| item["kind"] == "answer").count() == 2
+    });
+    let stream = shown["observation"]["stream"].as_array().unwrap().iter();
+    let answers = stream.filter(|item| item["kind"] == "answer");
+    let answers: Vec<Value> = answers
+        .map(|item| {
+            json!([
+                item["text"],
+                item["stands"]["joins"],
+                item["stands"]["asked"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            json!(["Past nine.", false, "\u{201c}Is it late?\u{201d}"]),
+            json!(["Only tired.", false, "\u{201c}Is the mule lame?\u{201d}"]),
+        ]
+    );
+    in_both_themes(seat, &moment.pictures, "two-questions-answered-in-order");
+
+    let mut beat = |number: u64, parts: &[Value]| {
+        says(&mut moment.garrow, number - 1, json!({"pass": true}));
+        says(&mut moment.maren, number - 1, json!({"pass": true}));
+        let had = |response: &Value| {
+            let rail = response["observation"]["rail"].as_array().unwrap().iter();
+            let mut maren = rail.filter(|card| card["name"] == "Maren Esk");
+            maren.next().unwrap()["status"] == "has had their say"
+        };
+        seat.until("Maren's say", had);
+        seat.presses_in_composer(PASS);
+        seat.activates(SEND);
+        seat.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+        acts(&mut moment.gm, "open_beat", opening(number, parts));
+        let opened = seat.until("the next beat", |response| {
+            response["observation"]["beat"] == number
+        });
+        rules(&opened).last().unwrap().clone()
+    };
+    let leaves = [goes(&["Garrow"], "On the road")];
+    assert_eq!(beat(2, &leaves), json!(["Beat 2", YARD, null]));
+    assert_eq!(beat(3, &[]), json!(["Beat 3", YARD, NOTHING_CHANGES]));
+}
+
 /// Take the window's picture as `name` in the dark theme and in the light, and leave it
 /// dark: the light's response. Where the panel is folded and shut it is opened to change
 /// the theme, and shut again with Escape.
@@ -1008,13 +2097,14 @@ fn in_both_themes(seat: &Seat, pictures: &Path, name: &str) -> Value {
     };
     let dark = seat.settled();
     assert_eq!(look_of(&dark).0, "dark");
-    seat.captures(&pictures.join(format!("{name}-dark-3072x1728.png")));
+    let [width, height] = [0, 1].map(|side| dark["table"]["viewport"][side].as_f64().unwrap());
+    seat.captures(&pictures.join(format!("{name}-dark-{width}x{height}.png")));
     let mut light = seat.looks("theme-light");
     if shut(&dark) {
         light = seat.keys("Escape");
     }
     assert_eq!(look_of(&light).0, "light");
-    seat.captures(&pictures.join(format!("{name}-light-3072x1728.png")));
+    seat.captures(&pictures.join(format!("{name}-light-{width}x{height}.png")));
     seat.looks("theme-dark");
     if shut(&dark) {
         seat.keys("Escape");
@@ -1268,17 +2358,17 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
     let revision = open["revision"].clone();
 
     // A new entry arrives, which does not move the window's revision.
-    acts(
-        &mut moment.maren,
-        "ask_gm",
-        json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
+    says(
+        &mut moment.garrow,
+        4,
+        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
     );
-    let asked = moment.seat.until("Maren's question", |response| {
+    let said = moment.seat.until("Garrow's words", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Maren Esk (triangle): question")
+            == Some("Garrow Teague (rounded square): words")
     });
     assert_eq!(
-        asked["revision"], revision,
+        said["revision"], revision,
         "An entry arriving keeps the revision"
     );
 
@@ -1322,7 +2412,7 @@ fn a_window_left_open_when_the_seat_is_no_longer_the_owners_to_play_says_so() {
     moment
         .seat
         .captures(&moment.picture("no-longer-yours-light-1280x720.png"));
-    let _ = (&mut moment.gm, &mut moment.garrow);
+    let _ = (&mut moment.gm, &mut moment.maren);
 }
 
 /// The composer's part of the window's picture at `path`, which the layout in `response`
@@ -1376,10 +2466,9 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     assert_eq!(composer["beat"], 1);
     assert_eq!(composer["for"], "aloud");
     assert_eq!(
-        composer["hears"], "Heard by Garrow Teague, Maren Esk and the GM.",
+        composer["hears"], "heard by Garrow Teague, Maren Esk and the GM",
         "The form shows who will hear the words"
     );
-    assert_eq!(composer["sees"], "Everyone here sees the attempt.");
     assert_eq!(composer["focus"], WORDS, "The words have focus");
     assert_eq!(composer["ready"], false);
     assert_eq!(composer["status"], "Choose an attempt or a pass.");
@@ -1412,21 +2501,18 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
         "The table heard nothing of the say"
     );
 
-    // Privately to Garrow, with an attempt.
-    let composer = seat.presses_in_composer(PRIVATELY)["observation"]["composer"].clone();
-    assert_eq!(composer["for"], "privately");
+    // In a whisper to Garrow, with an attempt.
+    let composer = seat.presses_in_composer(WHISPER)["observation"]["composer"].clone();
+    assert_eq!(composer["for"], "whisper");
     assert_eq!(
         composer["companions"],
         json!(["Garrow Teague", "Maren Esk"])
     );
-    assert_eq!(composer["hears"], "Choose who hears your words privately.");
+    assert_eq!(composer["hears"], "Choose whom you whisper to.");
     let composer =
         seat.presses_in_composer("composer:to:Garrow Teague")["observation"]["composer"].clone();
     assert_eq!(composer["to"], "Garrow Teague");
-    assert_eq!(
-        composer["hears"],
-        "Heard by Garrow Teague and the GM alone."
-    );
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM alone");
     let composer = seat.presses_in_composer(ATTEMPT)["observation"]["composer"].clone();
     assert_eq!(composer["choice"], "attempt");
     assert_eq!(composer["focus"], ATTEMPT_WORDS, "The attempt takes focus");
@@ -1441,7 +2527,7 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     assert_eq!(composer["form"], "say", "Enter sent nothing");
     assert_eq!(composer["attempt"], attempt);
     assert_eq!(composer["words"], words);
-    assert_eq!(composer["sees"], "Everyone here sees the attempt.");
+    assert_eq!(composer["sees"], "What Garrow and Maren see you do");
     assert_eq!(composer["ready"], true);
     seat.captures(&moment.picture("a-say-composed-1280x720.png"));
 
@@ -1458,20 +2544,20 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     );
     assert_eq!(
         composer["waits"],
-        json!(["Waiting for the say of Garrow Teague and Maren Esk."]),
+        json!(["Waiting for the others."]),
         "The composer says what the table waits for"
     );
     assert_eq!(
         entries(&had["observation"])[2..],
         [
-            "Ilse Varrow (circle): words, private",
+            "Ilse Varrow (circle): whisper, private",
             "Ilse Varrow (circle): attempt"
         ]
     );
     seat.captures(&moment.picture("the-say-had-1280x720.png"));
     let garrow = context(&mut moment.garrow);
     assert!(
-        garrow.contains(&format!("Ilse Varrow, privately to you: \"{words}\"")),
+        garrow.contains(&format!("Ilse Varrow whispers to you: \"{words}\"")),
         "Garrow hears the words as typed:\n{garrow}"
     );
     assert!(
@@ -1481,7 +2567,11 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
     let maren = context(&mut moment.maren);
     assert!(
         !holds(&maren, "keeps a lamp lit"),
-        "Maren does not hear words said to Garrow:\n{maren}"
+        "Maren does not hear words whispered to Garrow:\n{maren}"
+    );
+    assert!(
+        maren.contains("Ilse Varrow whispers to Garrow Teague. You cannot make out the words."),
+        "Maren sees that they whisper:\n{maren}"
     );
     assert!(
         maren.contains(&format!("Ilse Varrow attempts: {attempt}")),
@@ -1493,6 +2583,265 @@ fn a_say_typed_in_the_composer_reaches_the_other_seats_as_it_was_typed_once_an_a
         "The GM hears the words and sees the attempt:\n{gm}"
     );
     let _ = &mut moment.owner;
+}
+
+/// The window's pictures in both themes at its size, `size`, which end with the dark one.
+fn pictured_in_both_themes(seat: &Seat, folder: &Path, name: &str, size: &str) {
+    std::fs::create_dir_all(folder).unwrap();
+    for theme in ["light", "dark"] {
+        let folded = seat.settled()["table"]["sitting"]["folded"] == true;
+        seat.looks(&format!("theme-{theme}"));
+        if folded {
+            seat.keys("Escape");
+        }
+        seat.captures(&folder.join(format!("{name}-{theme}-{size}.png")));
+    }
+}
+
+/// The window's composer, whole, once it has settled.
+fn whole_composer(seat: &Seat) -> Value {
+    let settled = seat.settled();
+    assert_eq!(settled["table"]["composer"]["whole"], true, "{settled:#}");
+    settled["observation"]["composer"].clone()
+}
+
+/// How tall the composer is drawn.
+fn composer_height(seat: &Seat) -> f64 {
+    let settled = seat.settled();
+    settled["table"]["composer"]["height"].as_f64().unwrap()
+}
+
+/// Ilse's say through each change of who is there, at `size`: with both companions, with one,
+/// with the other in her place, with nobody, and with one who comes. The window is closed
+/// while they go, since the GM moves nobody while a say is owed, and open as one comes.
+fn a_say_for_those_who_are_there(size: &str) {
+    const LOFT: &str = "In the loft";
+    let words = "Who are you waiting for, ferryman?";
+    let seen = "Walk up to the ferryman, hands open.";
+    let told = "Get close enough to pull that coil from under his oilskin.";
+    let mut moment = Moment::opening(size);
+    let folder = pictures(&moment.data);
+    let composes = |seat: &Seat, beat: u64| {
+        seat.until("the say's form", |response| {
+            let composer = &response["observation"]["composer"];
+            composer["form"] == "say" && composer["beat"] == beat
+        });
+        whole_composer(seat)
+    };
+    let pictures = |seat: &Seat, name: &str| pictured_in_both_themes(seat, &folder, name, size);
+
+    // Both companions are there.
+    let composer = composes(&moment.seat, 1);
+    assert_eq!(
+        composer["hears"],
+        "heard by Garrow Teague, Maren Esk and the GM"
+    );
+    moment.seat.presses_in_composer(ATTEMPT);
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["sees"], "What Garrow and Maren see you do");
+    assert_eq!(composer["told"], "Only the GM is told");
+    pictures(&moment.seat, "together-nothing-written");
+    // What the GM alone is told is an attempt of its own.
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    let one_line = composer_height(&moment.seat);
+    moment
+        .seat
+        .types(HIDDEN_WORDS, "Watches the ferryman's hands.");
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["attempt"], "");
+    assert_eq!(composer["ready"], true, "{composer:#}");
+    assert!((composer_height(&moment.seat) - one_line).abs() < 1.0);
+    pictures(&moment.seat, "a-hidden-part-alone");
+    // Its field grows to the lines its text takes.
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    moment.seat.keys("End");
+    moment.seat.types(
+        HIDDEN_WORDS,
+        " Keeps one of her own on the silver, and turns her back to the light.",
+    );
+    assert!(composer_height(&moment.seat) > one_line + 10.0);
+    moment.seat.presses_in_composer(SEND);
+    moment.seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    let garrow = context(&mut moment.garrow);
+    assert!(
+        !holds(&garrow, "attempts") && !holds(&garrow, "ferryman"),
+        "{garrow}"
+    );
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    let gm = context(&mut moment.gm);
+    assert!(holds(&gm, "Watches the ferryman's hands"), "{gm}");
+    let resolved = told_to(&["Ilse"], narration("They are empty."));
+    acts(
+        &mut moment.gm,
+        "narrate_outcome",
+        outcome(1, "Ilse Varrow", &[resolved]),
+    );
+
+    // Garrow goes: Maren alone is there, as the board has it.
+    let rain = "The rain comes harder.";
+    let parts = [
+        goes(&["Garrow"], LOFT),
+        told_in(YARD, narration(rain)),
+        told_in(LOFT, narration("Dust, and old rope.")),
+    ];
+    acts(&mut moment.gm, "open_beat", opening(2, &parts));
+    let composer = composes(&moment.seat, 2);
+    assert_eq!(composer["hears"], "heard by Maren Esk and the GM");
+    assert_eq!(composer["companions"], json!(["Maren Esk"]));
+    moment.seat.presses_in_composer(WORDS);
+    moment.seat.types(WORDS, words);
+    moment.seat.presses_in_composer(ATTEMPT);
+    moment.seat.types(ATTEMPT_WORDS, seen);
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    moment.seat.types(HIDDEN_WORDS, told);
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["sees"], "What Maren sees you do");
+    pictures(&moment.seat, "apart");
+    moment.seat.presses_in_composer(ASK);
+    pictures(&moment.seat, "asking-the-gm");
+    moment.seat.presses_in_composer(BACK);
+    moment.seat.presses_in_composer(PASS);
+    pictures(&moment.seat, "a-pass");
+    moment.seat.presses_in_composer(ATTEMPT);
+    moment.seat.presses_in_composer(WHISPER);
+    pictures(&moment.seat, "a-whisper-for-nobody-yet");
+    moment.seat.presses_in_composer("composer:to:Maren Esk");
+    let composer = whole_composer(&moment.seat);
+    assert_eq!(composer["hears"], "heard by Maren Esk and the GM alone");
+    assert_eq!(composer["ready"], true, "{composer:#}");
+    pictures(&moment.seat, "a-whisper");
+
+    let Moment {
+        mut owner,
+        data,
+        socket,
+        mut gm,
+        mut garrow,
+        mut maren,
+        seat,
+        _folder,
+        ..
+    } = moment;
+    // While the window is closed, Maren goes and Garrow comes back: the whisper is nobody's,
+    // and what was for the companions to see is for him now.
+    seat.closes(&mut owner);
+    owner_says(&mut owner, 2, "/pass");
+    says(&mut garrow, 2, json!({"pass": true}));
+    says(&mut maren, 2, json!({"pass": true}));
+    let parts = [
+        goes(&["Garrow"], YARD),
+        goes(&["Maren"], LOFT),
+        told_in(YARD, narration(rain)),
+    ];
+    acts(&mut gm, "open_beat", opening(3, &parts));
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let held = |seat: &Seat, beat: u64, companions: Value| {
+        let composer = composes(seat, beat);
+        assert_eq!(composer["for"], "whisper", "It stays a whisper");
+        assert_eq!(composer["lost"], "Maren Esk");
+        assert_eq!(composer["to"], Value::Null);
+        assert_eq!(composer["companions"], companions);
+        assert_eq!(composer["words"], words);
+        assert_eq!(composer["ready"], false);
+        assert_eq!(
+            composer["status"],
+            "Maren Esk is no longer with you. Choose again who hears your words."
+        );
+        seat.presses_in_composer(SEND);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(whole_composer(seat), composer, "Nothing is sent");
+        composer
+    };
+    let composer = held(&seat, 3, json!(["Garrow Teague"]));
+    assert_eq!(composer["sees"], "What Garrow sees you do");
+    assert_eq!([&composer["attempt"], &composer["hidden"]], [seen, told]);
+    pictures(&seat, "a-whisper-that-lost-its-companion");
+
+    // He goes too: nobody is there, and the attempt has one field, which holds all of it.
+    seat.closes(&mut owner);
+    owner_says(&mut owner, 3, "/pass");
+    says(&mut garrow, 3, json!({"pass": true}));
+    says(&mut maren, 3, json!({"pass": true}));
+    let parts = [goes(&["Garrow"], LOFT), told_in(YARD, narration(rain))];
+    acts(&mut gm, "open_beat", opening(4, &parts));
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    let whole = format!("{seen}\n{told}");
+    let composer = held(&seat, 4, json!([]));
+    assert_eq!(composer["attempt"], Value::Null);
+    assert_eq!(composer["sees"], Value::Null);
+    assert_eq!(composer["hidden"], whole);
+    assert_eq!(composer["hears"], "Nobody is with you to whisper to.");
+    pictures(&seat, "a-whisper-that-lost-its-companion-alone");
+    seat.presses_in_composer(ALOUD);
+    let composer = whole_composer(&seat);
+    assert_eq!(composer["hears"], "heard by the GM");
+    assert_eq!(composer["ready"], true, "The owner chose");
+    pictures(&seat, "alone");
+
+    // She writes on with nobody there, and Garrow, who slipped in unseen, speaks.
+    seat.closes(&mut owner);
+    owner_says(&mut owner, 4, "/pass");
+    says(&mut garrow, 4, json!({"pass": true}));
+    says(&mut maren, 4, json!({"pass": true}));
+    let parts = [unnoticed(&["Ilse"], goes(&["Garrow"], YARD))];
+    acts(&mut gm, "open_beat", opening(5, &parts));
+    let seat = Seat::opened(&mut owner, &data, &socket);
+    assert_eq!(composes(&seat, 5)["hears"], "heard by the GM");
+    seat.presses_in_composer(HIDDEN_WORDS);
+    for key in ["ArrowDown", "ArrowDown", "ArrowDown", "End"] {
+        seat.keys(key);
+    }
+    seat.types(HIDDEN_WORDS, " Runs");
+    says(
+        &mut garrow,
+        5,
+        json!({"words": "It is only me.", "pass": true}),
+    );
+    seat.until("Garrow there", |response| {
+        response["observation"]["composer"]["companions"] == json!(["Garrow Teague"])
+    });
+    seat.types(HIDDEN_WORDS, " for it.");
+    let composer = whole_composer(&seat);
+    let whole = format!("{whole} Runs for it.");
+    assert_eq!(composer["sees"], "What Garrow sees you do");
+    assert_eq!(
+        composer["attempt"], "",
+        "Nothing for the GM alone is visible"
+    );
+    assert_eq!(composer["hidden"], whole);
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM");
+    pictures(&seat, "somebody-came");
+    seat.presses_in_composer(SEND);
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    pictures(&seat, "the-say-had");
+    let heard = context(&mut garrow);
+    assert!(holds(&heard, words), "Aloud, he hears them:\n{heard}");
+    for part in ["hands open", "that coil", "Runs for it"] {
+        assert!(!holds(&heard, part), "Garrow is told {part:?}:\n{heard}");
+        assert!(holds(&context(&mut gm), part), "The GM is told {part:?}");
+    }
+    assert!(!holds(&context(&mut maren), words), "She is elsewhere");
+}
+
+#[test]
+fn the_composer_is_written_for_those_who_are_there_as_they_come_and_go_at_the_studies_size() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    a_say_for_those_who_are_there("3072x1728");
+}
+
+#[test]
+fn the_composer_is_written_for_those_who_are_there_as_they_come_and_go_in_the_smallest_window() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    a_say_for_those_who_are_there("1280x720");
 }
 
 #[test]
@@ -1507,14 +2856,17 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
     });
     let draft = "Who else hears the wheel at night";
     moment.seat.types(WORDS, draft);
-    moment.seat.presses_in_composer(PRIVATELY);
+    moment.seat.presses_in_composer(WHISPER);
     moment.seat.presses_in_composer("composer:to:Maren Esk");
     moment.seat.presses_in_composer(ATTEMPT);
-    let drafted = moment.seat.types(ATTEMPT_WORDS, "Climbs to the loft.");
+    moment.seat.types(ATTEMPT_WORDS, "Climbs to the loft.");
+    moment.seat.presses_in_composer(HIDDEN_WORDS);
+    let drafted = moment.seat.types(HIDDEN_WORDS, "Looks for a way out.");
     let composer = drafted["observation"]["composer"].clone();
     assert_eq!(composer["words"], draft);
     assert_eq!(composer["to"], "Maren Esk");
     assert_eq!(composer["attempt"], "Climbs to the loft.");
+    assert_eq!(composer["hidden"], "Looks for a way out.");
     let pictured = moment.picture("a-draft-1280x720.png");
     moment.seat.captures(&pictured);
     let drafted_picture = composer_picture(&drafted, &pictured);
@@ -1550,9 +2902,9 @@ fn a_draft_is_the_windows_alone_and_unchanged_by_arriving_entries_or_closing_the
         4,
         json!({"words": "Then I take the yard.", "pass": true}),
     );
-    let arrived = moment.seat.until("Garrow's pass", |response| {
+    let arrived = moment.seat.until("Garrow's words", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Garrow Teague (rounded square): pass")
+            == Some("Garrow Teague (rounded square): words")
     });
     assert_eq!(
         arrived["observation"]["composer"], composer,
@@ -1888,6 +3240,7 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
         "narration",
         "speech",
         "words",
+        "whisper",
         "attempt",
         "pass",
         "outcome",
@@ -1904,7 +3257,7 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
             "No {kind} was kept: {kinds:?}"
         );
     }
-    // Words said privately say to whom.
+    // A whisper says to whom.
     let privately = |speaker: &str, kind: &str| {
         let response = seat.settled();
         let index = by_entry(&response["observation"])
@@ -1916,7 +3269,7 @@ fn every_kind_of_entry_is_kept_whole_with_one_click_beside_the_store_for_the_own
         let kept = seat.keeps(index);
         notes(&kept).last().unwrap()["privately"].clone()
     };
-    assert_eq!(privately("Garrow Teague", "words"), "privately to you");
+    assert_eq!(privately("Garrow Teague", "whisper"), "whispered to you");
     let kept = notes(&seat.settled());
     seat.captures(&pictures.join("every-kind-kept-1280x3400.png"));
 
@@ -2097,13 +3450,13 @@ fn keeping_an_entry_moves_nothing_own_notes_lose_no_key_and_the_folded_journal_o
         says(
             &mut garrow,
             4,
-            json!({"words": "Then I take the yard, and the stair with it.", "pass": true}),
+            json!({"words": "Then I take the yard, and the stair with it.", "attempt": "Goes back out to the gate."}),
         );
         garrow
     });
     seat.types(&note, words);
     let _garrow = speaking.join().unwrap();
-    let arrived = seat.until("Garrow's pass", garrow_has_spoken);
+    let arrived = seat.until("Garrow's say", garrow_has_spoken);
     assert_eq!(notes(&arrived)[count]["text"], words, "No key was lost");
     assert_eq!(arrived["observation"]["composer"]["focus"], note.as_str());
     // It is saved as it is written.
@@ -2898,6 +4251,46 @@ fn a_note_being_written_keeps_every_key_typed_as_the_window_s_look_and_size_chan
 }
 
 #[test]
+fn each_field_of_the_say_keeps_its_caret_as_the_window_s_look_and_size_change() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // In the smallest window a larger text folds the sitting panel, which is then opened and
+    // shut again for each change.
+    let looks = ["theme-light", "text-larger", "theme-dark", "text-smaller"];
+    let screens = ["F11", "F11"];
+    for (size, changes) in [
+        ("1280x720", looks.to_vec()),
+        ("1920x1080", [&screens[..], &looks].concat()),
+    ] {
+        let moment = Moment::opening(size);
+        let seat = &moment.seat;
+        composer_has(seat, "say");
+        seat.presses_in_composer(ATTEMPT);
+        for (field, part) in [
+            (WORDS, "words"),
+            (ATTEMPT_WORDS, "attempt"),
+            (HIDDEN_WORDS, "hidden"),
+        ] {
+            seat.presses_in_composer(field);
+            seat.types(field, "wheel");
+            seat.keys("Home");
+            let mut text = String::new();
+            for (count, change) in changes.iter().enumerate() {
+                seat.changes(change);
+                // Never the same twice, so that a caret back at the start shows.
+                seat.types_on(&format!("{count} "));
+                text.push_str(&format!("{count} "));
+                let composer = seat.composer();
+                let across = format!("{part}, {change} at {size}");
+                assert_eq!(composer["focus"], field, "{across}");
+                assert_eq!(composer[part], format!("{text}wheel"), "{across}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_note_has_its_caret_back_where_it_was_after_the_look_or_the_size_changes_under_a_selection() {
     let _one = ONE_WINDOW
         .lock()
@@ -3151,7 +4544,7 @@ fn a_note_is_the_owners_alone_and_each_character_keeps_their_own() {
     seat.activates(SEND);
     seat.until("Ilse's say", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Ilse Varrow (circle): pass")
+            == Some("Ilse Varrow (circle): pass, private")
     });
     // Words a seat said, which the store holds: the search that finds nothing of the
     // planted phrase finds these.
@@ -3319,15 +4712,33 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     );
     assert_eq!(say["observation"]["composer"]["switch"], "Ctrl+G");
 
-    // The owner turns the composer to a question: for everyone here at first, with the count
-    // of three and the way back to the say.
+    // The owner turns the composer to a question, with who will see it, the count of three
+    // and the way back to the say. Nothing in the form chooses who sees it.
     let asking = moment.seat.presses_in_composer(ASK);
     let composer = &asking["observation"]["composer"];
     assert_eq!(composer["form"], "question", "{composer:#}");
     assert_eq!(composer["title"], "Ask the GM");
     assert_eq!(composer["plays"], "Ilse Varrow");
     assert_eq!(composer["beat"], 4);
-    assert_eq!(composer["for"], "everyone here");
+    assert_eq!(
+        composer["label"],
+        "Your question \u{b7} only you and the GM will see it"
+    );
+    assert!(composer["for"].is_null(), "{composer:#}");
+    assert_eq!(
+        asking["table"]["composer"]["texts"],
+        json!([
+            "Ask the GM",
+            "Ilse Varrow \u{b7} beat 4",
+            "YOUR QUESTION \u{b7} ONLY YOU AND THE GM WILL SEE IT",
+            "Back to your say",
+            "Ctrl+G",
+            "Write your question for the GM.",
+            "0 of 3 asked this beat",
+            "Ask the GM"
+        ]),
+        "One way to ask"
+    );
     assert_eq!(composer["count"], "0 of 3 asked this beat");
     assert_eq!(composer["back"], "Back to your say");
     assert_eq!(
@@ -3362,25 +4773,16 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     assert_eq!(kept["Ilse Varrow"]["say"]["words"], words);
     assert_eq!(kept["Ilse Varrow"]["question"]["words"], question);
 
-    // For the GM alone, sent with the send control.
-    let alone = moment.seat.presses_in_composer(ALONE);
-    let composer = &alone["observation"]["composer"];
-    assert_eq!(composer["for"], "the GM alone");
-    assert_eq!(
-        composer["label"], "Your question \u{b7} only you and the GM will see it",
-        "The form says who will see the question"
-    );
-    assert_eq!(composer["ready"], true);
+    // Sent with the send control.
+    assert_eq!(again["observation"]["composer"]["ready"], true);
     moment
         .seat
-        .captures(&moment.picture("asking-the-gm-alone-1280x720.png"));
+        .captures(&moment.picture("asking-the-gm-1280x720.png"));
     moment.seat.activates(SEND);
-    let asked = moment
-        .seat
-        .until("the question for the GM alone", |response| {
-            entries(&response["observation"]).last().map(String::as_str)
-                == Some("Ilse Varrow (circle): question, private")
-        });
+    let asked = moment.seat.until("the question", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("Ilse Varrow (circle): question, private")
+    });
     let entry = last_entry(&asked["observation"]);
     assert_eq!(
         entry["sees"],
@@ -3405,11 +4807,11 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     ] {
         assert!(
             !holds(&context, question),
-            "{seat} sees a question for the GM alone:\n{context}"
+            "{seat} sees Ilse's question:\n{context}"
         );
     }
 
-    // The GM's answer shows with its kind, for Ilse and the GM alone, as the question did.
+    // The GM's answer shows with its kind and who sees it, as the question did.
     // Ilse asked the scene's first question at the console in beat 3.
     let told = "Nobody you know: the miller keeps no hand who would climb up there at night.";
     acts(
@@ -3425,13 +4827,13 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     assert_eq!(entry["label"], "What Ilse Varrow can tell");
     assert_eq!(entry["sees"], json!(["you", "the GM"]));
     assert_eq!(entry["text"], told);
-    let pictured = moment.picture("the-gm-answers-alone-1280x720.png");
+    let pictured = moment.picture("the-gm-answers-1280x720.png");
     let picture = moment.seat.pictured(&pictured);
     let light = moment.seat.looks("theme-light");
     assert_eq!(light["observation"]["composer"]["form"], "question");
     let light_picture = moment
         .seat
-        .pictured(&moment.picture("the-gm-answers-alone-light-1280x720.png"));
+        .pictured(&moment.picture("the-gm-answers-light-1280x720.png"));
     assert!(picture != light_picture, "The light theme is drawn");
     moment.seat.looks("theme-dark");
 
@@ -3448,7 +4850,7 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     );
     assert!(holds(&context(&mut moment.garrow), words));
 
-    // Two more questions after the say, for everyone here, each answered with its kind.
+    // Two more questions after the say, each answered with its kind.
     let asking = moment.seat.presses_in_composer(ASK);
     assert_eq!(
         asking["observation"]["composer"]["count"],
@@ -3456,10 +4858,9 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     );
     assert_eq!(
         asking["observation"]["composer"]["waits"],
-        json!(["Waiting for the say of Garrow Teague."]),
+        json!(["Waiting for the others."]),
         "Once the say is had, the question shows what the table waits for"
     );
-    moment.seat.presses_in_composer(EVERYONE);
     for (number, question, kind, told, label) in [
         (
             3,
@@ -3478,13 +4879,13 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     ] {
         moment.seat.types(QUESTION, question);
         moment.seat.activates(SEND);
-        moment.seat.until("the question for everyone", |response| {
+        moment.seat.until("the next question", |response| {
             entries(&response["observation"]).last().map(String::as_str)
-                == Some("Ilse Varrow (circle): question")
+                == Some("Ilse Varrow (circle): question, private")
         });
         assert!(
-            holds(&context(&mut moment.garrow), question),
-            "Everyone here sees a question for everyone"
+            !holds(&context(&mut moment.garrow), question),
+            "Garrow sees Ilse's question"
         );
         acts(
             &mut moment.gm,
@@ -3493,7 +4894,7 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
         );
         let answered = moment.seat.until("the GM's answer", |response| {
             entries(&response["observation"]).last().map(String::as_str)
-                == Some("The GM (hexagon): answer")
+                == Some("The GM (hexagon): answer, private")
         });
         assert_eq!(last_entry(&answered["observation"])["label"], label);
     }
@@ -3520,6 +4921,264 @@ fn the_owner_asks_the_gm_from_the_window_before_and_after_the_say_and_the_table_
     moment
         .seat
         .captures(&moment.picture("a-fourth-question-refused-1280x720.png"));
+    let _ = &mut moment.owner;
+}
+
+#[test]
+fn from_the_owner_s_say_to_the_next_beat_the_window_waits_for_the_others_and_nothing_else_changes()
+{
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::played("3072x1728", |owner, gm, garrow, _maren| {
+        opens(gm, 1, MILL);
+        says(garrow, 1, json!({"attempt": "Tries the barred door."}));
+        owner_says(owner, 1, &format!("/attempt {HER_ATTEMPT}"));
+    });
+    let settled = |seat: &Seat| {
+        std::thread::sleep(Duration::from_millis(500));
+        seat.until("what the table told it", |_| true)["observation"].clone()
+    };
+    moment.seat.until("Ilse's say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    let had = settled(&moment.seat);
+    assert_eq!(
+        had["composer"],
+        json!({"form": "had", "title": "You have had your say", "plays": "Ilse Varrow", "beat": 1,
+            "line": "One say each beat: your next is in beat 2.",
+            "waits": ["Waiting for the others."], "ask": "Ask the GM a question",
+            "switch": "Ctrl+G"})
+    );
+    assert_eq!(had["waiting"], json!(["Waiting for the others."]));
+    let rail = |observation: &Value| -> Vec<String> {
+        let cards = observation["rail"].as_array().unwrap();
+        cards
+            .iter()
+            .map(|card| card["status"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let said = "has had their say";
+    assert_eq!(rail(&had), ["opened beat 1", said, said, "say owed"]);
+    moment
+        .seat
+        .captures(&moment.picture("waiting-for-the-others-dark-3072x1728.png"));
+    moment.seat.looks("theme-light");
+    moment
+        .seat
+        .captures(&moment.picture("waiting-for-the-others-light-3072x1728.png"));
+    moment.seat.looks("theme-dark");
+
+    // The last say changes Maren's card, and nothing else of what waits.
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    moment.seat.until("Maren's card", |response| {
+        rail(&response["observation"])[3] == said
+    });
+    let resolving = settled(&moment.seat);
+    assert_eq!(rail(&resolving), ["opened beat 1", said, said, said]);
+    let but_her_card = |observation: &Value| {
+        let mut rest = observation.clone();
+        rest["rail"].as_array_mut().unwrap().truncate(3);
+        rest
+    };
+    assert_eq!(but_her_card(&resolving), but_her_card(&had));
+    let pictured = moment
+        .seat
+        .captures(&moment.picture("the-others-resolved-before-3072x1728.png"));
+
+    // The GM works through Garrow's attempt, and answers him.
+    let garrows = |more: Value| {
+        let mut arguments = json!({"beat": 1, "pc": "Garrow Teague"});
+        for (name, value) in more.as_object().unwrap() {
+            arguments[name] = value.clone();
+        }
+        arguments
+    };
+    acts(
+        &mut moment.garrow,
+        "ask_gm",
+        json!({"beat": 1, "words": "Is the bar new?"}),
+    );
+    acts(
+        &mut moment.gm,
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "New oak."}),
+    );
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        garrows(json!({"words": "Break it, or ease it?"})),
+    );
+    acts(
+        &mut moment.garrow,
+        "answer_gm",
+        json!({"beat": 1, "words": "Ease it."}),
+    );
+    acts(
+        &mut moment.gm,
+        "call_check",
+        garrows(json!({"difficulty": "likely", "risk": "It creaks."})),
+    );
+    acts(&mut moment.garrow, "roll_dice", json!({"beat": 1}));
+    assert_eq!(settled(&moment.seat), resolving);
+    assert!(
+        moment
+            .seat
+            .captures(&moment.picture("the-others-resolved-after-3072x1728.png"))
+            == pictured,
+        "What the others did is in the window's picture"
+    );
+
+    // Once her own attempt is resolved the next beat waits for the GM: the outcomes are told,
+    // and the composer and the rail are what they were.
+    follows(&mut moment.gm, 1, "Garrow Teague", "The bar lifts.");
+    follows(&mut moment.gm, 1, "Ilse Varrow", "She sees the yard whole.");
+    moment
+        .seat
+        .until("what follows Ilse's attempt", |response| {
+            stream_text(&response["observation"]).contains("She sees the yard whole.")
+        });
+    let next_waits = settled(&moment.seat);
+    for part in ["composer", "waiting", "rail"] {
+        assert_eq!(next_waits[part], resolving[part], "{part}");
+    }
+    opens(&mut moment.gm, 2, "A shutter bangs.");
+    moment.seat.until("beat 2", |response| {
+        response["observation"]["composer"]["form"] == "say"
+            && response["observation"]["rail"][0]["status"] == "opened beat 2"
+    });
+    let _ = &mut moment.owner;
+}
+
+#[test]
+fn the_owner_asks_the_gm_from_the_window_after_the_last_say_until_the_next_beat_opens() {
+    let _one = ONE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut moment = Moment::opening("1280x720");
+    let seat = &moment.seat;
+    let shows = |form: &str| {
+        seat.until(form, |response| {
+            response["observation"]["composer"]["form"] == form
+        })
+    };
+    let answered = |gm: &mut Agent, number: u64| {
+        acts(
+            gm,
+            "answer_question",
+            json!({"question": number, "kind": "can_tell", "words": "As you think."}),
+        );
+        seat.until("the GM's answer", |response| {
+            entries(&response["observation"]).last().map(String::as_str)
+                == Some("The GM (hexagon): answer, private")
+        });
+    };
+    shows("say");
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Climbs to the loft");
+    seat.activates(SEND);
+    shows("had");
+    says(&mut moment.garrow, 1, json!({"pass": true}));
+    says(&mut moment.maren, 1, json!({"pass": true}));
+    seat.until("the last say", |response| {
+        let rail = response["observation"]["rail"].as_array().unwrap();
+        rail[1..]
+            .iter()
+            .all(|card| card["status"] == "has had their say")
+    });
+
+    // While the GM resolves, the owner writes a question. The GM's clarification leaves it its
+    // place, its focus and the keys that follow.
+    seat.presses_in_composer(ASK);
+    seat.types(QUESTION, "Is the loft");
+    acts(
+        &mut moment.gm,
+        "ask_about_attempt",
+        json!({"beat": 1, "pc": "Ilse Varrow", "words": "Quietly?"}),
+    );
+    seat.until("the way back to the answer", |response| {
+        response["observation"]["composer"]["back"] == "Back to your answer"
+    });
+    let typed = seat.types(QUESTION, " dark");
+    assert_eq!(
+        typed["observation"]["composer"]["words"],
+        "Is the loft dark"
+    );
+    seat.captures(&moment.picture("asking-beside-a-clarification-1280x720.png"));
+    seat.activates(SEND);
+    seat.until("the question asked", |response| {
+        response["observation"]["composer"]["count"] == "1 of 3 asked this beat"
+    });
+    answered(&mut moment.gm, 1);
+    let back = seat.presses_in_composer(BACK);
+    let composer = &back["observation"]["composer"];
+    assert_eq!(composer["form"], "clarification", "{composer:#}");
+    assert_eq!(composer["focus"], ANSWER);
+    assert_eq!(composer["words"], "", "No key of the question is in it");
+    assert_eq!(composer["ask"], "Ask the GM a question");
+    seat.captures(&moment.picture("a-clarification-offers-a-question-1280x720.png"));
+    let asking = seat.presses_in_composer(ASK);
+    assert_eq!(asking["observation"]["composer"]["form"], "question");
+    seat.presses_in_composer(BACK);
+    seat.types(ANSWER, "Quietly");
+    seat.activates(SEND);
+    shows("had");
+
+    // While the check waits for her, the composer offers a question, and the tray her roll.
+    acts(
+        &mut moment.gm,
+        "call_check",
+        json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
+    );
+    shows("check");
+    seat.presses_in_composer(ASK);
+    seat.types(QUESTION, "Does the ladder creak");
+    seat.activates(SEND);
+    seat.until("the question asked", |response| {
+        response["observation"]["composer"]["count"] == "2 of 3 asked this beat"
+    });
+    answered(&mut moment.gm, 2);
+    let back = seat.presses_in_composer(BACK);
+    assert_eq!(back["observation"]["composer"]["form"], "check");
+    seat.activates(ROLL);
+    seat.until("the roll", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    follows(&mut moment.gm, 1, "Ilse Varrow", "The ladder holds.");
+    seat.until("the next beat to wait", |response| {
+        entries(&response["observation"])
+            .last()
+            .is_some_and(|entry| entry.starts_with("The GM"))
+    });
+
+    // While the next beat waits, a question belongs to the beat the owner last saw open.
+    let asking = seat.presses_in_composer(ASK);
+    let composer = &asking["observation"]["composer"];
+    assert_eq!(composer["form"], "question", "{composer:#}");
+    assert_eq!(composer["beat"], 1);
+    assert_eq!(composer["count"], "2 of 3 asked this beat");
+    seat.types(QUESTION, "Who sleeps up here");
+    seat.captures(&moment.picture("asking-while-the-next-beat-waits-1280x720.png"));
+    seat.activates(SEND);
+    seat.until("the question asked", |response| {
+        response["observation"]["composer"]["count"] == "3 of 3 asked this beat"
+    });
+    answered(&mut moment.gm, 3);
+
+    // The next beat opens on a question being written: it stays, and the say keeps no key.
+    seat.types(QUESTION, "Is it");
+    opens(&mut moment.gm, 2, "A lamp gutters.");
+    seat.until("beat 2", |response| {
+        response["observation"]["composer"]["count"] == "0 of 3 asked this beat"
+    });
+    let typed = seat.types(QUESTION, " warm");
+    let composer = &typed["observation"]["composer"];
+    assert_eq!(composer["words"], "Is it warm");
+    assert_eq!(composer["beat"], 2);
+    let back = seat.presses_in_composer(BACK);
+    let composer = &back["observation"]["composer"];
+    assert_eq!(composer["form"], "say");
+    assert_eq!(composer["words"], "");
     let _ = &mut moment.owner;
 }
 
@@ -3588,7 +5247,7 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     );
     assert_eq!(
         entries(&asked["observation"]).last().map(String::as_str),
-        Some("The GM (hexagon): clarification")
+        Some("The GM (hexagon): clarification, private")
     );
     let answer = "Quietly, testing each rung before I trust it";
     let typed = seat.types(ANSWER, answer);
@@ -3598,11 +5257,11 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     seat.captures(&moment.picture("the-gm-asks-you-light-1280x720.png"));
     seat.looks("theme-dark");
 
-    // Answered from the window: the stream shows the answer, and everyone sees it.
+    // Answered from the window: the stream shows the answer, and the GM alone sees it too.
     seat.activates(SEND);
     let clarified = seat.until("the answer in the stream", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Ilse Varrow (circle): clarified")
+            == Some("Ilse Varrow (circle): clarified, private")
     });
     assert_eq!(clarified["observation"]["composer"]["form"], "had");
     assert!(holds(
@@ -3615,9 +5274,10 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
         ("The GM", context(&mut moment.gm)),
         ("Garrow", context(&mut moment.garrow)),
     ] {
-        assert!(
+        assert_eq!(
             context.contains(&format!("Ilse Varrow clarifies: {answer}")),
-            "{who} sees the answer:\n{context}"
+            who == "The GM",
+            "{who}:\n{context}"
         );
     }
 
@@ -3626,7 +5286,7 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
         &mut moment.gm,
         1,
         "Ilse Varrow",
-        json!([{"words": "The rungs hold, and the loft is dark and empty."}]),
+        "The rungs hold, and the loft is dark and empty.",
     );
     opens(&mut moment.gm, 2, "Below, the wheel slows, and stops.");
     let seat = &moment.seat;
@@ -3657,7 +5317,7 @@ fn the_owner_answers_the_gms_clarification_from_the_window_and_withdraws_a_later
     assert_eq!(pressed["status"], "activated", "{pressed:#}");
     let withdrawn = seat.until("the withdrawal in the stream", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Ilse Varrow (circle): withdrawal")
+            == Some("Ilse Varrow (circle): withdrawal, private")
     });
     assert_ne!(
         withdrawn["observation"]["composer"]["form"],
@@ -4075,12 +5735,12 @@ fn folds(width: f64, column: f64, step: f64) -> bool {
 
 /// How many entries the seat's history holds at the studies' moment: the window's report
 /// shows one item for each, the rules where beats open included.
-const MOMENT: usize = 39;
+const MOMENT: usize = 35;
 
 /// A settled response shows Garrow's say in beat 4, which arrives in two entries.
 fn garrow_has_spoken(response: &Value) -> bool {
     entries(&response["observation"]).last().map(String::as_str)
-        == Some("Garrow Teague (rounded square): pass")
+        == Some("Garrow Teague (rounded square): attempt")
 }
 
 #[test]
@@ -4130,7 +5790,7 @@ fn scrolled_back_the_stream_stays_in_place_as_entries_arrive_and_the_rail_s_edge
     says(
         &mut moment.garrow,
         4,
-        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
+        json!({"words": "Then I keep the yard while you talk.", "attempt": "Goes back out to the gate."}),
     );
     let arrived = moment.seat.until("Garrow's say", garrow_has_spoken);
     let counted = moment
@@ -4146,7 +5806,7 @@ fn scrolled_back_the_stream_stays_in_place_as_entries_arrive_and_the_rail_s_edge
         [
             "== New since you last read ==",
             "Garrow Teague (rounded square): words",
-            "Garrow Teague (rounded square): pass",
+            "Garrow Teague (rounded square): attempt",
         ],
         "The mark stands where the unread entries begin"
     );
@@ -4223,17 +5883,15 @@ fn scrolled_back_the_stream_stays_in_place_as_entries_arrive_and_the_rail_s_edge
     );
 
     // At the newest entry, the stream follows each new one.
+    moment.seat.presses_in_composer(ASK);
     for (asked, words) in [
         (1, "Is the stair to the loft the only way up?"),
         (2, "Does the hoist door open from inside?"),
     ] {
-        acts(
-            &mut moment.maren,
-            "ask_gm",
-            json!({"beat": 4, "words": words}),
-        );
-        // Garrow's two entries, the mark and Maren's questions.
-        let followed = moment.seat.until("Maren's question", |response| {
+        moment.seat.types(QUESTION, words);
+        moment.seat.activates(SEND);
+        // Garrow's two entries, the mark and Ilse's questions.
+        let followed = moment.seat.until("Ilse's question", |response| {
             response["observation"]["stream"].as_array().unwrap().len() == MOMENT + 3 + asked
         });
         assert_eq!(followed["table"]["follows_newest"], true);
@@ -4298,7 +5956,7 @@ fn the_reader_scrolls_from_the_keyboard_and_a_window_closed_and_reopened_marks_w
     says(
         &mut garrow,
         4,
-        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
+        json!({"words": "Then I keep the yard while you talk.", "attempt": "Goes back out to the gate."}),
     );
     let arrived = seat.until("Garrow's say", garrow_has_spoken);
     assert_eq!(mark_of(&arrived["observation"]), Some(MOMENT));
@@ -4626,7 +6284,7 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         &mut moment.gm,
         1,
         "Ilse Varrow",
-        json!([{"words": "Odile looks back at the wheel before she answers."}]),
+        "Odile looks back at the wheel before she answers.",
     );
     opens(&mut moment.gm, 2, "The wheel turns on in the dark.");
     says(&mut moment.garrow, 2, json!({"pass": true}));
@@ -4670,12 +6328,16 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
         entries(&withdrawn["observation"])
             .last()
             .map(String::as_str),
-        Some("Ilse Varrow (circle): withdrawal")
+        Some("Ilse Varrow (circle): withdrawal, private")
     );
-    for seat_context in [context(&mut moment.gm), context(&mut moment.garrow)] {
-        assert!(
+    for (who, seat_context) in [
+        ("GM", context(&mut moment.gm)),
+        ("Garrow", context(&mut moment.garrow)),
+    ] {
+        assert_eq!(
             seat_context.contains("Ilse Varrow withdraws the attempt: Follows Odile to the wheel."),
-            "{seat_context}"
+            who == "GM",
+            "{who}:\n{seat_context}"
         );
         assert!(
             holds(&seat_context, "I will see that wheel."),
@@ -4692,107 +6354,90 @@ fn at_her_own_check_the_owner_rolls_or_withdraws_at_the_tray_and_sees_the_record
 }
 
 #[test]
-fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_reader_was_away_from_is_shown_settled()
+fn space_shows_a_roll_in_motion_at_once_and_a_roll_that_came_while_the_window_was_closed_is_shown_settled()
  {
     let _one = ONE_WINDOW
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Garrow rolls before the window opens: the window was closed when it arrived.
+    // Ilse rolls at the console before the window opens: the window was closed when the roll
+    // arrived.
     let mut moment = Moment::played("1280x720", |owner, gm, garrow, maren| {
         opens(gm, 1, MILL);
-        says(
-            garrow,
-            1,
-            json!({"attempt": "Puts his shoulder to the barred door."}),
-        );
-        says(
-            maren,
-            1,
-            json!({"attempt": "Climbs the ladder to the loft to look over the yard."}),
-        );
-        owner_says(owner, 1, "/pass");
+        says(garrow, 1, json!({"pass": true}));
+        says(maren, 1, json!({"pass": true}));
+        owner_says(owner, 1, &format!("/attempt {HER_ATTEMPT}"));
         acts(
             gm,
             "call_check",
-            json!({"beat": 1, "pc": "Garrow Teague", "difficulty": "likely",
-                   "risk": "The bar splits loudly and wakes the house."}),
+            json!({"beat": 1, "pc": "Ilse Varrow", "difficulty": "uncertain", "risk": HER_RISK}),
         );
-        acts(garrow, "roll_dice", json!({"beat": 1}));
-        follows(
-            gm,
-            1,
-            "Garrow Teague",
-            json!([{"words": "The door gives a hand's width."}]),
-        );
+        owner.sees("Needs your response: Roll the dice for your attempt in beat 1");
+        owner.types("/roll");
+        owner.sees("the GM tells what follows.");
+        follows(gm, 1, "Ilse Varrow", "Odile looks back at the wheel.");
     });
-    let seat = &moment.seat;
-    let opened = seat.until("Garrow's roll", |response| {
-        tray_state(&response["observation"], "Garrow Teague").as_deref() == Some("rolled")
+    let opened = moment.seat.until("Ilse's roll", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("rolled")
     });
-    let (dice, total, success) = recorded(&mut moment.gm, "Garrow Teague").unwrap();
-    let garrow = tray(&opened["observation"], "Garrow Teague");
-    assert!(garrow["motion"].is_null(), "Shown settled: {garrow:#}");
+    let (dice, total, success) = recorded(&mut moment.gm, "Ilse Varrow").unwrap();
+    let away = tray(&opened["observation"], "Ilse Varrow");
+    assert!(away["motion"].is_null(), "Shown settled: {away:#}");
     assert_eq!(
-        garrow["played"], false,
-        "A roll that came while the window was closed is not played: {garrow:#}"
+        away["played"], false,
+        "A roll that came while the window was closed is not played: {away:#}"
     );
-    assert_eq!(
-        garrow["dice"],
-        json!([{"face": dice[0]}, {"face": dice[1]}])
-    );
-    assert_eq!(garrow["total"], total);
-    assert_eq!(garrow["result"], result_of(success));
+    assert_eq!(away["dice"], json!([{"face": dice[0]}, {"face": dice[1]}]));
+    assert_eq!(away["total"], total);
+    assert_eq!(away["result"], result_of(success));
 
-    // A check on Maren's attempt shows in the same tray, with no controls.
+    // Ilse rolls while the tray is in view: the motion plays, and Space shows the result at
+    // once.
+    opens(&mut moment.gm, 2, "The wheel turns on in the dark.");
+    says(&mut moment.garrow, 2, json!({"pass": true}));
+    says(&mut moment.maren, 2, json!({"pass": true}));
+    let seat = &moment.seat;
+    seat.until("the say's form in beat 2", |response| {
+        response["observation"]["composer"]["form"] == "say"
+            && response["observation"]["composer"]["beat"] == 2
+    });
+    seat.presses_in_composer(ATTEMPT);
+    seat.types(ATTEMPT_WORDS, "Follows Odile to the wheel.");
+    seat.activates(SEND);
+    seat.until("the say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
     acts(
         &mut moment.gm,
         "call_check",
-        json!({"beat": 1, "pc": "Maren Esk", "difficulty": "unlikely",
-               "risk": "The rung gives under her and the yard hears it."}),
+        json!({"beat": 2, "pc": "Ilse Varrow", "difficulty": "likely",
+               "risk": "Odile bars the door behind you."}),
     );
-    let called = seat.until("the tray waiting for Maren", |response| {
-        tray_state(&response["observation"], "Maren Esk").as_deref() == Some("waiting")
+    seat.until("the tray waiting", |response| {
+        tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("waiting")
     });
-    let maren = tray(&called["observation"], "Maren Esk");
-    assert_eq!(maren["yours"], false);
-    assert_eq!(
-        maren["controls"],
-        json!([]),
-        "A companion's tray has no controls"
-    );
-    assert_eq!(maren["note"], "Nothing is rolled until Maren chooses.");
-    assert_eq!(maren["needs"], 10);
-    for shown in ["dice", "total", "result"] {
-        assert!(maren[shown].is_null(), "{maren:#}");
-    }
-    seat.captures(&moment.picture("a-companion-s-check-dark-1280x720.png"));
     seat.looks("theme-light");
-    seat.captures(&moment.picture("a-companion-s-check-light-1280x720.png"));
-
-    // Maren rolls while the tray is in view: the motion plays, and Space shows the result
-    // at once.
-    acts(&mut moment.maren, "roll_dice", json!({"beat": 1}));
+    seat.activates(ROLL);
     let started = Instant::now();
     let moving = loop {
         let response = seat.advances(1);
-        if tray_state(&response["observation"], "Maren Esk").as_deref() == Some("rolled") {
+        if tray_state(&response["observation"], "Ilse Varrow").as_deref() == Some("rolled") {
             break response;
         }
-        assert!(started.elapsed() < PATIENCE, "Maren's roll never arrived");
+        assert!(started.elapsed() < PATIENCE, "The roll never arrived");
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(
-        tray(&moving["observation"], "Maren Esk")["motion"],
+        tray(&moving["observation"], "Ilse Varrow")["motion"],
         "stakes"
     );
     let tumbling = seat.advances(60);
-    let shown = tray(&tumbling["observation"], "Maren Esk");
+    let shown = tray(&tumbling["observation"], "Ilse Varrow");
     assert_eq!(shown["motion"], "dice", "{shown:#}");
     seat.captures(&moment.picture("the-tray-in-motion-dice-light-1280x720.png"));
     let spaced = seat.keys_now("Space");
     assert_eq!(spaced["status"], "pressed", "{spaced:#}");
-    let (dice, total, success) = recorded(&mut moment.gm, "Maren Esk").unwrap();
-    let at_once = tray(&spaced["observation"], "Maren Esk");
+    let (dice, total, success) = recorded(&mut moment.gm, "Ilse Varrow").unwrap();
+    let at_once = tray(&spaced["observation"], "Ilse Varrow");
     assert!(
         at_once["motion"].is_null(),
         "Space settles the roll: {at_once:#}"
@@ -4805,78 +6450,9 @@ fn a_companion_s_check_shows_in_the_same_tray_without_controls_and_a_roll_the_re
     assert_eq!(at_once["result"], result_of(success));
     assert_eq!(at_once["played"], true);
     assert_eq!(spaced["settled"], true, "{spaced:#}");
-    seat.captures(&moment.picture("a-companion-s-roll-settled-light-1280x720.png"));
     let dark = seat.looks("theme-dark");
     assert_eq!(look_of(&dark), ("dark".to_owned(), 1.0));
-    assert_eq!(tray(&dark["observation"], "Maren Esk"), at_once);
-    seat.captures(&moment.picture("a-companion-s-roll-settled-dark-1280x720.png"));
-
-    // In beat 2 the reader is scrolled back when Garrow rolls: the roll is shown settled.
-    follows(
-        &mut moment.gm,
-        1,
-        "Maren Esk",
-        json!([{"words": "Maren reaches the loft."}]),
-    );
-    opens(
-        &mut moment.gm,
-        2,
-        "A lamp moves behind the miller's shutters.",
-    );
-    says(
-        &mut moment.garrow,
-        2,
-        json!({"attempt": "Crosses the yard to the shutters."}),
-    );
-    says(&mut moment.maren, 2, json!({"pass": true}));
-    let seat = &moment.seat;
-    seat.until("the say's form in beat 2", |response| {
-        response["observation"]["composer"]["form"] == "say"
-            && response["observation"]["composer"]["beat"] == 2
-    });
-    seat.presses_in_composer(PASS);
-    seat.activates(SEND);
-    seat.until("the say had", |response| {
-        response["observation"]["composer"]["form"] == "had"
-    });
-    acts(
-        &mut moment.gm,
-        "call_check",
-        json!({"beat": 2, "pc": "Garrow Teague", "difficulty": "uncertain",
-               "risk": "The lamp turns toward him."}),
-    );
-    seat.until("the tray waiting for Garrow", |response| {
-        tray(&response["observation"], "Garrow Teague")["needs"] == 8
-            && tray_state(&response["observation"], "Garrow Teague").as_deref() == Some("waiting")
-    });
-    let away = seat.scrolls(12.0);
-    assert_eq!(
-        away["table"]["follows_newest"], false,
-        "{:#}",
-        away["table"]
-    );
-    acts(&mut moment.garrow, "roll_dice", json!({"beat": 2}));
-    let started = Instant::now();
-    let arrived = loop {
-        let response = seat.advances(1);
-        if tray_state(&response["observation"], "Garrow Teague").as_deref() == Some("rolled") {
-            break response;
-        }
-        assert!(started.elapsed() < PATIENCE, "Garrow's roll never arrived");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let (dice, total, _) = recorded(&mut moment.gm, "Garrow Teague").unwrap();
-    let away = tray(&arrived["observation"], "Garrow Teague");
-    assert!(
-        away["motion"].is_null(),
-        "A roll the reader was away from is settled: {away:#}"
-    );
-    assert_eq!(away["dice"], json!([{"face": dice[0]}, {"face": dice[1]}]));
-    assert_eq!(away["total"], total);
-    let later = tray(&seat.advances(30)["observation"], "Garrow Teague");
-    assert!(later["motion"].is_null(), "Nothing moves later either");
-    assert_eq!(later["played"], false, "{later:#}");
-    let _ = &mut moment.owner;
+    assert_eq!(tray(&dark["observation"], "Ilse Varrow"), at_once);
 }
 
 impl Seat {
@@ -4960,9 +6536,9 @@ fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_
         mut owner,
         data,
         socket,
-        gm: _gm,
+        mut gm,
         mut garrow,
-        mut maren,
+        maren: _maren,
         seat,
         pictures,
         _folder,
@@ -5064,14 +6640,14 @@ fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_
     // moment too. The reader reads around it, and nothing is read or marked; one press
     // returns them to their place.
     seat.scrolls(6.0);
-    acts(
-        &mut maren,
-        "ask_gm",
-        json!({"beat": 4, "words": "Is the stair to the loft the only way up?"}),
+    says(
+        &mut garrow,
+        4,
+        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
     );
-    let up = seat.until("Maren's question", |response| {
+    let up = seat.until("Garrow's words", |response| {
         entries(&response["observation"]).last().map(String::as_str)
-            == Some("Maren Esk (triangle): question")
+            == Some("Garrow Teague (rounded square): words")
     });
     assert_eq!(up["observation"]["below"]["count"], 1);
     let mark = mark_of(&up["observation"]);
@@ -5111,12 +6687,16 @@ fn a_kept_note_goes_to_its_moment_after_new_entries_and_a_restart_and_one_press_
     seat.until("the journal", |response| {
         response["observation"]["journal"]["count"] == 2
     });
-    says(
-        &mut garrow,
-        4,
-        json!({"words": "Then I keep the yard while you talk.", "pass": true}),
-    );
-    seat.until("Garrow's say", garrow_has_spoken);
+    seat.presses_in_composer(PASS);
+    seat.activates(SEND);
+    seat.until("Ilse's say", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    follows(&mut gm, 4, "Maren Esk", "Odile stops short of the stair.");
+    seat.until("what follows Maren's attempt", |response| {
+        entries(&response["observation"]).last().map(String::as_str)
+            == Some("The GM (hexagon): narration")
+    });
     let went = seat.presses_on_note(0, "go");
     at_the_moment(&went, early);
     assert_eq!(
@@ -5381,12 +6961,12 @@ fn words_dragged_in_one_entry_are_kept_or_copied_as_they_were_said_and_the_selec
         says(
             &mut garrow,
             4,
-            json!({"words": "Then I take the yard, and the stair with it.", "pass": true}),
+            json!({"words": "Then I take the yard, and the stair with it.", "attempt": "Goes back out to the gate."}),
         );
         garrow
     });
     let _garrow = speaking.join().unwrap();
-    let arrived = seat.until("Garrow's pass", garrow_has_spoken);
+    let arrived = seat.until("Garrow's say", garrow_has_spoken);
     assert_eq!(
         selection(&arrived)["words"],
         expected.as_str(),

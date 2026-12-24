@@ -10,7 +10,8 @@
 //! mark where the unread entries begin, are the reader's (`reading`); the count of the
 //! entries below stands at the rail's edge.
 //!
-//! The rail holds the scene, its beat and the seats; the text size and the theme switch are
+//! The rail holds the scene, the place the owner's PC is in, the beat and the seats, as the
+//! third round draws them (`art/rounds/03-perspective`); the text size and the theme switch are
 //! in the sitting panel at the upper right (`sitting`), and while the panels are folded the
 //! rail ends with the one button that opens it. Both themes have one layout: only colours
 //! and drawn marks change between them. The rail, the stream and the panel are drawn at the
@@ -21,7 +22,7 @@ use crate::composer::{Composer, Dock, Form};
 use crate::faces::{Faces, NAMES, SPOKEN, Set, TABLE};
 use crate::look::{self, Control, Look};
 use crate::reading::{self, Back, Entry, NewBelow, Reading, Unread};
-use crate::shown::{Card, Item, Line, Mark, Notice, Shown, State, Who};
+use crate::shown::{Above, Card, Item, Line, Mark, Notice, Shown, Sign, TOLD_THE_GM, Who};
 use crate::sitting::{Act, Panel, Sides, Sitting};
 use crate::table::{Heard, Table};
 use crate::theme::{Palette, Theme, tray};
@@ -62,10 +63,12 @@ pub struct Drawn {
     pub(crate) waiting: Handle<Image>,
     pub(crate) question: Handle<Image>,
     answer: Handle<Image>,
+    /// What is heard from another place, and a whisper whose words are not made out.
+    pub(crate) heard: Handle<Image>,
+    pub(crate) whisper: Handle<Image>,
     outcome: Handle<Image>,
     ended: Handle<Image>,
     not_yours: Handle<Image>,
-    broken: Handle<Image>,
     below: Handle<Image>,
     /// The sitting panel's marks: ending the scene, and leaving.
     pub(crate) end: Handle<Image>,
@@ -87,6 +90,19 @@ pub struct Drawn {
     /// seat's colour: the same in both themes.
     pub(crate) vacant: Handle<Image>,
     pub(crate) outline: Handle<Image>,
+}
+
+/// The dashed outline `outline`, white and tinted in `colour`, stretched round a box by its
+/// dashes and not by their length.
+pub(crate) fn dashes(outline: Handle<Image>, colour: Color) -> ImageNode {
+    ImageNode::new(outline)
+        .with_color(colour)
+        .with_mode(NodeImageMode::Sliced(TextureSlicer {
+            border: BorderRect::all(12.0),
+            center_scale_mode: SliceScaleMode::Stretch,
+            sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
+            max_corner_scale: 1.0,
+        }))
 }
 
 macro_rules! art {
@@ -119,10 +135,11 @@ macro_rules! drawn {
             waiting: art!($images, $folder, "waiting"),
             question: art!($images, $folder, "question"),
             answer: art!($images, $folder, "answer"),
+            heard: art!($images, $folder, "heard"),
+            whisper: art!($images, $folder, "whisper"),
             outcome: art!($images, $folder, "outcome"),
             ended: art!($images, $folder, "ended"),
             not_yours: art!($images, $folder, "not-yours"),
-            broken: art!($images, $folder, "broken-outline"),
             below: art!($images, $folder, "below"),
             end: art!($images, $folder, "end"),
             leave: art!($images, $folder, "leave"),
@@ -284,7 +301,7 @@ fn rail(scale: f32) -> Node {
         width: percent(100),
         height: px(RAIL * scale),
         flex_shrink: 0.0,
-        padding: UiRect::horizontal(px(24.0 * scale)),
+        padding: UiRect::horizontal(px(19.0 * scale)),
         align_items: AlignItems::Center,
         column_gap: px(16.0 * scale),
         border: UiRect::bottom(px(1)),
@@ -313,7 +330,7 @@ fn stream(scale: f32) -> Node {
         max_width: px(MEASURE * scale),
         flex_shrink: 0.0,
         flex_direction: FlexDirection::Column,
-        row_gap: px(14.0 * scale),
+        row_gap: px(APART * scale),
         padding: UiRect {
             top: px(20.0 * scale),
             bottom: px(28.0 * scale),
@@ -458,6 +475,15 @@ pub fn edge(
     });
 }
 
+/// Which part of one say an entry is.
+#[derive(Clone, Copy)]
+struct Part {
+    /// It stands under the entry before it, without a margin of its own.
+    joins: bool,
+    /// No entry after it joins it.
+    last: bool,
+}
+
 /// What the window is drawn with: its faces, the theme's marks and colours, and the scale
 /// of the text size.
 #[derive(Clone, Copy)]
@@ -478,9 +504,20 @@ pub(crate) const NAME: Set = Set::new(NAMES, 14.5, 600);
 pub(crate) const SMALL: Set = Set::new(TABLE, 11.0, 400);
 const CAPS: Set = Set::new(TABLE, 10.0, 700);
 pub(crate) const SAID: Set = Set::new(SPOKEN, 17.5, 400);
+/// What the window says of a beat that opened with nothing new, and of a whisper beside the PC.
+const SAID_QUIETLY: Set = Set::new(SPOKEN, 14.5, 400).italic();
+/// The size of a seat's token in the rail.
+const CARD_TOKEN: f32 = 25.0;
 /// The height of a line of what is said, at the selected direction's text size.
 pub const LINE: f32 = SAID.size * 1.4;
 const TOLD: Set = Set::new(TABLE, 13.0, 400);
+/// That the owner's PC passes, which the GM alone is told.
+const PASSES: Set = Set::new(TABLE, 12.0, 400);
+/// The space between the stream's entries, and between the parts of one say.
+const APART: f32 = 14.0;
+const TOGETHER: f32 = 5.0;
+/// Where the entries' content begins: past the margin, the token and their gaps.
+const CONTENT: f32 = 196.0;
 pub(crate) const NOTICE: Set = Set::new(NAMES, 16.0, 600);
 /// The rail's controls of the look.
 pub(crate) const KEY: Set = Set::new(TABLE, 11.0, 700);
@@ -569,14 +606,7 @@ impl Drawing<'_> {
     /// makes, as an empty seat's card and notice draw it.
     pub(crate) fn dashed(&self, parent: &mut ChildSpawnerCommands, colour: Color) {
         parent.spawn((
-            ImageNode::new(self.marks.outline.clone())
-                .with_color(colour)
-                .with_mode(NodeImageMode::Sliced(TextureSlicer {
-                    border: BorderRect::all(12.0),
-                    center_scale_mode: SliceScaleMode::Stretch,
-                    sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
-                    max_corner_scale: 1.0,
-                })),
+            dashes(self.marks.outline.clone(), colour),
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
@@ -639,14 +669,21 @@ impl Drawing<'_> {
             // The scene's name stays on one line: where the seats leave it too little room,
             // as in the smallest window at the largest steps, its end is cut, and the beat
             // stays whole.
+            // The place the owner's PC is in stands close under it, cut the same way: the
+            // beat's rule in the stream has it whole.
             left.spawn(Node {
                 min_width: px(0),
+                flex_direction: FlexDirection::Column,
                 overflow: Overflow::clip(),
                 ..default()
             })
             .with_children(|name| {
-                self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.4)
-                    .insert(TextLayout::new(Justify::Left, LineBreak::NoWrap));
+                let one_line = || TextLayout::new(Justify::Left, LineBreak::NoWrap);
+                self.text_with(name, TITLE, palette.ink, shown.scene(), Justify::Left, 1.2)
+                    .insert(one_line());
+                if let Some(place) = shown.place() {
+                    self.place(name, place, 1.2).insert(one_line());
+                }
             });
             if let Some(beat) = shown.beat() {
                 left.spawn((
@@ -668,10 +705,10 @@ impl Drawing<'_> {
             ..default()
         })
         .with_children(|cards| {
-            // The owner's own card stands out until the scene has ended and asks nothing more.
-            let over = shown.state() == State::Ended;
+            // The owner's own card stands out while the table asks something of them.
+            let asks = shown.asks_the_owner();
             for card in shown.rail() {
-                self.card(cards, &card, card.you && !over);
+                self.card(cards, &card, card.you && asks);
             }
         });
         rail.spawn(Node {
@@ -724,7 +761,7 @@ impl Drawing<'_> {
         }
         // It opens the panel the look's controls stand in, folded.
         if act == Act::Open {
-            key.observe(crate::journal::keeps_focus_in_page);
+            key.observe(crate::journal::keeps_focus_in_writing);
         }
         key.observe(crate::sitting::press).with_children(|key| {
             if marked {
@@ -770,7 +807,7 @@ impl Drawing<'_> {
                     BorderColor::all(palette.line),
                 ))
                 .observe(look::press)
-                .observe(crate::journal::keeps_focus_in_page)
+                .observe(crate::journal::keeps_focus_in_writing)
                 .observe(crate::sitting::kept_open)
                 .with_children(|key| self.control_label(key, KEY, ink, control));
             }
@@ -813,7 +850,7 @@ impl Drawing<'_> {
                         BackgroundColor(fill),
                     ))
                     .observe(look::press)
-                    .observe(crate::journal::keeps_focus_in_page)
+                    .observe(crate::journal::keeps_focus_in_writing)
                     .observe(crate::sitting::kept_open)
                     .with_children(|option| {
                         self.control_label(option, KEY.weighing(weight), ink, control);
@@ -834,18 +871,36 @@ impl Drawing<'_> {
             .insert(Pickable::IGNORE);
     }
 
-    /// The card of a seat in the rail, which stands out as `yours`.
-    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, yours: bool) {
+    /// The name of the place the window's PC is in, or was in as a beat opened: words, not
+    /// capitals, in the colour of what is the owner's now.
+    fn place<'p>(
+        &self,
+        parent: &'p mut ChildSpawnerCommands,
+        place: &str,
+        height: f32,
+    ) -> EntityCommands<'p> {
+        let open = self.palette.open;
+        let mut name = self.text_with(parent, KEY, open, place, Justify::Center, height);
+        name.insert(LetterSpacing::Px(0.0));
+        name
+    }
+
+    /// The card of a seat in the rail, which stands out while it `asks` for the owner. That of
+    /// a companion elsewhere has no ground and no edge, and its token and name are faded.
+    fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, asks: bool) {
         let palette = self.palette;
-        let edge = if yours { palette.open } else { palette.line };
         // An empty seat's card turns to a dashed outline in the seat's colour, with the
         // mark of a vacant seat in place of its token.
         let empty = card.away.is_some_and(Presence::missing);
         let colour = named(palette, card.who);
         let (fill, edge, width) = if empty {
             (Color::NONE, Color::NONE, 0.0)
+        } else if card.elsewhere {
+            (Color::NONE, Color::NONE, 1.0)
+        } else if asks {
+            (palette.card, palette.open, 1.5)
         } else {
-            (palette.card, edge, if yours { 1.5 } else { 1.0 })
+            (palette.card, Color::NONE, 1.0)
         };
         cards
             .spawn((
@@ -863,9 +918,15 @@ impl Drawing<'_> {
             .with_children(|inside| {
                 if empty {
                     self.dashed(inside, colour);
-                    self.tinted(inside, self.marks.vacant.clone(), 18.0, colour);
+                    self.tinted(inside, self.marks.vacant.clone(), CARD_TOKEN, colour);
                 } else {
-                    self.image(inside, self.marks.token(card.who), 18.0);
+                    let strength = if card.elsewhere {
+                        palette.elsewhere
+                    } else {
+                        1.0
+                    };
+                    let faded = Color::WHITE.with_alpha(strength);
+                    self.tinted(inside, self.marks.token(card.who), CARD_TOKEN, faded);
                 }
                 inside
                     .spawn(Node {
@@ -878,7 +939,14 @@ impl Drawing<'_> {
                         } else {
                             card.name.clone()
                         };
-                        self.text(words, CARD_NAME, named(palette, card.who), &name);
+                        let ink = if card.elsewhere {
+                            palette.soft
+                        } else if empty {
+                            colour
+                        } else {
+                            palette.ink
+                        };
+                        self.text(words, CARD_NAME, ink, &name);
                         words
                             .spawn(Node {
                                 align_items: AlignItems::Center,
@@ -887,7 +955,9 @@ impl Drawing<'_> {
                                 ..default()
                             })
                             .with_children(|status| {
+                                // The outline and the bold words say what the owner owes.
                                 match card.mark {
+                                    Mark::Owed if asks => {}
                                     Mark::Said => self.image(status, self.marks.said.clone(), 10.0),
                                     Mark::Owed => {
                                         self.image(status, self.marks.waiting.clone(), 10.0);
@@ -896,12 +966,15 @@ impl Drawing<'_> {
                                 }
                                 let tone = if empty {
                                     colour
-                                } else if yours {
+                                } else if asks {
                                     palette.open
                                 } else {
                                     palette.soft
                                 };
-                                self.text(status, SMALL, tone, &card.status);
+                                let weight = if empty || asks { 700 } else { 400 };
+                                let set = SMALL.weighing(weight);
+                                self.text_with(status, set, tone, &card.status, Justify::Left, 1.4)
+                                    .insert(LetterSpacing::Px(0.0));
                             });
                     });
             });
@@ -917,29 +990,61 @@ impl Drawing<'_> {
     ) {
         let palette = self.palette;
         let called = crate::tray::called(shown);
-        for (index, item) in shown.stream().into_iter().enumerate() {
+        let marked = |at: usize| mark == Some(at);
+        // The mark before the unread parts what it stands between.
+        let goes_on = |item: &Item, at: usize| {
+            matches!(item, Item::Line(line) if line.stands.joins) && !marked(at)
+        };
+        let items = shown.stream();
+        for (index, item) in items.iter().enumerate() {
             // A roll stands in its check's tray, and the mark before an unread roll stands
-            // before the tray.
-            if called.iter().any(|check| check.roll == Some(index)) {
+            // before the tray. An answer stands under its question.
+            let answers =
+                |item: &Item| matches!(item, Item::Line(line) if line.kind == Kind::Answer);
+            if called.iter().any(|check| check.roll == Some(index))
+                || (answers(item) && goes_on(item, index))
+            {
                 continue;
             }
             let tray = called.iter().find(|check| check.check == index);
-            let marked = |at: usize| mark == Some(at);
             if marked(index) || tray.is_some_and(|tray| tray.roll.is_some_and(marked)) {
                 self.unread(stream);
             }
             let entry = Entry(index);
             match (item, tray) {
                 (_, Some(tray)) => self.tray(stream, tray, rolling, reach),
-                (Item::Beat(number), None) => self.rule(stream, entry, number),
-                (Item::Line(line), None) => self.line(stream, entry, &line),
+                (
+                    Item::Beat {
+                        number,
+                        place,
+                        quiet,
+                    },
+                    None,
+                ) => self.rule(stream, entry, *number, place.as_deref(), *quiet),
+                (Item::Line(line), None) => {
+                    let answer = items
+                        .get(index + 1)
+                        .filter(|next| answers(next) && goes_on(next, index + 1));
+                    let answer = answer.and_then(|next| match next {
+                        Item::Line(answer) => Some(answer.as_ref()),
+                        Item::Beat { .. } => None,
+                    });
+                    let last = !items
+                        .get(index + 1)
+                        .is_some_and(|next| !answers(next) && goes_on(next, index + 1));
+                    let part = Part {
+                        joins: goes_on(item, index),
+                        last,
+                    };
+                    self.line(stream, entry, line, part, answer);
+                }
             }
         }
         // What the table asks of the seat stands in the composer, and so does what it waits
         // for once the seat has had its say, whether the composer shows the say had or a
         // question, or while its check waits at the tray.
         if !matches!(Form::of(shown, None), Form::Had(_) | Form::Check(_)) {
-            for waiting in shown.waiting() {
+            for waiting in shown.waits_at_the_end() {
                 self.waits(stream, &waiting, palette.line, palette.soft);
             }
         }
@@ -948,33 +1053,80 @@ impl Drawing<'_> {
         }
     }
 
-    /// The rule across the stream where a beat opens.
-    fn rule(&self, stream: &mut ChildSpawnerCommands, entry: Entry, number: u64) {
+    /// The rule across the stream where a beat opens, with the place the window's PC was in,
+    /// and under it, where the entries' content stands, that nothing changed for them if the
+    /// beat opened `quiet`.
+    fn rule(
+        &self,
+        stream: &mut ChildSpawnerCommands,
+        entry: Entry,
+        number: u64,
+        place: Option<&str>,
+        quiet: bool,
+    ) {
         let palette = self.palette;
         stream
             .spawn((
                 entry,
                 Node {
-                    align_items: AlignItems::Center,
-                    column_gap: self.px(12.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: self.px(14.0),
                     margin: UiRect::top(self.px(6.0)),
                     ..default()
                 },
             ))
-            .with_children(|rule| {
-                let line = || {
-                    (
-                        Node {
-                            flex_grow: 1.0,
-                            height: px(1),
+            .with_children(|opens| {
+                opens
+                    .spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: self.px(12.0),
+                        ..default()
+                    })
+                    .with_children(|rule| {
+                        // A place with a long name leaves the rule a stub at each end, and
+                        // its name takes more lines.
+                        let line = || {
+                            (
+                                Node {
+                                    flex_grow: 1.0,
+                                    min_width: self.px(24.0),
+                                    height: px(1),
+                                    ..default()
+                                },
+                                BackgroundColor(palette.line),
+                            )
+                        };
+                        rule.spawn(line());
+                        rule.spawn(Node {
+                            align_items: AlignItems::Center,
+                            column_gap: self.px(7.0),
                             ..default()
-                        },
-                        BackgroundColor(palette.line),
-                    )
-                };
-                rule.spawn(line());
-                self.caps(rule, palette.soft, &format!("Beat {number}"));
-                rule.spawn(line());
+                        })
+                        .with_children(|names| {
+                            names
+                                .spawn(Node {
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                })
+                                .with_children(|beat| {
+                                    self.caps(beat, palette.soft, &format!("Beat {number}"));
+                                });
+                            if let Some(place) = place {
+                                self.place(names, place, 1.4);
+                            }
+                        });
+                        rule.spawn(line());
+                    });
+                if quiet {
+                    opens
+                        .spawn(Node {
+                            margin: UiRect::left(self.px(CONTENT)),
+                            ..default()
+                        })
+                        .with_children(|under| {
+                            self.text(under, SAID_QUIETLY, palette.soft, crate::shown::QUIET);
+                        });
+                }
             });
     }
 
@@ -1092,53 +1244,250 @@ impl Drawing<'_> {
         });
     }
 
-    fn line(&self, stream: &mut ChildSpawnerCommands, entry: Entry, line: &Line) {
-        let palette = self.palette;
-        let index = entry.0;
+    /// An entry: who and what kind of thing in the margin, and beside it what was said, or under
+    /// the entry before it if its `part` joins that one. The `answer` to a question stands with
+    /// it.
+    fn line(
+        &self,
+        stream: &mut ChildSpawnerCommands,
+        entry: Entry,
+        line: &Line,
+        part: Part,
+        answer: Option<&Line>,
+    ) {
+        let Part { joins, last } = part;
+        // The table's mark over an outcome stands close over the outcome's first passage, and
+        // the parts of a say close under each other.
+        let closer = self.px(TOGETHER - APART);
+        let heads = line.kind == Kind::Outcome && line.stands.under.is_none();
         stream
             .spawn((
                 entry,
                 Node {
                     width: percent(100),
+                    flex_direction: FlexDirection::Column,
+                    margin: UiRect {
+                        top: if joins { closer } else { px(0) },
+                        bottom: if heads { closer } else { px(0) },
+                        ..default()
+                    },
                     ..default()
                 },
             ))
-            .with_children(|row| {
-                row.spawn(Node {
-                    width: self.px(150.0),
-                    flex_shrink: 0.0,
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexEnd,
-                    padding: UiRect::top(self.px(2.0)),
+            .with_children(|entry_| {
+                if let Some(above) = &line.stands.above {
+                    self.above(entry_, above);
+                }
+                entry_
+                    .spawn(Node {
+                        width: percent(100),
+                        padding: UiRect::left(if joins || heads {
+                            self.px(CONTENT)
+                        } else {
+                            px(0)
+                        }),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        if !joins && !heads {
+                            self.margin(row, line, last);
+                        }
+                        row.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_basis: px(0),
+                            min_width: px(0),
+                            flex_direction: FlexDirection::Column,
+                            ..default()
+                        })
+                        .with_children(|content| self.framed(content, entry.0, line, answer));
+                    });
+            });
+    }
+
+    /// Who an entry is from, in its margin, with what stands under the name, and the token. The
+    /// token of somebody heard from another place is faded. What stands under the name reaches
+    /// down beside the parts that follow, unless this is the `last`.
+    fn margin(&self, row: &mut ChildSpawnerCommands, line: &Line, last: bool) {
+        let palette = self.palette;
+        let asks = line.kind == Kind::Question && line.stands.between;
+        row.spawn(Node {
+            width: self.px(150.0),
+            height: if last { Val::Auto } else { px(0) },
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            padding: UiRect::top(self.px(2.0)),
+            ..default()
+        })
+        .with_children(|margin| {
+            let ink = if asks {
+                palette.question
+            } else {
+                named(palette, line.who)
+            };
+            self.text_with(margin, NAME, ink, &line.stands.name, Justify::Right, 1.3);
+            if let Some(under) = &line.stands.under {
+                self.text_with(margin, SMALL, palette.soft, under, Justify::Right, 1.3);
+            }
+        });
+        let token = if asks {
+            self.marks.question.clone()
+        } else {
+            self.marks.token(line.who)
+        };
+        let strength = if line.stands.sign == Some(Sign::Heard) && line.who != Who::Gm {
+            palette.heard
+        } else {
+            1.0
+        };
+        row.spawn((
+            ImageNode::new(token).with_color(Color::WHITE.with_alpha(strength)),
+            Node {
+                width: self.px(22.0),
+                height: self.px(22.0),
+                flex_shrink: 0.0,
+                margin: UiRect {
+                    left: self.px(10.0),
+                    right: self.px(14.0),
+                    top: self.px(2.0),
                     ..default()
-                })
-                .with_children(|margin| {
-                    let name = if line.who == Who::Pc(0) {
-                        format!("{} \u{b7} you", line.speaker)
-                    } else {
-                        line.speaker.clone()
-                    };
-                    let ink = named(palette, line.who);
-                    self.text_with(margin, NAME, ink, &name, Justify::Right, 1.3);
-                    let words = if line.sees.is_some() {
-                        format!("{}, privately", line.words)
-                    } else {
-                        line.words.clone()
-                    };
-                    self.text_with(margin, SMALL, palette.soft, &words, Justify::Right, 1.3);
-                });
-                row.spawn((
-                    ImageNode::new(self.marks.token(line.who)),
+                },
+                ..default()
+            },
+        ));
+    }
+
+    /// What stands above a passage where an outcome and what is not part of it meet, over the
+    /// content.
+    fn above(&self, entry: &mut ChildSpawnerCommands, above: &Above) {
+        match above {
+            Above::Break => {
+                entry.spawn((
                     Node {
-                        width: self.px(22.0),
-                        height: self.px(22.0),
-                        flex_shrink: 0.0,
+                        height: px(1),
                         margin: UiRect {
-                            left: self.px(10.0),
-                            right: self.px(14.0),
-                            top: self.px(2.0),
+                            left: self.px(CONTENT),
+                            top: self.px(4.0),
+                            bottom: self.px(APART),
                             ..default()
                         },
+                        ..default()
+                    },
+                    BackgroundColor(self.palette.line),
+                ));
+            }
+            Above::Follows(label) => {
+                entry
+                    .spawn(Node {
+                        margin: UiRect {
+                            left: self.px(CONTENT),
+                            bottom: self.px(TOGETHER),
+                            ..default()
+                        },
+                        ..default()
+                    })
+                    .with_children(|over| {
+                        let mark = self.marks.outcome.clone();
+                        self.label(over, mark, self.palette.soft, label);
+                    });
+            }
+        }
+    }
+
+    /// What the entry at `index` says, in the broken outline when it does not reach everyone
+    /// there, with the `answer` to it when it is a question.
+    fn framed(
+        &self,
+        content: &mut ChildSpawnerCommands,
+        index: usize,
+        line: &Line,
+        answer: Option<&Line>,
+    ) {
+        let palette = self.palette;
+        let Some(frame) = &line.stands.frame else {
+            self.signed(content, index, line);
+            return;
+        };
+        let between = line.stands.between;
+        let (edge, fill) = if between {
+            (palette.question, palette.question_fill)
+        } else {
+            (palette.soft, Color::NONE)
+        };
+        content
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: self.px(2.0),
+                    padding: UiRect::new(self.px(10.0), self.px(10.0), self.px(6.0), self.px(6.0)),
+                    border_radius: BorderRadius::all(px(10)),
+                    ..default()
+                },
+                BackgroundColor(fill),
+            ))
+            .with_children(|private| {
+                self.dashed(private, edge);
+                self.label(private, self.marks.private.clone(), palette.soft, frame);
+                if !between {
+                    self.signed(private, index, line);
+                    return;
+                }
+                self.exchanged(private, index, line);
+                if let Some(answer) = answer {
+                    private
+                        .spawn((Entry(index + 1), Node::default()))
+                        .with_children(|under| self.exchanged(under, index + 1, answer));
+                }
+            });
+    }
+
+    /// The words at `index` that pass between the owner and the GM, the reply to them behind the
+    /// mark of an answer.
+    fn exchanged(&self, parent: &mut ChildSpawnerCommands, index: usize, line: &Line) {
+        let palette = self.palette;
+        let label = |parent: &mut ChildSpawnerCommands| {
+            if let Some(label) = line.label.as_deref().filter(|_| line.stands.labelled) {
+                self.caps(parent, palette.question, label);
+            }
+        };
+        if matches!(line.kind, Kind::Question | Kind::Clarification) {
+            label(parent);
+            self.said(parent, SAID, palette.ink, index, &line.text);
+            return;
+        }
+        self.beside(parent, self.marks.answer.clone(), 13.0, |words| {
+            // Its question does not stand over it, and the one that does may be another.
+            if let Some(asked) = &line.stands.asked {
+                let asked = format!("You asked: {asked}");
+                self.text(words, SAID_QUIETLY, palette.soft, &asked);
+            }
+            label(words);
+            self.said(words, SAID.italic(), palette.ink, index, &line.text);
+        });
+    }
+
+    /// `mark`, let down to the middle of the first line of what `words` puts beside it.
+    fn beside(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        mark: Handle<Image>,
+        size: f32,
+        words: impl FnOnce(&mut ChildSpawnerCommands),
+    ) {
+        parent
+            .spawn(Node {
+                width: percent(100),
+                column_gap: self.px(7.0),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    ImageNode::new(mark),
+                    Node {
+                        width: self.px(size),
+                        height: self.px(size),
+                        flex_shrink: 0.0,
+                        margin: UiRect::top(self.px((LINE - size) / 2.0)),
                         ..default()
                     },
                 ));
@@ -1149,52 +1498,41 @@ impl Drawing<'_> {
                     flex_direction: FlexDirection::Column,
                     ..default()
                 })
-                .with_children(|content| match &line.sees {
-                    Some(sees) => {
-                        content
-                            .spawn(Node {
-                                flex_direction: FlexDirection::Column,
-                                row_gap: self.px(4.0),
-                                padding: UiRect::axes(self.px(14.0), self.px(10.0)),
-                                ..default()
-                            })
-                            .with_children(|private| {
-                                // The broken outline stands behind the words, the size of
-                                // the box they make: an image laid out by its own size
-                                // would size the box instead.
-                                private.spawn((
-                                    ImageNode::new(self.marks.broken.clone()).with_mode(
-                                        NodeImageMode::Sliced(TextureSlicer {
-                                            border: BorderRect::all(12.0),
-                                            center_scale_mode: SliceScaleMode::Stretch,
-                                            sides_scale_mode: SliceScaleMode::Tile {
-                                                stretch_value: 1.0,
-                                            },
-                                            max_corner_scale: 1.0,
-                                        }),
-                                    ),
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: px(0),
-                                        right: px(0),
-                                        top: px(0),
-                                        bottom: px(0),
-                                        ..default()
-                                    },
-                                ));
-                                let names = crate::shown::listed(sees);
-                                self.label(
-                                    private,
-                                    self.marks.private.clone(),
-                                    palette.soft,
-                                    &format!("Only {names} see this"),
-                                );
-                                self.content(private, index, line);
-                            });
-                    }
-                    None => self.content(content, index, line),
-                });
+                .with_children(words);
             });
+    }
+
+    /// The drawn mark of `sign`.
+    pub(crate) fn sign(&self, sign: Sign) -> Handle<Image> {
+        match sign {
+            Sign::Heard => self.marks.heard.clone(),
+            Sign::Whisper => self.marks.whisper.clone(),
+        }
+    }
+
+    /// What the entry at `index` says, behind the mark that it was heard from another place or is
+    /// a whisper not made out.
+    fn signed(&self, content: &mut ChildSpawnerCommands, index: usize, line: &Line) {
+        match line.stands.sign {
+            Some(sign @ Sign::Heard) => self.beside(content, self.sign(sign), 20.0, |words| {
+                self.content(words, index, line);
+            }),
+            Some(sign @ Sign::Whisper) => {
+                self.beside(content, self.sign(sign), 20.0, |words| {
+                    words
+                        .spawn(Node {
+                            min_height: self.px(LINE),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|words| {
+                            let soft = self.palette.soft;
+                            self.said(words, SAID_QUIETLY, soft, index, &line.text);
+                        });
+                });
+            }
+            None => self.content(content, index, line),
+        }
     }
 
     /// What an entry says, as its kind shows it: the entry at `index` of the seat's history.
@@ -1202,11 +1540,15 @@ impl Drawing<'_> {
         let palette = self.palette;
         let label = line.label.as_deref().unwrap_or_default();
         match line.kind {
+            // Its frame says what it is.
+            Kind::Hidden => {
+                self.said(content, SAID.italic(), palette.ink, index, &line.text);
+            }
             Kind::Attempt | Kind::Withdrawal => {
-                let (mark, edge) = if line.kind == Kind::Attempt {
-                    (self.marks.attempt.clone(), palette.accent)
-                } else {
+                let (mark, edge) = if line.kind == Kind::Withdrawal {
                     (self.marks.withdrawal.clone(), palette.soft)
+                } else {
+                    (self.marks.attempt.clone(), palette.accent)
                 };
                 content
                     .spawn((
@@ -1224,6 +1566,20 @@ impl Drawing<'_> {
                     .with_children(|strip| {
                         self.label(strip, mark, edge, label);
                         self.said(strip, SAID.italic(), palette.ink, index, &line.text);
+                    });
+            }
+            Kind::Pass if line.sees.is_some() && line.stands.frame.is_none() => {
+                content
+                    .spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: self.px(6.0),
+                        min_height: self.px(LINE),
+                        ..default()
+                    })
+                    .with_children(|pass| {
+                        self.image(pass, self.marks.pass.clone(), 14.0);
+                        let words = format!("{label}. {TOLD_THE_GM}.");
+                        self.text(pass, PASSES, palette.soft, &words);
                     });
             }
             Kind::Pass => {
@@ -1279,7 +1635,16 @@ impl Drawing<'_> {
             Kind::Outcome => {
                 self.label(content, self.marks.outcome.clone(), palette.soft, label);
             }
-            Kind::Said | Kind::Opening | Kind::Narration | Kind::Speech | Kind::Words => {
+            Kind::Said
+            | Kind::Opening
+            | Kind::Narration
+            | Kind::Speech
+            | Kind::Words
+            | Kind::Whisper
+            | Kind::Whispering
+            | Kind::Goes
+            | Kind::Hides
+            | Kind::Notices => {
                 self.said(content, SAID, palette.ink, index, &line.text);
             }
         }
@@ -1311,8 +1676,7 @@ impl Drawing<'_> {
                     padding: UiRect::axes(self.px(14.0), self.px(9.0)),
                     border: UiRect::all(px(1)),
                     border_radius: BorderRadius::all(px(8)),
-                    // Under the content: past the margin, the token and their gaps.
-                    margin: UiRect::left(self.px(196.0)),
+                    margin: UiRect::left(self.px(CONTENT)),
                     ..default()
                 },
                 BackgroundColor(self.palette.card),

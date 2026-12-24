@@ -19,7 +19,9 @@ mod agent_seat;
 use agent_seat::{AgentSeat, acts_of, panel_texts, words_at};
 use campaign_table::admission::{Client, OPENING, RESUMING};
 use campaign_table::scene::FREE_PLAY;
-use campaign_window::composer::{ASK, ATTEMPT, ATTEMPT_WORDS, BACK, PASS, QUESTION, SEND, WORDS};
+use campaign_window::composer::{
+    ASK, ATTEMPT, ATTEMPT_WORDS, BACK, HIDDEN_WORDS, PASS, QUESTION, SEND, WORDS,
+};
 use campaign_window::tray::ROLL;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -31,6 +33,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use support::files::{Held, fails_naming, read_at, walk};
+use support::free::{goes, heard, narration, opening, outcome, speech, told_in, told_to};
 
 /// How many sittings run at once: each window renders on the GPU. On 2026-12-22 the tests
 /// here took about 2 minutes so, and about 4 one at a time. More were not tried: the tests
@@ -1244,12 +1247,41 @@ enum Stage {
     /// As `AttemptsResolved`, and the GM called a check on Ilse's attempt and waits for the
     /// owner's roll.
     RollAwaited,
+    /// As `AttemptsResolved`, and the GM asked what Ilse's attempt is and waits for the
+    /// owner's answer.
+    ClarificationAwaited,
+    /// As `AttemptsResolved`, and the GM has told how Ilse's attempt goes too, and owes the
+    /// next beat's opening.
+    NextBeatWaits,
 }
 
 impl Stage {
+    /// What Ilse owes the table, as the terminal says it when the sitting is left: nothing of
+    /// what the GM or a companion owes, or has done.
+    fn ilse_owes(self) -> &'static str {
+        match self {
+            Self::EverySayHad | Self::SayOwed | Self::AnswerOwed => {
+                " Ilse Varrow's say in beat 1 is owed."
+            }
+            Self::BeforeTheBeat | Self::AttemptsResolved | Self::NextBeatWaits => "",
+            Self::ClarificationAwaited => {
+                " The GM's clarification of Ilse Varrow's attempt in beat 1 waits for your answer."
+            }
+            Self::RollAwaited => {
+                " The GM's check on Ilse Varrow's attempt in beat 1 waits for your roll."
+            }
+        }
+    }
+
     /// Whether Ilse has had her say, so that the window takes no draft of one.
     fn ilse_has_spoken(self) -> bool {
-        matches!(self, Self::AttemptsResolved | Self::RollAwaited)
+        matches!(
+            self,
+            Self::AttemptsResolved
+                | Self::RollAwaited
+                | Self::ClarificationAwaited
+                | Self::NextBeatWaits
+        )
     }
 }
 
@@ -1257,6 +1289,7 @@ impl Stage {
 /// owner at the window as Ilse, who has drafted her say once the beat is open. What the
 /// terminal showed as the seats arrived.
 struct MidBeat {
+    stage: Stage,
     machine: Machine,
     sitting: Sitting,
     window: Window,
@@ -1358,8 +1391,13 @@ impl MidBeat {
             machine.plays(
                 "gm",
                 "open_beat",
-                json!({"beat": 1, "parts": std::iter::once(MILL).chain(MORE)
-                    .map(|words| json!({"words": words})).collect::<Vec<_>>()}),
+                opening(
+                    1,
+                    &std::iter::once(MILL)
+                        .chain(MORE)
+                        .map(narration)
+                        .collect::<Vec<_>>(),
+                ),
             );
             window.until("the open beat", |response| {
                 response["observation"]["composer"]["form"] == "say"
@@ -1401,7 +1439,7 @@ impl MidBeat {
             machine.plays(
                 "garrow",
                 "ask_gm",
-                json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true}),
+                json!({"beat": 1, "words": "Is anyone watching the yard?"}),
             );
             let woken = machine.plays("gm", "wait_for_event", json!({}));
             assert!(woken.contains("Answer question"), "{woken}");
@@ -1417,7 +1455,7 @@ impl MidBeat {
             machine.plays(
                 "gm",
                 "narrate_outcome",
-                json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": WHEEL}]}),
+                outcome(1, "Garrow Teague", &[narration(WHEEL)]),
             );
         }
         if stage == Stage::RollAwaited {
@@ -1428,11 +1466,28 @@ impl MidBeat {
                        "risk": "The bar falls, and the whole yard hears it."}),
             );
         }
+        if stage == Stage::ClarificationAwaited {
+            machine.plays(
+                "gm",
+                "ask_about_attempt",
+                json!({"beat": 1, "pc": "Ilse Varrow", "words": "Quietly, or by force?"}),
+            );
+        }
+        if stage == Stage::NextBeatWaits {
+            machine.plays(
+                "gm",
+                "narrate_outcome",
+                outcome(1, "Ilse Varrow", &[narration("The door gives.")]),
+            );
+        }
         let waiting = match stage {
-            Stage::EverySayHad | Stage::RollAwaited => vec!["gm", "garrow", "maren"],
-            Stage::BeforeTheBeat | Stage::AnswerOwed | Stage::AttemptsResolved => {
-                vec!["garrow", "maren"]
+            Stage::EverySayHad | Stage::RollAwaited | Stage::ClarificationAwaited => {
+                vec!["gm", "garrow", "maren"]
             }
+            Stage::BeforeTheBeat
+            | Stage::AnswerOwed
+            | Stage::AttemptsResolved
+            | Stage::NextBeatWaits => vec!["garrow", "maren"],
             Stage::SayOwed => vec!["gm", "garrow"],
         };
         for seat in &waiting {
@@ -1444,6 +1499,8 @@ impl MidBeat {
             Stage::EverySayHad | Stage::AnswerOwed => Some("I watch the wheel."),
             Stage::AttemptsResolved => Some(WHEEL),
             Stage::RollAwaited => Some("The bar falls"),
+            Stage::ClarificationAwaited => Some("Quietly, or by force?"),
+            Stage::NextBeatWaits => Some("The door gives."),
         };
         if let Some(last) = last {
             window.until("the last entry", |response| {
@@ -1467,6 +1524,7 @@ impl MidBeat {
         std::thread::sleep(Duration::from_secs(1));
         let told = ["gm", "garrow", "maren"].map(|seat| machine.record(seat).lines().count());
         Self {
+            stage,
             told,
             machine,
             sitting,
@@ -1527,6 +1585,13 @@ impl MidBeat {
         assert!(
             shown.contains("your drafts, your journal and where you stopped reading"),
             "The terminal did not say what was saved:\n{shown}"
+        );
+        let owed = self.stage.ilse_owes();
+        assert!(
+            shown.contains(&format!(
+                "No window, client or table of mill runs.{owed}\nTo come back to it: campaign\n"
+            )),
+            "The terminal said more or less than what Ilse owes, {owed:?}:\n{shown}"
         );
         self.machine.nothing_runs(&self.sitting);
         assert!(
@@ -1657,6 +1722,13 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
     mid.window.settled();
     let noted = mid.window.types("journal:note:1", PLANTED);
     assert_eq!(noted["observation"]["journal"]["notes"][1]["text"], PLANTED);
+    // And both parts of an attempt, beside the words drafted already.
+    let parts = ["Leans on the gate.", "Counts the lamps."];
+    for (name, part) in [ATTEMPT_WORDS, HIDDEN_WORDS].into_iter().zip(parts) {
+        let choice = if name == ATTEMPT_WORDS { ATTEMPT } else { name };
+        assert_eq!(mid.window.activates(choice)["status"], "activated");
+        mid.window.types(name, part);
+    }
     let closed = mid.window.ask(&json!({"op": "quit"}));
     assert_eq!(closed["status"], "bye", "{closed:#}");
     mid.left(&scene);
@@ -1680,6 +1752,8 @@ fn closing_the_window_leaves_and_the_bare_command_reopens_the_table_with_its_jou
             .contains("I watch the wheel."),
         "The reopened table shows the same beat"
     );
+    let composer = &reopened["observation"]["composer"];
+    assert_eq!([&composer["attempt"], &composer["hidden"]], parts);
     assert_eq!(
         reopened["observation"]["journal"]["notes"][1]["text"], PLANTED,
         "The journal is kept across leaving and coming back"
@@ -1872,6 +1946,27 @@ fn closing_the_window_leaves_while_the_gm_resolves_the_attempts() {
 }
 
 #[test]
+fn leaving_from_the_panel_while_the_owners_answer_to_the_gm_is_awaited() {
+    let _place = Place::taken();
+    let mut mid = MidBeat::at(Stage::ClarificationAwaited);
+    let scene = mid.machine.scene();
+    assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
+    mid.left(&scene);
+    mid.comes_back();
+}
+
+#[test]
+fn leaving_from_the_panel_while_the_next_beat_waits_to_open() {
+    let _place = Place::taken();
+    let mut mid = MidBeat::at(Stage::NextBeatWaits);
+    let scene = mid.machine.scene();
+    assert!(scene.contains("The door gives."), "{scene}");
+    assert_eq!(mid.window.presses("leave-for-now")["status"], "exited");
+    mid.left(&scene);
+    mid.comes_back();
+}
+
+#[test]
 fn a_window_that_fails_leaves_while_the_owners_roll_is_awaited() {
     let _place = Place::taken();
     let mut mid = MidBeat::at(Stage::RollAwaited);
@@ -1880,6 +1975,134 @@ fn a_window_that_fails_leaves_while_the_owners_roll_is_awaited() {
     mid.machine.kills_the_window();
     mid.left(&scene);
     mid.comes_back();
+}
+
+/// One beat with Garrow down by the race and the others in the yard, left for now at each of its
+/// stages and come back to: what the terminal says of it is what Ilse owes, and nothing of what
+/// a companion or the GM owes or has done.
+#[test]
+fn leaving_at_each_stage_of_a_beat_with_a_companion_elsewhere_names_nobody_elses_say_or_attempt() {
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let gm = |tool: &str, arguments: Value| {
+        machine.plays("gm", tool, arguments);
+    };
+    let of = |pc: &str, more: Value| {
+        let mut arguments = json!({"beat": 1, "pc": pc});
+        let more = more.as_object().unwrap().clone();
+        arguments.as_object_mut().unwrap().extend(more);
+        arguments
+    };
+    let check = json!({"difficulty": "uncertain", "risk": "The lamp goes out."});
+    let opens = || {
+        let parts = [
+            goes(&["Ilse", "Maren"], "In the yard"),
+            goes(&["Garrow"], "Down by the race"),
+            narration(MILL),
+            told_in("Down by the race", narration("A lamp is coming.")),
+        ];
+        gm("open_beat", opening(1, &parts));
+    };
+    let ilse_says = |window: &Window| {
+        window.until("her say owed", |response| {
+            response["observation"]["composer"]["form"] == "say"
+        });
+        window.activated(ATTEMPT);
+        window.types(ATTEMPT_WORDS, "Try the door");
+        window.activated(SEND);
+        window.until("her say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    let others_say = || {
+        machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
+        let hides = json!({"beat": 1, "attempt": "Lies down in the reeds."});
+        machine.plays("garrow", "say", hides);
+    };
+    let ilse_rolls = |window: &Window| {
+        window.until("her check", |response| {
+            response["observation"]["composer"]["form"] == "check"
+        });
+        window.activated(ROLL);
+        window.until("her roll", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    let follows = |pc: &str, told: Value| {
+        gm("narrate_outcome", outcome(1, pc, &[told]));
+    };
+    let of_the_door = || follows("Ilse Varrow", narration("The door gives."));
+    let ask_garrow = || {
+        let asks = json!({"words": "Face up, or face down?"});
+        gm("ask_about_attempt", of("Garrow Teague", asks));
+    };
+    let check_garrow = || {
+        machine.plays("garrow", "answer_gm", json!({"beat": 1, "words": "Down."}));
+        gm("call_check", of("Garrow Teague", check.clone()));
+    };
+    let reeds = || {
+        machine.plays("garrow", "roll_dice", json!({"beat": 1}));
+        let told = told_in("Down by the race", narration("The lamp goes by."));
+        follows("Garrow Teague", told);
+    };
+    // Each stage: what is played to reach it from the one before, and what Ilse owes at it.
+    type Played<'a> = &'a dyn Fn(&Window);
+    let owes_say = " Ilse Varrow's say in beat 1 is owed.";
+    let owes_roll = " The GM's check on Ilse Varrow's attempt in beat 1 waits for your roll.";
+    let stages: [(&str, Played, &str); 7] = [
+        ("every say is owed", &|_| opens(), owes_say),
+        ("the others' says are owed", &ilse_says, ""),
+        (
+            "the owner's roll is awaited",
+            &|_| {
+                others_say();
+                gm("call_check", of("Ilse Varrow", check.clone()));
+            },
+            owes_roll,
+        ),
+        ("the GM resolves her attempt", &ilse_rolls, ""),
+        (
+            "Garrow is to answer the GM",
+            &|_| {
+                of_the_door();
+                ask_garrow();
+            },
+            "",
+        ),
+        ("Garrow is to roll", &|_| check_garrow(), ""),
+        ("the next beat waits", &|_| reeds(), ""),
+    ];
+    let mut sitting = machine.starts(&SET_UP);
+    for (number, (stage, played, owed)) in stages.iter().enumerate() {
+        if number > 0 {
+            machine.starts_afresh();
+            sitting = machine.starts(&[]);
+        }
+        seated(&machine, &mut sitting);
+        let window = Window::opened(&machine);
+        window.until("everyone at the table", |response| !names_a_seat(response));
+        played(&window);
+        let there = window.until("Garrow elsewhere", |response| {
+            rail_status(response, "Garrow Teague") == "elsewhere"
+        });
+        assert_eq!(there["observation"]["place"], "In the yard", "{stage}");
+        assert_eq!(window.presses("leave-for-now")["status"], "exited");
+        let shown = sitting.ends();
+        assert!(
+            shown.contains(&format!(
+                "No window, client or table of mill runs.{owed}\nTo come back to it: campaign\n"
+            )),
+            "While {stage}, the terminal said more or less than {owed:?}:\n{shown}"
+        );
+        // What the terminal says of the companions is about their clients alone.
+        let told = shown.lines().find(|line| {
+            ["Garrow", "Maren"].iter().any(|name| line.contains(name))
+                && [" say", "attempt", "beat", "roll", "resolv", "elsewhere"]
+                    .iter()
+                    .any(|word| line.contains(word))
+        });
+        assert_eq!(told, None, "While {stage}, of a companion:\n{shown}");
+    }
 }
 
 /// Maren's say, which she makes as the sitting is left.
@@ -2028,11 +2251,7 @@ fn ending_the_scene_closes_each_seats_client_once_it_has_read_the_ending_and_the
     }
     // The GM opens the beat and goes about its work without waiting; Garrow has his say
     // and waits.
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     machine.plays(
         "garrow",
         "say",
@@ -2239,6 +2458,80 @@ fn the_stop_typed_in_the_terminal_ends_the_scene_and_closes_each_seats_client_on
     assert!(!mid.machine.store().with_extension("sock").exists());
 }
 
+/// Every file under the scratch machine that holds `text`, as whoever reads it would find it.
+fn holding(machine: &Machine, text: &str) -> Vec<PathBuf> {
+    let files = walk(&machine.path("")).into_iter().map(|(path, _)| path);
+    files
+        .filter(|path| path.is_file())
+        .filter(|path| String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(text))
+        .collect()
+}
+
+/// The transcript, asked for in another terminal while the sitting runs: refused until the
+/// scene has ended, then written while the window is still open, with what the owner's
+/// character missed and without their journal. No seat and not the window is told of it, and
+/// the table's store stays as it is.
+#[test]
+fn the_whole_scene_is_written_for_the_owner_once_it_has_ended_while_the_window_is_open() {
+    let _place = Place::taken();
+    let mut mid = MidBeat::new();
+    let document = mid.machine.data().join("mill.transcript.md");
+    let pressed = mid.window.activates("journal:write");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    mid.window.settled();
+    let noted = mid.window.types("journal:note:1", PLANTED);
+    assert_eq!(noted["observation"]["journal"]["notes"][1]["text"], PLANTED);
+
+    let refused = mid.machine.starts(&["--transcript"]).fails();
+    assert!(refused.contains("has not ended"), "{refused}");
+    assert!(!refused.contains("wheel"), "{refused}");
+    assert!(!document.exists());
+
+    mid.sitting.types("/stop");
+    mid.sitting.sees("Every seat's client is closed.");
+    mid.window.until("the end", |response| {
+        response["observation"]["notice"]["title"] == "The scene has ended"
+    });
+    let store = std::fs::read(mid.machine.store()).unwrap();
+    let shown = mid.machine.starts(&["mill", "--transcript"]).ends();
+    assert!(shown.contains(document.to_str().unwrap()), "{shown}");
+    assert!(std::fs::read(mid.machine.store()).unwrap() == store);
+    let mode = std::fs::metadata(&document).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let written = std::fs::read_to_string(&document).unwrap();
+    let passes = "*(Between Maren Esk and the GM)* **Maren Esk passes.**";
+    for told in [MILL, "I watch the wheel.", passes, STOPPED] {
+        assert!(written.contains(told), "{told:?} in:\n{written}");
+    }
+    assert!(!written.contains(PLANTED), "{written}");
+    let journal = mid.machine.store().with_extension("journal");
+    assert!(holding(&mid.machine, PLANTED).contains(&journal));
+    for seat in ["gm", "garrow", "maren"] {
+        assert!(mid.machine.record(seat).contains(MILL), "{seat}'s record");
+    }
+    // What the seats and the window were given names the table's other files, and never it.
+    let mut told = holding(&mid.machine, "mill.journal");
+    assert!(!told.is_empty(), "The window is told where its journal is");
+    told = holding(&mid.machine, "transcript.md");
+    assert!(told.is_empty(), "{told:?}");
+    let now = mid.window.settled();
+    let notice = &now["observation"]["notice"];
+    assert_eq!(notice["title"], "The scene has ended", "{now:#}");
+    assert!(!notice.to_string().contains("transcript"), "{notice:#}");
+    let panel = panel_texts(&now);
+    assert!(!panel.is_empty(), "{now:#}");
+    assert!(
+        !panel.iter().any(|text| text.contains("transcript")),
+        "{panel:?}"
+    );
+
+    assert_eq!(mid.window.presses("close-window")["status"], "exited");
+    let shown = mid.sitting.ends();
+    assert!(!shown.contains("transcript"), "{shown}");
+    mid.machine.nothing_runs(&mid.sitting);
+}
+
 #[test]
 fn the_terminal_says_whether_each_seats_inspection_passed_and_when_a_client_drops() {
     let _place = Place::taken();
@@ -2417,11 +2710,7 @@ fn opened_without_garrow(machine: &Machine, sitting: &mut Sitting) {
     for seat in ["gm", "maren"] {
         machine.plays(seat, "get_context", json!({}));
     }
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     machine.plays(
         "maren",
         "say",
@@ -2933,19 +3222,13 @@ fn packs_the_sample(folder: &Path) -> PathBuf {
     situation
 }
 
-#[test]
-fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepared_starts_nothing()
-{
-    let _place = Place::taken();
-    let machine = Machine::new();
-    let situation = packs_the_sample(&machine.path("private"));
-    let archive = situation.with_file_name("party.zip");
-    let store = machine.store();
+/// Prepare the rehearsal of `situation` at `machine`'s store.
+fn prepares(machine: &Machine, situation: &Path) {
     let prepared = Command::new(support::program("campaign-table"))
         .arg("--prepare-rehearsal")
-        .arg(&situation)
+        .arg(situation)
         .arg("--store")
-        .arg(&store)
+        .arg(machine.store())
         .env_clear()
         .envs(machine.env())
         .stdin(Stdio::null())
@@ -2956,22 +3239,34 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
         "{}",
         String::from_utf8_lossy(&prepared.stderr)
     );
-    let situation_text = situation.to_str().unwrap().to_owned();
-    let set_up: Vec<&str> = SET_UP
+}
+
+/// The command that sets up the table `rehearsal` for the rehearsal of `situation`, played
+/// as [`SET_UP`] plays the public scene.
+fn sets_up(situation: &Path) -> Vec<String> {
+    SET_UP
         .iter()
-        .map(|arg| match *arg {
-            "mill" => "rehearsal",
-            "--free-play" => "--rehearsal",
-            arg => arg,
+        .flat_map(|arg| match *arg {
+            "mill" => vec!["rehearsal".to_owned()],
+            "--free-play" => vec![
+                "--rehearsal".to_owned(),
+                situation.to_str().unwrap().to_owned(),
+            ],
+            arg => vec![arg.to_owned()],
         })
-        .flat_map(|arg| {
-            if arg == "--rehearsal" {
-                vec![arg, situation_text.as_str()]
-            } else {
-                vec![arg]
-            }
-        })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepared_starts_nothing()
+{
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let situation = packs_the_sample(&machine.path("private"));
+    let archive = situation.with_file_name("party.zip");
+    prepares(&machine, &situation);
+    let set_up = sets_up(&situation);
+    let set_up: Vec<&str> = set_up.iter().map(String::as_str).collect();
 
     // The situation changed since it was prepared.
     let kept = std::fs::read(&situation).unwrap();
@@ -3013,7 +3308,7 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     machine.plays(
         "gm",
         "open_beat",
-        json!({"beat": 1, "parts": [{"words": "The lock-keeper's lamp is out."}]}),
+        opening(1, &[narration("The lock-keeper's lamp is out.")]),
     );
     let shown = window.until("the GM's narration", |response| {
         response["observation"]
@@ -3023,6 +3318,60 @@ fn a_prepared_rehearsal_is_set_up_and_started_and_one_changed_since_it_was_prepa
     assert_eq!(acts_of(&shown), ["leave-for-now", "end-scene"]);
     assert_eq!(window.presses("leave-for-now")["status"], "exited");
     sitting.ends();
+    machine.clients_ended(&|| sitting.everything());
+}
+
+#[test]
+fn with_the_one_command_what_a_character_senses_reaches_the_gm_s_seat_alone_and_it_passes_its_inspection()
+ {
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let situation = packs_the_sample(&machine.path("private"));
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&situation).unwrap()).unwrap();
+    let senses = written["pcs"][2]["senses"].as_str().expect("Maren has one");
+    prepares(&machine, &situation);
+    let set_up = sets_up(&situation);
+    let set_up: Vec<&str> = set_up.iter().map(String::as_str).collect();
+
+    let mut sitting = machine.starts(&set_up);
+    sitting.sees("The window opens for Ilse Varrow");
+    let window = Window::opened(&machine);
+    let context = machine.plays("gm", "get_context", json!({}));
+    for seat in ["garrow", "maren"] {
+        machine.plays(seat, "get_context", json!({}));
+    }
+    sitting
+        .shows_all(&NAMES.map(|name| format!("{name}'s inspection after its first call passed.")));
+    machine.plays(
+        "gm",
+        "open_beat",
+        opening(1, &[narration("The lock-keeper's lamp is out.")]),
+    );
+    let shown = window.until("the GM's narration", |response| {
+        response["observation"]
+            .to_string()
+            .contains("The lock-keeper's lamp is out.")
+    });
+    let players = ["garrow", "maren"].map(|seat| {
+        machine.plays(seat, "get_context", json!({}));
+        (seat, machine.record(seat))
+    });
+    let gm = machine.record("gm");
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    sitting.ends();
+
+    assert!(context.contains(senses), "{context}");
+    assert!(gm.contains(senses), "The search finds it in a record");
+    let seen = [
+        ("the window", shown.to_string()),
+        ("the terminal", sitting.everything()),
+    ];
+    for (whose, told) in players.into_iter().chain(seen) {
+        assert!(!told.is_empty(), "Nothing was seen of {whose}");
+        assert!(!told.contains(senses), "It reached {whose}:\n{told}");
+        assert!(!told.contains("beyond the ordinary"), "{whose}:\n{told}");
+    }
     machine.clients_ended(&|| sitting.everything());
 }
 
@@ -3053,11 +3402,7 @@ fn opens_the_beat(machine: &Machine, seats: &[&str]) {
     for seat in seats {
         machine.plays(seat, "get_context", json!({}));
     }
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
 }
 
 /// The lines `session`'s stand-in logged with `label`, without it.
@@ -3528,11 +3873,7 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
 
     // The GM opens beat 1, and Garrow's client ends with his say owed: the owner alone is
     // told, and his seat shows as empty.
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     machine.drops("garrow");
     sitting.sees("Only you see this: Garrow Teague's client has ended.");
     let empty = window.until("Garrow's seat empty", |response| {
@@ -3660,6 +4001,83 @@ fn each_seat_is_named_while_it_arrives_and_one_whose_client_ended_or_stopped_wai
     assert!(!machine.tmux_serves(), "The table's tmux server still runs");
 }
 
+/// Garrow's client ends while he is down by the race and Ilse is in the yard: the sitting panel
+/// names his seat and brings it back, and his card says "elsewhere" throughout, as before.
+#[test]
+fn a_seat_dropped_while_its_character_is_elsewhere_is_named_and_brought_back_by_the_panel_alone() {
+    let _place = Place::taken();
+    let machine = Machine::at("3072x1728");
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.until("everyone at the table", |response| !names_a_seat(response));
+    let parts = [
+        goes(&["Ilse", "Maren"], "In the yard"),
+        goes(&["Garrow"], "Down by the race"),
+        narration(MILL),
+        told_in("Down by the race", narration("A lamp is coming.")),
+    ];
+    machine.plays("gm", "open_beat", opening(1, &parts));
+    let garrow = |response: &Value| rail_status(response, "Garrow Teague");
+    let apart = window.until("Garrow elsewhere", |response| {
+        garrow(response) == "elsewhere"
+    });
+    let rail = &apart["observation"]["rail"];
+
+    machine.drops("garrow");
+    sitting.sees("Only you see this: Garrow Teague's client has ended.");
+    let named = |title: &str| {
+        let title = title.to_owned();
+        window.until(&title, |response| panel_texts(response).contains(&title))
+    };
+    let empty = named("Garrow Teague\u{2019}s seat is empty");
+    assert_eq!(&empty["observation"]["rail"], rail);
+    assert_eq!(
+        act_of(&empty, "bring-back").map(|act| act["brings"].clone()),
+        Some(json!("Garrow Teague"))
+    );
+    in_both_themes(&machine, &window, "a-dropped-seat-elsewhere", |window| {
+        window.settled()
+    });
+
+    // Folded at larger text, the panel's button in the rail is marked.
+    let mut larger = 0;
+    let folded = loop {
+        let response = window.settled();
+        if response["table"]["sitting"]["folded"] == true {
+            break response;
+        }
+        assert!(larger < 5, "The panels never folded: {response:#}");
+        assert_eq!(window.presses("text-larger")["status"], "activated");
+        larger += 1;
+    };
+    assert_eq!(
+        act_of(&folded, "sitting").map(|act| act["marked"].clone()),
+        Some(json!(true)),
+        "{:#}",
+        folded["table"]["sitting"]
+    );
+    for _ in 0..larger {
+        assert_eq!(window.presses("text-smaller")["status"], "activated");
+    }
+
+    machine.holds_seat("garrow", true);
+    let pressed = window.presses("bring-back");
+    assert_eq!(pressed["status"], "activated", "{pressed:#}");
+    sitting.sees("Bringing Garrow Teague back: continuing its session.");
+    let returning = named("Garrow Teague is on their way back");
+    assert_eq!(&returning["observation"]["rail"], rail);
+    machine.holds_seat("garrow", false);
+    machine.plays("garrow", "get_context", json!({}));
+    sitting.sees("Garrow Teague is back at the table.");
+    let back = window.until("a panel that names no seat", |response| {
+        !names_a_seat(response)
+    });
+    assert_eq!(&back["observation"]["rail"], rail);
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+}
+
 /// Every answer the GM's and Garrow's sessions have in the first beat of a sitting, in order:
 /// each context, wait answer, other answer and refusal, whole. Maren sits at the table
 /// throughout, or, with `comes_and_goes`, she arrives after both, and twice her client ends
@@ -3725,12 +4143,12 @@ fn observed_beside_maren(comes_and_goes: bool) -> [Vec<Value>; 2] {
     for seat in ["gm", "garrow"] {
         machine.plays(seat, "get_context", json!({}));
     }
-    let opened = json!({"beat": 1, "parts": [{"words": MILL}]});
+    let opened = opening(1, &[narration(MILL)]);
     machine.plays("gm", "open_beat", opened);
-    let question = json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true});
+    let question = json!({"beat": 1, "words": "Is anyone watching the yard?"});
     machine.plays("garrow", "ask_gm", question);
     let garrows = ("garrow", waits("garrow"));
-    let early = json!({"beat": 2, "parts": [{"words": "The rain eases."}]});
+    let early = opening(2, &[narration("The rain eases.")]);
     let the_gm_looks = || looks("gm", "open_beat", &early, garrows);
     the_gm_looks();
     machine.holds_seat("maren", false);
@@ -3756,8 +4174,8 @@ fn observed_beside_maren(comes_and_goes: bool) -> [Vec<Value>; 2] {
     machine.plays("maren", "say", json!({"beat": 1, "pass": true}));
     window.passes();
     machine.answered("gm", "wait_for_event", gms.1);
-    let outcome = json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "It holds."}]});
-    machine.plays("gm", "narrate_outcome", outcome);
+    let held = outcome(1, "Garrow Teague", &[narration("It holds.")]);
+    machine.plays("gm", "narrate_outcome", held);
     machine.plays("gm", "open_beat", early.clone());
     machine.answered("garrow", "wait_for_event", garrows);
     for seat in ["gm", "garrow"] {
@@ -3918,6 +4336,285 @@ impl Machine {
     }
 }
 
+/// Put the table that `sql` keeps, from before places, where `machine` keeps its own, whose
+/// seats and their clients stay as the sitting set them up.
+fn kept_from_before(machine: &Machine, sql: &str) {
+    let before = machine.path("before.sqlite");
+    let store = rusqlite::Connection::open(&before).unwrap();
+    store.execute_batch(sql).unwrap();
+    let own = machine.store();
+    store
+        .execute_batch(&format!(
+            "ATTACH '{}' AS own; DELETE FROM controls;
+             INSERT INTO controls SELECT * FROM own.controls; DETACH own;",
+            own.display()
+        ))
+        .unwrap();
+    drop(store);
+    std::fs::rename(before, own).unwrap();
+}
+
+/// A note that such a journal holds: its words, who said them, their kind, their beat, their place
+/// in Ilse's history and whom they were private with.
+type NotedBefore<'a> = (&'a str, &'a str, &'a str, u64, usize, Option<&'a [&'a str]>);
+
+/// The journal that the window of a table from before places kept beside `machine`'s store, as
+/// that window wrote it, with Ilse's `notes`.
+fn noted_before(machine: &Machine, notes: &[NotedBefore]) {
+    let notes: Vec<Value> = notes
+        .iter()
+        .map(|(text, speaker, kind, beat, entry, private)| {
+            let mut note = json!({"text": text, "kept": {
+                "entry": entry, "speaker": speaker, "kind": kind, "beat": beat}});
+            if let Some(private) = private {
+                note["kept"]["private"] = json!(private);
+            }
+            note
+        })
+        .collect();
+    let journal = json!({"Ilse Varrow": {"The Night at Sallow Mill": notes}});
+    std::fs::write(
+        machine.store().with_extension("journal"),
+        journal.to_string(),
+    )
+    .unwrap();
+}
+
+/// Each of Ilse's notes in `window` has the label and what it was private with that `labels`
+/// say, and a press on its label goes to the entry it was kept from, and one more returns.
+fn notes_lead_to_their_moments(window: &Window, labels: &[(&str, Value, usize)]) {
+    let notes = window.settled()["observation"]["journal"]["notes"].clone();
+    assert_eq!(notes.as_array().unwrap().len(), labels.len(), "{notes:#}");
+    for (place, (label, privately, entry)) in labels.iter().enumerate() {
+        let note = &notes[place];
+        assert_eq!(note["label"], *label, "{note:#}");
+        assert_eq!(note["privately"], *privately, "{note:#}");
+        assert_eq!(note["signed"], Value::Null, "{note:#}");
+        let there = window.activated(&format!("journal:label:{place}"));
+        let shown = &there["observation"];
+        assert_eq!(shown["visiting"]["entry"], *entry, "{shown:#}");
+        // The mark before the unread is no entry of hers.
+        let stream = shown["stream"].as_array().unwrap().iter();
+        let mut entries = stream.filter(|item| item["mark"].is_null());
+        let moment = entries.nth(*entry).unwrap();
+        assert_eq!(moment["text"], note["text"], "{moment:#}");
+        assert_eq!(window.presses("back")["status"], "activated");
+        assert!(window.settled()["observation"]["visiting"].is_null());
+    }
+}
+
+/// How each entry of `response`'s stream stands: the name in its margin, what is under that and
+/// what the outline round it says.
+fn standing(response: &Value) -> Vec<Value> {
+    let stream = response["observation"]["stream"].as_array().unwrap().iter();
+    let entries = stream.filter(|item| !item["stands"].is_null());
+    entries
+        .map(|item| {
+            let stands = &item["stands"];
+            assert_eq!(stands["joins"], false, "{item:#}");
+            json!([stands["name"], stands["under"], stands["frame"]])
+        })
+        .collect()
+}
+
+/// What the window at `response` shows of the scene, entry by entry: the words of each, or
+/// the rule where a beat opens.
+fn words_shown(response: &Value) -> Vec<String> {
+    let stream = response["observation"]["stream"].as_array().unwrap();
+    let entries = stream.iter().filter(|item| item["mark"].is_null());
+    entries
+        .map(|item| {
+            let words = item["rule"].as_str().or(item["text"].as_str());
+            words.unwrap_or_default().to_owned()
+        })
+        .collect()
+}
+
+/// A scene that ended before places, and one left in the middle of a beat, as the table's
+/// programs of that time wrote them (`table/tests/from_before.rs` says how), each opened with
+/// the one command: both read as they did, and the unfinished one goes on.
+#[test]
+fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on() {
+    let _place = Place::taken();
+    let machine = Machine::new();
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.ask(&json!({"op": "quit"}));
+    all_closed(&machine, &mut sitting);
+
+    // The one left in the middle of a beat: nobody is elsewhere, and there is no place.
+    kept_from_before(
+        &machine,
+        include_str!("../../table/tests/from_before/unfinished.sql"),
+    );
+    let knock = "Knock at the barred door.";
+    let asked = "\u{201c}Who opened it?\u{201d}";
+    let old_notes: [NotedBefore; 3] = [
+        (knock, "Ilse Varrow", "attempt", 1, 5, None),
+        (
+            "Nobody answers her knock.",
+            "The GM",
+            "narration",
+            1,
+            7,
+            None,
+        ),
+        (asked, "Garrow Teague", "question", 2, 10, None),
+    ];
+    noted_before(&machine, &old_notes);
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("The table mill is open");
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    let shown = window.until("the scene as it was", |response| {
+        response["observation"]["composer"]["form"] == "say"
+    });
+    let was = [
+        "Beat 1",
+        MILL,
+        "",
+        "",
+        "We are here to help.",
+        "Knock at the barred door.",
+        "",
+        "Nobody answers her knock.",
+        "Beat 2",
+        "A shutter bangs open above the wheel.",
+        "Who opened it?",
+        "Up there!",
+        "Free the stuck wheel.",
+    ];
+    let words = |response: &Value| -> Vec<String> {
+        let curly = |words: String| words.replace(['\u{201c}', '\u{201d}'], "");
+        words_shown(response).into_iter().map(curly).collect()
+    };
+    assert_eq!(words(&shown), was);
+    assert!(shown["observation"]["place"].is_null(), "{shown:#}");
+    let you = "Ilse Varrow \u{b7} you";
+    assert_eq!(
+        json!(standing(&shown)),
+        json!([
+            ["The GM", "narrates", null],
+            ["Maren Esk", "passes", null],
+            ["Garrow Teague", "passes", null],
+            [you, "says", null],
+            [you, "attempts", null],
+            ["The GM", "tells what follows", null],
+            ["The GM", "narrates", null],
+            ["The GM", "narrates", null],
+            ["Garrow Teague", "asks the GM, not a say", null],
+            ["Maren Esk", "says", null],
+            ["Maren Esk", "attempts", null],
+        ])
+    );
+    let labels = [
+        ("Ilse Varrow \u{b7} beat 1", Value::Null, 5),
+        ("The GM \u{b7} beat 1", Value::Null, 7),
+        ("Garrow Teague \u{b7} beat 2", Value::Null, 10),
+    ];
+    notes_lead_to_their_moments(&window, &labels);
+    in_both_themes(&machine, &window, "a-scene-from-before", |window| {
+        window.settled()
+    });
+    for (name, status) in [
+        ("Ilse Varrow", "say owed"),
+        ("Garrow Teague", "say owed"),
+        ("Maren Esk", "has had their say"),
+    ] {
+        assert_eq!(rail_status(&shown, name), status, "{name}");
+    }
+    // It goes on: the beat ends, and the next one says where each character is.
+    machine.plays(
+        "gm",
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell", "words": "Nobody you can see."}),
+    );
+    machine.plays("garrow", "say", json!({"beat": 2, "pass": true}));
+    window.passes();
+    let told = told_to(&["Ilse", "Garrow", "Maren"], narration("It turns."));
+    machine.plays("gm", "narrate_outcome", outcome(2, "Maren", &[told]));
+    let parts = [
+        goes(&["Ilse", "Garrow"], "In the yard"),
+        goes(&["Maren"], "In the loft"),
+        told_in("In the yard", narration("Straw falls.")),
+    ];
+    machine.plays("gm", "open_beat", opening(3, &parts));
+    let opened = window.until("the next beat", |response| {
+        response["observation"]["beat"] == 3
+    });
+    let shown = &opened["observation"];
+    assert_eq!(shown["place"], "In the yard", "{shown:#}");
+    assert_eq!(rail_status(&opened, "Maren Esk"), "elsewhere");
+    assert_eq!(rail_status(&opened, "Garrow Teague"), "say owed");
+    // Whom she can tell something is whoever is there.
+    let composer = &shown["composer"];
+    assert_eq!(composer["hears"], "heard by Garrow Teague and the GM");
+    assert_eq!(composer["companions"], json!(["Garrow Teague"]));
+    in_both_themes(&machine, &window, "a-companion-elsewhere", |window| {
+        window.settled()
+    });
+    assert_eq!(
+        words(&opened)[was.len()..],
+        ["", "", "It turns.", "Beat 3", "Straw falls."]
+    );
+    let rules = shown["stream"].as_array().unwrap().iter();
+    let rules = rules.filter(|item| !item["rule"].is_null());
+    let places: Vec<&Value> = rules.map(|rule| &rule["place"]).collect();
+    assert_eq!(places, [&Value::Null, &Value::Null, &json!("In the yard")]);
+    let quiet = |response: &Value| {
+        let mut stream = response["observation"]["stream"].as_array().unwrap().iter();
+        stream.any(|item| !item["quiet"].is_null())
+    };
+    assert!(!quiet(&opened), "{shown:#}");
+    // The notes stay once the scene goes on in places.
+    notes_lead_to_their_moments(&window, &labels);
+    window.ask(&json!({"op": "quit"}));
+    all_closed(&machine, &mut sitting);
+
+    // The one that had ended opens for reading.
+    kept_from_before(
+        &machine,
+        include_str!("../../table/tests/from_before/ended.sql"),
+    );
+    let warns = "\u{201c}Mind the men up there!\u{201d}";
+    let old_notes: [NotedBefore; 2] = [
+        ("The dry side.", "Ilse Varrow", "clarified", 1, 13, None),
+        (warns, "Odile Fenn", "speech", 1, 18, None),
+    ];
+    noted_before(&machine, &old_notes);
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    sitting.sees("The scene has ended: the window opens for you to read it");
+    let window = Window::opened(&machine);
+    let shown = window.until("the whole scene", |response| {
+        response["observation"]["notice"]["title"] == "The scene has ended"
+    });
+    let kept: Value =
+        serde_json::from_str(include_str!("../../table/tests/from_before/ended.json")).unwrap();
+    let kept = kept["ilse"].as_array().unwrap();
+    let words = words(&shown);
+    // A roll stands in its check's tray, so its own words stand nowhere else.
+    assert_eq!(words.len(), kept.len());
+    for (shown, entry) in words.iter().zip(kept) {
+        let told = entry["text"].as_str().unwrap();
+        assert!(shown.contains(told), "{told:?} in {shown:?}");
+    }
+    assert!(shown["observation"]["place"].is_null(), "{shown:#}");
+    assert!(!quiet(&shown), "{shown:#}");
+    for name in ["Ilse Varrow", "Garrow Teague", "Maren Esk"] {
+        assert_eq!(rail_status(&shown, name), "scene ended", "{name}");
+    }
+    let labels = [
+        ("Ilse Varrow \u{b7} beat 1", Value::Null, 13),
+        ("Odile Fenn \u{b7} beat 1", Value::Null, 18),
+    ];
+    notes_lead_to_their_moments(&window, &labels);
+    window.ask(&json!({"op": "quit"}));
+    all_closed(&machine, &mut sitting);
+}
+
 /// The seats' first calls in a sitting of `SET_UP`: each seat's client is up and its
 /// inspection passed, and each read its context.
 fn seated(machine: &Machine, sitting: &mut Sitting) {
@@ -3941,11 +4638,7 @@ fn handing_a_seat_over_in_a_sitting_closes_its_old_client_and_starts_the_new_one
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
 
     // Claude Code has lost its sign-in, so it is not ready: the hand-over is refused, and
     // Garrow's client plays on.
@@ -4040,11 +4733,7 @@ fn changing_character_in_a_sitting_opens_the_window_for_the_new_one_with_its_dra
     let machine = Machine::new();
     let mut sitting = machine.starts(&SET_UP);
     seated(&machine, &mut sitting);
-    machine.plays(
-        "gm",
-        "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}]}),
-    );
+    machine.plays("gm", "open_beat", opening(1, &[narration(MILL)]));
     let window = Window::opened(&machine);
     window.until("the open beat", |response| {
         response["observation"]["composer"]["form"] == "say"
@@ -4529,8 +5218,8 @@ impl Window {
 /// something alone, and she rolled at a check. Her journal holds eleven notes, some with
 /// words of the owner's own, and her say is drafted.
 fn the_studies_moment(machine: &Machine, window: &Window) {
-    let opens = |beat: u64, parts: Value| {
-        machine.plays("gm", "open_beat", json!({"beat": beat, "parts": parts}));
+    let opens = |beat: u64, passages: &[Value]| {
+        machine.plays("gm", "open_beat", opening(beat, passages));
     };
     let says = |seat: &str, say: Value| {
         machine.plays(seat, "say", say);
@@ -4541,17 +5230,15 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
             last.is_some_and(|item| item["speaker"] == speaker && item["kind"] == kind)
         });
     };
-    let follows = |pc: &str, parts: Value| {
-        machine.plays(
-            "gm",
-            "narrate_outcome",
-            json!({"beat": 3, "pc": pc, "parts": parts}),
-        );
+    let follows = |pc: &str, words: &str| {
+        machine.plays("gm", "narrate_outcome", outcome(3, pc, &[narration(words)]));
     };
     opens(
         1,
-        json!([{"words": "Rain drums on the yard of Sallow Mill. The wheel is turning, and no \
-                          lamp is lit but one."}]),
+        &[narration(
+            "Rain drums on the yard of Sallow Mill. The wheel is turning, and no \
+                     lamp is lit but one.",
+        )],
     );
     says(
         "garrow",
@@ -4561,7 +5248,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
         "maren",
         json!({"beat": 1, "words": "We sleep dry tonight, or we do not sleep.", "pass": true}),
     );
-    shows("Maren Esk", "pass");
+    shows("Maren Esk", "words");
     window.keeps("The GM", "narration");
     window.notes("The carter wants us gone by morning. He would not say why.");
     // The press on a line this short puts the caret after it.
@@ -4579,18 +5266,20 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
 
     opens(
         2,
-        json!([
-            {"words": "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; \
-                       her sleeve is wet to the elbow."},
-            {"words": "Whatever you want, it can wait for daylight.", "speaker": "Odile Fenn"},
-        ]),
+        &[
+            narration(
+                "The door opens a hand\u{2019}s width. Odile Fenn holds a lamp in the gap; \
+                       her sleeve is wet to the elbow.",
+            ),
+            speech("Odile Fenn", "Whatever you want, it can wait for daylight."),
+        ],
     );
     says("garrow", json!({"beat": 2, "pass": true}));
     says(
         "maren",
         json!({"beat": 2, "words": "She is alone. No boy, no dog.", "pass": true}),
     );
-    shows("Maren Esk", "pass");
+    shows("Maren Esk", "words");
     window.keeps("The GM", "narration");
     window.keeps("Odile Fenn", "speech");
     window.keeps("Maren Esk", "words");
@@ -4598,12 +5287,17 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
 
     opens(
         3,
-        json!([
-            {"words": "Behind her the millstones grind on nothing, and the draught from the race \
-                       lifts the flour off the floor."},
-            {"words": "One night, in the barn, and silver first. I will not have three of you \
-                       under this roof.", "speaker": "Odile Fenn"},
-        ]),
+        &[
+            narration(
+                "Behind her the millstones grind on nothing, and the draught from the race \
+                       lifts the flour off the floor.",
+            ),
+            speech(
+                "Odile Fenn",
+                "One night, in the barn, and silver first. I will not have three of you \
+                       under this roof.",
+            ),
+        ],
     );
     says(
         "maren",
@@ -4617,7 +5311,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
     );
     shows("Garrow Teague", "attempt");
     window.keeps("Odile Fenn", "speech");
-    window.keeps("Garrow Teague", "words");
+    window.keeps("Garrow Teague", "whisper");
     window.notes("Garrow told only me. Maren should hear it before anyone sleeps in that barn.");
     window.activated(ASK);
     window.types(
@@ -4644,7 +5338,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
     shows("Ilse Varrow", "attempt");
     follows(
         "Garrow Teague",
-        json!([{"words": "Behind her, the great wheel turns though the sluice should be shut."}]),
+        "Behind her, the great wheel turns though the sluice should be shut.",
     );
     machine.plays(
         "gm",
@@ -4657,15 +5351,17 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
     shows("Ilse Varrow", "roll");
     follows(
         "Ilse Varrow",
-        json!([{"words": "She answers too quickly, and her eyes go to the wheel and back."}]),
+        "She answers too quickly, and her eyes go to the wheel and back.",
     );
     shows("The GM", "narration");
     assert_eq!(window.keeps("The GM", "narration"), 11);
 
     opens(
         4,
-        json!([{"words": "From the loft above, a board creaks. The lamp goes out in \
-                          Odile\u{2019}s hand, and nobody has breathed on it. What do you do?"}]),
+        &[narration(
+            "From the loft above, a board creaks. The lamp goes out in \
+                     Odile\u{2019}s hand, and nobody has breathed on it. What do you do?",
+        )],
     );
     says(
         "maren",
@@ -4869,17 +5565,559 @@ fn at_each_moment_the_studies_draw_the_window_gives_the_journal_the_conversation
         |window| window.points("journal:note:11"),
     );
     // While Ilse's say was owed her card stood out in the rail, in the colour of what asks
-    // for the owner. Now nothing does.
+    // for the owner. Now nothing does. The place under the scene's name has that colour
+    // throughout, and the cards leave the first quarter of the rail to it.
     let asks = |board: &str| {
         let picture = pictures(&machine).join(format!("{board}-light-3072x1728.png"));
         let picture = image::open(picture).unwrap().to_rgb8();
+        let cards = picture.width() / 4;
         let rail = picture.enumerate_pixels().filter(|(_, y, _)| *y < 112);
-        rail.filter(|(_, _, pixel)| pixel.0 == [160, 74, 23])
+        rail.filter(|(x, _, pixel)| *x >= cards && pixel.0 == [160, 74, 23])
             .count()
     };
     assert!(asks("f-notebook-and-sitting-everyone") > 0);
     assert_eq!(asks("f-notebook-and-sitting-ended"), 0);
     sitting.sees("Every seat's client is closed.");
     assert_eq!(window.presses("close-window")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+}
+
+/// The journal's notes in the third round's studies: the words, the owner's own words after
+/// them, and in which beat; for a note of the owner's own, no kept words.
+const DRAWN_NOTES: [(&str, &str, u64); 11] = [
+    (
+        "The toll bridge went in the spring flood. The raft at Hollin\u{2019}s Reach is the only crossing left.",
+        "",
+        1,
+    ),
+    (
+        "",
+        "The reeve wants his letter across by morning. He would not say what is in it.",
+        1,
+    ),
+    (
+        "\u{201c}Somebody paid to have that bridge left down.\u{201d}",
+        "Who? The reeve never said.",
+        1,
+    ),
+    (
+        "\u{201c}We cross tonight, or we don\u{2019}t get paid.\u{201d}",
+        "",
+        1,
+    ),
+    (
+        "A raft is moored there, and beside it a man in an oilskin sits on an upturned pail.",
+        "",
+        2,
+    ),
+    ("\u{201c}I take who I\u{2019}m paid to take.\u{201d}", "", 2),
+    ("\u{201c}He\u{2019}s alone. No boy, no dog.\u{201d}", "", 2),
+    (
+        "\u{201c}One at a time, and silver first. She won\u{2019}t carry three in this water.\u{201d}",
+        "Why not three? The water, or the rope?",
+        3,
+    ),
+    (
+        "\u{201c}I watched him put a knife to that rope at dusk, out at the far post.\u{201d}",
+        "",
+        3,
+    ),
+    (
+        "",
+        "Garrow told only me. Maren should hear it before anyone steps on that raft.",
+        3,
+    ),
+    ("He is lying, and he has seen you notice.", "", 3),
+];
+
+/// Keep [`DRAWN_NOTES`] as Ilse's in the journal beside `machine`'s closed table, each from the
+/// entry of `response`'s stream that holds its words.
+fn keeps_the_drawn_notes(machine: &Machine, response: &Value) {
+    let stream = response["observation"]["stream"].as_array().unwrap();
+    let place = stream[0]["place"].clone();
+    let notes: Vec<Value> = DRAWN_NOTES
+        .iter()
+        .map(|(kept, own, beat)| {
+            if kept.is_empty() {
+                return json!({"text": own, "begun": beat});
+            }
+            let bare = kept.trim_matches(['\u{201c}', '\u{201d}']);
+            let entry = stream.iter().position(|item| {
+                item["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(bare))
+            });
+            let entry = entry.unwrap_or_else(|| panic!("Nobody said {bare:?}"));
+            let from = &stream[entry];
+            let text = [*kept, own].join("\n");
+            let mut note = json!({"text": text.trim_end(), "kept": {
+                "entry": entry, "speaker": from["speaker"], "kind": from["kind"], "beat": beat,
+                "place": place}});
+            if !from["sees"].is_null() {
+                note["kept"]["private"] = json!(["you", "the GM"]);
+            }
+            note
+        })
+        .collect();
+    let journal = json!({"Ilse Varrow": {"The Night at Sallow Mill": notes}});
+    std::fs::write(
+        machine.store().with_extension("journal"),
+        journal.to_string(),
+    )
+    .unwrap();
+}
+
+/// How the entries of `response`'s stream stand from the rule of `beat` on, as the studies set
+/// their rows out: the name, what is under it, what the outline round the words says and the
+/// mark before them. An entry that joins the one before it has no name of its own. A rule is
+/// its beat, its place and what is under it.
+fn rows_from(response: &Value, beat: u64) -> Vec<Value> {
+    let stream = response["observation"]["stream"].as_array().unwrap().iter();
+    let first = json!(format!("Beat {beat}"));
+    stream
+        .skip_while(|item| item["rule"] != first)
+        .filter(|item| item["mark"].is_null())
+        .map(|item| {
+            let stands = &item["stands"];
+            if stands.is_null() {
+                json!([item["rule"], item["place"], item["quiet"]])
+            } else if stands["joins"] == true {
+                json!([item["kind"], stands["frame"]])
+            } else {
+                json!([
+                    stands["name"],
+                    stands["under"],
+                    stands["frame"],
+                    stands["sign"]
+                ])
+            }
+        })
+        .collect()
+}
+
+/// The three moments of `art/rounds/03-perspective`, each rebuilt in the public scene with the
+/// studies' own words, so that its picture can be laid beside its board: the party together in
+/// beat 4, apart in beat 6, and Ilse alone in beat 9. The panels take the shares of the window
+/// that the studies give them, and the entries stand as they draw them. What the table tells
+/// that the studies leave out stays: the owner's say in beat 4, and that a passage follows an
+/// attempt, in the beat of the attempt.
+#[test]
+fn the_window_draws_the_party_together_apart_and_alone_as_the_studies_do_in_both_themes() {
+    const LANDING: &str = "At the landing";
+    const BANK: &str = "Up the bank";
+    const REEDS: &str = "In the reeds";
+    const RAFT: &str = "On the raft";
+    let _place = Place::taken();
+    let machine = Machine::at("3072x1728");
+    let mut sitting = machine.starts(&SET_UP);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    let opens = |beat: u64, parts: &[Value]| {
+        machine.plays("gm", "open_beat", opening(beat, parts));
+    };
+    let follows = |beat: u64, pc: &str, parts: &[Value]| {
+        machine.plays("gm", "narrate_outcome", outcome(beat, pc, parts));
+    };
+    let says = |seat: &str, beat: u64, mut say: Value| {
+        say["beat"] = json!(beat);
+        machine.plays(seat, "say", say);
+    };
+    let here = |words: &str| told_in(LANDING, narration(words));
+    let owes = |window: &Window, beat: u64| {
+        window.until("Ilse's say owed", |response| {
+            let composer = &response["observation"]["composer"];
+            composer["form"] == "say" && composer["beat"] == beat
+        });
+    };
+    // Ilse's say in the open beat, with the parts of her attempt, or a pass. Alone, she has the
+    // one field that only the GM is told of.
+    let ilse = |window: &Window, words: &str, [seen, hidden]: [&str; 2]| {
+        if !words.is_empty() {
+            window.types(WORDS, words);
+        }
+        let passes = seen.is_empty() && hidden.is_empty();
+        window.activated(if passes { PASS } else { ATTEMPT });
+        if !seen.is_empty() {
+            window.types(ATTEMPT_WORDS, seen);
+        }
+        if !hidden.is_empty() {
+            window.activated(HIDDEN_WORDS);
+            window.types(HIDDEN_WORDS, hidden);
+        }
+        window.activated(SEND);
+        window.until("Ilse's say had", |response| {
+            response["observation"]["composer"]["form"] == "had"
+        });
+    };
+    // Its picture in both themes, and how its entries stand from the rule of `beat` on.
+    let pictured = |window: &Window, name: &str, beat: u64| {
+        let taken = in_both_themes(&machine, window, name, |window| {
+            // Nothing the owner typed is still being pointed at.
+            window.settled()
+        });
+        for (_, response, _) in &taken {
+            STUDY.is_matched_by(response);
+            assert_eq!(response["table"]["follows_newest"], true);
+        }
+        rows_from(&taken[0].1, beat)
+    };
+
+    opens(
+        1,
+        &[
+            goes(&["Ilse", "Garrow", "Maren"], LANDING),
+            here(
+                "The toll bridge went in the spring flood. The raft at Hollin\u{2019}s Reach is \
+                 the only crossing left.",
+            ),
+        ],
+    );
+    let bridge = "Somebody paid to have that bridge left down.";
+    says("garrow", 1, json!({"words": bridge, "pass": true}));
+    let paid = "We cross tonight, or we don\u{2019}t get paid.";
+    says("maren", 1, json!({"words": paid, "pass": true}));
+    owes(&window, 1);
+    ilse(&window, "", ["", ""]);
+    let ferryman = |words: &str| told_in(LANDING, speech("The ferryman", words));
+    opens(
+        2,
+        &[
+            here(
+                "A raft is moored there, and beside it a man in an oilskin sits on an upturned \
+                 pail.",
+            ),
+            ferryman("I take who I\u{2019}m paid to take."),
+        ],
+    );
+    says("garrow", 2, json!({"pass": true}));
+    let dog = "He\u{2019}s alone. No boy, no dog.";
+    says("maren", 2, json!({"words": dog, "pass": true}));
+    owes(&window, 2);
+    ilse(&window, "", ["", ""]);
+    opens(
+        3,
+        &[ferryman(
+            "One at a time, and silver first. She won\u{2019}t carry three in this water.",
+        )],
+    );
+    says(
+        "garrow",
+        3,
+        json!({"words": "I watched him put a knife to that rope at dusk, out at the far post.",
+               "to": "Ilse Varrow",
+               "attempt": "Steps to the mooring post and leans his weight on the guide rope, to \
+                           see how much it gives."}),
+    );
+    says("maren", 3, json!({"pass": true}));
+    owes(&window, 3);
+    ilse(
+        &window,
+        "Ferryman. Has that rope been looked at since the water rose?",
+        [
+            "Watches his face while he answers, looking for the lie.",
+            "",
+        ],
+    );
+    let gives = told_to(&["Garrow"], narration("It gives."));
+    follows(3, "Garrow", &[gives]);
+    machine.plays(
+        "gm",
+        "call_check",
+        json!({"beat": 3, "pc": "Ilse Varrow", "difficulty": "uncertain",
+               "risk": "You may read him wrong."}),
+    );
+    window.until("the check", |response| {
+        response["observation"]["composer"]["form"] == "check"
+    });
+    window.activated(ROLL);
+    follows(
+        3,
+        "Ilse",
+        &[here(
+            "He answers too fast. \u{201c}Sound as the day it was strung,\u{201d} he says, and \
+             his eyes go to the far post and back. He is lying, and he has seen you notice. \
+             Under Garrow\u{2019}s weight the rope sags farther than a sound rope should.",
+        )],
+    );
+
+    // Together, in beat 4.
+    opens(
+        4,
+        &[here(
+            "From upriver, a horn: one long note, then nothing. The ferryman\u{2019}s hand \
+             drifts to the mooring pin. What do you do?",
+        )],
+    );
+    says(
+        "garrow",
+        4,
+        json!({"words": "If I am not back, do not wait.", "to": "Maren Esk",
+               "attempt": "Leaves the landing and goes up the bank, toward the horn."}),
+    );
+    says(
+        "maren",
+        4,
+        json!({"words": "Then nobody crosses on that raft tonight.",
+               "attempt": "Puts herself between the ferryman and the mooring pin."}),
+    );
+    owes(&window, 4);
+    window.activated(ASK);
+    window.types(QUESTION, "Does Ilse know whose horn that is?");
+    window.activated(SEND);
+    machine.plays(
+        "gm",
+        "answer_question",
+        json!({"question": 1, "kind": "can_tell",
+               "words": "The reeve\u{2019}s men carry horns like it. She has heard one at the \
+                         toll bridge."}),
+    );
+    let played = window.until("the answer", |response| {
+        let last = response["observation"]["stream"].as_array().unwrap().last();
+        last.is_some_and(|item| item["kind"] == "answer")
+    });
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
+    all_closed(&machine, &mut sitting);
+    // The journal holds the studies' notes. The real dice give way to the studies' five and
+    // four, so that the record beside the board shows the same throw.
+    keeps_the_drawn_notes(&machine, &played);
+    let store = rusqlite::Connection::open(machine.store()).unwrap();
+    let changed = store.execute(
+        "UPDATE says SET first_die = 5, second_die = 4 WHERE first_die IS NOT NULL",
+        [],
+    );
+    assert_eq!(changed.unwrap(), 1);
+    drop(store);
+    machine.starts_afresh();
+    let mut sitting = machine.starts(&[]);
+    seated(&machine, &mut sitting);
+    let window = Window::opened(&machine);
+    window.until("everyone at the table", |response| !names_a_seat(response));
+    let form = window.settled()["observation"]["composer"]["form"].clone();
+    if form != "question" {
+        window.activated(ASK);
+    }
+    window.types(
+        QUESTION,
+        "Can I tell what Garrow is so careful to hide from me?",
+    );
+    let gm = "The GM";
+    let [i, garrow, maren] = ["Ilse Varrow", "Garrow Teague", "Maren Esk"];
+    let null = Value::Null;
+    assert_eq!(
+        json!(pictured(&window, "drawn-together", 4)),
+        json!([
+            ["Beat 4", LANDING, null],
+            [gm, "narrates", null, null],
+            [garrow, "whispers to Maren", null, "whisper"],
+            ["attempt", null],
+            [maren, null, null, null],
+            ["attempt", null],
+            [
+                "Ilse asks the GM",
+                "a question, not a say",
+                "Between you and the GM",
+                null
+            ],
+            ["answer", "Between you and the GM"],
+        ])
+    );
+    let settled = window.settled();
+    let mut stream = settled["observation"]["stream"].as_array().unwrap().iter();
+    let check = stream.find(|item| item["kind"] == "check").unwrap();
+    assert_eq!(check["tray"]["note"], "Only you and the GM see this roll.");
+    assert_eq!(check["tray"]["total"], 9);
+
+    // Apart, in beat 6.
+    for _ in 0..54 {
+        let focused = json!({"op": "key", "key": "Backspace",
+            "revision": window.settled()["revision"], "focused": QUESTION});
+        assert_eq!(window.ask(&focused)["status"], "pressed");
+    }
+    window.activated(BACK);
+    ilse(&window, "", ["", ""]);
+    let goes_up = told_to(
+        &["Garrow"],
+        narration("Ten paces, and the landing is gone."),
+    );
+    follows(4, "Garrow", &[goes_up]);
+    let stands = told_to(&["Maren"], narration("He looks past you."));
+    follows(4, "Maren", &[stands]);
+    opens(
+        5,
+        &[
+            here("Garrow goes up the bank toward the horn. Ten paces, and the rain has him."),
+            goes(&["Garrow"], BANK),
+        ],
+    );
+    let lantern = "He should have taken the lantern.";
+    says("maren", 5, json!({"words": lantern, "pass": true}));
+    let riders = "Riders! Two, with a lamp!";
+    says("garrow", 5, json!({"words": riders, "pass": true}));
+    owes(&window, 5);
+    ilse(
+        &window,
+        "Let him listen first.",
+        [
+            "Crouches at the mooring post and turns the rope's end to the light.",
+            "Keeps a hand on the silver. The ferryman is standing too close to it.",
+        ],
+    );
+    follows(
+        5,
+        "Ilse",
+        &[here(
+            "The rope is cut halfway through, clean, from below. The ferryman sees you holding \
+             it, and takes one step back along the planks.",
+        )],
+    );
+    let coil = "His oilskin has fallen open. There is a coil of new rope under it, dry.";
+    opens(
+        6,
+        &[
+            told_to(&["Ilse"], narration(coil)),
+            heard("up the bank", told_in(LANDING, speech("Garrow", riders))),
+        ],
+    );
+    says(
+        "maren",
+        6,
+        json!({"words": "You heard him.",
+               "attempt": "Turns the lantern down and steps off the planks into the reeds."}),
+    );
+    owes(&window, 6);
+    window.until("Maren's say", |response| {
+        rail_status(response, "Maren Esk") == "has had their say"
+    });
+    window.types(WORDS, "Who are you waiting for, ferryman?");
+    window.activated(ATTEMPT);
+    window.types(ATTEMPT_WORDS, "Walk up to the ferryman, hands open.");
+    let from_him = "Get close enough to pull that coil from under his oilskin.";
+    window.activated(HIDDEN_WORDS);
+    window.types(HIDDEN_WORDS, from_him);
+    let says_and_does = |frame: Value| json!(["attempt", frame]);
+    assert_eq!(
+        json!(pictured(&window, "drawn-apart", 5)),
+        json!([
+            ["Beat 5", LANDING, null],
+            [gm, "narrates", null, null],
+            [maren, null, null, null],
+            [i, "you", null, null],
+            says_and_does(null.clone()),
+            ["hidden", "Only the GM is told"],
+            // The studies leave out that it follows her attempt, and tell it in beat 6.
+            [gm, null, null, null],
+            [gm, "narrates", null, null],
+            ["Beat 6", LANDING, null],
+            [gm, "narrates, to you", "Only you notice this", null],
+            [garrow, "heard from up the bank", null, "heard"],
+            [maren, null, null, null],
+            says_and_does(null.clone()),
+        ])
+    );
+
+    // Alone, in beat 9.
+    window.activated(SEND);
+    window.until("Ilse's say had", |response| {
+        response["observation"]["composer"]["form"] == "had"
+    });
+    says("garrow", 6, json!({"pass": true}));
+    let hides = [
+        goes(&["Maren"], REEDS),
+        told_to(&["Maren"], narration("Wet reeds, and no light.")),
+    ];
+    follows(6, "Maren", &hides);
+    follows(
+        6,
+        "Ilse",
+        &[here(
+            "Up close he smells of lamp oil. The coil comes away in your hand, and he lets it go.",
+        )],
+    );
+    opens(
+        7,
+        &[here(
+            "Behind you the reeds have closed over Maren and the light.",
+        )],
+    );
+    let both_pass = |beat: u64| {
+        says("garrow", beat, json!({"pass": true}));
+        says("maren", beat, json!({"pass": true}));
+    };
+    both_pass(7);
+    owes(&window, 7);
+    ilse(
+        &window,
+        "Take me over. Now, and only me.",
+        [
+            "",
+            "Steps onto the raft and holds the silver where he can see it.",
+        ],
+    );
+    follows(7, "Ilse", &[here("He takes it, and he pushes off.")]);
+    let afloat = |words: &str| told_in(RAFT, narration(words));
+    opens(
+        8,
+        &[
+            goes(&["Ilse"], RAFT),
+            afloat(
+                "The landing slides away behind you and the rain closes over it. There is the \
+                 dark, the water, and the ferryman breathing through his mouth.",
+            ),
+            heard(
+                "the landing",
+                afloat(
+                    "A horse, hard on the planks. Then somebody laughs. It is a man, too far off \
+                     to know.",
+                ),
+            ),
+        ],
+    );
+    both_pass(8);
+    owes(&window, 8);
+    ilse(
+        &window,
+        "You cut your own rope. Why?",
+        ["", "Sits down between him and the pole."],
+    );
+    follows(
+        8,
+        "Ilse",
+        &[
+            afloat("He lets you sit. He looks at the rope, and not at you."),
+            told_in(
+                RAFT,
+                speech(
+                    "The ferryman",
+                    "Because I was told what comes over behind you.",
+                ),
+            ),
+        ],
+    );
+    opens(9, &[told_in(REEDS, narration("The riders dismount."))]);
+    owes(&window, 9);
+    ilse(&window, "Told by whom?", ["", ""]);
+    assert_eq!(
+        json!(pictured(&window, "drawn-alone", 7)),
+        json!([
+            ["Beat 7", LANDING, null],
+            [gm, "narrates", null, null],
+            [i, "you", null, null],
+            says_and_does(null.clone()),
+            [gm, null, null, null],
+            [gm, "narrates", null, null],
+            ["Beat 8", RAFT, null],
+            [gm, "narrates", null, null],
+            [gm, "you hear, from the landing", null, "heard"],
+            [i, "you", null, null],
+            says_and_does(null.clone()),
+            [gm, null, null, null],
+            [gm, "narrates", null, null],
+            ["The ferryman", "voiced by the GM", null, null],
+            ["Beat 9", RAFT, "Nothing changes where you are."],
+            [i, "you", null, null],
+            ["pass", null],
+        ])
+    );
+    assert_eq!(window.presses("leave-for-now")["status"], "exited");
     all_closed(&machine, &mut sitting);
 }

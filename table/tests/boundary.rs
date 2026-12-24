@@ -503,6 +503,96 @@ fn a_seat_of_the_public_scene_of_free_play_is_inspected_by_that_scene() {
 }
 
 #[test]
+fn a_fact_told_in_a_whisper_is_judged_by_whom_it_was_whispered_to_and_the_whisper_is_listed() {
+    let data = tempfile::tempdir().unwrap();
+    let hands_over = "--free-play --seat garrow --hand-over gm --hand-over ilse --hand-over maren";
+    let hands_over: Vec<&str> = hands_over.split(' ').collect();
+    let mut owner = Owner::launch(data.path(), &hands_over);
+    // The table shows the seats' launch files in the order of their seats' names.
+    let gm_file = owner.seat_file("The GM");
+    let ilse_file = owner.seat_file("Ilse Varrow");
+    let maren_file = owner.seat_file("Maren Esk");
+    owner.sees("You are playing Garrow Teague.");
+    let [mut gm, mut ilse, mut maren] =
+        [&gm_file, &ilse_file, &maren_file].map(|file| Agent::launch(file));
+    let yard = "In the yard";
+    gm.calls(
+        "open_beat",
+        json!({"beat": 1, "parts": [
+            {"who": ["Ilse", "Garrow", "Maren"], "goes_to": yard},
+            {"place": yard, "words": "Rain."},
+        ]}),
+    );
+    // Garrow whispers his own fact to Maren, in the scene's words, and Ilse a stock phrase.
+    // What Maren says aloud only speaks of a whisper.
+    let fact = "You know the men in grey: they collect debts for a moneylender in Marlow. One of \
+                them, Teodric, once let you go when he could have broken your hands, and he will \
+                know your face.";
+    owner.sees("Needs your response: Your say in beat 1");
+    owner.types(&format!("/tell Maren {fact} /pass"));
+    owner.sees("Your whisper was heard by Maren Esk and the GM.");
+    let close = json!({"beat": 1, "words": "Keep close.", "to": "Maren", "pass": true});
+    ilse.calls("say", close);
+    let aloud = "Somebody whispers to you: that is no whisper.";
+    maren.calls("say", json!({"beat": 1, "words": aloud, "pass": true}));
+    let [seen, _] = [&mut ilse, &mut maren].map(|seat| seat.calls("get_context", json!({})));
+    drop((gm, ilse, maren));
+    owner.leaves();
+
+    let whispered = |report: &str| -> Vec<String> {
+        let lines = report.lines();
+        let lines = lines
+            .skip_while(|line| *line != "  Whispered to it:")
+            .skip(1);
+        let lines = lines.take_while(|line| line.starts_with("    "));
+        lines.map(|line| line.trim().to_owned()).collect()
+    };
+    let (passed, report) = inspect(&maren_file);
+    assert!(passed, "{report}");
+    assert!(
+        report.contains(
+            "Garrow Teague's confidence was found word for word in what it was told, after one \
+             who knew it told it, as it may."
+        ),
+        "{report}"
+    );
+    assert_eq!(
+        whispered(&report),
+        [
+            format!("Garrow Teague whispers to you: \"{fact}\""),
+            "Ilse Varrow whispers to you: \"Keep close.\"".to_owned(),
+        ],
+        "{report}"
+    );
+
+    // Ilse saw that Garrow whispered and was not told the words: found in what her seat was
+    // told, they fail it.
+    let whispers = "Garrow Teague whispers to Maren Esk. You cannot make out the words.";
+    assert!(seen.contains(whispers), "{seen}");
+    assert!(seen.contains(aloud), "{seen}");
+    let (passed, report) = inspect(&ilse_file);
+    assert!(passed, "{report}");
+    assert_eq!(whispered(&report), Vec::<String>::new(), "{report}");
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ilse_file).unwrap()).unwrap();
+    let record = PathBuf::from(launch["folder"].as_str().unwrap()).with_extension("jsonl");
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    lines.push_str(
+        &json!({"sent": {"jsonrpc": "2.0", "id": 99, "result": {"content":
+            [{"type": "text", "text": fact}]}}})
+        .to_string(),
+    );
+    lines.push('\n');
+    std::fs::write(&record, lines).unwrap();
+    let (passed, report) = inspect(&ilse_file);
+    assert!(!passed, "{report}");
+    assert!(
+        report.contains("though nobody who knew it told it to this seat"),
+        "{report}"
+    );
+}
+
+#[test]
 fn the_inspection_claims_only_what_it_matches_word_for_word_and_says_so() {
     let data = tempfile::tempdir().unwrap();
     let mut owner = Owner::launch(data.path(), &["--seat", "maren", "--hand-over", "ilse"]);

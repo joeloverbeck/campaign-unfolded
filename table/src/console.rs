@@ -18,18 +18,21 @@ const PC_HELP: &str = "Type what your PC says to everyone who hears you, `/tell 
                        or `/quit` to leave the table.";
 
 const FREE_PC_HELP: &str = "Have your PC's say in the open beat whole, on one line: what they \
-                            say, if anything, then `/attempt WHAT` or `/pass`. Begin it with \
-                            `/tell NAME` to say the words privately to one companion (the GM \
-                            hears them too). While the beat is open, `/ask QUESTION` asks the \
-                            GM a question out of character before everyone present, and \
-                            `/ask-alone QUESTION` asks the GM alone; a question is not your \
-                            say, and you have three in each beat. When the GM asks about your \
-                            attempt, `/answer WORDS` answers it and `/withdraw` withdraws the \
-                            attempt; when it calls a check on your attempt, `/roll` rolls the \
-                            dice and `/withdraw` withdraws the attempt. `/dossier` or \
-                            `/dossier SECTION` reads more of what is written about your PC, \
-                            `/stop` ends the scene for the party, and `/quit` leaves the \
-                            table.";
+                            say, if anything, then `/attempt WHAT` or `/pass`. Everyone in \
+                            the same place sees what you attempt; `/hidden WHAT`, after it or \
+                            in its place, is what only the GM is told of it. Begin the say with \
+                            `/tell NAME` to whisper the words to one companion who is with your \
+                            PC (the GM hears them too, and anyone else there sees that the two \
+                            of you whisper). Before your say and after it, until the next beat \
+                            opens, `/ask QUESTION` asks the GM a question out of character, \
+                            which only you and the GM see; it is not your say, and you have \
+                            three in each beat. When the GM \
+                            asks about your attempt, `/answer WORDS` answers it and \
+                            `/withdraw` withdraws the attempt; when it calls a check on your \
+                            attempt, `/roll` rolls the dice and `/withdraw` withdraws the \
+                            attempt. `/dossier` or `/dossier SECTION` reads more of what is \
+                            written about your PC, `/stop` ends the scene for the party, and \
+                            `/quit` leaves the table.";
 
 /// What the owner alone is told while a scene of free play has no GM.
 const WAITS_FOR_GM: &str = "Only you see this: the scene waits for a GM. Hand the GM's seat \
@@ -126,7 +129,8 @@ pub struct Console {
     /// Whether the owner's seat had had its say when they were last shown it, and what
     /// would give its line back.
     had_its_say: Option<Again>,
-    /// In free play, the beat the owner was last shown.
+    /// In free play, the beat the owner was last shown: the last to open, or the first while
+    /// none has.
     beat: Option<u64>,
     /// Where the running table launches the seats the owner hands over.
     handing: Option<Handing>,
@@ -341,8 +345,8 @@ impl Console {
     }
 
     /// The owner's notices of seats whose sessions stopped listening since the last, with
-    /// how to bring each back, and of seats whose sessions waited in free play while they
-    /// owed a response: nothing when none did.
+    /// how to bring each back: nothing when none did. That a session waited while its seat
+    /// owes a response, which tells how far the others have come, is shown by `/seats` alone.
     pub fn lapses(&self, table: &mut Table) -> String {
         let lapses = table.lapses();
         let controls = table.controls();
@@ -402,14 +406,6 @@ impl Console {
                     "{who}'s session has ended after the scene ended, as expected. Nothing at \
                      the table waits for it.\n"
                 )),
-                Lapse::WaitedOwing { say: Some(beat) } => out.push_str(&format!(
-                    "{who}'s session waited for the table while its say in beat {beat} is \
-                     owed. The table answered it at once with that say.\n"
-                )),
-                Lapse::WaitedOwing { say: None } => out.push_str(&format!(
-                    "{who}'s session waited for the table while a response of its own is owed. \
-                     The table answered it at once with that response.\n"
-                )),
             }
         }
         out
@@ -456,7 +452,11 @@ impl Console {
         out.push_str(&self.heard(&view));
         self.revision = view.pending.as_ref().map(|pending| pending.revision);
         self.had_its_say = view.had_its_say;
-        self.beat = view.beat.as_ref().map(|beat| beat.number);
+        // Before the first beat opens, the table says so of what is sent for it.
+        self.beat = view
+            .beat
+            .as_ref()
+            .map(|beat| beat.players().and_then(|beat| beat.number).unwrap_or(1));
         out.push('\n');
         out.push_str(&crate::render::status(&view));
         if table.waits_for_gm() {
@@ -467,13 +467,9 @@ impl Console {
 
     /// The lines `view` holds that the owner has not been shown, which they are shown now.
     fn heard(&mut self, view: &crate::table::View) -> String {
-        let mut out = String::new();
-        for entry in view.history.iter().skip(self.shown) {
-            out.push_str(&crate::render::entry(entry));
-            out.push('\n');
-        }
+        let new = view.history.get(self.shown..).unwrap_or_default();
         self.shown = view.history.len();
-        out
+        crate::render::entries(new)
     }
 
     /// What is new at the table since the owner was last shown it, if anything: what
@@ -541,9 +537,8 @@ impl Console {
             .beat
             .filter(|_| !line.is_empty() && !admin.contains(&command))
         {
-            if let ("/ask" | "/ask-alone", question) = (command, rest) {
-                let alone = command == "/ask-alone";
-                return Some(match table.ask_gm(caller, &key, beat, question, alone) {
+            if let ("/ask", question) = (command, rest) {
+                return Some(match table.ask_gm(caller, &key, beat, question) {
                     Ok(text) => format!("{text}\n"),
                     Err(refused) => format!("{}\n", refused.0),
                 });
@@ -718,9 +713,10 @@ impl Console {
 }
 
 /// The say the owner typed as `line`: what their PC says, if anything, then `/attempt
-/// WHAT` or `/pass`, all begun with `/tell NAME` for words said privately to one
-/// companion. `None` for a line that is no say. Whether it is a whole one, with an attempt
-/// or a pass and not both, is the table's to judge.
+/// WHAT` for what others see, `/hidden WHAT` for what only the GM is told, or both, or
+/// `/pass`, all begun with `/tell NAME` for words whispered to one companion. `None` for a
+/// line that is no say. Whether it is a whole one, with an attempt or a pass and not both, is
+/// the table's to judge.
 fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
     let (to, line) = match line.strip_prefix("/tell ") {
         Some(named) => {
@@ -734,26 +730,32 @@ fn say(table: &Table, seat: &str, line: &str) -> Option<Say> {
         ..Say::default()
     };
     let mut words = Vec::new();
-    let mut attempt: Option<Vec<&str>> = None;
+    // The attempt's parts, each once, in the order they were typed.
+    let mut parts: Vec<(&str, Vec<&str>)> = Vec::new();
     for word in line.split(' ') {
         match word {
-            "/attempt" => {
-                if attempt.is_some() {
+            "/attempt" | "/hidden" => {
+                if parts.iter().any(|(part, _)| *part == word) {
                     return None;
                 }
-                attempt = Some(Vec::new());
+                parts.push((word, Vec::new()));
             }
             "/pass" => say.pass = true,
             command if command.starts_with('/') => return None,
-            word => match &mut attempt {
-                Some(attempt) => attempt.push(word),
+            word => match parts.last_mut() {
+                Some((_, part)) => part.push(word),
                 None if say.pass => return None,
                 None => words.push(word),
             },
         }
     }
+    let part = |named: &str| {
+        let part = parts.iter().find(|(part, _)| *part == named);
+        part.and_then(|(_, words)| joined(words))
+    };
     say.words = joined(&words);
-    say.attempt = attempt.as_deref().and_then(joined);
+    say.attempt = part("/attempt");
+    say.hidden = part("/hidden");
     Some(say)
 }
 
@@ -775,11 +777,13 @@ fn joined(words: &[&str]) -> Option<String> {
 }
 
 /// The companion `named` begins with, by full or first name as the seat hears them, and
-/// the words that follow.
+/// the words that follow. One who is elsewhere is found too, for the table to say so.
 fn companion(table: &Table, seat: &str, named: &str) -> Option<(String, String)> {
     let view = table.view(Caller::Owner { seat }).ok()?;
     let lower = named.to_lowercase();
-    view.hearers.iter().find_map(|name| {
+    let beat = view.beat.as_ref().and_then(|beat| beat.players());
+    let elsewhere = beat.map(|beat| beat.elsewhere()).unwrap_or_default();
+    view.hearers.iter().chain(&elsewhere).find_map(|name| {
         let first = name.split_whitespace().next().unwrap_or(name);
         [name.as_str(), first].into_iter().find_map(|called| {
             let rest = lower.strip_prefix(&called.to_lowercase())?;
@@ -811,9 +815,10 @@ fn seats(table: &Table) -> String {
                 client,
                 waiting,
                 for_its_answer,
+                waited_owing,
                 silent_seconds,
             } => {
-                let state = match (waiting, silent_seconds) {
+                let mut state = match (waiting, silent_seconds) {
                     (true, _) if for_its_answer => {
                         "waiting for the answer to its question; its say is owed".to_owned()
                     }
@@ -821,6 +826,12 @@ fn seats(table: &Table) -> String {
                     (false, Some(0) | None) => "connected".to_owned(),
                     (false, Some(seconds)) => format!("connected, silent for {seconds}s"),
                 };
+                if waited_owing {
+                    state.push_str(
+                        "; it waited for the table while its response is owed, and was told so \
+                         at once",
+                    );
+                }
                 format!(
                     "handed over{}, held by a session: {state}",
                     client_name(client)

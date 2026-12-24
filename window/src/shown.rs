@@ -2,21 +2,21 @@
 //! stream from top to bottom, the words for what the table waits for, and the notice of a
 //! scene that has ended, a sitting that has stopped or a seat the window no longer plays.
 //! In a sitting, the rail also shows each seat that is not at the table: arriving, empty,
-//! or on its way back, as the table tells the owner's window alone. It is the window's
-//! report to an agent seat as well as what it draws, so the two cannot
-//! differ.
+//! or on its way back, as the table tells the owner's window alone. The card of a companion
+//! elsewhere says that and nothing more, so the sitting panel alone names their seat. It is the
+//! window's report to an agent seat as well as what it draws, so the two cannot differ.
 
 use crate::table::Heard;
 use bevy::prelude::Resource;
-use campaign_table::beats::{BeatView, Reply, Stage};
-use campaign_table::{Entry, Kind, Presence, SeatPresence, View};
+use campaign_table::beats::{Attempted, PlayersBeat, Reply, both_parts};
+use campaign_table::{Entry, Kind, Parting, Presence, SeatPresence, View, noticed_by, parting};
 use serde_json::{Value, json};
 
 /// The GM, as the window names it.
 pub const GM: &str = "The GM";
 
 /// Whom an entry or a seat is: the GM, a non-player character the GM voices, or a PC,
-/// numbered from the one the window plays, which is 0, in the order the table lists them.
+/// numbered from the one the window plays, which is 0, then in the party's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Gm,
@@ -42,8 +42,15 @@ impl Who {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     /// The rule across the stream where a beat opens.
-    Beat(u64),
-    Line(Line),
+    Beat {
+        number: u64,
+        /// The place the window's PC was in, if the GM had named one.
+        place: Option<String>,
+        /// Whether it opened with nothing new for them, as the table says, which [`QUIET`] says
+        /// under the rule.
+        quiet: bool,
+    },
+    Line(Box<Line>),
 }
 
 /// An entry: who, what kind of thing in words, and what was said.
@@ -52,15 +59,64 @@ pub struct Line {
     pub speaker: String,
     pub who: Who,
     pub kind: Kind,
-    /// The kind of entry in words, in the margin under the speaker's name.
+    /// The kind of entry in words.
     pub words: String,
-    /// The table's own label over the content, when the kind has one.
+    /// The table's own label for it, when the kind has one.
     pub label: Option<String>,
     pub text: String,
     /// For words only some seats see, who sees them.
     pub sees: Option<Vec<String>>,
     /// For a roll, its dice and total, what it needed and whether it succeeded.
     pub roll: Option<Rolled>,
+    /// How it stands in the stream.
+    pub stands: Stands,
+}
+
+/// How an entry stands in the stream, as the third round's studies draw it
+/// (`art/rounds/03-perspective`): what is in its margin, and what sets its words apart. An entry
+/// from before places stands as it did then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stands {
+    /// The name in the margin.
+    pub name: String,
+    /// What stands under the name, if anything does.
+    pub under: Option<String>,
+    /// Whether it goes on what the entry before it began, and stands under that without a name
+    /// of its own: the rest of a say, or the answer to the question.
+    pub joins: bool,
+    /// For an answer that does not stand under its question, the words of that question: the
+    /// entry before it may be another.
+    pub asked: Option<String>,
+    /// What the broken outline round it says, for what does not reach everyone there.
+    pub frame: Option<String>,
+    /// Whether it passes between the owner and the GM, in the frame of a question.
+    pub between: bool,
+    /// Whether the table's label stands with its words there: not over a question, or over an
+    /// answer that says what the PC can tell.
+    pub labelled: bool,
+    /// The mark before its words.
+    pub sign: Option<Sign>,
+    /// What stands above it, for a passage that follows another.
+    pub above: Option<Above>,
+}
+
+/// A mark before what the window's PC does not perceive as the others' words and deeds beside
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    /// Heard from another place.
+    Heard,
+    /// A whisper whose words are not made out.
+    Whisper,
+}
+
+/// What stands above a passage of the GM's, where an outcome and what is not part of it meet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Above {
+    /// A break: it is not part of the outcome told before it.
+    Break,
+    /// The outcome goes on after such a passage: whose attempt it follows, again.
+    Follows(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +136,20 @@ pub struct Card {
     pub you: bool,
     pub status: String,
     pub mark: Mark,
-    /// In a sitting, where the seat stands while it is not at the table.
+    /// Whether it is a companion who, as the window's PC believes, is elsewhere: the card says
+    /// that and nothing more.
+    pub elsewhere: bool,
+    /// In a sitting, where the seat stands while it is not at the table: nothing for a
+    /// companion elsewhere, whose seat the sitting panel alone names.
     pub away: Option<Presence>,
+}
+
+/// A seat that is not at the table, as the sitting panel names it, wherever its character is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaySeat {
+    pub name: String,
+    pub who: Who,
+    pub stands: Presence,
 }
 
 /// The words for where a seat stands while it is not at the table, the one source of the
@@ -232,13 +300,36 @@ impl Shown {
         self.view.as_ref()
     }
 
+    /// The beat as the table shows it to the PC the window plays.
+    fn players_beat(&self) -> Option<&PlayersBeat> {
+        self.view.as_ref()?.beat.as_ref()?.players()
+    }
+
+    /// The attempt in the last beat to open of the PC the window plays, while the window plays
+    /// it.
+    fn own_attempt(&self) -> Option<&Attempted> {
+        self.players_beat()
+            .filter(|_| self.gone.is_none())?
+            .attempt
+            .as_ref()
+    }
+
     /// Whether the open beat waits for the say of the PC the window plays.
     pub fn owes_say(&self) -> bool {
-        self.view.as_ref().is_some_and(|view| {
-            view.beat
+        let (Some(view), Some(beat)) = (&self.view, self.players_beat()) else {
+            return false;
+        };
+        !view.ended && beat.said(&view.pc) == Some(false)
+    }
+
+    /// Whether the table asks the PC the window plays for something: their say, an answer to
+    /// the GM about their attempt, or the choice at a check.
+    pub fn asks_the_owner(&self) -> bool {
+        self.gone.is_none()
+            && self
+                .view
                 .as_ref()
-                .is_some_and(|beat| beat.stage == Stage::Open && beat.owed.contains(&view.pc))
-        })
+                .is_some_and(|view| view.pending.is_some() && !view.ended)
     }
 
     /// The PC the window plays.
@@ -246,8 +337,19 @@ impl Shown {
         self.view.as_ref().map_or("", |view| view.pc.as_str())
     }
 
+    /// In free play, the last beat to open, or the first while none has.
     pub fn beat(&self) -> Option<u64> {
-        self.view.as_ref()?.beat.as_ref().map(|beat| beat.number)
+        self.players_beat().map(|beat| beat.number.unwrap_or(1))
+    }
+
+    /// In free play, the place the PC the window plays is in, once the GM has named it.
+    pub fn place(&self) -> Option<&str> {
+        self.players_beat()?.place.as_deref()
+    }
+
+    /// Whether the PC the window plays hides, as the GM said of them.
+    pub fn in_secret(&self) -> bool {
+        self.players_beat().is_some_and(|beat| beat.in_secret)
     }
 
     /// How many entries the seat's history holds, once the table has sent its view: the
@@ -256,16 +358,20 @@ impl Shown {
         self.view.as_ref().map(|view| view.history.len())
     }
 
-    /// The PCs at the table: the window's own first, then the others as the table lists
-    /// who hears its seat.
+    /// The PCs at the table: the window's own first, then the others in the party's order,
+    /// wherever they are, so that each keeps its token when somebody goes elsewhere.
     fn pcs(&self) -> Vec<String> {
         let Some(view) = &self.view else {
             return Vec::new();
         };
+        let others: Vec<&String> = match self.players_beat() {
+            Some(beat) => beat.party.iter().map(|companion| &companion.name).collect(),
+            None => view.hearers.iter().filter(|name| !is_gm(name)).collect(),
+        };
         let mut pcs = vec![view.pc.clone()];
-        for hearer in &view.hearers {
-            if !is_gm(hearer) && !pcs.contains(hearer) {
-                pcs.push(hearer.clone());
+        for pc in others {
+            if !pcs.contains(pc) {
+                pcs.push(pc.clone());
             }
         }
         pcs
@@ -276,32 +382,33 @@ impl Shown {
         self.who(&self.pcs(), Some(pc), Kind::Attempt).1
     }
 
+    /// Whom the window shows `speaker` as, who said an entry of `kind`, as its report names it.
+    pub fn whose_words(&self, speaker: &str, kind: &str) -> Who {
+        let kind = if kind == Kind::Speech.name() {
+            Kind::Speech
+        } else {
+            Kind::Words
+        };
+        self.who(&self.pcs(), Some(speaker), kind).1
+    }
+
     /// Whether the table waits for the PC the window plays to roll the dice or withdraw the
     /// attempt, at a check the GM called on it: the tray takes that choice.
     pub fn awaits_roll(&self) -> bool {
-        let Some(view) = &self.view else {
-            return false;
-        };
-        self.gone.is_none()
-            && view.pending.is_some()
-            && view.beat.as_ref().is_some_and(|beat| {
-                beat.stage == Stage::Resolving
-                    && beat.attempts.iter().any(|attempt| {
-                        attempt.by == view.pc
-                            && !attempt.resolved
-                            && !attempt.withdrawn
-                            && attempt
-                                .check
-                                .as_ref()
-                                .is_some_and(|check| check.roll.is_none())
-                    })
-            })
+        self.view
+            .as_ref()
+            .is_some_and(|view| view.pending.is_some())
+            && self.own_attempt().is_some_and(Attempted::awaits_roll)
     }
 
     fn who(&self, pcs: &[String], speaker: Option<&str>, kind: Kind) -> (String, Who) {
         match speaker {
             None => (GM.to_owned(), Who::Gm),
-            Some(name) if kind == Kind::Speech => (name.to_owned(), Who::Npc),
+            // The table refuses a non-player character who has a PC's name: this is the PC's
+            // own words, as they are heard from another place.
+            Some(name) if kind == Kind::Speech && !pcs.iter().any(|pc| pc == name) => {
+                (name.to_owned(), Who::Npc)
+            }
             Some(name) if is_gm(name) => (GM.to_owned(), Who::Gm),
             Some(name) => {
                 let index = pcs.iter().position(|pc| pc == name).unwrap_or(pcs.len());
@@ -322,47 +429,71 @@ impl Shown {
             .map(|seat| seat.standing)
     }
 
-    /// The seats that are not at the table, in the rail's order, as the rail shows them.
-    pub fn not_at_the_table(&self) -> Vec<Card> {
-        self.rail()
-            .into_iter()
-            .filter(|card| card.away.is_some())
+    /// The seats that are not at the table, in the rail's order, wherever their characters are.
+    pub fn not_at_the_table(&self) -> Vec<AwaySeat> {
+        let pcs = self.pcs().into_iter().enumerate();
+        std::iter::once((GM.to_owned(), Who::Gm))
+            .chain(pcs.map(|(index, pc)| (pc, Who::Pc(index))))
+            .filter_map(|(name, who)| {
+                let stands = self.seat_away(&name, who)?;
+                Some(AwaySeat { name, who, stands })
+            })
             .collect()
+    }
+
+    /// Where the seat of `who`, whom the window names `name`, stands while it is not at the
+    /// table.
+    fn seat_away(&self, name: &str, who: Who) -> Option<Presence> {
+        self.away(if who == Who::Gm {
+            campaign_table::scene::GM_NAME
+        } else {
+            name
+        })
     }
 
     /// Whether a seat is missing, while the sitting goes on.
     pub fn missing(&self) -> bool {
-        self.rail()
+        self.not_at_the_table()
             .iter()
-            .any(|card| card.away.is_some_and(Presence::missing))
+            .any(|seat| seat.stands.missing())
     }
 
     /// The rail's seats: the GM, then each PC.
     pub fn rail(&self) -> Vec<Card> {
-        let Some(view) = &self.view else {
+        if self.view.is_none() {
             return Vec::new();
-        };
-        let beat = view.beat.as_ref();
+        }
+        let beat = self.players_beat();
         let over = self.state() == State::Ended;
+        // The GM's card does not change from a beat's opening until the next one's: how far the
+        // GM has come with the beat is not the player's to know.
+        let first_waits = !over && beat.is_some_and(|beat| beat.number.is_none());
         let gm = Card {
             name: GM.to_owned(),
             who: Who::Gm,
             you: false,
-            status: beat.map_or_else(String::new, gm_status),
-            mark: match beat.map(|beat| beat.stage) {
-                Some(Stage::Opening | Stage::Resolving) => Mark::Owed,
-                _ => Mark::None,
+            status: match beat {
+                Some(_) if over => SCENE_ENDED.to_owned(),
+                Some(beat) => beat.number.map_or_else(
+                    || "to open beat 1".to_owned(),
+                    |number| format!("opened beat {number}"),
+                ),
+                None => String::new(),
             },
+            mark: if first_waits { Mark::Owed } else { Mark::None },
+            elsewhere: false,
             away: None,
         };
         let pcs = self.pcs();
+        let elsewhere = beat.map(PlayersBeat::elsewhere).unwrap_or_default();
         let mut cards = vec![gm];
         for (index, pc) in pcs.iter().enumerate() {
             // Once the window no longer plays its seat, it shows the seat as no longer its own.
             let gone = index == 0 && self.gone.is_some();
             let asked = !gone && !over;
-            let said = asked && beat.is_some_and(|beat| beat.said.contains(pc));
-            let owed = asked && beat.is_some_and(|beat| beat.owed.contains(pc));
+            let had = beat.filter(|_| asked).and_then(|beat| beat.said(pc));
+            let (said, owed) = (had == Some(true), had == Some(false));
+            let elsewhere = index > 0 && elsewhere.contains(pc);
             cards.push(Card {
                 name: pc.clone(),
                 who: Who::Pc(index),
@@ -375,6 +506,8 @@ impl Shown {
                     "say owed".to_owned()
                 } else if said {
                     "has had their say".to_owned()
+                } else if elsewhere {
+                    "elsewhere".to_owned()
                 } else if over {
                     SCENE_ENDED.to_owned()
                 } else {
@@ -387,17 +520,14 @@ impl Shown {
                 } else {
                     Mark::None
                 },
+                elsewhere,
                 away: None,
             });
         }
-        // A seat that is not at the table shows where it stands in place of what it owes.
-        for card in &mut cards {
-            let away = if card.who == Who::Gm {
-                self.away(campaign_table::scene::GM_NAME)
-            } else {
-                self.away(&card.name)
-            };
-            let Some(away) = away else {
+        // A seat that is not at the table shows where it stands in place of what it owes. That
+        // of a companion elsewhere is the sitting panel's alone to name.
+        for card in cards.iter_mut().filter(|card| !card.elsewhere) {
+            let Some(away) = self.seat_away(&card.name, card.who) else {
                 continue;
             };
             card.away = Some(away);
@@ -417,32 +547,73 @@ impl Shown {
             return Vec::new();
         };
         let pcs = self.pcs();
+        // The place the last beat to open names: nothing for one from before places.
+        let mut place = None;
         view.history
             .iter()
-            .map(|entry| match entry.kind {
-                Kind::Opening => Item::Beat(entry.beat.unwrap_or_default()),
-                _ => Item::Line(self.line(&pcs, entry)),
+            .enumerate()
+            .map(|(index, entry)| match entry.kind {
+                Kind::Opening => {
+                    place = entry.place.as_ref();
+                    Item::Beat {
+                        number: entry.beat.unwrap_or_default(),
+                        place: entry.place.clone(),
+                        quiet: entry.unchanged,
+                    }
+                }
+                _ => Item::Line(Box::new(self.line(
+                    &pcs,
+                    &view.history,
+                    index,
+                    place.is_some(),
+                ))),
             })
             .collect()
     }
 
-    fn line(&self, pcs: &[String], entry: &Entry) -> Line {
+    /// The entry at `index` of `history`, in a beat that names a place if it is `placed`.
+    fn line(&self, pcs: &[String], history: &[Entry], index: usize, placed: bool) -> Line {
+        let entry = &history[index];
         let (speaker, who) = self.who(pcs, entry.speaker.as_deref(), entry.kind);
         let resolves = entry.resolves.as_deref().unwrap_or("someone");
         let asker = entry.asker.as_deref().unwrap_or("someone");
-        let alone = if entry.to.is_some() { " alone" } else { "" };
         let check = entry.check.as_ref();
+        let to = entry.to.as_deref().unwrap_or("someone");
         let (words, label, text) = match entry.kind {
-            Kind::Said | Kind::Narration => ("narrates".to_owned(), None, entry.text.clone()),
+            Kind::Said => ("narrates".to_owned(), None, entry.text.clone()),
+            Kind::Narration => (
+                match &entry.heard_from {
+                    Some(from) => format!("you hear, from {from}"),
+                    None if noticed(entry).is_some() => "narrates, to you".to_owned(),
+                    None => "narrates".to_owned(),
+                },
+                noticed(entry),
+                entry.text.clone(),
+            ),
             Kind::Speech => (
-                "speaks, voiced by the GM".to_owned(),
-                None,
+                match (&entry.heard_from, who) {
+                    (Some(from), Who::Npc) => format!("heard from {from}, voiced by the GM"),
+                    (Some(from), _) => format!("heard from {from}"),
+                    (None, _) => "speaks, voiced by the GM".to_owned(),
+                },
+                noticed(entry),
                 quoted(&entry.text),
             ),
             Kind::Words => ("says".to_owned(), None, quoted(&entry.text)),
+            Kind::Whisper => (format!("whispers to {to}"), None, quoted(&entry.text)),
+            Kind::Whispering => (
+                format!("whispers to {to}"),
+                None,
+                "They whisper together. You can\u{2019}t make out the words.".to_owned(),
+            ),
             Kind::Attempt => (
                 "attempts".to_owned(),
                 Some("Attempts".to_owned()),
+                entry.text.clone(),
+            ),
+            Kind::Hidden => (
+                "attempts".to_owned(),
+                Some("The hidden part of the attempt".to_owned()),
                 entry.text.clone(),
             ),
             Kind::Pass => (
@@ -453,15 +624,18 @@ impl Shown {
             Kind::Withdrawal => (
                 "withdraws the attempt".to_owned(),
                 Some("Withdraws the attempt".to_owned()),
-                entry.text.clone(),
+                both_parts(
+                    Some(entry.text.as_str()).filter(|text| !text.is_empty()),
+                    entry.hidden.as_deref(),
+                ),
             ),
             Kind::Question => (
-                format!("asks the GM{alone}, not a say"),
+                "asks the GM, not a say".to_owned(),
                 Some("A question for the GM".to_owned()),
                 quoted(&entry.text),
             ),
             Kind::Answer => (
-                format!("answers {asker}{alone}"),
+                format!("answers {asker}"),
                 Some(match entry.reply {
                     Some(Reply::CanTell) => format!("What {asker} can tell"),
                     Some(Reply::WouldHaveToTry) => format!("{asker} would have to try"),
@@ -514,10 +688,18 @@ impl Shown {
             ),
             Kind::Outcome => (
                 "tells what follows".to_owned(),
-                Some(format!("What follows {resolves}\u{2019}s attempt")),
+                Some(what_follows(resolves)),
                 String::new(),
             ),
             Kind::Opening => ("opens the beat".to_owned(), None, String::new()),
+            // Only the GM's seat is told it, which no window plays in free play.
+            Kind::Goes => (
+                "goes to another place".to_owned(),
+                None,
+                entry.place.clone().unwrap_or_default(),
+            ),
+            Kind::Hides => ("hides".to_owned(), None, String::new()),
+            Kind::Notices => (format!("notices {to}"), None, String::new()),
         };
         let roll = check.and_then(|check| {
             check.roll.as_ref().map(|roll| Rolled {
@@ -527,11 +709,48 @@ impl Shown {
                 success: roll.success,
             })
         });
+        // Everyone beside the two is told that they whisper.
+        let sees = entry
+            .to
+            .as_deref()
+            .filter(|_| entry.kind != Kind::Whispering)
+            .map(|to| self.sees(&speaker, entry.kind, to));
+        // What came with the perspectives has one form, whichever beat it stands in.
+        let perceived = entry.heard_from.is_some()
+            || noticed(entry).is_some()
+            || matches!(entry.kind, Kind::Whisper | Kind::Whispering | Kind::Hidden);
+        let stands = if placed || perceived {
+            stands(
+                self.plays(),
+                history,
+                index,
+                (&speaker, who),
+                &words,
+                sees.as_deref(),
+            )
+        } else {
+            Stands {
+                name: if who == Who::Pc(0) {
+                    format!("{speaker} \u{b7} you")
+                } else {
+                    speaker.clone()
+                },
+                under: Some(match &sees {
+                    Some(_) => format!("{words}, privately"),
+                    None => words.clone(),
+                }),
+                joins: false,
+                frame: sees.as_deref().map(only_these_see),
+                between: false,
+                labelled: true,
+                asked: None,
+                sign: None,
+                above: above(history, index),
+            }
+        };
         Line {
-            sees: entry
-                .to
-                .as_deref()
-                .map(|to| self.sees(&speaker, entry.kind, to)),
+            sees,
+            stands,
             speaker,
             who,
             kind: entry.kind,
@@ -562,7 +781,10 @@ impl Shown {
         for name in to.split(", ").flat_map(|part| part.split(" and ")) {
             add(name);
         }
-        if matches!(kind, Kind::Words | Kind::Attempt | Kind::Pass) {
+        if matches!(
+            kind,
+            Kind::Words | Kind::Whisper | Kind::Attempt | Kind::Pass
+        ) {
             add(GM);
         }
         // You first and the GM last, as the table names them.
@@ -572,6 +794,13 @@ impl Shown {
             _ => 1,
         });
         seen
+    }
+
+    /// What stands at the stream's end of what the table waits for. Whose say is owed is not
+    /// there while the owner's is: the rail says it, and the composer asks for theirs.
+    pub fn waits_at_the_end(&self) -> Vec<String> {
+        let beats = usize::from(self.owes_say());
+        self.waiting().into_iter().skip(beats).collect()
     }
 
     /// What the table waits for, naming characters and the GM: the same words whoever
@@ -585,8 +814,8 @@ impl Shown {
             return Vec::new();
         }
         let mut waiting = Vec::new();
-        if let Some(beat) = &view.beat {
-            waiting.extend(beat_waits(beat));
+        if let Some(beat) = self.players_beat() {
+            waiting.push(self.beat_waits(view, beat));
         }
         if let Some(questions) = &view.questions {
             for question in &questions.waiting {
@@ -599,27 +828,36 @@ impl Shown {
         waiting
     }
 
+    /// What the beat waits for, as far as the PC the window plays can tell. From their say
+    /// until something reaches them it is the others, in the same words whatever those do.
+    fn beat_waits(&self, view: &View, beat: &PlayersBeat) -> String {
+        let pc = &view.pc;
+        if beat.number.is_none() {
+            return "Waiting for the GM to open beat 1.".to_owned();
+        }
+        if beat.said(pc) == Some(false) {
+            let owed = beat.those_who(false);
+            return format!("Waiting for the say of {}.", listed(&owed));
+        }
+        if self.clarification().is_some() {
+            return format!(
+                "Waiting for {pc} to answer the GM\u{2019}s question about the attempt."
+            );
+        }
+        if self.awaits_roll() {
+            return format!("Waiting for {pc} to roll the dice or withdraw the attempt.");
+        }
+        "Waiting for the others.".to_owned()
+    }
+
     /// What the GM asks about the attempt of the PC the window plays, while the answer or the
     /// withdrawal waits for the window's seat: the GM's words and the attempt. Nothing once it
     /// is answered.
     pub fn clarification(&self) -> Option<(String, String)> {
-        let view = self.view.as_ref().filter(|_| self.gone.is_none())?;
-        let beat = view
-            .beat
-            .as_ref()
-            .filter(|beat| beat.stage == Stage::Resolving)?;
-        // The attempt in hand: the first neither resolved nor withdrawn, in declared order.
-        let in_hand = beat
-            .attempts
-            .iter()
-            .find(|attempt| !attempt.resolved && !attempt.withdrawn)
-            .filter(|attempt| attempt.by == view.pc)?;
         // The table calls no check on an attempt while its clarification waits.
-        let clarification = in_hand
-            .clarification
-            .as_ref()
-            .filter(|clarification| clarification.answer.is_none())?;
-        Some((clarification.asked.clone(), in_hand.attempt.clone()))
+        let own = self.own_attempt().filter(|own| own.awaits_answer())?;
+        let clarification = own.clarification.as_ref()?;
+        Some((clarification.asked.clone(), own.in_words()))
     }
 
     /// What the table asks of the window's own seat, which the window does not take yet:
@@ -687,14 +925,28 @@ impl Shown {
             .stream()
             .into_iter()
             .map(|item| match item {
-                Item::Beat(number) => json!({"rule": format!("Beat {number}")}),
+                Item::Beat {
+                    number,
+                    place,
+                    quiet,
+                } => {
+                    let mut rule = json!({"rule": format!("Beat {number}")});
+                    if let Some(place) = place {
+                        rule["place"] = json!(shown(&place));
+                    }
+                    if quiet {
+                        rule["quiet"] = json!(QUIET);
+                    }
+                    rule
+                }
                 Item::Line(line) => json!({
                     "speaker": shown(&line.speaker), "shape": line.who.shape(),
-                    "kind": kind_name(line.kind), "words": line.words,
+                    "kind": line.kind.name(), "words": line.words,
                     "label": line.label, "text": shown(&line.text),
                     "sees": line.sees,
                     "roll": line.roll.map(|roll| json!({"dice": roll.dice, "total": roll.total,
                         "needs": roll.needs, "success": roll.success})),
+                    "stands": line.stands.report(&shown),
                 }),
             })
             .collect();
@@ -703,6 +955,7 @@ impl Shown {
             "scene": self.scene(),
             "plays": self.plays(),
             "beat": self.beat(),
+            "place": self.place().map(&shown),
             "rail": rail,
             "stream": stream,
             "waiting": self.waiting(),
@@ -712,25 +965,147 @@ impl Shown {
     }
 }
 
-/// The kind's name in the report.
-pub fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Said => "said",
-        Kind::Opening => "opening",
-        Kind::Narration => "narration",
-        Kind::Speech => "speech",
-        Kind::Words => "words",
-        Kind::Attempt => "attempt",
-        Kind::Pass => "pass",
-        Kind::Outcome => "outcome",
-        Kind::Question => "question",
-        Kind::Answer => "answer",
-        Kind::Clarification => "clarification",
-        Kind::Clarified => "clarified",
-        Kind::Withdrawal => "withdrawal",
-        Kind::Check => "check",
-        Kind::Roll => "roll",
+impl Stands {
+    /// How the entry stands, as the window's report says it.
+    fn report(&self, shown: &impl Fn(&str) -> String) -> Value {
+        json!({
+            "name": shown(&self.name),
+            "under": self.under.as_deref().map(shown),
+            "joins": self.joins,
+            "asked": self.asked.as_deref().map(shown),
+            "frame": self.frame.as_deref().map(shown),
+            "sign": self.sign.map(|sign| match sign {
+                Sign::Heard => "heard",
+                Sign::Whisper => "whisper",
+            }),
+            "above": self.above.as_ref().map(|above| match above {
+                Above::Break => "a break".to_owned(),
+                Above::Follows(label) => shown(label),
+            }),
+        })
     }
+}
+
+/// How the entry at `index` of `history` stands, which `speaker` said, shown as `who`, whose kind
+/// `words` say and which `sees` alone see, for the PC `pc`: as the third round's studies draw it.
+fn stands(
+    pc: &str,
+    history: &[Entry],
+    index: usize,
+    (speaker, who): (&str, Who),
+    words: &str,
+    sees: Option<&[String]>,
+) -> Stands {
+    let entry = &history[index];
+    let own = entry.speaker.as_deref() == Some(pc);
+    let before = index.checked_sub(1).map(|before| &history[before]);
+    let answers_own = entry.kind == Kind::Answer && entry.asker.as_deref() == Some(pc);
+    let asked = |question: &&Entry| {
+        answers_own && question.kind == Kind::Question && question.question == entry.question
+    };
+    // The parts of one say stand next to each other, and so do a question and its answer unless
+    // something stands between them: what reached the PC, or another question of theirs.
+    let joins = before.is_some_and(|before| {
+        before.beat == entry.beat
+            && (asked(&before)
+                || entry.kind.of_a_say()
+                    && before.kind.of_a_say()
+                    && before.speaker == entry.speaker)
+    });
+    let question = history[..index].iter().rev().find(asked);
+    let to = entry.to.as_deref().unwrap_or("someone");
+    let under = match entry.kind {
+        Kind::Speech if who == Who::Npc => {
+            let mut under = "voiced by the GM".to_owned();
+            if let Some(from) = &entry.heard_from {
+                under = format!("heard from {from}, {under}");
+            }
+            if noticed(entry).is_some() {
+                under.push_str(", to you");
+            }
+            Some(under)
+        }
+        Kind::Question if own => Some("a question, not a say".to_owned()),
+        Kind::Answer if answers_own => Some("answers you".to_owned()),
+        Kind::Whispering => Some(format!("whispers to {}", first_name(to))),
+        Kind::Whisper if !own => Some(words.to_owned()),
+        kind if kind.of_a_say() => own.then(|| "you".to_owned()),
+        Kind::Outcome => None,
+        _ => Some(words.to_owned()),
+    };
+    let private = sees.is_some_and(|sees| sees == ["you", "the GM"]);
+    // A pass and a hidden part, which are of the PC's say, say so in words of their own.
+    let between = private && entry.kind.between() && !entry.kind.of_a_say();
+    let frame = match entry.kind {
+        kind if kind.passage() && noticed(entry).is_some() => noticed(entry),
+        Kind::Whisper if own => Some(format!("Whispered to {}", first_name(to))),
+        Kind::Whisper => Some("Only you hear this".to_owned()),
+        // A visible part before it says that it is an attempt.
+        Kind::Hidden if joins && before.is_some_and(|it| it.kind == Kind::Attempt) => {
+            Some(TOLD_THE_GM.to_owned())
+        }
+        Kind::Hidden => Some(format!("Attempts \u{b7} {}", decapitalized(TOLD_THE_GM))),
+        // It says so itself.
+        Kind::Pass if private => None,
+        _ if between => Some(BETWEEN_YOU.to_owned()),
+        _ => sees.map(only_these_see),
+    };
+    Stands {
+        name: if entry.kind == Kind::Question {
+            format!("{} asks the GM", first_name(speaker))
+        } else {
+            speaker.to_owned()
+        },
+        under,
+        joins,
+        asked: question.filter(|_| !joins).map(|asked| quoted(&asked.text)),
+        frame,
+        between,
+        labelled: entry.kind != Kind::Question && entry.reply != Some(Reply::CanTell),
+        sign: if entry.kind == Kind::Whispering {
+            Some(Sign::Whisper)
+        } else {
+            entry.heard_from.as_ref().map(|_| Sign::Heard)
+        },
+        above: above(history, index),
+    }
+}
+
+/// What stands above the entry at `index` of `history`. The table's mark stands over the first
+/// passage of an outcome. A passage that the table does not show as following the attempt is
+/// told apart from those before it that are, and one after it that does follow it says so again.
+fn above(history: &[Entry], index: usize) -> Option<Above> {
+    // The outcome's own entry has its mark in a line apart.
+    let passage = |entry: &&Entry| entry.kind.passage();
+    let before = history.get(index.checked_sub(1)?).filter(passage)?;
+    Some(match parting(before, history.get(index)?)? {
+        Parting::Break => Above::Break,
+        Parting::Follows(pc) => Above::Follows(what_follows(pc)),
+    })
+}
+
+/// The table's mark over the outcome of the attempt of the PC `pc`.
+fn what_follows(pc: &str) -> String {
+    format!("What follows {pc}\u{2019}s attempt")
+}
+
+/// What stands round what goes from the window's PC to the GM and to nobody else.
+pub(crate) const TOLD_THE_GM: &str = "Only the GM is told";
+
+/// The words round what passes between a player and the GM ([`Kind::between`]).
+pub(crate) const BETWEEN_YOU: &str = "Between you and the GM";
+
+/// The words round what `sees` alone see.
+fn only_these_see(sees: &[String]) -> String {
+    format!("Only {} see this", listed(sees))
+}
+
+/// `words` with a small first letter, as they stand after others.
+pub(crate) fn decapitalized(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
 }
 
 pub(crate) fn is_gm(name: &str) -> bool {
@@ -742,62 +1117,12 @@ pub(crate) fn first_name(pc: &str) -> &str {
     pc.split_whitespace().next().unwrap_or(pc)
 }
 
-/// The status of every seat once the scene has ended, as the study of that moment draws it.
+/// The status of the seats once the scene has ended, as the study of that moment draws it, but
+/// for a companion elsewhere, who stays so.
 const SCENE_ENDED: &str = "scene ended";
 
-fn gm_status(beat: &BeatView) -> String {
-    match beat.stage {
-        Stage::Opening => format!("to open beat {}", beat.number),
-        Stage::Open => format!("opened beat {}", beat.number),
-        Stage::Resolving => "resolving the attempts".to_owned(),
-        Stage::Ended => SCENE_ENDED.to_owned(),
-    }
-}
-
-/// What the beat waits for.
-fn beat_waits(beat: &BeatView) -> Vec<String> {
-    match beat.stage {
-        Stage::Opening => vec![format!("Waiting for the GM to open beat {}.", beat.number)],
-        Stage::Open if beat.owed.is_empty() => Vec::new(),
-        Stage::Open => vec![format!("Waiting for the say of {}.", listed(&beat.owed))],
-        Stage::Resolving => {
-            let in_hand = beat
-                .attempts
-                .iter()
-                .find(|attempt| !attempt.resolved && !attempt.withdrawn);
-            vec![match in_hand {
-                Some(attempt)
-                    if attempt
-                        .clarification
-                        .as_ref()
-                        .is_some_and(|clarification| clarification.answer.is_none()) =>
-                {
-                    format!(
-                        "Waiting for {} to answer the GM\u{2019}s question about the attempt.",
-                        attempt.by
-                    )
-                }
-                Some(attempt)
-                    if attempt
-                        .check
-                        .as_ref()
-                        .is_some_and(|check| check.roll.is_none()) =>
-                {
-                    format!(
-                        "Waiting for {} to roll the dice or withdraw the attempt.",
-                        attempt.by
-                    )
-                }
-                Some(attempt) => format!(
-                    "Waiting for the GM to resolve {}\u{2019}s attempt.",
-                    attempt.by
-                ),
-                None => "Waiting for the GM to resolve the attempts.".to_owned(),
-            }]
-        }
-        Stage::Ended => Vec::new(),
-    }
-}
+/// What stands under the rule of a beat that opened with nothing new for the window's PC.
+pub const QUIET: &str = "Nothing changes where you are.";
 
 /// Names in a list: `A`, `A and B`, `A, B and C`.
 pub fn listed(names: &[String]) -> String {
@@ -806,6 +1131,11 @@ pub fn listed(names: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// The table's label over a passage that not every companion beside the window's PC notices.
+fn noticed(entry: &Entry) -> Option<String> {
+    noticed_by(entry.noticed_with.as_deref(), entry.not_noticed_by_all)
 }
 
 fn difficulty(difficulty: campaign_table::check::Difficulty) -> &'static str {
@@ -826,5 +1156,314 @@ fn quoted(words: &str) -> String {
         words.to_owned()
     } else {
         format!("\u{201c}{words}\u{201d}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::Heard;
+
+    /// How each entry of `history`, each its fields but for the beat it belongs to, stands in
+    /// Ilse's stream: the name, what stands under it, whether it joins the entry before it, its
+    /// frame, its mark and what is above it. A beat's rule is not among them.
+    fn standing(history: &[Value]) -> Vec<Value> {
+        let stream = reported(history).into_iter();
+        stream
+            .map(|item| {
+                let stands = &item["stands"];
+                let fields = ["name", "under", "joins", "frame", "sign", "above"];
+                json!(fields.map(|field| &stands[field]))
+            })
+            .collect()
+    }
+
+    /// Each entry of `history`, its fields but for the beat it belongs to, as Ilse's window
+    /// reports it. A beat's rule is not among them.
+    fn reported(history: &[Value]) -> Vec<Value> {
+        let mut beat = 0;
+        let entries: Vec<Value> = history
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                beat += u64::from(entry["kind"] == "opening");
+                entry["beat"] = json!(beat);
+                for field in ["speaker", "text"] {
+                    if entry[field].is_null() {
+                        entry[field] = json!((field == "text").then_some(""));
+                    }
+                }
+                entry
+            })
+            .collect();
+        let party = ["Ilse Varrow", "Garrow Teague", "Maren Esk"];
+        let party = party.map(|name| json!({"name": name, "said": false}));
+        let view = json!({
+            "scene": "The Night at Sallow Mill", "pc": "Ilse Varrow", "gm": false,
+            "hearers": ["Garrow Teague", "Maren Esk", "the GM"], "history": entries,
+            "pending": null, "ended": false, "notes": [],
+            "beat": {"number": beat, "party": party},
+        });
+        let mut shown = Shown::default();
+        shown.hear(Heard::Seat(Box::new(serde_json::from_value(view).unwrap())));
+        let report = shown.report(str::to_owned);
+        let stream = report["stream"].as_array().unwrap().iter();
+        stream
+            .filter(|item| item["rule"].is_null())
+            .cloned()
+            .collect()
+    }
+
+    const ILSE: &str = "Ilse Varrow";
+    const GARROW: &str = "Garrow Teague";
+    const MAREN: &str = "Maren Esk";
+
+    #[test]
+    fn each_entry_stands_as_the_studies_draw_it() {
+        let own_whisper = json!({"kind": "whisper", "speaker": ILSE, "to": MAREN});
+        let own_hidden = json!({"kind": "hidden", "speaker": ILSE, "to": "the GM"});
+        let question = |number: u64| json!({"kind": "question", "speaker": ILSE, "to": "the GM", "question": number});
+        let answer = |number: u64| {
+            json!({"kind": "answer", "asker": ILSE, "to": "you", "reply": "can_tell",
+                "question": number})
+        };
+        let history = [
+            json!({"kind": "opening", "place": "At the landing"}),
+            json!({"kind": "narration"}),
+            json!({"kind": "narration", "noticed_with": []}),
+            json!({"kind": "narration", "noticed_with": [MAREN], "heard_from": "the road"}),
+            json!({"kind": "speech", "speaker": GARROW, "heard_from": "up the bank"}),
+            json!({"kind": "speech", "speaker": "The ferryman"}),
+            json!({"kind": "narration", "heard_from": "the landing"}),
+            // A whisper to Ilse, and one beside her, each with what she sees of the attempt.
+            json!({"kind": "whisper", "speaker": GARROW, "to": "you"}),
+            json!({"kind": "attempt", "speaker": GARROW}),
+            json!({"kind": "whispering", "speaker": MAREN, "to": GARROW}),
+            json!({"kind": "attempt", "speaker": MAREN}),
+            question(1),
+            answer(1),
+            question(2),
+            // Something reaches her before the answer.
+            json!({"kind": "narration"}),
+            answer(2),
+            // Her says: one of all its parts, one with a hidden part alone, and one that passes.
+            own_whisper,
+            json!({"kind": "attempt", "speaker": ILSE}),
+            own_hidden.clone(),
+            json!({"kind": "opening", "place": "At the landing"}),
+            own_hidden,
+            json!({"kind": "opening", "place": "At the landing"}),
+            json!({"kind": "words", "speaker": ILSE}),
+            json!({"kind": "pass", "speaker": ILSE, "to": "the GM"}),
+            json!({"kind": "words", "speaker": GARROW}),
+        ];
+        let gm = "The GM";
+        let between = "Between you and the GM";
+        let asks = "Ilse asks the GM";
+        let not_a_say = "a question, not a say";
+        assert_eq!(
+            json!(standing(&history)),
+            json!([
+                [gm, "narrates", false, null, null, null],
+                [
+                    gm,
+                    "narrates, to you",
+                    false,
+                    "Only you notice this",
+                    null,
+                    null
+                ],
+                [
+                    gm,
+                    "you hear, from the road",
+                    false,
+                    "Only you and Maren Esk notice this",
+                    "heard",
+                    null
+                ],
+                [GARROW, "heard from up the bank", false, null, "heard", null],
+                ["The ferryman", "voiced by the GM", false, null, null, null],
+                [gm, "you hear, from the landing", false, null, "heard", null],
+                [
+                    GARROW,
+                    "whispers to you",
+                    false,
+                    "Only you hear this",
+                    null,
+                    null
+                ],
+                [GARROW, null, true, null, null, null],
+                [MAREN, "whispers to Garrow", false, null, "whisper", null],
+                [MAREN, null, true, null, null, null],
+                [asks, not_a_say, false, between, null, null],
+                [gm, "answers you", true, between, null, null],
+                [asks, not_a_say, false, between, null, null],
+                [gm, "narrates", false, null, null, null],
+                [gm, "answers you", false, between, null, null],
+                [ILSE, "you", false, "Whispered to Maren", null, null],
+                [ILSE, "you", true, null, null, null],
+                [ILSE, "you", true, "Only the GM is told", null, null],
+                [
+                    ILSE,
+                    "you",
+                    false,
+                    "Attempts \u{b7} only the GM is told",
+                    null,
+                    null
+                ],
+                [ILSE, "you", false, null, null, null],
+                [ILSE, "you", true, null, null, null],
+                [GARROW, null, false, null, null, null],
+            ])
+        );
+    }
+
+    #[test]
+    fn an_entry_from_before_places_stands_as_it_did() {
+        let history = [
+            json!({"kind": "opening"}),
+            json!({"kind": "words", "speaker": ILSE, "to": MAREN}),
+            json!({"kind": "attempt", "speaker": ILSE, "to": MAREN}),
+            json!({"kind": "pass", "speaker": ILSE, "to": "the GM"}),
+            json!({"kind": "question", "speaker": ILSE}),
+            json!({"kind": "answer", "asker": ILSE, "reply": "can_tell"}),
+            json!({"kind": "outcome", "resolves": MAREN}),
+            json!({"kind": "narration"}),
+        ];
+        let you = "Ilse Varrow \u{b7} you";
+        let two = "Only you, Maren Esk and the GM see this";
+        let gm = "The GM";
+        assert_eq!(
+            json!(standing(&history)),
+            json!([
+                [you, "says, privately", false, two, null, null],
+                [you, "attempts, privately", false, two, null, null],
+                [
+                    you,
+                    "passes, privately",
+                    false,
+                    "Only you and the GM see this",
+                    null,
+                    null
+                ],
+                [you, "asks the GM, not a say", false, null, null, null],
+                [gm, "answers Ilse Varrow", false, null, null, null],
+                [gm, "tells what follows", false, null, null, null],
+                [gm, "narrates", false, null, null, null],
+            ])
+        );
+    }
+
+    #[test]
+    fn a_passage_that_is_no_part_of_an_outcome_is_told_apart_from_it_and_the_outcome_goes_on_under_its_mark()
+     {
+        let follows = json!({"kind": "narration", "resolves": GARROW});
+        let plain = json!({"kind": "narration"});
+        let history = [
+            json!({"kind": "opening", "place": "At the landing"}),
+            json!({"kind": "attempt", "speaker": GARROW}),
+            json!({"kind": "outcome", "resolves": GARROW}),
+            follows.clone(),
+            follows.clone(),
+            plain.clone(),
+            plain.clone(),
+            follows,
+            // The next beat's passage stands under the beat's rule.
+            json!({"kind": "opening", "place": "At the landing"}),
+            plain,
+        ];
+        let above: Vec<Value> = standing(&history)
+            .into_iter()
+            .map(|entry| entry[5].clone())
+            .collect();
+        let again = "What follows Garrow Teague\u{2019}s attempt";
+        assert_eq!(
+            json!(above),
+            json!([null, null, null, null, "a break", null, again, null])
+        );
+    }
+
+    /// What is asked and answered in `history`, each entry with the number of the question and
+    /// its words: whether each answer stands under the entry before it, and the question it is
+    /// shown with when it does not.
+    fn answers(history: &[(&str, u64, &str)]) -> Vec<Value> {
+        let history: Vec<Value> = history
+            .iter()
+            .map(|(kind, number, text)| match *kind {
+                "question" => json!({"kind": kind, "speaker": ILSE, "to": "the GM",
+                    "question": number, "text": text}),
+                _ => json!({"kind": kind, "asker": ILSE, "to": "you", "reply": "can_tell",
+                    "question": number, "text": text}),
+            })
+            .collect();
+        let opening = json!({"kind": "opening", "place": "At the landing"});
+        let mut stream = reported(&[vec![opening], history].concat());
+        stream.retain(|item| item["kind"] == "answer");
+        stream
+            .iter()
+            .map(|item| {
+                json!([
+                    item["text"],
+                    item["stands"]["joins"],
+                    item["stands"]["asked"]
+                ])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_answer_stands_with_the_question_it_is_for_whichever_was_asked_last() {
+        let (late, cold) = (
+            ("question", 1, "Is it late?"),
+            ("question", 2, "Is it cold?"),
+        );
+        let (nine, freezing) = (("answer", 1, "Past nine."), ("answer", 2, "Freezing."));
+        assert_eq!(
+            answers(&[late, cold, nine, freezing]),
+            [
+                json!(["Past nine.", false, "\u{201c}Is it late?\u{201d}"]),
+                json!(["Freezing.", false, "\u{201c}Is it cold?\u{201d}"]),
+            ]
+        );
+        assert_eq!(
+            answers(&[late, cold, freezing, nine]),
+            [
+                json!(["Freezing.", true, null]),
+                json!(["Past nine.", false, "\u{201c}Is it late?\u{201d}"]),
+            ]
+        );
+        assert_eq!(
+            answers(&[late, nine, cold, freezing]),
+            [
+                json!(["Past nine.", true, null]),
+                json!(["Freezing.", true, null]),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_passes_between_the_owner_and_the_gm_is_framed_in_the_same_words() {
+        let own = json!({"speaker": ILSE, "to": "the GM"});
+        let the_gm_s = json!({"to": "you", "resolves": ILSE});
+        for (kind, mut entry) in [
+            ("question", own.clone()),
+            ("clarified", own.clone()),
+            ("withdrawal", own),
+            ("clarification", the_gm_s.clone()),
+            ("check", the_gm_s),
+        ] {
+            entry["kind"] = json!(kind);
+            let history = [json!({"kind": "opening", "place": "At the landing"}), entry];
+            assert_eq!(standing(&history)[0][3], "Between you and the GM", "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_passage_for_one_in_hiding_says_only_that_not_everyone_there_notices_it() {
+        let history = [
+            json!({"kind": "opening", "place": "At the landing"}),
+            json!({"kind": "narration", "not_noticed_by_all": true}),
+        ];
+        assert_eq!(standing(&history)[0][3], "Not everyone here notices this");
     }
 }

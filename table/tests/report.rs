@@ -11,7 +11,10 @@ mod support;
 
 use serde_json::json;
 use std::time::{Duration, Instant};
-use support::free::{MILL, acts, args, ends, line, part, refused, reports, waits};
+use support::free::{
+    MILL, acts, args, ends, follows, line, narration, opening, opens, part, refused, reports,
+    speech, waits,
+};
 use support::play::{Agent, Owner, PATIENCE};
 
 /// Wait until the owner's diagnostics show each of `names` held by a session that waits
@@ -59,7 +62,7 @@ const CONFIDED: &str = "I saw a lamp move in the loft.";
 const LEVER: &str = "Lever the cart's wheel out of the rut with a fence post.";
 const BRAKE: &str = "Free the brake lever so the great wheel turns.";
 const CLIMB: &str = "Climb the wet mill wheel to the loft door.";
-const ALONE: &str = "Is the fence post sound?";
+const POST: &str = "Is the fence post sound?";
 const OUTCOME: &str = "The post bites, and the wheel lifts free of the rut.";
 
 #[test]
@@ -84,7 +87,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     acts(
         &mut gm,
         "open_beat",
-        json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": ODILE}]}),
+        opening(1, &[narration(MILL), speech("Odile Fenn", ODILE)]),
     );
     owner.sees("Beat 1 opens.");
     let gm_waits = waits(gm);
@@ -98,12 +101,8 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         json!({"beat": 1, "words": CONFIDED, "to": "Garrow", "attempt": LEVER}),
     );
     until_waiting(&mut owner, &["The GM"]);
-    // Her question for the GM alone wakes the GM; its answer wakes her.
-    acts(
-        &mut maren,
-        "ask_gm",
-        json!({"beat": 1, "words": ALONE, "alone": true}),
-    );
+    // Her question wakes the GM; its answer wakes her.
+    acts(&mut maren, "ask_gm", json!({"beat": 1, "words": POST}));
     let (mut gm, _) = gm_waits.join().unwrap();
     let maren_waits = waits(maren);
     until_waiting(&mut owner, &["Maren Esk"]);
@@ -212,11 +211,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     until_waiting(&mut owner, &["The GM"]);
     let rolled = acts(&mut maren, "roll_dice", json!({"beat": 1}));
     let (mut gm, _) = gm_waits.join().unwrap();
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": OUTCOME}]}),
-    );
+    follows(&mut gm, 1, "Maren Esk", OUTCOME);
     acts(
         &mut gm,
         "ask_about_attempt",
@@ -227,20 +222,12 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     until_waiting(&mut owner, &["The GM"]);
     acts(&mut garrow, "withdraw_attempt", json!({"beat": 1}));
     let (mut gm, _) = gm_waits.join().unwrap();
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse reaches the loft door."}]}),
-    );
+    follows(&mut gm, 1, "Ilse Varrow", "Ilse reaches the loft door.");
 
     // Beat 2 opens with narration, and everyone passes.
     let (garrow_waits, maren_waits) = (waits(garrow), waits(maren));
     until_waiting(&mut owner, &["Garrow Teague", "Maren Esk"]);
-    acts(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "A shutter bangs above the wheel."}]}),
-    );
+    opens(&mut gm, 2, "A shutter bangs above the wheel.");
     owner.sees("Beat 2 opens.");
     let ((mut garrow, _), (mut maren, _)) =
         (garrow_waits.join().unwrap(), maren_waits.join().unwrap());
@@ -255,7 +242,7 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     // Beat 3 opens without narration, as no attempt stood in beat 2, and the owner stops.
     let (garrow_waits, maren_waits) = (waits(garrow), waits(maren));
     until_waiting(&mut owner, &["Garrow Teague", "Maren Esk"]);
-    acts(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    acts(&mut gm, "open_beat", opening(3, &[]));
     owner.sees("Beat 3 opens.");
     let (garrow_woken, maren_woken) = (garrow_waits.join().unwrap(), maren_waits.join().unwrap());
     let gm_waits = waits(gm);
@@ -278,15 +265,15 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         "{during}"
     );
 
-    // The record, beat by beat, with every seat's private words and the question for the
-    // GM alone.
+    // The record, beat by beat, with every whisper and every question to the GM.
     let first = &part(&report, "Beat 1, opened with narration:");
     for told in [
         MILL.to_owned(),
         format!("Odile Fenn: \"{ODILE}\""),
-        format!("Maren Esk, privately to Garrow Teague: \"{CONFIDED}\""),
+        format!("Maren Esk whispers to Garrow Teague: \"{CONFIDED}\""),
+        "Ilse Varrow can see that Maren Esk whispers to Garrow Teague.".to_owned(),
         format!("Maren Esk attempts: {LEVER}"),
-        format!("Maren Esk asks the GM alone: {ALONE}"),
+        format!("Maren Esk asks the GM: {POST}"),
         format!("Garrow Teague attempts: {BRAKE}"),
         format!("Ilse Varrow attempts: {CLIMB}"),
         OUTCOME.to_owned(),
@@ -295,8 +282,8 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
     }
     assert_eq!(
         line(first, "Questions:"),
-        "Questions: Ilse Varrow none; Garrow Teague 3, as many as a beat allows; Maren Esk 2, \
-         1 of them for the GM alone. Answered: 5 of 5."
+        "Questions: Ilse Varrow none; Garrow Teague 3, as many as a beat allows; Maren Esk 2. \
+         Answered: 5 of 5."
     );
     let [a, b] = dice(&rolled);
     let total = a + b;
@@ -407,7 +394,6 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         "A question answered: 5.",
         "A pass: 3.",
         "Questions that reached three in a beat: Garrow Teague in beat 1.",
-        "Questions for the GM alone: 1.",
         "Clarifications: 2.",
         "Withdrawals: 1.",
         "Beats without narration: beat 3.",

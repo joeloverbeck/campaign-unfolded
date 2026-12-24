@@ -1,15 +1,17 @@
 //! The sitting panel, as the selected direction, F, draws it (`art/rounds/02-journal`): at
 //! the upper right, beside the conversation, what the sitting needs of the owner, over the
 //! window's own settings. In a sitting `campaign` started, it holds "Leave for now", which
-//! closes the window as closing it does, and the sitting with it. It holds "End the scene", which asks once more in its place with
-//! "Go on playing" as the choice that stands out, and the text size and the theme, which
-//! left the rail. Once the scene has ended, or a failed inspection has stopped the sitting,
-//! it offers "Close the window", and the window stays open to read. Only the owner's window may ask the table to end the scene.
+//! closes the window as closing it does, and the sitting with it. It holds "End the scene",
+//! which asks once more in its place with "Go on playing" as the choice that stands out, and
+//! the text size and the theme, which left the rail. Once the scene has ended, or a failed
+//! inspection has stopped the sitting, it offers "Close the window", and the window stays open
+//! to read. Only the owner's window may ask the table to end the scene.
 //!
-//! In a sitting, the panel names a seat only while it is not at the table, above
-//! everything else: one still arriving, which the owner may read and write meanwhile; one
-//! whose seat is empty, with "Bring back"; one on its way back, whose control takes no
-//! second press; and one that could not be brought back, whose reason is the terminal's.
+//! In a sitting, the panel names a seat only while it is not at the table, wherever its
+//! character is, above everything else: one still arriving, which the owner may read and write
+//! meanwhile; one whose seat is empty, with "Bring back"; one on its way back, whose control
+//! takes no second press; and one that could not be brought back, whose reason is the
+//! terminal's.
 //! With everyone at the table it names none. An empty seat's notice has its card's dashed
 //! outline in the seat's colour, as F draws it. Folded, the panel's button in the rail is
 //! marked while a seat is missing.
@@ -27,7 +29,7 @@
 use crate::draw::{Drawing, KEY, MEASURE, Marks, NAME, NOTICE, SMALL, SMALLEST, named};
 use crate::faces::Faces;
 use crate::look::{Look, STUDY_COLUMN};
-use crate::shown::{Card, Shown, State};
+use crate::shown::{AwaySeat, Shown, State};
 use crate::table::Table;
 use bevy::picking::Pickable;
 use bevy::picking::events::PointerClick;
@@ -333,7 +335,7 @@ pub struct Shape {
     look: Look,
     sides: Option<Sides>,
     /// The seats that are not at the table.
-    away: Vec<Card>,
+    away: Vec<AwaySeat>,
 }
 
 /// Place the panel beside the column and draw it again whenever the sitting, the window's
@@ -413,7 +415,7 @@ impl Drawing<'_> {
         panel: &mut ChildSpawnerCommands,
         sitting: &Sitting,
         state: &State,
-        away: &[Card],
+        away: &[AwaySeat],
     ) {
         let palette = self.palette;
         panel
@@ -432,8 +434,8 @@ impl Drawing<'_> {
             });
         // The seats that are not at the table come first, as F draws them; `away` is empty
         // once the sitting no longer goes on.
-        for card in away {
-            self.seat(panel, card, sitting);
+        for seat in away {
+            self.seat(panel, seat, sitting);
         }
         if sitting.leaves && *state == State::Playing {
             self.act(panel, Act::Leave, self.marks.leave.clone(), LEAVE);
@@ -486,13 +488,11 @@ impl Drawing<'_> {
 
     /// A seat that is not at the table: where it stands, and for one that is missing,
     /// "Bring back", which takes no second press while the seat is on its way.
-    fn seat(&self, panel: &mut ChildSpawnerCommands, card: &Card, sitting: &Sitting) {
+    fn seat(&self, panel: &mut ChildSpawnerCommands, seat: &AwaySeat, sitting: &Sitting) {
         let palette = self.palette;
-        let Some(away) = card.away else {
-            return;
-        };
-        let colour = named(palette, card.who);
-        let name = &card.name;
+        let away = seat.stands;
+        let colour = named(palette, seat.who);
+        let name = &seat.name;
         let asking = sitting.bringing.as_deref() == Some(name.as_str());
         let refused = sitting
             .not_brought
@@ -534,7 +534,7 @@ impl Drawing<'_> {
                     self.dashed(notice, colour);
                     self.tinted(notice, self.marks.vacant.clone(), 22.0, colour);
                 } else {
-                    self.image(notice, self.marks.token(card.who), 22.0);
+                    self.image(notice, self.marks.token(seat.who), 22.0);
                 }
                 notice
                     .spawn((

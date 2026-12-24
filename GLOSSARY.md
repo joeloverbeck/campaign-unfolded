@@ -84,7 +84,7 @@ _Avoid_: test, save
 
 **Question**
 
-What a player asks the GM out of character while a **beat** is open, between the two of them. It attempts nothing and is not a **say**.
+What a player asks the GM out of character, before their **say** or after it, until the next **beat** opens, between the two of them. It attempts nothing and is not a **say**.
 _Avoid_: aside, table talk
 
 **Clarification**

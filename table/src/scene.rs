@@ -77,6 +77,15 @@ pub struct Briefing {
     pub samples: Vec<String>,
 }
 
+/// What is written of what one PC senses beyond the ordinary, or short of it, for the GM's
+/// seat alone to judge what that PC perceives.
+#[derive(Debug)]
+pub struct Senses {
+    /// The PC's seat.
+    pub seat: &'static str,
+    pub text: &'static str,
+}
+
 /// One part of a dossier, under its title.
 #[derive(Debug)]
 pub struct Part {
@@ -141,11 +150,12 @@ pub enum Moves {
         first: &'static str,
         steps: &'static [Step],
     },
-    /// In beats of free play, with no decisions: the GM opens each beat, each PC present
-    /// has one say, and the GM resolves what they attempted. `preparation` is the GM's,
-    /// for its seat alone.
+    /// In beats of free play, with no decisions: the GM opens each beat, each PC has one say,
+    /// wherever they are, and the GM resolves what they attempted. `preparation` is the GM's,
+    /// for its seat alone, and so are the `senses` written for some of the PCs.
     Beats {
         preparation: &'static [&'static str],
+        senses: &'static [Senses],
     },
 }
 
@@ -199,8 +209,43 @@ impl Scene {
     pub fn preparation(&self) -> &'static [&'static str] {
         match self.moves {
             Moves::Prepared { .. } => &[],
-            Moves::Beats { preparation } => preparation,
+            Moves::Beats { preparation, .. } => preparation,
         }
+    }
+
+    /// What is written of the PCs' senses, for the GM of free play alone; a prepared scene
+    /// has none.
+    pub fn senses(&self) -> &'static [Senses] {
+        match self.moves {
+            Moves::Prepared { .. } => &[],
+            Moves::Beats { senses, .. } => senses,
+        }
+    }
+
+    /// What the GM of free play is told of each PC's senses, with its preparation: what is
+    /// written, or that nothing is.
+    pub fn told_of_senses(&self) -> Vec<String> {
+        let senses = self.senses();
+        if senses.is_empty() {
+            return vec![
+                "Nothing beyond the ordinary is written about what any PC senses.".to_owned(),
+            ];
+        }
+        self.pcs
+            .iter()
+            .map(|pc| {
+                let name = pc.name;
+                match senses.iter().find(|senses| senses.seat == pc.id) {
+                    Some(senses) => format!(
+                        "What {name} senses beyond the ordinary, or short of it: {}",
+                        senses.text
+                    ),
+                    None => {
+                        format!("Nothing beyond the ordinary is written about what {name} senses.")
+                    }
+                }
+            })
+            .collect()
     }
 
     pub fn step(&self, id: &str) -> Option<&'static Step> {
@@ -235,9 +280,13 @@ impl Scene {
 
     /// Everything the scene itself gives the seat `id` to read, word for word: what it
     /// tells every seat, the seat's own facts, the common history and the whole of its own
-    /// dossier.
+    /// dossier. In free play the framing is part of the GM's preparation, and a player is told
+    /// of it only what the GM tells them.
     pub fn given(&self, id: &str) -> Vec<&'static str> {
-        let mut given = vec![self.title, self.framing];
+        let mut given = vec![self.title];
+        if id == GM || !self.free() {
+            given.push(self.framing);
+        }
         for step in self.steps() {
             given.push(step.question);
             for option in step.options {
@@ -246,6 +295,7 @@ impl Scene {
         }
         if id == GM {
             given.extend(self.preparation());
+            given.extend(self.senses().iter().map(|senses| senses.text));
         }
         given.extend(self.secrets_of(id));
         let common: &'static [String] = self.common;
@@ -385,6 +435,7 @@ pub static FREE_PLAY: Scene = Scene {
             "Uncertain and worth attempting: forcing the barred door, climbing the wet wheel, \
              working the cart free of the mud, and getting past the men in grey.",
         ],
+        senses: &[],
     },
     secrets: &[
         Secret {

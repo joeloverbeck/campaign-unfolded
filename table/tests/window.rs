@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use support::free::{ENDED, SEATED, Wakes, after, at, number_in, stands_in, until_sessions_wait};
-use support::free::{ITS_ANSWER, acts, woke_for, work};
+use support::free::{ITS_ANSWER, acts, follows, opens, woke_for, work};
 use support::holds;
 use support::play::Agent;
 use support::window::{self, Window};
@@ -27,15 +27,15 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
         };
         if let Some(beat) = work.strip_prefix("Open beat ") {
             let beat = number_in(beat);
-            let narration = format!("Beat {beat}: the rain does not let up.");
-            let parts = json!([{"words": narration}]);
-            acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+            opens(
+                agent,
+                beat,
+                &format!("Beat {beat}: the rain does not let up."),
+            );
         } else if let Some(resolve) = work.strip_prefix("Resolve ") {
             let pc = &resolve[..at(resolve, "'s attempt in beat ")];
             let beat = number_in(after(resolve, "'s attempt in beat "));
-            let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-            let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-            acts(agent, "narrate_outcome", resolved);
+            follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
         } else if let Some(beat) = work.strip_prefix("Your say in beat ") {
             let beat = number_in(beat);
             let say = if name == "Garrow" {
@@ -49,6 +49,14 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
         }
         true
     }
+}
+
+/// Whether every companion shown in `view` has had their say, and Ilse has not.
+fn ilse_alone_owes(view: &Value) -> bool {
+    let party = view["beat"]["party"].as_array().expect("The party");
+    party
+        .iter()
+        .all(|shown| shown["said"] == json!(shown["name"] != "Ilse Varrow"))
 }
 
 /// The beat whose say the seat seen as `view` owes, if it owes one.
@@ -92,7 +100,7 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
     loop {
         match say_owed(&view) {
             // In beat 4 the window follows until every other PC has had their say.
-            Some(4) if view["beat"]["owed"] == json!(["Ilse Varrow"]) => break,
+            Some(4) if ilse_alone_owes(&view) => break,
             Some(4) => {}
             Some(beat) => {
                 let say = json!({"op": "say", "key": format!("window-say-{beat}"), "beat": beat,
@@ -176,7 +184,7 @@ fn the_window_is_told_each_entry_once_while_stand_ins_answer_every_wake_and_all_
 }
 
 /// What the stand-in seat `name` does with what it reads of its seat, `seen`, when the PCs
-/// wait in the other orders a seat may: in each beat Garrow asks the GM alone before his say
+/// wait in the other orders a seat may: in each beat Garrow asks the GM before his say
 /// and waits while his question waits, then attempts something; Maren waits once before
 /// her say, then passes. The GM takes a moment over each question, so that its asker is
 /// waiting when the answer comes, then answers it; it opens each beat and resolves each
@@ -196,20 +204,21 @@ fn waits_in_each_order(
             }
             Some(work) if work.starts_with("Open beat ") => {
                 let beat = number_in(&work["Open beat ".len()..]);
-                let parts = json!([{"words": format!("Beat {beat}: the rain does not let up.")}]);
-                acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+                opens(
+                    agent,
+                    beat,
+                    &format!("Beat {beat}: the rain does not let up."),
+                );
             }
             Some(work) if work.starts_with("Resolve ") => {
                 let pc = &work["Resolve ".len()..at(work, "'s attempt in beat ")];
                 let beat = number_in(after(work, "'s attempt in beat "));
-                let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-                let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-                acts(agent, "narrate_outcome", resolved);
+                follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
             }
             Some(work) if work.starts_with("Your say in beat ") => {
                 let beat = number_in(&work["Your say in beat ".len()..]);
                 if name == "Garrow" && seen.contains(": 0 of 3.") {
-                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?", "alone": true});
+                    let question = json!({"beat": beat, "words": "Is anyone watching the yard?"});
                     acts(agent, "ask_gm", question);
                 } else if name == "Garrow" && seen.contains("Your question ") {
                     // His question waits for the GM's answer: he waits for the answer.
@@ -268,13 +277,13 @@ fn stand_ins_and_the_window_that_wait_before_their_say_and_while_their_question_
         match say_owed(&view) {
             Some(beat) if asked == Some(0) => {
                 let ask = json!({"op": "ask", "key": format!("window-ask-{beat}"), "beat": beat,
-                    "words": "Is the loft door barred?", "alone": false});
+                    "words": "Is the loft door barred?"});
                 let asked = window.asks(ask);
                 assert_eq!(asked["status"], "accepted", "{asked}");
             }
             Some(_) if own_question_waits(&view) => while_asking += 1,
             // In beat 4 she holds her say once every other PC has had theirs.
-            Some(4) if view["beat"]["owed"] == json!(["Ilse Varrow"]) => break,
+            Some(4) if ilse_alone_owes(&view) => break,
             Some(4) => {}
             Some(beat) => {
                 let say = json!({"op": "say", "key": format!("window-say-{beat}"), "beat": beat,
@@ -852,7 +861,7 @@ fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     let gm_waits = support::free::waits(gm);
     until_sessions_wait(&mut owner, 1);
     seen.push(acts(&mut garrow, "get_context", json!({})));
-    let question = json!({"beat": 1, "words": "Is anyone watching the yard?", "alone": true});
+    let question = json!({"beat": 1, "words": "Is anyone watching the yard?"});
     seen.push(acts(&mut garrow, "ask_gm", question));
     let (mut gm, woke) = gm_waits.join().unwrap();
     seen.push(woke.clone());
@@ -898,9 +907,8 @@ fn observed(comes_and_goes: bool) -> (Vec<String>, bool) {
     let said = window.asks(json!({"op": "say", "key": "ilse-1", "beat": 1, "pass": true}));
     assert_eq!(said["status"], "accepted", "{said}");
     seen.push(acts(&mut gm, "get_context", json!({})));
-    let parts = json!([{"words": "Garrow's attempt goes as hoped."}]);
-    let resolved = json!({"beat": 1, "pc": "Garrow Teague", "parts": parts});
-    seen.push(acts(&mut gm, "narrate_outcome", resolved));
+    let words = "Garrow's attempt goes as hoped.";
+    seen.push(follows(&mut gm, 1, "Garrow Teague", words));
     seen.push(support::free::opens(&mut gm, 2, "The rain eases."));
     let (mut garrow, woke) = garrow_waits.join().unwrap();
     seen.push(woke);

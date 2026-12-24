@@ -3,13 +3,13 @@
 //! seat and what each seat was refused, from the owner's diagnostics of the seats' calls
 //! ([`crate::waits`]).
 //!
-//! **The owner's alone.** It holds every seat's private words and every question for the
-//! GM alone. It is printed for the owner and reaches no seat: it reads the table's store and
+//! **The owner's alone.** It holds every whisper and every question to the
+//! GM. It is printed for the owner and reaches no seat: it reads the table's store and
 //! the diagnostics kept beside it, and changes neither.
 //!
-//! **What it counts.** What the table decides: each PC's questions in each beat, questions
-//! for the GM alone, clarifications, withdrawals, checks and their dice, beats opened
-//! without narration, and which beats were resolved. From the seats' calls: each seat's
+//! **What it counts.** What the table decides: each PC's questions in each beat,
+//! clarifications, withdrawals, checks and their dice, beats opened without narration, and
+//! which beats were resolved. From the seats' calls: each seat's
 //! wakes in each beat and what woke it, the wakes while one PC alone owed its say, a seat's
 //! wait while it owed a response, which the table answered at once, apart from a PC's wait
 //! for the answer to its own question while its say was owed, which the table held, and
@@ -22,6 +22,11 @@
 //! whether the GM stopped there and asked that PC first, and whether an outcome's words
 //! agree with the roll recorded before it. The record is printed whole for the reader to
 //! judge them.
+//!
+//! **Places.** Each beat's opening names the places and who is in each, each entry the place
+//! it was told, said or attempted in, and who goes where, hides, does not notice it or notices
+//! somebody stands where the GM said so. An attempt that somebody there was not shown says so,
+//! and so does a whisper to a companion who had gone.
 
 use crate::Clock;
 use crate::beats::QUESTIONS;
@@ -35,6 +40,9 @@ use std::path::Path;
 /// One attempt of a beat, and what became of it.
 struct Attempted {
     by: String,
+    /// Which of its two parts it has.
+    visible: bool,
+    hidden: bool,
     /// The GM's clarification of it, if it asked one: whether its player answered.
     clarified: Option<bool>,
     check: Option<Check>,
@@ -48,8 +56,8 @@ struct Beat<'a> {
     record: Vec<&'a Entry>,
     /// Whether the GM opened it with narration.
     narrated: bool,
-    /// Who asked each question, and whether they asked the GM alone.
-    questions: Vec<(String, bool)>,
+    /// Who asked each question.
+    questions: Vec<String>,
     answered: usize,
     attempts: Vec<Attempted>,
     passes: Vec<String>,
@@ -69,6 +77,25 @@ impl Beat<'_> {
             passes: Vec::new(),
             told: Vec::new(),
         }
+    }
+
+    /// The PC `by` attempted something, of which one part is now told.
+    fn attempted(&mut self, by: Option<&String>) -> &mut Attempted {
+        let by = by.cloned().unwrap_or_default();
+        let at = self.attempts.iter().position(|attempt| attempt.by == by);
+        let at = at.unwrap_or_else(|| {
+            self.attempts.push(Attempted {
+                by,
+                visible: false,
+                hidden: false,
+                clarified: None,
+                check: None,
+                withdrawn: false,
+                resolved: false,
+            });
+            self.attempts.len() - 1
+        });
+        &mut self.attempts[at]
     }
 
     fn attempt(&mut self, by: Option<&String>) -> Option<&mut Attempted> {
@@ -116,23 +143,21 @@ fn beats(history: &[Entry]) -> Vec<Beat<'_>> {
         };
         beat.record.push(entry);
         // The opening's parts follow it, before anything a PC does.
-        let part = matches!(entry.kind, Kind::Narration | Kind::Speech) && entry.resolves.is_none();
+        let part = matches!(
+            entry.kind,
+            Kind::Narration | Kind::Speech | Kind::Goes | Kind::Hides | Kind::Notices
+        ) && entry.resolves.is_none();
         opening = entry.kind == Kind::Opening || (opening && part);
         let whose = entry.resolves.as_ref().or(entry.speaker.as_ref());
         match entry.kind {
             Kind::Narration if opening => beat.narrated = true,
             Kind::Question => {
-                let asker = entry.speaker.clone().unwrap_or_default();
-                beat.questions.push((asker, entry.to.is_some()));
+                beat.questions
+                    .push(entry.speaker.clone().unwrap_or_default());
             }
             Kind::Answer => beat.answered += 1,
-            Kind::Attempt => beat.attempts.push(Attempted {
-                by: entry.speaker.clone().unwrap_or_default(),
-                clarified: None,
-                check: None,
-                withdrawn: false,
-                resolved: false,
-            }),
+            Kind::Attempt => beat.attempted(entry.speaker.as_ref()).visible = true,
+            Kind::Hidden => beat.attempted(entry.speaker.as_ref()).hidden = true,
             Kind::Pass => beat.passes.push(entry.speaker.clone().unwrap_or_default()),
             Kind::Clarification | Kind::Clarified => {
                 let answered = entry.kind == Kind::Clarified;
@@ -184,8 +209,8 @@ pub fn report(
     let placed = placed(calls.unwrap_or_default(), &beats);
 
     let mut out = format!(
-        "The owner's report of {}, kept in {}. Only you see it: it holds every seat's private \
-         words and every question for the GM alone. Times are UTC.\n",
+        "The owner's report of {}, kept in {}. Only you see it: it holds every whisper and \
+         every question to the GM. Times are UTC.\n",
         record.scene,
         store.display()
     );
@@ -262,21 +287,17 @@ fn questions(beat: &Beat, scene: &Scene) -> String {
         .pcs
         .iter()
         .map(|pc| {
-            let asked: Vec<&(String, bool)> = beat
+            let asked = beat
                 .questions
                 .iter()
-                .filter(|(asker, _)| asker == pc.name)
-                .collect();
-            let alone = asked.iter().filter(|(_, alone)| *alone).count();
-            let mut told = match asked.len() {
+                .filter(|asker| *asker == pc.name)
+                .count();
+            let mut told = match asked {
                 0 => format!("{} none", pc.name),
                 asked => format!("{} {asked}", pc.name),
             };
-            if asked.len() as u64 >= QUESTIONS {
+            if asked as u64 >= QUESTIONS {
                 told.push_str(", as many as a beat allows");
-            }
-            if alone > 0 {
-                told.push_str(&format!(", {alone} of them for the GM alone"));
             }
             told
         })
@@ -317,8 +338,13 @@ fn attempts(beat: &Beat) -> String {
             }
             .to_owned(),
         );
+        let parts = match (attempt.visible, attempt.hidden) {
+            (true, true) => ", in a visible and a hidden part",
+            (false, true) => ", hidden alone",
+            (_, false) => "",
+        };
         out.push_str(&format!(
-            "    {}. {}: {}.\n",
+            "    {}. {}{parts}: {}.\n",
             at + 1,
             attempt.by,
             became.join("; ")
@@ -697,7 +723,7 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
     let mut three = Vec::new();
     for beat in beats {
         for pc in scene.pcs {
-            let asked = beat.questions.iter().filter(|(asker, _)| asker == pc.name);
+            let asked = beat.questions.iter().filter(|asker| *asker == pc.name);
             if asked.count() as u64 >= QUESTIONS {
                 three.push(format!("{} in beat {}", pc.name, beat.number));
             }
@@ -707,7 +733,6 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
         "  Questions that reached three in a beat: {}.\n",
         or_none(&list(&three))
     ));
-    let alone = total(&|beat| beat.questions.iter().filter(|(_, alone)| *alone).count());
     let clarified = total(&|beat| {
         beat.attempts
             .iter()
@@ -720,7 +745,6 @@ fn sitting(beats: &[Beat], scene: &Scene) -> String {
             .filter(|attempt| attempt.withdrawn)
             .count()
     });
-    out.push_str(&format!("  Questions for the GM alone: {alone}.\n"));
     out.push_str(&format!("  Clarifications: {clarified}.\n"));
     out.push_str(&format!("  Withdrawals: {withdrawn}.\n"));
     out.push_str(&format!(

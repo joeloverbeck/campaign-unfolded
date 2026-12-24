@@ -375,6 +375,224 @@ fn each_seat_in_free_play_is_told_only_the_tools_it_is_offered_each_in_backticks
 }
 
 #[test]
+fn each_seat_is_told_what_stays_between_one_player_and_the_gm_and_asking_offers_no_other_choice() {
+    let (gm, pcs) = every_seat_told();
+    let (_, pc) = &pcs[0];
+
+    for (told, words) in [
+        (
+            pc,
+            "Your questions, the GM's clarification, checks, rolls and withdrawals, with every \
+             answer, stay between you and the GM. Your companions learn of them only what your \
+             PC tells them or what the GM narrates.",
+        ),
+        (pc, "a pass, which only the GM is told"),
+        (
+            &gm,
+            "A question, a clarification, a check, a roll, a withdrawal and a pass stay between \
+             you and that player: no other player is told of them. When others saw a withdrawn \
+             attempt begin, the table tells you who: tell them what they see of it the next \
+             time you narrate.",
+        ),
+    ] {
+        assert!(told.part.contains(words), "{words:?} in:\n{}", told.part);
+    }
+    let asks = pc.tools.iter().find(|tool| tool["name"] == "ask_gm");
+    let takes = asks.unwrap()["inputSchema"]["properties"]
+        .as_object()
+        .unwrap();
+    let takes: Vec<&String> = takes.keys().collect();
+    assert_eq!(takes, ["beat", "words"], "A question is asked in one way");
+}
+
+#[test]
+fn each_seat_is_told_of_an_attempt_s_two_parts_and_the_gm_not_to_give_a_hidden_one_away() {
+    let (gm, pcs) = every_seat_told();
+    let (_, pc) = &pcs[0];
+
+    for (told, words) in [
+        (
+            pc,
+            "Its visible part, `attempt`, is what everyone there sees your PC start to do. Its \
+             hidden part, `hidden`, such as an aim or something done on the sly, only the GM is \
+             told, and nobody else learns that there was one. Give either, or both.",
+        ),
+        (
+            &gm,
+            "An attempt can have a visible part, which reaches everyone in the PC's place, and a \
+             hidden part, which only you are told, or either alone.",
+        ),
+        (
+            &gm,
+            "Never give a hidden part away: tell the others what they would perceive of it, if \
+             anything, and never that there was one.",
+        ),
+    ] {
+        assert!(told.part.contains(words), "{words:?} in:\n{}", told.part);
+    }
+    let say = pc.tools.iter().find(|tool| tool["name"] == "say").unwrap();
+    let takes = say["inputSchema"]["properties"].as_object().unwrap();
+    let mut takes: Vec<&String> = takes.keys().collect();
+    takes.sort();
+    assert_eq!(takes, ["attempt", "beat", "hidden", "pass", "to", "words"]);
+}
+
+#[test]
+fn each_seat_is_told_how_places_and_perspectives_work_and_no_player_s_part_names_a_character() {
+    let (gm, pcs) = every_seat_told();
+
+    for (_, pc) in &pcs {
+        for words in [
+            "What you are given is what your PC perceives.",
+            "Your companions know only what they perceived or were told, as your PC does.",
+            "When characters who were apart meet again, nobody is brought up to date",
+            "A PC who attempts to leave is there until the GM resolves it.",
+        ] {
+            assert!(pc.part.contains(words), "{words:?} in:\n{}", pc.part);
+        }
+        // The same for every character, whose name its context gives.
+        for name in ["Ilse", "Garrow", "Maren"] {
+            assert!(!pc.part.contains(name), "{name} in:\n{}", pc.part);
+        }
+    }
+    for words in [
+        "Every PC is in exactly one place",
+        "a new name makes a new place",
+        "Tell each passage to those who perceive it, and to nobody else.",
+        "Never tell a reader that something is kept from them, or that they missed something.",
+        "show those who saw it begin what became of it",
+        "When no PC has anything new to notice, open the beat without telling anything, also \
+         after a beat with attempts",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
+    }
+    // Both acts of the GM's take the same list.
+    for tool in ["open_beat", "narrate_outcome"] {
+        let takes = gm.tools.iter().find(|offered| offered["name"] == tool);
+        let part = &takes.unwrap()["inputSchema"]["properties"]["parts"]["items"]["properties"];
+        let mut takes: Vec<&String> = part.as_object().unwrap().keys().collect();
+        takes.sort();
+        assert_eq!(
+            takes,
+            [
+                "from",
+                "goes_to",
+                "hides_from",
+                "notice",
+                "place",
+                "speaker",
+                "to",
+                "unnoticed_by",
+                "who",
+                "words"
+            ],
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn the_gm_is_told_to_judge_by_the_senses_written_for_each_pc_and_no_player_is_told_of_them() {
+    let (gm, pcs) = every_seat_told();
+
+    let judges = "Your preparation says what each PC senses beyond the ordinary, or short of it: \
+                  judge by that what each of them perceives. Tell one who sees in the dark what \
+                  they see there, and tell one whose senses are weaker nothing of what they would \
+                  miss. Where nothing is written, a PC's senses are ordinary.";
+    assert!(gm.part.contains(judges), "{}", gm.part);
+    for (seat, pc) in &pcs {
+        let mut texts = pc.descriptions();
+        texts.push(pc.part.clone());
+        for text in texts {
+            assert!(!text.contains("beyond the ordinary"), "{seat}: {text}");
+        }
+    }
+}
+
+#[test]
+fn the_gm_is_told_when_to_tell_some_of_those_there_and_to_let_a_sound_carry_sparingly() {
+    let (gm, _) = every_seat_told();
+    for words in [
+        "What only some of those there would notice goes to them by name in `to`",
+        "each is shown that only they notice it",
+        "Say in `from` where they hear or see it from, in words that fit what they know",
+        "Do so sparingly",
+        "name that PC as the `speaker` and quote what they said, whole or in part, in the beat \
+         you resolve or the one just closed",
+        "describe the sound when not",
+        "You never write words for a PC.",
+        "Told by name what an attempt cost them, a PC is not shown whose attempt it was",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
+    }
+}
+
+#[test]
+fn words_to_one_companion_are_a_whisper_to_every_seat_and_each_is_told_who_can_tell_of_one() {
+    let (gm, pcs) = every_seat_told();
+    let (_, pc) = &pcs[0];
+
+    assert!(
+        pc.part.contains(
+            "The GM hears a whisper too, and anyone else there sees that the two whisper, never \
+             what is said."
+        ),
+        "{}",
+        pc.part
+    );
+    assert!(
+        gm.part.contains(
+            "You hear what one PC whispers to another. Other PCs in their place are told that \
+             the two whisper, never what they say"
+        ),
+        "{}",
+        gm.part
+    );
+    let says = pc.tools.iter().find(|tool| tool["name"] == "say").unwrap();
+    let to = says["inputSchema"]["properties"]["to"]["description"].as_str();
+    assert!(
+        to.unwrap().contains("to whisper the words to them"),
+        "{says}"
+    );
+    for told in [&gm, pc] {
+        for text in std::iter::once(told.part.clone()).chain(told.descriptions()) {
+            assert!(!text.contains("privately"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn the_gm_is_told_how_a_character_hides_or_slips_away_and_a_player_that_who_is_there_is_a_belief() {
+    let (gm, pcs) = every_seat_told();
+    for words in [
+        "Each player is shown who their PC believes is there.",
+        "name them in `who` and in `hides_from` those there who do not notice where they are; \
+         everyone else there does",
+        "The list is empty when all of them do, or when nobody is there.",
+        "Whoever comes in later does not see them, unless somebody who does not hide was \
+         there and everyone there noticed.",
+        "whoever comes there later does see them. So someone who comes in secret also gets \
+         `hides_from`, after it in the same list, also when somebody notices them at once.",
+        "each is shown that only they notice it, or while they hide, that not everyone there \
+         does.",
+        "name in `unnoticed_by` who misses a PC that does not hide",
+        "Name those left behind unaware in `unnoticed_by` too when a PC slips away.",
+        "name them in `who` and in `notice` whom they notice",
+        "Never tell a PC of somebody they do not know is there.",
+        "Tell one in hiding what they perceive, not who has noticed them.",
+        "When somebody is there and is not shown an attempt, the table tells you: tell them \
+         what they perceive of it.",
+        "When a PC whispers to a companion who has gone, tell them what they notice.",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
+    }
+    for (_, pc) in &pcs {
+        let words = "Who is with your PC, and who is elsewhere, is what your PC believes.";
+        assert!(pc.part.contains(words), "{}", pc.part);
+    }
+}
+
+#[test]
 fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answers_in_its_next_say()
 {
     let (gm, pcs) = every_seat_told();
@@ -383,7 +601,10 @@ fn the_gm_asks_another_pc_before_settling_a_consequence_on_them_and_the_pc_answe
     assert!(
         gm.part.contains(
             "When an attempt would bring a consequence on another PC, stop where that PC is \
-             affected and ask them by name. Settle the consequence only after their next say."
+             affected and ask them by name. Settle the consequence only after their next say. \
+             Where that PC would not notice it, such as a picked pocket, asking would give it \
+             away: settle it without asking, tell them nothing, and tell them when they would \
+             notice. Whatever they would feel or notice, ask first."
         ),
         "{}",
         gm.part

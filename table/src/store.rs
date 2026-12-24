@@ -1,16 +1,18 @@
 //! The table's private store: one SQLite file. Each accepted change is one transaction.
 
 use crate::admission::Client;
-use crate::beats::{Beat, Clarification, Question, Reply, Said, Stage, Standing};
+use crate::beats::{Attempt, Beat, Began, Clarification, Question, Reply, Said, Stage, Standing};
 use crate::bridge::Role;
 use crate::check::{Check, Difficulty};
+use crate::places::Places;
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use std::path::Path;
 
-const SCHEMA: &str = "5";
+const SCHEMA: &str = "6";
 
 /// The role a PC's seat is played in.
 const PC: &str = "pc";
@@ -54,6 +56,18 @@ pub struct Event {
     pub question: Option<u64>,
     /// For an answer, its kind.
     pub reply: Option<Reply>,
+    /// For a whisper, or the table's mark that two whisper, the seat of the companion it is to.
+    pub whispers_to: Option<String>,
+    /// For a PC who goes to a place or hides, the seats of the PCs who do not notice it. For
+    /// one who notices, those of the companions they notice.
+    pub others: Vec<String>,
+    /// In free play, the place it belongs to when it is for whoever is there or whispered to
+    /// somebody there, or the place a PC goes to. None for what goes to particular seats
+    /// wherever they are, and in a table from before places.
+    pub place: Option<String>,
+    /// For a passage of the GM's that is heard or seen from another place, where from, in the
+    /// GM's words. A PC's `speaker` is then the one it quotes.
+    pub heard_from: Option<String>,
 }
 
 impl Event {
@@ -69,6 +83,10 @@ impl Event {
             resolves: None,
             question: None,
             reply: None,
+            whispers_to: None,
+            others: Vec::new(),
+            place: None,
+            heard_from: None,
         }
     }
 }
@@ -183,8 +201,7 @@ fn read_only<T: rusqlite::types::FromSql>(
         return Ok(None);
     }
     let read = || -> rusqlite::Result<Option<T>> {
-        let connection =
-            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let has_table: bool = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
             [table],
@@ -202,7 +219,28 @@ impl Store {
     /// Open the store at `path`, starting `scene` in it when it is new. A store of an
     /// earlier schema is brought up to this one.
     pub fn open(path: &Path, scene: &'static Scene) -> Result<Self, StoreError> {
-        let mut connection = Connection::open(path)?;
+        Self::of(Connection::open(path)?, scene)
+    }
+
+    /// What the store at `path` holds of `scene`, to read and not to play on: a copy in memory,
+    /// which is brought up to this schema while the file stays byte for byte as it is, also
+    /// while a table plays on it.
+    pub fn read(path: &Path, scene: &'static Scene) -> Result<Self, StoreError> {
+        let kept = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut copy = Connection::open_in_memory()?;
+        // The whole of it at once, so that it is the store as it stood at one moment. SQLite
+        // waits a while for a change that is being written.
+        let copied = Backup::new(&kept, &mut copy)?.step(-1)?;
+        if copied != StepResult::Done {
+            return Err(StoreError(
+                "the table is changing it now, so ask again".to_owned(),
+            ));
+        }
+        Self::of(copy, scene)
+    }
+
+    /// The store that `connection` holds, brought up to this schema.
+    fn of(mut connection: Connection, scene: &'static Scene) -> Result<Self, StoreError> {
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS events (
@@ -215,7 +253,11 @@ impl Store {
                  npc TEXT,
                  resolves TEXT,
                  question INTEGER,
-                 reply TEXT
+                 reply TEXT,
+                 place TEXT,
+                 heard_from TEXT,
+                 whispers_to TEXT,
+                 others TEXT
              );
              CREATE TABLE IF NOT EXISTS requests (
                  seat TEXT NOT NULL,
@@ -243,7 +285,7 @@ impl Store {
             }
             (Some(_), Some(SCHEMA)) => {}
             // Each earlier schema is brought up one step at a time.
-            (Some(_), Some(schema @ ("1" | "2" | "3" | "4"))) => {
+            (Some(_), Some(schema @ ("1" | "2" | "3" | "4" | "5"))) => {
                 // Schema 1 recorded no role, and every seat it knew was a PC's.
                 if schema == "1" {
                     transaction.execute_batch(
@@ -253,10 +295,10 @@ impl Store {
                 if matches!(schema, "1" | "2") {
                     before_the_gm(&transaction)?;
                 }
-                if schema != "4" {
+                if matches!(schema, "1" | "2" | "3") {
                     the_gm_hears_confidences(&transaction)?;
                 }
-                before_free_play(&transaction)?;
+                before_places(&transaction)?;
                 transaction.execute(
                     "UPDATE meta SET value = ?1 WHERE key = 'schema'",
                     params![SCHEMA],
@@ -322,14 +364,13 @@ impl Store {
         })
     }
 
-    /// The beat a scene of free play holds, with the says given in it.
+    /// The beat a scene of free play holds, with the says given in the last one to open.
     pub fn beat(&self) -> Result<Beat, StoreError> {
-        let (revision, number, stage, opened): (i64, i64, String, i64) =
-            self.connection.query_row(
-                "SELECT revision, number, stage, opened FROM beat",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )?;
+        let (revision, number, stage): (i64, i64, String) =
+            self.connection
+                .query_row("SELECT revision, number, stage FROM beat", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
         let stage = Stage::named(&stage).ok_or_else(|| {
             StoreError(format!(
                 "the store's beat stage {stage} is not one this table knows"
@@ -341,14 +382,23 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
+        // The next beat may wait to open, or never have: the last to open is the last that the
+        // record marks.
+        let last: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(beat), 0) FROM events WHERE kind = ?1",
+            [Kind::Opening.name()],
+            |row| row.get(0),
+        )?;
+        let last = last.unsigned_abs();
         Ok(Beat {
             revision: revision.unsigned_abs(),
             number,
             stage,
-            opened: opened.unsigned_abs(),
-            says: self.says(number)?,
-            questions: self.questions(number)?,
+            last,
+            says: self.says(last)?,
+            questions: self.questions(last)?,
             asked: asked.unsigned_abs(),
+            places: Places::standing(self.scene, &self.events()?),
         })
     }
 
@@ -356,7 +406,7 @@ impl Store {
     /// answer, in the order they were asked.
     fn questions(&self, beat: u64) -> Result<Vec<Question>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT number, beat, seat, alone, words, told, reply FROM questions
+            "SELECT number, beat, seat, words, told, reply FROM questions
              WHERE beat = ?1 OR reply IS NULL ORDER BY number",
         )?;
         let rows = statement.query_map([stored(beat)], |row| {
@@ -364,15 +414,14 @@ impl Store {
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         let mut questions = Vec::new();
         for row in rows {
-            let (number, beat, seat, alone, words, told, reply) = row?;
+            let (number, beat, seat, words, told, reply) = row?;
             let reply = match reply {
                 Some(reply) => Some(Reply::named(&reply).ok_or_else(|| {
                     StoreError(format!(
@@ -385,7 +434,6 @@ impl Store {
                 number: number.unsigned_abs(),
                 beat: beat.unsigned_abs(),
                 seat: self.seat(&seat)?.id,
-                alone,
                 words,
                 told: told.unsigned_abs(),
                 reply,
@@ -394,20 +442,40 @@ impl Store {
         Ok(questions)
     }
 
-    /// Whether an attempt stood in beat `beat`: one was declared and resolved.
-    pub fn stood(&self, beat: u64) -> Result<bool, StoreError> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM says WHERE beat = ?1 AND state = ?2)",
-            params![stored(beat), RESOLVED],
-            |row| row.get(0),
-        )?)
+    /// Where each attempt in beat `beat` that has a visible part began and who saw it begin, by
+    /// its PC's seat.
+    fn began(&self, beat: u64) -> Result<HashMap<String, Began>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT speaker, place, audience FROM events WHERE kind = ?1 AND beat = ?2")?;
+        let rows = statement.query_map(params![Kind::Attempt.name(), stored(beat)], |row| {
+            let audience: String = row.get(2)?;
+            Ok((
+                row.get(0)?,
+                Began {
+                    place: row.get(1)?,
+                    seen: audience.split(',').map(str::to_owned).collect(),
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What each PC said in beat `beat`, by its seat, aloud or in a whisper.
+    fn words(&self, beat: u64) -> Result<HashMap<String, String>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT speaker, text FROM events WHERE kind IN (?1, ?2) AND beat = ?3")?;
+        let said = params![Kind::Words.name(), Kind::Whisper.name(), stored(beat)];
+        let rows = statement.query_map(said, |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The says given in beat `beat`, in the order they were declared, each with the GM's
     /// clarification of its attempt and the check called on it.
     fn says(&self, beat: u64) -> Result<Vec<Said>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT seat, declared, attempt, state, asked, answer,
+            "SELECT seat, declared, attempt, hidden, state, asked, answer,
                     difficulty, risk, first_die, second_die
              FROM says WHERE beat = ?1 ORDER BY declared",
         )?;
@@ -416,14 +484,16 @@ impl Store {
                 (
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
+                    Attempt::of(row.get(2)?, row.get(3)?),
+                    row.get::<_, String>(4)?,
                     row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ),
-                checked(row, 6)?,
+                checked(row, 7)?,
             ))
         })?;
+        let mut began = self.began(beat)?;
+        let mut words = self.words(beat)?;
         let mut says = Vec::new();
         for row in rows {
             let ((seat, declared, attempt, state, asked, answer), check) = row?;
@@ -440,7 +510,9 @@ impl Store {
             says.push(Said {
                 seat: self.seat(&seat)?.id,
                 declared: declared.unsigned_abs(),
+                words: words.remove(&seat),
                 attempt,
+                began: began.remove(&seat).unwrap_or_default(),
                 standing,
                 clarification: asked.map(|asked| Clarification { asked, answer }),
                 check: check.into_check()?,
@@ -598,8 +670,9 @@ impl Store {
             let kind = (event.kind != Kind::Said).then(|| event.kind.name());
             transaction.execute(
                 "INSERT INTO events
-                 (speaker, audience, text, kind, beat, npc, resolves, question, reply)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
+                  heard_from, whispers_to, others)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     event.speaker,
                     event.audience.join(","),
@@ -609,19 +682,22 @@ impl Store {
                     event.npc,
                     event.resolves,
                     event.question.map(stored),
-                    event.reply.map(Reply::name)
+                    event.reply.map(Reply::name),
+                    event.place,
+                    event.heard_from,
+                    event.whispers_to,
+                    (!event.others.is_empty()).then(|| event.others.join(","))
                 ],
             )?;
         }
         if let Some(moved) = &change.beat {
             let beat = moved.beat;
             transaction.execute(
-                "UPDATE beat SET revision = ?1, number = ?2, stage = ?3, opened = ?4",
+                "UPDATE beat SET revision = ?1, number = ?2, stage = ?3",
                 params![
                     stored(beat.revision),
                     stored(beat.number),
-                    beat.stage.name(),
-                    stored(beat.opened)
+                    beat.stage.name()
                 ],
             )?;
             for (at, said) in &moved.says {
@@ -636,14 +712,15 @@ impl Store {
                 let dice = check.and_then(|check| check.roll.as_ref().map(|roll| roll.dice));
                 transaction.execute(
                     "INSERT OR REPLACE INTO says
-                         (beat, seat, declared, attempt, state, asked, answer,
+                         (beat, seat, declared, attempt, hidden, state, asked, answer,
                           difficulty, risk, first_die, second_die)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         stored(*at),
                         said.seat,
                         stored(said.declared),
-                        said.attempt,
+                        said.attempt.as_ref().and_then(|it| it.visible.as_ref()),
+                        said.attempt.as_ref().and_then(|it| it.hidden.as_ref()),
                         state,
                         clarification.map(|clarification| &clarification.asked),
                         clarification.and_then(|clarification| clarification.answer.as_ref()),
@@ -655,15 +732,17 @@ impl Store {
                 )?;
             }
             for question in &moved.questions {
+                // Each question is between its player and the GM, which is what `alone` says.
+                // One asked before that was so keeps what its row says.
                 transaction.execute(
-                    "INSERT OR REPLACE INTO questions
+                    "INSERT INTO questions
                      (number, beat, seat, alone, words, told, reply)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)
+                     ON CONFLICT (number) DO UPDATE SET reply = excluded.reply",
                     params![
                         stored(question.number),
                         stored(question.beat),
                         question.seat,
-                        question.alone,
                         question.words,
                         stored(question.told),
                         question.reply.map(Reply::name)
@@ -693,8 +772,16 @@ impl Store {
 
     /// Every event `seat` received, in order.
     pub fn events_for(&self, seat: &str) -> Result<Vec<Event>, StoreError> {
+        let mut events = self.events()?;
+        events.retain(|event| event.audience.iter().any(|member| member == seat));
+        Ok(events)
+    }
+
+    /// Every event of the record, in order.
+    pub fn events(&self) -> Result<Vec<Event>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply
+            "SELECT speaker, audience, text, kind, beat, npc, resolves, question, reply, place,
+                    heard_from, whispers_to, others
              FROM events ORDER BY seq",
         )?;
         let events = statement.query_map([], |row| {
@@ -710,12 +797,19 @@ impl Store {
                     resolves: row.get(6)?,
                     question: row.get::<_, Option<i64>>(7)?.map(i64::unsigned_abs),
                     reply: None,
+                    place: row.get(9)?,
+                    heard_from: row.get(10)?,
+                    whispers_to: row.get(11)?,
+                    others: row
+                        .get::<_, Option<String>>(12)?
+                        .map(|others| others.split(',').map(str::to_owned).collect())
+                        .unwrap_or_default(),
                 },
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(8)?,
             ))
         })?;
-        let mut received = Vec::new();
+        let mut record = Vec::new();
         for event in events {
             let (mut event, kind, reply) = event?;
             if let Some(reply) = reply {
@@ -732,11 +826,9 @@ impl Store {
                     ))
                 })?;
             }
-            if event.audience.iter().any(|member| member == seat) {
-                received.push(event);
-            }
+            record.push(event);
         }
-        Ok(received)
+        Ok(record)
     }
 }
 
@@ -773,12 +865,11 @@ fn start(transaction: &Transaction, scene: &Scene) -> Result<(), StoreError> {
         None => {
             let first = Beat::first();
             transaction.execute(
-                "INSERT INTO beat (id, revision, number, stage, opened) VALUES (1, ?1, ?2, ?3, ?4)",
+                "INSERT INTO beat (id, revision, number, stage, opened) VALUES (1, ?1, ?2, ?3, 0)",
                 params![
                     stored(first.revision),
                     stored(first.number),
-                    first.stage.name(),
-                    stored(first.opened)
+                    first.stage.name()
                 ],
             )?
         }
@@ -880,9 +971,12 @@ impl Checked {
 }
 
 /// The tables a scene of free play keeps its beat, says and questions in: one row for the
-/// beat the table holds; one for each say in each beat, with the GM's clarification of its
-/// attempt and the player's answer, and the check called on it with its dice; and one for
-/// each question asked, with the kind of its answer once the GM answers.
+/// beat the table holds; one for each say in each beat, with the visible part of its attempt in
+/// `attempt` and the hidden part in `hidden`, the GM's clarification of it and the player's
+/// answer, and the check called on it with its dice; and one for
+/// each question asked, with the kind of its answer once the GM answers. Nothing reads the
+/// beat's `opened` since #209: the record says which beat opened last. The column stays, so
+/// that a table kept before opens as it is.
 fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS beat (
@@ -897,6 +991,7 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
              seat TEXT NOT NULL,
              declared INTEGER NOT NULL,
              attempt TEXT,
+             hidden TEXT,
              state TEXT NOT NULL,
              asked TEXT,
              answer TEXT,
@@ -919,29 +1014,46 @@ fn free_play_tables(transaction: &Transaction) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// A store from before free play: its events gain what free play records of each, and
-/// it gains the tables of the beat, which its prepared scene never fills. What it has of
-/// them already it keeps.
-fn before_free_play(transaction: &Transaction) -> Result<(), StoreError> {
-    let mut statement = transaction.prepare("SELECT name FROM pragma_table_info('events')")?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-    drop(statement);
-    for (column, kind) in [
+/// A store from before free play, or from before places: its events gain what free play now
+/// records of each, and it gains the tables of the beat, which a prepared scene never fills.
+/// What it has of them already it keeps: no entry gains a place, none changes readers, and an
+/// attempt is one that others saw, with no hidden part.
+fn before_places(transaction: &Transaction) -> Result<(), StoreError> {
+    free_play_tables(transaction)?;
+    let events = [
         ("kind", "TEXT"),
         ("beat", "INTEGER"),
         ("npc", "TEXT"),
         ("resolves", "TEXT"),
         ("question", "INTEGER"),
         ("reply", "TEXT"),
-    ] {
-        if !columns.iter().any(|known| known == column) {
+        ("place", "TEXT"),
+        ("heard_from", "TEXT"),
+        ("whispers_to", "TEXT"),
+        ("others", "TEXT"),
+    ];
+    gains(transaction, "events", &events)?;
+    gains(transaction, "says", &[("hidden", "TEXT")])
+}
+
+/// The table `table` gains each of `columns` it lacks, by name and type.
+fn gains(
+    transaction: &Transaction,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let mut statement = transaction.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let known = statement
+        .query_map([table], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    drop(statement);
+    for (column, kind) in columns {
+        if !known.iter().any(|known| known == column) {
             transaction
-                .execute_batch(&format!("ALTER TABLE events ADD COLUMN {column} {kind};"))?;
+                .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind};"))?;
         }
     }
-    free_play_tables(transaction)
+    Ok(())
 }
 
 /// A store from before the GM heard what one PC tells another (owner decision,

@@ -1,7 +1,7 @@
 //! Free play at the running table, as the owner and the seats' tools reach it: the
 //! `campaign-table` process on the public scene of free play, with the owner typing at its
 //! console as one PC, and the real `campaign-seat` bridge driven by scripted MCP clients
-//! for the GM and the other PCs. The GM opens a beat; each PC present has one say, in any
+//! for the GM and the other PCs. The GM opens a beat; each PC has one say, in any
 //! order; the GM resolves the attempts in the order they were declared and opens the next
 //! beat (docs/foundation/time-and-recovery.md, PACE-10 to PACE-13).
 
@@ -10,23 +10,18 @@ mod support;
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::free::{
-    ENDED, MILL, Wakes, acts, after, args, at, ends, number_in, refused, reports, seated,
-    stands_in, until_sessions_wait, waits, woke_for, work,
+    ENDED, MILL, Wakes, YARD, acts, after, args, at, ends, follows, goes, heard, narration,
+    number_in, opening, outcome, refused, reports, seated, speech, stands_in, told_in, told_to,
+    until_sessions_wait, waits, woke_for, work,
 };
 use support::play::{Agent, Owner, PATIENCE};
 
 const ODILE: &str = "Help me with this cart and I'll tell you what I saw at noon.";
 
 /// The GM opens beat `beat` with narration and Odile's plea.
-fn opens(gm: &mut Agent, beat: u64, narration: &str) -> String {
-    acts(
-        gm,
-        "open_beat",
-        json!({"beat": beat, "parts": [
-            {"words": narration},
-            {"speaker": "Odile Fenn", "words": ODILE},
-        ]}),
-    )
+fn opens(gm: &mut Agent, beat: u64, words: &str) -> String {
+    let passages = [narration(words), speech("Odile Fenn", ODILE)];
+    acts(gm, "open_beat", opening(beat, &passages))
 }
 
 #[test]
@@ -54,17 +49,25 @@ fn a_whole_beat_plays_from_its_opening_through_says_in_any_order_to_the_next_ope
     let out_of_order = refused(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse climbs."}]}),
+        outcome(1, "Ilse Varrow", &[narration("Ilse climbs.")]),
     );
-    let first = acts(
+    let first = follows(
         &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Maren Esk", "parts": [{"words": "The post bites, and the wheel lifts free of the rut."}]}),
+        1,
+        "Maren Esk",
+        "The post bites, and the wheel lifts free of the rut.",
     );
     let second = acts(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Ilse Varrow", "parts": [{"words": "Ilse reaches the loft door, soaked to the skin."}, {"speaker": "Odile Fenn", "words": "Mind the men up there!"}]}),
+        outcome(
+            1,
+            "Ilse Varrow",
+            &[
+                narration("Ilse reaches the loft door, soaked to the skin."),
+                speech("Odile Fenn", "Mind the men up there!"),
+            ],
+        ),
     );
     let to_open = acts(&mut gm, "get_context", json!({}));
     let next = opens(&mut gm, 2, "A shutter bangs open above the wheel.");
@@ -138,12 +141,15 @@ fn a_whole_beat_plays_from_its_opening_through_says_in_any_order_to_the_next_ope
     // happened meanwhile.
     for told in [
         "Ilse Varrow attempts: Climb the wet mill wheel to the loft door.",
-        "Garrow Teague passes.",
         "What follows Ilse Varrow's attempt:",
         "Beat 2 opens.",
         "Needs your response: Your say in beat 2",
     ] {
         assert!(maren_woken.contains(told), "{told:?} in:\n{maren_woken}");
+    }
+    // His pass is between Garrow and the GM.
+    for told in [&maren_woken, &owner_next] {
+        assert!(!told.contains("Garrow Teague passes."), "{told}");
     }
 }
 
@@ -162,7 +168,7 @@ fn control_words(text: &str) -> Vec<&'static str> {
 fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_controller() {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
-    let speech_only = json!({"beat": 1, "parts": [{"speaker": "Odile Fenn", "words": ODILE}]});
+    let speech_only = opening(1, &[speech("Odile Fenn", ODILE)]);
     let mut refusals = Vec::new();
     let mut refuse = |agent: &mut Agent, tool: &str, arguments: Value| {
         let answer = refused(agent, tool, arguments);
@@ -171,13 +177,9 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
     };
 
     let first_unnarrated = refuse(&mut gm, "open_beat", speech_only);
-    let first_empty = refuse(&mut gm, "open_beat", json!({"beat": 1, "parts": []}));
+    let first_empty = refuse(&mut gm, "open_beat", opening(1, &[]));
     opens(&mut gm, 1, MILL);
-    let while_owed = refuse(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-    );
+    let while_owed = refuse(&mut gm, "open_beat", opening(2, &[narration("Dawn.")]));
     let neither = refuse(
         &mut maren,
         "say",
@@ -204,24 +206,15 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         "say",
         json!({"beat": 1, "attempt": "Lean on the barred door."}),
     );
-    let unresolved = refuse(
-        &mut gm,
-        "open_beat",
-        json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-    );
+    let unresolved = refuse(&mut gm, "open_beat", opening(2, &[narration("Dawn.")]));
     let out_of_order = refuse(
         &mut gm,
         "narrate_outcome",
-        json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "The door gives."}]}),
+        outcome(1, "Garrow", &[narration("The door gives.")]),
     );
     for pc in ["Maren Esk", "Ilse Varrow", "Garrow Teague"] {
-        acts(
-            &mut gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": pc, "parts": [{"words": "It goes as hoped."}]}),
-        );
+        follows(&mut gm, 1, pc, "It goes as hoped.");
     }
-    let after_one_stood = refuse(&mut gm, "open_beat", json!({"beat": 2, "parts": []}));
     let closed_before_opening = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
     opens(&mut gm, 2, "The lamp in the loft goes out.");
     let closed = refuse(&mut garrow, "say", json!({"beat": 1, "pass": true}));
@@ -233,7 +226,7 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
     );
     owner.types("/pass");
     owner.sees("Said in beat 2.");
-    let unnarrated = acts(&mut gm, "open_beat", json!({"beat": 3, "parts": []}));
+    let unnarrated = acts(&mut gm, "open_beat", opening(3, &[]));
     owner.leaves();
 
     assert!(
@@ -273,19 +266,16 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
         "{out_of_order}"
     );
     assert!(
-        after_one_stood.contains("An attempt stood in beat 1"),
-        "{after_one_stood}"
-    );
-    assert!(
-        closed_before_opening.contains("Beat 1 has closed. Wait for the GM to open beat 2."),
+        closed_before_opening.contains(
+            "You have had your say in beat 1. Each PC has one say in a beat: wait for the next."
+        ),
         "{closed_before_opening}"
     );
     assert!(
         closed.contains("Beat 1 has closed. Beat 2 is open: have your say in it."),
         "{closed}"
     );
-    // After a beat in which nobody attempted anything, the GM may open the next without
-    // narration.
+    // The GM may open any beat but the first without narration.
     assert!(unnarrated.contains("Beat 3 is open."), "{unnarrated}");
     refusals.push(second_at_console);
     for refusal in &refusals {
@@ -294,7 +284,89 @@ fn the_table_refuses_each_say_and_beat_out_of_turn_in_plain_words_that_name_no_c
 }
 
 #[test]
-fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only_the_say_and_its_attempt()
+fn an_attempt_is_given_in_either_part_or_both_at_the_console_and_with_a_seat_s_tool() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    opens(&mut gm, 1, MILL);
+    owner.sees("Needs your response: Your say in beat 1");
+    let both = json!({"beat": 1, "words": "Hold on.", "attempt": "Lean on the barred door.",
+        "hidden": "Work the hinge pin out."});
+    let garrow_said = acts(&mut garrow, "say", both);
+    acts(
+        &mut maren,
+        "say",
+        json!({"beat": 1, "hidden": "Palm the key."}),
+    );
+    // Two hidden parts are no say, and the console shows its help.
+    owner.types("/hidden Look for a lamp. /hidden Listen.");
+    owner.sees("`/hidden WHAT`");
+    owner.sees("> ");
+    owner.types("Up I go. /attempt Climb the wet mill wheel. /hidden Look for Teodric's mark.");
+    let mut ilse_saw = owner.sees("Only the GM is told its hidden part.");
+    ilse_saw += &owner.sees("> ");
+    let gm_told = acts(&mut gm, "get_context", json!({}));
+    let garrow_told = acts(&mut garrow, "get_context", json!({}));
+    for pc in ["Garrow", "Maren", "Ilse"] {
+        follows(&mut gm, 1, pc, "It goes as hoped.");
+    }
+    opens(&mut gm, 2, "The lamp in the loft goes out.");
+    owner.sees("Your say in beat 2");
+    // The hidden part may come first.
+    owner.types("/hidden Look down. /attempt Edge along the beam.");
+    owner.sees("Only the GM is told its hidden part.");
+    for agent in [&mut garrow, &mut maren] {
+        acts(agent, "say", json!({"beat": 2, "pass": true}));
+    }
+    let gm_told_next = acts(&mut gm, "get_context", json!({}));
+    follows(&mut gm, 2, "Ilse", "The beam holds.");
+    opens(&mut gm, 3, "A door bangs.");
+    owner.sees("Your say in beat 3");
+    // And it may be all there is.
+    owner.types("/hidden Slip the mark into a sleeve.");
+    owner.sees("Only the GM is told what you attempt.");
+    owner.leaves();
+
+    assert!(
+        garrow_said.contains(
+            "Your attempt is seen by Ilse Varrow, Maren Esk and the GM. Only the GM is told its \
+             hidden part."
+        ),
+        "{garrow_said}"
+    );
+    for line in [
+        "[In the yard] Garrow Teague attempts: Lean on the barred door.",
+        "Garrow Teague attempts, hidden from the others: Work the hinge pin out.",
+        "Maren Esk attempts, hidden from the others: Palm the key.",
+        "[In the yard] Ilse Varrow attempts: Climb the wet mill wheel.",
+        "Ilse Varrow attempts, hidden from the others: Look for Teodric's mark.",
+        "  1. Garrow Teague: Lean on the barred door. (hidden part: Work the hinge pin out.) (in \
+         hand)",
+        "  2. Maren Esk: (hidden part: Palm the key.)",
+    ] {
+        assert!(
+            gm_told.lines().any(|told| told == line),
+            "{line:?} in:\n{gm_told}"
+        );
+    }
+    let next = "  1. Ilse Varrow: Edge along the beam. (hidden part: Look down.) (in hand)";
+    assert!(gm_told_next.contains(next), "{gm_told_next}");
+    // Each player is shown their own hidden part, and nothing of another's.
+    let own = "Garrow Teague attempts, hidden from the others: Work the hinge pin out.";
+    assert!(garrow_told.contains(own), "{garrow_told}");
+    let hers = "Ilse Varrow attempts, hidden from the others: Look for Teodric's mark.";
+    assert!(ilse_saw.contains(hers), "{ilse_saw}");
+    for (told, others) in [
+        (&garrow_told, ["Palm the key", "Teodric's mark"]),
+        (&ilse_saw, ["Palm the key", "hinge pin"]),
+    ] {
+        for hidden in others {
+            assert!(!told.contains(hidden), "{hidden:?} in:\n{told}");
+        }
+    }
+}
+
+#[test]
+fn a_whisper_reaches_the_named_companion_and_the_gm_and_a_third_seat_sees_that_they_whisper_and_the_attempt()
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
@@ -312,38 +384,37 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
     owner.types(&format!(
         "/tell Maren {to_maren} /attempt Climb the wet mill wheel."
     ));
-    let ilse_said = owner.sees("Everyone present sees your attempt.");
+    let ilse_said = owner.sees("Your attempt is seen by Garrow Teague, Maren Esk and the GM.");
     ilse_saw += &ilse_said;
     let garrow_before = acts(&mut garrow, "get_context", json!({}));
     let garrow_said = acts(&mut garrow, "say", json!({"beat": 1, "pass": true}));
     let garrow_after = acts(&mut garrow, "get_context", json!({}));
     let maren_after = acts(&mut maren, "get_context", json!({}));
     let gm_after = acts(&mut gm, "get_context", json!({}));
-    ilse_saw += &owner.sees("Garrow Teague passes.");
     owner.types("/seats");
-    ilse_saw += &owner.sees("> ");
+    ilse_saw += &owner.sees("Seats (only you see this):");
     owner.leaves();
 
     assert!(
-        maren_said.contains("Your words were heard privately by Garrow Teague and the GM."),
+        maren_said.contains("Your whisper was heard by Garrow Teague and the GM."),
         "{maren_said}"
     );
     assert!(
-        ilse_said.contains("Your words were heard privately by Maren Esk and the GM."),
+        ilse_said.contains("Your whisper was heard by Maren Esk and the GM."),
         "{ilse_said}"
     );
-    let words_to_garrow = format!("Maren Esk, privately to Garrow Teague: \"{to_garrow}\"");
-    let words_to_maren = format!("Ilse Varrow, privately to Maren Esk: \"{to_maren}\"");
+    let words_to_garrow = format!("Maren Esk whispers to Garrow Teague: \"{to_garrow}\"");
+    let words_to_maren = format!("Ilse Varrow whispers to Maren Esk: \"{to_maren}\"");
     // The companion and the GM hear the words.
-    let garrow_hears = format!("Maren Esk, privately to you: \"{to_garrow}\"");
-    let maren_hears = format!("Ilse Varrow, privately to you: \"{to_maren}\"");
+    let garrow_hears = format!("Maren Esk whispers to you: \"{to_garrow}\"");
+    let maren_hears = format!("Ilse Varrow whispers to you: \"{to_maren}\"");
     assert!(garrow_before.contains(&garrow_hears), "{garrow_before}");
     assert!(maren_after.contains(&maren_hears), "{maren_after}");
     assert!(gm_after.contains(&words_to_garrow), "{gm_after}");
     assert!(gm_after.contains(&words_to_maren), "{gm_after}");
     // A third seat sees that the character had their say and what they attempted.
     assert!(
-        garrow_before.contains("Had their say: Maren Esk and Ilse Varrow."),
+        garrow_before.contains("Had their say: Ilse Varrow and Maren Esk."),
         "{garrow_before}"
     );
     assert!(
@@ -354,22 +425,145 @@ fn private_words_reach_the_named_companion_and_the_gm_and_a_third_seat_sees_only
         ilse_saw.contains("Maren Esk attempts: Slip round to the brake lever."),
         "{ilse_saw}"
     );
-    // And nothing else: not the words, nor that there were any.
+    // And that they whispered to a companion, never the words.
+    let cannot = "You cannot make out the words.";
+    for (third, seen, whispers) in [
+        (
+            "Ilse",
+            &ilse_saw,
+            format!("Maren Esk whispers to Garrow Teague. {cannot}"),
+        ),
+        (
+            "Garrow",
+            &garrow_before,
+            format!("Ilse Varrow whispers to Maren Esk. {cannot}"),
+        ),
+    ] {
+        assert!(seen.contains(&whispers), "{third}:\n{seen}");
+    }
     for (third, seen) in [
         ("Ilse", ilse_saw.as_str()),
         ("Garrow", garrow_before.as_str()),
         ("Garrow", garrow_said.as_str()),
         ("Garrow", garrow_after.as_str()),
     ] {
-        let (by, theirs) = if third == "Ilse" {
-            ("Maren Esk", to_garrow)
-        } else {
-            ("Ilse Varrow", to_maren)
-        };
+        let theirs = if third == "Ilse" { to_garrow } else { to_maren };
         assert!(!seen.contains(theirs), "{third} heard {theirs:?}:\n{seen}");
+    }
+}
+
+#[test]
+fn the_console_shows_where_the_character_is_and_who_is_elsewhere_whom_no_whisper_reaches() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, _garrow, mut maren) = seated(data.path());
+    let parts = [
+        goes(&["Ilse", "Garrow"], YARD),
+        goes(&["Maren"], "In the loft"),
+        narration(MILL),
+        told_in("In the loft", narration("Straw and dust.")),
+    ];
+    acts(&mut gm, "open_beat", opening(1, &parts));
+    let shown = owner.sees("Needs your response: Your say in beat 1");
+    owner.types("/tell Maren Come down. /pass");
+    let refused = owner.sees("and with you: Garrow Teague.");
+    owner.types("/tell Garrow She is up there. /pass");
+    let whispered = owner.sees("Only the GM is told that you pass.");
+    let loft = acts(&mut maren, "get_context", json!({}));
+    owner.leaves();
+
+    for told in [
+        "Beat 1 opens. Where you are: In the yard.\n",
+        "Where you are: In the yard.\nWho can hear you: Garrow Teague and the GM.\n\
+         Elsewhere: Maren Esk.\n",
+        "Say owed: Ilse Varrow and Garrow Teague.\n",
+    ] {
+        assert!(shown.contains(told), "{told:?} in:\n{shown}");
+    }
+    assert!(!shown.contains("Straw and dust."), "{shown}");
+    assert!(refused.contains("Maren Esk is elsewhere."), "{refused}");
+    assert!(
+        whispered.contains("Your whisper was heard by Garrow Teague and the GM."),
+        "{whispered}"
+    );
+    for untold in [MILL, "Come down.", "She is up there."] {
+        assert!(!loft.contains(untold), "{untold:?} in:\n{loft}");
+    }
+}
+
+#[test]
+fn the_console_and_a_seat_mark_what_some_notice_and_what_is_heard_and_keep_it_apart_from_an_outcome()
+ {
+    let data = tempfile::tempdir().unwrap();
+    let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
+    let loft = "In the loft";
+    let parts = [
+        goes(&["Garrow"], loft),
+        goes(&["Ilse", "Maren"], YARD),
+        narration(MILL),
+        told_in(loft, narration("Straw and dust.")),
+        told_to(&["Ilse"], narration("The mule limps.")),
+        told_to(&["Maren"], speech("Odile Fenn", "Psst.")),
+    ];
+    acts(&mut gm, "open_beat", opening(1, &parts));
+    let opened = owner.sees("Needs your response: Your say in beat 1");
+    let shouts = json!({"beat": 1, "words": "Mind the ladder! It's rotten.", "pass": true});
+    acts(&mut garrow, "say", shouts);
+    let wheel = json!({"beat": 1, "attempt": "Free the wheel."});
+    acts(&mut maren, "say", wheel);
+    owner.types("/pass");
+    owner.sees("Only the GM is told that you pass.");
+    let parts = [
+        told_to(&["Ilse"], narration("Your purse is gone.")),
+        narration("The wheel lifts."),
+        heard(
+            "the loft",
+            told_in(YARD, speech("Garrow", "Mind the ladder")),
+        ),
+        told_to(&["Ilse", "Maren"], narration("The rain stops.")),
+        narration("It turns."),
+        heard("the road", told_in(YARD, narration("Hooves."))),
+    ];
+    acts(&mut gm, "narrate_outcome", outcome(1, "Maren", &parts));
+    opens(&mut gm, 2, "The shutter bangs.");
+    let shown = owner.sees("Needs your response: Your say in beat 2");
+    let maren = acts(&mut maren, "get_context", json!({}));
+    owner.leaves();
+    let report = reports(data.path(), "--beats");
+
+    let alone = "Only you notice this: The mule limps.";
+    assert!(opened.lines().any(|line| line == alone), "{opened}");
+    let psst = "Only you notice this. Odile Fenn: \"Psst.\"";
+    assert!(maren.lines().any(|line| line == psst), "{maren}");
+    // Ilse saw Maren's attempt begin. What she alone noticed stands before the words that say
+    // whose outcome follows; what everyone notices but is no part of it, or is heard from
+    // elsewhere, stands after a line of its own; and what follows is told as such again.
+    let follows = "What follows Maren Esk's attempt:";
+    let told = [
+        "Only you notice this: Your purse is gone.",
+        follows,
+        "The wheel lifts.",
+        "",
+        "Garrow Teague, heard from the loft: \"Mind the ladder!\"",
+        "The rain stops.",
+        follows,
+        "It turns.",
+        "",
+        "Heard from the road: Hooves.\n",
+    ];
+    assert!(shown.contains(&told.join("\n")), "{shown}");
+    // She made the attempt, so all of it is its outcome to her.
+    let hers = "What follows Maren Esk's attempt:\nThe wheel lifts.\nGarrow Teague, heard from \
+                the loft: \"Mind the ladder!\"\nThe rain stops.\nIt turns.\nHeard from the \
+                road: Hooves.\nBeat 2 opens.";
+    assert!(maren.contains(hers), "{maren}");
+    for line in [
+        "    To Ilse Varrow alone: Your purse is gone.",
+        "    [In the yard] Garrow Teague, heard from the loft: \"Mind the ladder!\"",
+        "    [In the yard] Heard from the road: Hooves.",
+    ] {
         assert!(
-            !seen.contains(&format!("{by}, privately")),
-            "{third}:\n{seen}"
+            report.lines().any(|held| held == line),
+            "{line:?} in:\n{report}"
         );
     }
 }
@@ -477,14 +671,24 @@ fn a_pcs_view_of_a_beat_waiting_for_another_seat_is_the_same_whether_the_owner_o
         ("Maren", &maren_context),
         ("GM", &gm_context),
     ] {
-        assert!(
-            context.contains("Beat 1 is open: each PC present has one say"),
-            "{whose}: {context}"
-        );
-        assert!(
-            context.contains("Had their say: Garrow Teague and Ilse Varrow."),
-            "{whose}: {context}"
-        );
+        // A player whose PC has had their say is told that and no more; the GM is told the
+        // order of the says, and a player the party's.
+        let (stands, had) = match whose {
+            "Ilse" => (
+                "You have had your say in beat 1. The table waits for the others.",
+                "Had their say: Ilse Varrow and Garrow Teague.",
+            ),
+            "Maren" => (
+                "Beat 1 is open: each PC has one say, wherever they are",
+                "Had their say: Ilse Varrow and Garrow Teague.",
+            ),
+            _ => (
+                "Beat 1 is open: each PC has one say, wherever they are",
+                "Had their say: Garrow Teague and Ilse Varrow.",
+            ),
+        };
+        assert!(context.contains(stands), "{whose}: {context}");
+        assert!(context.contains(had), "{whose}: {context}");
         assert!(
             context.contains("Say owed: Maren Esk."),
             "{whose}: {context}"
@@ -514,15 +718,12 @@ fn plays(name: &'static str) -> impl FnMut(&mut Agent, &str) -> bool + Send + 's
         };
         if let Some(beat) = work.strip_prefix("Open beat ") {
             let beat = number_in(beat);
-            let narration = format!("Beat {beat}: the rain does not let up.");
-            let parts = json!([{"words": narration}]);
-            acts(agent, "open_beat", json!({"beat": beat, "parts": parts}));
+            let words = format!("Beat {beat}: the rain does not let up.");
+            acts(agent, "open_beat", opening(beat, &[narration(&words)]));
         } else if let Some(resolve) = work.strip_prefix("Resolve ") {
             let pc = &resolve[..at(resolve, "'s attempt in beat ")];
             let beat = number_in(after(resolve, "'s attempt in beat "));
-            let parts = json!([{"words": format!("{pc}'s attempt goes as hoped.")}]);
-            let resolved = json!({"beat": beat, "pc": pc, "parts": parts});
-            acts(agent, "narrate_outcome", resolved);
+            follows(agent, beat, pc, &format!("{pc}'s attempt goes as hoped."));
         } else if let Some(beat) = work.strip_prefix("Your say in beat ") {
             let beat = number_in(beat);
             let say = if name == "Garrow" {
@@ -684,6 +885,7 @@ fn the_report_of_waits_in_free_play_claims_no_count_of_lines_that_woke_nobody() 
 /// it, as `tests/waiting.rs` keeps one for the prepared scene: the binary always tells the
 /// time by the system's clock.
 mod in_hours {
+    use super::support::free::{narration, opening, request};
     use campaign_table::admission::Client;
     use campaign_table::scene::FREE_PLAY;
     use campaign_table::{Caller, Clock, Table};
@@ -741,8 +943,12 @@ mod in_hours {
         context(&mut table, &gm);
         let opened = ask(
             &mut table,
-            json!({"op": "open_beat", "identity": gm, "key": "open-1", "beat": 1,
-                "parts": [{"words": "Rain drums on the yard of Sallow Mill."}]}),
+            request(
+                "open_beat",
+                &gm,
+                "open-1",
+                opening(1, &[narration("Rain drums on the yard of Sallow Mill.")]),
+            ),
         );
         assert_eq!(opened["status"], "accepted", "{opened}");
         context(&mut table, &garrow);
@@ -786,8 +992,12 @@ mod in_hours {
             let work = view["pending"]["question"].as_str().unwrap_or("");
             assert!(work.starts_with("Your say in beat 1"), "{view}");
             assert_eq!(
-                view["beat"]["owed"],
-                json!(["Ilse Varrow", "Maren Esk"]),
+                view["beat"]["party"],
+                json!([
+                    {"name": "Ilse Varrow", "said": false},
+                    {"name": "Garrow Teague", "said": true},
+                    {"name": "Maren Esk", "said": false},
+                ]),
                 "{view}"
             );
         }
@@ -952,7 +1162,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
  {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = seated(data.path());
-    // Garrow's words open with straight marks, Maren's with curly ones, privately to Garrow,
+    // Garrow's words open with straight marks, Maren's with curly ones, whispered to Garrow,
     // and Ilse's close with straight marks: each marks its speech itself. Odile's plea
     // carries no marks, and her other lines quote a phrase inside them: speech the table
     // marks.
@@ -965,11 +1175,11 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
         "I'd call it \"luck\".",
     ];
 
-    let mut parts = vec![json!({"words": MILL})];
+    let mut passages = vec![narration(MILL)];
     for words in std::iter::once(plea).chain(quoting) {
-        parts.push(json!({"speaker": "Odile Fenn", "words": words}));
+        passages.push(speech("Odile Fenn", words));
     }
-    acts(&mut gm, "open_beat", json!({"beat": 1, "parts": parts}));
+    acts(&mut gm, "open_beat", opening(1, &passages));
     acts(
         &mut garrow,
         "say",
@@ -980,7 +1190,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
         "say",
         json!({"beat": 1, "words": maren_words, "to": "Garrow", "pass": true}),
     );
-    let mut ilse_saw = owner.sees("Maren Esk passes.");
+    let mut ilse_saw = owner.sees("You load her heavy?\"");
     owner.types(&format!("{ilse_words} /pass"));
     ilse_saw += &owner.sees("Ilse Varrow passes.");
     let gm_saw = acts(&mut gm, "get_context", json!({}));
@@ -998,7 +1208,7 @@ fn words_that_open_or_close_with_their_own_quotation_marks_print_without_the_tab
         for line in [
             &garrow_line,
             &ilse_line,
-            &format!("Maren Esk, privately to Garrow Teague: {maren_words}"),
+            &format!("Maren Esk whispers to Garrow Teague: {maren_words}"),
         ]
         .into_iter()
         .chain(&odile_lines)

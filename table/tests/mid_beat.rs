@@ -11,7 +11,9 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use support::free::{MILL, SEATED, acts, args, at, refused};
+use support::free::{
+    MILL, SEATED, acts, args, at, follows, narration, opening, opens, outcome, refused, speech,
+};
 use support::holds;
 use support::play::{Agent, Owner, PATIENCE};
 
@@ -24,48 +26,48 @@ const STEADY: &str = "Steady the great wheel for Ilse.";
 const CLIMB: &str = "Climb the wet mill wheel to the loft door.";
 const ASKED: &str = "Are you lifting the wheel, or freeing the cart for Odile?";
 const RISK: &str = "The post may snap and drop the cart on Garrow's foot.";
-/// Ilse's questions for the GM alone, and the GM's answers: nothing of them reaches
+/// Ilse's questions to the GM, and the GM's answers: nothing of them reaches
 /// Garrow's or Maren's seat.
-const ALONE: [&str; 4] = [
+const ILSE_ASKS: [&str; 4] = [
     "Is the loft door barred from inside?",
     "Barred, and the bar is new oak.",
     "Can I hear voices in the loft?",
     "Two men, arguing about money.",
 ];
 
+/// What `/seats` shows of the seat of `name` whose session waited while it owes a response.
+fn waited_owing(name: &str) -> String {
+    format!(
+        "{name}: handed over, held by a session: connected; it waited for the table while its \
+         response is owed, and was told so at once"
+    )
+}
+
 #[test]
-fn the_owner_is_told_once_of_each_response_a_seat_keeps_waiting_while_it_owes() {
+fn the_owner_learns_that_a_seat_waited_while_it_owes_a_response_only_by_asking_for_the_seats() {
     let data = tempfile::tempdir().unwrap();
     let (mut owner, mut gm, mut garrow, mut maren) = support::free::seated(data.path());
-    let mut shown = String::new();
+    let mut unasked = String::new();
     support::free::opens(&mut gm, 1, MILL);
     acts(&mut maren, "get_context", json!({}));
     acts(&mut garrow, "get_context", json!({}));
-    let say = |beat: u64| {
-        format!(
-            "Only you see this: Maren Esk's session waited for the table while its say in beat \
-             {beat} is owed. The table answered it at once with that say."
-        )
-    };
-    let response = "Only you see this: Garrow Teague's session waited for the table while a \
-                    response of its own is owed. The table answered it at once with that \
-                    response.";
 
     // Maren waits again and again while her say in beat 1 is owed, and still owes it after
     // Garrow has had his.
     for _ in 0..3 {
         acts(&mut maren, "wait_for_event", json!({}));
     }
-    shown.push_str(&owner.sees(&say(1)));
     acts(
         &mut garrow,
         "say",
         json!({"beat": 1, "words": "Hold the mule.", "attempt": LEVER}),
     );
     acts(&mut maren, "wait_for_event", json!({}));
+    unasked.push_str(&owner.sees("Garrow Teague attempts: "));
+    let say_owed = owner.seats();
     acts(&mut maren, "say", json!({"beat": 1, "pass": true}));
     owner.types("/pass");
-    shown.push_str(&owner.sees("Said in beat 1."));
+    unasked.push_str(&owner.sees("Said in beat 1."));
     // Garrow waits twice while the GM's clarification of his attempt waits for him.
     acts(
         &mut gm,
@@ -76,32 +78,37 @@ fn the_owner_is_told_once_of_each_response_a_seat_keeps_waiting_while_it_owes() 
     for _ in 0..2 {
         acts(&mut garrow, "wait_for_event", json!({}));
     }
-    shown.push_str(&owner.sees(response));
+    let answer_owed = owner.seats();
     acts(
         &mut garrow,
         "answer_gm",
         json!({"beat": 1, "words": "Freeing the cart for Odile."}),
     );
-    acts(
-        &mut gm,
-        "narrate_outcome",
-        json!({"beat": 1, "pc": "Garrow Teague", "parts": [{"words": "The cart rolls free."}]}),
-    );
-    // A new say owed is told again, however often she waits while she owes it.
+    let answered = owner.seats();
+    follows(&mut gm, 1, "Garrow Teague", "The cart rolls free.");
+    unasked.push_str(&owner.sees("The cart rolls free."));
     support::free::opens(&mut gm, 2, "A shutter bangs open above the wheel.");
     acts(&mut maren, "get_context", json!({}));
-    for _ in 0..2 {
-        acts(&mut maren, "wait_for_event", json!({}));
-    }
-    shown.push_str(&owner.sees(&say(2)));
-    owner.types("/seats");
-    shown.push_str(&owner.sees("Seats (only you see this):"));
+    let next = owner.seats();
+    acts(&mut maren, "wait_for_event", json!({}));
+    let next_owed = owner.seats();
     owner.leaves();
 
-    for told in [say(1), response.to_owned(), say(2)] {
-        assert_eq!(shown.matches(&told).count(), 1, "{told:?} in:\n{shown}");
+    let [hers, his] = ["Maren Esk", "Garrow Teague"].map(waited_owing);
+    for (seats, shows) in [
+        (&say_owed, vec![&hers]),
+        (&answer_owed, vec![&his]),
+        // It is shown of the response the seat owes now, not of one it has given.
+        (&answered, vec![]),
+        (&next, vec![]),
+        (&next_owed, vec![&hers]),
+    ] {
+        for line in [&hers, &his] {
+            assert_eq!(seats.contains(line), shows.contains(&line), "{seats}");
+        }
     }
-    assert_eq!(shown.matches("Only you see this: ").count(), 3, "{shown}");
+    assert!(!unasked.contains("Only you see this: "), "{unasked}");
+    assert!(!unasked.contains("waited for the table"), "{unasked}");
 }
 
 /// What the table tells a session whose seat has a new controller.
@@ -122,10 +129,10 @@ fn control_words(text: &str) -> Vec<&'static str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     /// Beat 1 is open: Garrow has had his say, after a question answered; Ilse and Maren
-    /// owe theirs. Ilse has asked the GM alone, and it answered.
+    /// owe theirs. Ilse has asked the GM too, and it answered.
     Says,
-    /// Beat 1 is still open, and Maren's question and Ilse's second for the GM alone wait
-    /// for the GM's answer.
+    /// Beat 1 is still open, and Maren's question and Ilse's second wait for the GM's
+    /// answer.
     Question,
     /// Every PC has had their say, and the GM is to resolve Garrow's attempt, the first.
     Resolving,
@@ -182,12 +189,8 @@ impl Party {
 
     /// The GM tells what follows the attempt of `pc` in beat 1.
     fn resolves(&mut self, pc: &str) {
-        let parts = json!([{"words": format!("What follows {pc}'s attempt, follows.")}]);
-        acts(
-            &mut self.gm,
-            "narrate_outcome",
-            json!({"beat": 1, "pc": pc, "parts": parts}),
-        );
+        let words = format!("What follows {pc}'s attempt, follows.");
+        follows(&mut self.gm, 1, pc, &words);
     }
 
     /// Play beat 1 from its opening to the opening of beat 2, stopping at each of its
@@ -196,7 +199,7 @@ impl Party {
         acts(
             &mut self.gm,
             "open_beat",
-            json!({"beat": 1, "parts": [{"words": MILL}, {"speaker": "Odile Fenn", "words": ODILE}]}),
+            opening(1, &[narration(MILL), speech("Odile Fenn", ODILE)]),
         );
         acts(
             &mut self.garrow,
@@ -204,8 +207,8 @@ impl Party {
             json!({"beat": 1, "words": GARROW_ASKS}),
         );
         self.answers(1, "Waist deep and fast.");
-        self.ilse(&format!("/ask-alone {}", ALONE[0]), "Asked the GM alone.");
-        self.answers(2, ALONE[1]);
+        self.ilse(&format!("/ask {}", ILSE_ASKS[0]), "Asked the GM.");
+        self.answers(2, ILSE_ASKS[1]);
         acts(
             &mut self.garrow,
             "say",
@@ -217,10 +220,10 @@ impl Party {
             "ask_gm",
             json!({"beat": 1, "words": MAREN_ASKS}),
         );
-        self.ilse(&format!("/ask-alone {}", ALONE[2]), "Asked the GM alone.");
+        self.ilse(&format!("/ask {}", ILSE_ASKS[2]), "Asked the GM.");
         at(self, Stage::Question);
         self.answers(3, "Only with the brake freed.");
-        self.answers(4, ALONE[3]);
+        self.answers(4, ILSE_ASKS[3]);
         acts(
             &mut self.maren,
             "say",
@@ -251,11 +254,7 @@ impl Party {
             self.resolves(pc);
         }
         at(self, Stage::Opening);
-        acts(
-            &mut self.gm,
-            "open_beat",
-            json!({"beat": 2, "parts": [{"words": "A shutter bangs open above the wheel."}]}),
-        );
+        opens(&mut self.gm, 2, "A shutter bangs open above the wheel.");
         self.owner.sees("Needs your response: Your say in beat 2");
     }
 }
@@ -294,10 +293,10 @@ impl Party {
     }
 }
 
-/// Check that nothing of the first `asked` of Ilse's questions for the GM alone and the
-/// GM's answers to them is in `told`, what Garrow's or Maren's seat was told.
-fn nothing_alone(told: &str, asked: usize) {
-    for words in &ALONE[..asked] {
+/// Check that nothing of the first `asked` of Ilse's questions to the GM and the GM's
+/// answers to them is in `told`, what Garrow's or Maren's seat was told.
+fn nothing_of_ilse_s(told: &str, asked: usize) {
+    for words in &ILSE_ASKS[..asked] {
         assert!(
             !holds(told, words),
             "{words:?} reached a companion:\n{told}"
@@ -305,8 +304,8 @@ fn nothing_alone(told: &str, asked: usize) {
     }
 }
 
-/// How many of Ilse's questions for the GM alone, and answers, have been told at `stage`.
-fn alone_by(stage: Stage) -> usize {
+/// How many of Ilse's questions to the GM, and answers, have been told at `stage`.
+fn ilse_asked_by(stage: Stage) -> usize {
     match stage {
         Stage::Says => 2,
         Stage::Question => 3,
@@ -349,14 +348,14 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
                 "{seat}'s context at {stage:?} after a restart"
             );
         }
-        // The recap after a restart carries nothing of Ilse's questions for the GM alone,
+        // The recap after a restart carries nothing of Ilse's questions to the GM,
         // which the search finds in the GM's.
         let [gm, garrow, maren, _] = after;
-        for words in &ALONE[..alone_by(*stage)] {
+        for words in &ILSE_ASKS[..ilse_asked_by(*stage)] {
             assert!(holds(gm, words), "{words:?} is not in the GM's:\n{gm}");
         }
         for companion in [garrow, maren] {
-            nothing_alone(companion, alone_by(*stage));
+            nothing_of_ilse_s(companion, ilse_asked_by(*stage));
         }
     }
     // The open work each stage left, as the seat whose work it is finds it after the
@@ -377,8 +376,7 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
         (
             Stage::Question,
             0,
-            "Question 4 from Ilse Varrow, for you alone, waits for your answer: Can I hear \
-             voices in the loft?",
+            "Question 4 from Ilse Varrow waits for your answer: Can I hear voices in the loft?",
         ),
         (
             Stage::Question,
@@ -388,8 +386,7 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
         (
             Stage::Question,
             3,
-            "Your question for the GM alone waits for its answer: Can I hear voices in the \
-             loft?",
+            "Your question waits for the GM's answer: Can I hear voices in the loft?",
         ),
         (
             Stage::Resolving,
@@ -429,8 +426,7 @@ fn at_each_stage_of_a_beat_a_restarted_table_gives_every_seat_the_same_context_a
 }
 
 #[test]
-fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_that_waits_while_it_owes_its_say()
- {
+fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_which_seat_waited_while_it_owes() {
     let data = tempfile::tempdir().unwrap();
     let mut party = Party::seated(data.path());
     let mut beats = Vec::new();
@@ -444,13 +440,13 @@ fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_t
             Stage::Says => {
                 seats_saw.push(acts(&mut party.maren, "get_context", json!({})));
                 seats_saw.push(acts(&mut party.maren, "wait_for_event", json!({})));
-                notices.push(party.owner.sees(".\n> "));
+                notices.push(party.owner.seats());
             }
             // Garrow waits, though the GM's clarification of his attempt waits for him.
             Stage::Clarification => {
                 seats_saw.push(acts(&mut party.garrow, "get_context", json!({})));
                 seats_saw.push(acts(&mut party.garrow, "wait_for_event", json!({})));
-                notices.push(party.owner.sees(".\n> "));
+                notices.push(party.owner.seats());
             }
             _ => {}
         }
@@ -514,13 +510,8 @@ fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_t
         );
     }
     assert!(ended.contains("\n  The scene has ended.\n"), "{ended}");
-    let told = [
-        "Only you see this: Maren Esk's session waited for the table while its say in beat 1 \
-         is owed. The table answered it at once with that say.",
-        "Only you see this: Garrow Teague's session waited for the table while a response of \
-         its own is owed. The table answered it at once with that response.",
-    ];
-    for (notice, told) in notices.iter().zip(told) {
+    let told = ["Maren Esk", "Garrow Teague"].map(waited_owing);
+    for (notice, told) in notices.iter().zip(&told) {
         assert!(notice.contains(told), "{told:?} in:\n{notice}");
     }
     // None of it reaches a seat: not a line of the owner's diagnostics, nor a word that
@@ -528,8 +519,7 @@ fn the_owner_alone_sees_who_holds_the_beat_at_each_stage_and_is_told_of_a_seat_t
     let owners: Vec<&str> = held
         .iter()
         .map(|(_, line)| *line)
-        .chain(told)
-        .chain(["Only you see this", "Held by "])
+        .chain(["Only you see this", "Held by ", "it waited for the table"])
         .collect();
     for seen in &seats_saw {
         for line in &owners {
@@ -648,7 +638,7 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                         "Nothing needs your response now.",
                     ],
                 );
-                nothing_alone(&incoming, 2);
+                nothing_of_ilse_s(&incoming, 2);
                 assert_eq!(
                     again,
                     "You have had your say in beat 1. Each PC has one say in a beat: wait for \
@@ -687,11 +677,11 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                             "Needs your response: Your say in beat 1",
                         ],
                     );
-                    nothing_alone(maren, 3);
+                    nothing_of_ilse_s(maren, 3);
                 }
             }
             // Every PC has had their say: the owner hands Ilse's seat over and takes it back,
-            // and her questions for the GM alone go with her seat.
+            // and her questions to the GM go with her seat.
             Stage::Resolving => {
                 party.owner.types("/hand-over ilse");
                 let mut outgoing = Agent::launch(&party.owner.seat_file("Ilse Varrow"));
@@ -708,12 +698,13 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                         ilse,
                         &[
                             "You are playing Ilse Varrow.",
-                            "Had their say: Garrow Teague, Maren Esk and Ilse Varrow.",
+                            "You have had your say in beat 1. The table waits for the others.",
+                            "Had their say: Ilse Varrow, Garrow Teague and Maren Esk.",
                             "Ilse Varrow attempts: Climb the wet mill wheel to the loft door.",
                             "Nothing needs your response now.",
                         ],
                     );
-                    for words in ALONE {
+                    for words in ILSE_ASKS {
                         assert!(holds(ilse, words), "{words:?} in:\n{ilse}");
                     }
                 }
@@ -743,7 +734,7 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                     ],
                 );
                 assert!(!incoming.contains("Garrow Teague clarifies"), "{incoming}");
-                nothing_alone(&incoming, 4);
+                nothing_of_ilse_s(&incoming, 4);
             }
             // The GM's check waits for Garrow's roll.
             Stage::Check => {
@@ -765,7 +756,7 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                     ],
                 );
                 assert!(!incoming.contains("Garrow Teague rolls"), "{incoming}");
-                nothing_alone(&incoming, 4);
+                nothing_of_ilse_s(&incoming, 4);
             }
             // Garrow has rolled: nothing more is his until the GM tells what follows.
             Stage::Rolled => {
@@ -804,11 +795,11 @@ fn at_each_stage_of_a_beat_a_pcs_incoming_controller_finds_its_open_work_and_the
                     &incoming,
                     &[
                         "What follows Maren Esk's attempt:",
-                        "Beat 2 waits for the GM to open it.",
+                        "You have had your say in beat 1. The table waits for the others.",
                         "Nothing needs your response now.",
                     ],
                 );
-                nothing_alone(&incoming, 4);
+                nothing_of_ilse_s(&incoming, 4);
             }
         }
     });
@@ -848,7 +839,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
                 vec![
                     "Had their say: Garrow Teague.".to_owned(),
                     "Say owed: Ilse Varrow and Maren Esk.".to_owned(),
-                    format!("Ilse Varrow asks the GM alone: {}", ALONE[0]),
+                    format!("Ilse Varrow asks the GM: {}", ILSE_ASKS[0]),
                     "Nothing needs your response now.".to_owned(),
                 ],
             ),
@@ -860,8 +851,8 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
                 vec![
                     format!("Needs your response: Answer question 3 from Maren Esk: {MAREN_ASKS}"),
                     format!(
-                        "Question 4 from Ilse Varrow, for you alone, waits for your answer: {}",
-                        ALONE[2]
+                        "Question 4 from Ilse Varrow waits for your answer: {}",
+                        ILSE_ASKS[2]
                     ),
                 ],
             ),
@@ -893,7 +884,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
             Stage::Check => (
                 vec![(
                     "narrate_outcome",
-                    json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "Done."}]}),
+                    outcome(1, "Garrow", &[narration("Done.")]),
                 )],
                 vec![
                     resolving.to_owned(),
@@ -908,7 +899,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
             Stage::Rolled => (
                 vec![(
                     "narrate_outcome",
-                    json!({"beat": 1, "pc": "Garrow", "parts": [{"words": "Done."}]}),
+                    outcome(1, "Garrow", &[narration("Done.")]),
                 )],
                 vec![
                     resolving.to_owned(),
@@ -919,10 +910,7 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
                 ],
             ),
             Stage::Opening => (
-                vec![(
-                    "open_beat",
-                    json!({"beat": 2, "parts": [{"words": "Dawn."}]}),
-                )],
+                vec![("open_beat", opening(2, &[narration("Dawn.")]))],
                 vec![
                     "What follows Ilse Varrow's attempt:".to_owned(),
                     "Beat 2 waits for the GM to open it.".to_owned(),
@@ -933,8 +921,8 @@ fn at_each_stage_of_a_beat_the_gms_incoming_session_finds_the_attempt_in_hand_an
         outgoing_refused(&mut outgoing, &late);
         let told: Vec<&str> = told.iter().map(String::as_str).collect();
         states(&incoming, &told);
-        // The GM's own: Ilse's questions for the GM alone, as far as she has asked them.
-        for words in &ALONE[..alone_by(stage)] {
+        // Ilse's questions, as far as she has asked them.
+        for words in &ILSE_ASKS[..ilse_asked_by(stage)] {
             assert!(
                 holds(&incoming, words),
                 "{stage:?}: {words:?} in:\n{incoming}"

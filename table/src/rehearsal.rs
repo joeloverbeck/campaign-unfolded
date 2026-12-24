@@ -16,7 +16,9 @@
 //! from the PC's own dossier the sections the situation names as its quick guide, sheet,
 //! relationships and voice direction, and the speech samples it names. The seat may read
 //! the whole of its own dossier. The GM's seat: the common history and the situation's
-//! own preparation. No seat is given any shared document the situation does not name,
+//! own preparation, in free play with what the situation says that each PC senses beyond
+//! the ordinary or short of it, which no other seat is given. No seat is given any shared
+//! document the situation does not name,
 //! such as the expedition's opening. The archive is read whole, to identify it by its
 //! digest, but the documents of its `gm` folder are left unpacked.
 //!
@@ -32,7 +34,9 @@
 //! their output may be shared when something goes wrong.
 
 use crate::render::count;
-use crate::scene::{Dossier, GM, Moves, Outcome, Part, Pc, Scene, Secret, Step, same_title};
+use crate::scene::{
+    Dossier, GM, Moves, Outcome, Part, Pc, Scene, Secret, Senses, Step, same_title,
+};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -131,6 +135,9 @@ struct SituationPc {
     voice: String,
     /// The titles of the speech samples the situation calls for.
     samples: Vec<String>,
+    /// In a situation of free play, what the PC senses beyond the ordinary or short of it,
+    /// for the GM's seat alone, if anything is written.
+    senses: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -271,9 +278,23 @@ pub fn prepare(situation: &Path, store: &Path, clock: &crate::Clock) -> Result<S
     } else {
         ("", count(read.steps().len(), "decision"))
     };
+    let senses = if read.free() {
+        let written = match read.senses().len() {
+            0 => "none".to_owned(),
+            written => written.to_string(),
+        };
+        format!(
+            "What a PC senses beyond the ordinary, or short of it, is written for {written} of \
+             the {}.\n",
+            count(read.pcs.len(), "PC")
+        )
+    } else {
+        String::new()
+    };
     Ok(format!(
         "The rehearsal is prepared{form}: {} PCs, {}, {} and {moves}. The archive's gm \
          folder was left unpacked.\n\
+         {senses}\
          The party archive's SHA-256 is {digest}.\n\
          It is recorded, for you alone, in {}.\n",
         read.pcs.len(),
@@ -445,7 +466,7 @@ fn passages(markdown: &str, place: &str, holder: Option<&'static str>) -> Vec<Pa
 /// `sentence 2`, or in a list, `item 3` or `item 3, sentence 2`. A sentence ends at `.`,
 /// `!` or `?`, with any closing quotes or brackets, before a space; a list item, a
 /// paragraph or a heading ends one too.
-fn sentences(block: &str) -> Vec<(String, String)> {
+pub(crate) fn sentences(block: &str) -> Vec<(String, String)> {
     // The block's runs of text, each with the number of the list item it lies in.
     let mut runs: Vec<(Option<usize>, String)> = Vec::new();
     // The numbers of the list items open around the text now.
@@ -645,10 +666,25 @@ fn check(situation: &Situation) -> Result<(), String> {
                 "PC {number} of the situation names no speech sample."
             ));
         }
+        if pc.senses.as_deref().is_some_and(blank) {
+            return Err(format!(
+                "PC {number} of the situation has senses with no text. Leave senses out where \
+                 nothing beyond the ordinary is written."
+            ));
+        }
     }
     let seat = |id: &str| id == GM || situation.pcs.iter().any(|pc| pc.seat == id);
     match situation.form()? {
-        Form::Decisions { first, steps } => check_decisions(first, steps, &seat)?,
+        Form::Decisions { first, steps } => {
+            if let Some(at) = situation.pcs.iter().position(|pc| pc.senses.is_some()) {
+                return Err(format!(
+                    "PC {} of the situation has senses, which only a situation for free play \
+                     gives.",
+                    at + 1
+                ));
+            }
+            check_decisions(first, steps, &seat)?;
+        }
         Form::FreePlay { preparation } => {
             if preparation.is_empty() || preparation.iter().any(|note| blank(note)) {
                 return Err(
@@ -888,6 +924,19 @@ fn scene(situation: &Situation, archive: &Archive, sources: &Sources) -> Result<
                 preparation
                     .iter()
                     .map(|note| leak(note.trim().to_owned()))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+            senses: Box::leak(
+                situation
+                    .pcs
+                    .iter()
+                    .filter_map(|pc| {
+                        Some(Senses {
+                            seat: leak(pc.seat.clone()),
+                            text: leak(pc.senses.as_ref()?.trim().to_owned()),
+                        })
+                    })
                     .collect::<Vec<_>>()
                     .into_boxed_slice(),
             ),
