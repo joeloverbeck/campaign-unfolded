@@ -711,6 +711,8 @@ fn the_window_asks_for_full_screen_when_it_opens_and_fills_the_display_it_is_giv
 #[ignore = "needs an X11 display: run scripts/real-window"]
 fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_and_ctrl_t_turn_it() {
     let display = Display::connect();
+    // The whole window on the display: the composer stands at its foot.
+    let _grants = FullScreenGrants::start();
     let mut run = Run::opened(&display, true);
     std::thread::sleep(Duration::from_secs(1));
     let idle = run.drawn();
@@ -841,6 +843,65 @@ fn real_keyboard_typing_reaches_the_composer_only_ctrl_enter_sends_and_ctrl_g_an
     println!(
         "Real keys typed two lines into the composer; Enter sent nothing, and Ctrl+Enter sent the say as typed. Ctrl+G turned the composer to a question, asked as typed with Ctrl+Enter at once after its last key; a question's draft came back from the say as typed; and Ctrl+T switched the theme."
     );
+}
+
+#[test]
+#[ignore = "needs an X11 display: run scripts/real-window"]
+fn a_whisper_with_both_parts_of_an_attempt_is_written_and_sent_with_real_keys_alone() {
+    let display = Display::connect();
+    let _grants = FullScreenGrants::start();
+    let mut run = Run::opened(&display, true);
+    std::thread::sleep(Duration::from_secs(1));
+    let mut shown = run.drawn();
+    let steps: [(&str, &[&[&str]]); 5] = [
+        // Back from the words, which have focus, to "Whisper to…".
+        (
+            "the companions to whisper to",
+            &[&["key", "--delay", "200", "shift+Tab", "space"]],
+        ),
+        // On from it, past Garrow, to Maren, and to the words.
+        (
+            "the whisper's words",
+            &[
+                &["key", "--delay", "200", "Tab", "Tab", "space", "Tab"],
+                &["type", "--delay", "30", "Watch his hands."],
+            ],
+        ),
+        (
+            "the attempt's fields",
+            &[&["key", "--delay", "200", "Tab", "space"]],
+        ),
+        // The attempt gives its first field the focus.
+        (
+            "the visible part",
+            &[&["type", "--delay", "30", "Walks up to him."]],
+        ),
+        (
+            "the hidden part",
+            &[
+                &["key", "--delay", "200", "Tab"],
+                &["type", "--delay", "30", "Reaches for the coil."],
+            ],
+        ),
+    ];
+    for (what, keys) in steps {
+        let pressed = Instant::now();
+        run.keyboard(keys);
+        shown = run.after(&shown, pressed, what);
+    }
+    keep(&shown, "whisper-by-keyboard.png");
+    run.keyboard(&[&["key", "ctrl+Return"]]);
+    let heard = until("the GM hearing Ilse's say", || {
+        let heard = run.the_gm_hears();
+        heard.contains("Walks up to him.").then_some(heard)
+    });
+    for told in [
+        "whispers to Maren Esk: \"Watch his hands.\"",
+        "Reaches for the coil.",
+    ] {
+        assert!(heard.contains(told), "{told:?} in:\n{heard}");
+    }
+    run.closes();
 }
 
 /// The words of the GM's opening, the first line of words in the window's ink below the

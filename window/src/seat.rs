@@ -358,6 +358,9 @@ impl Game for Seated {
         if let Some(on_its_way) = world.resource::<Composer>().on_its_way() {
             unsettled.push(on_its_way.to_owned());
         }
+        if world.resource::<Composer>().fitting() {
+            unsettled.push(FITTING_FIELDS.to_owned());
+        }
         if let Some(on_its_way) = world.resource::<Sitting>().on_its_way() {
             unsettled.push(on_its_way.to_owned());
         }
@@ -414,14 +417,14 @@ impl Game for Seated {
     fn interrupts(&self, world: &mut World, input: Interrupt<'_>) -> bool {
         match input {
             Interrupt::Key("Space") if world.resource::<Rolling>().moving() => true,
-            // The owner types on while a note grows to the lines its words take and the notes
-            // move to the line being written, and writes on in the journal while entries
-            // arrive in the stream beside it.
+            // The owner types on while a note or a field of the composer grows to the lines its
+            // words take and the notes move to the line being written, and writes on in the
+            // journal while entries arrive in the stream beside it.
             Interrupt::Key(_) => {
                 let writing =
                     focused(world).is_some_and(|name| name.starts_with(crate::journal::NOTE));
                 self.unsettled(world).iter().all(|pending| {
-                    [FITTING, BRINGING].contains(&pending.as_str())
+                    [FITTING, BRINGING, FITTING_FIELDS].contains(&pending.as_str())
                         || (writing && pending == UNTAKEN)
                 })
             }
@@ -432,6 +435,9 @@ impl Game for Seated {
 
 /// What the window says while what the table told it waits to be drawn.
 const UNTAKEN: &str = "The table told the window something it has not drawn yet.";
+
+/// What the window says while the composer fits its fields to their lines.
+const FITTING_FIELDS: &str = "The composer is still fitting its fields to their lines.";
 
 /// What the window says while the journal fits its notes to their lines.
 const FITTING: &str = "The journal is still fitting its notes to their lines.";
