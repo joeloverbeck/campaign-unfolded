@@ -791,6 +791,8 @@ fn the_gm_s_seat_passes_its_inspection_with_senses_in_a_dossier_s_words_and_no_m
     assert!(gm_told.contains(&sentence), "{gm_told}");
     assert!(gm_passes, "{gm_report}");
     assert!(gm_report.contains(NO_PASSAGE), "{gm_report}");
+    // The situation gave it the senses: nobody at the table told it a dossier's passage.
+    assert!(!gm_report.contains("dossier, passage "), "{gm_report}");
     assert!(
         gm_report.contains("Nothing it was told names a client, a provider or who controls"),
         "{gm_report}"
