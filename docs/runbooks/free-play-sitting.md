@@ -59,7 +59,7 @@ Keep the machine awake throughout and leave the client windows alone. Note any s
 
 Play Ilse as a player would: in character, from what the scene and her dossier give her. Steer no other seat, and do not make the must-be-seen items happen yourself: the report says which of them came from Ilse. The console's help lists the commands of free play:
 
-- a say, whole on one line: Ilse's words, if any, then an attempt or `/pass`; begin it with `/tell NAME` to say the words privately to one companion who is in the same place;
+- a say, whole on one line: Ilse's words, if any, then an attempt or `/pass`; begin it with `/tell NAME` to whisper the words to one companion who is in the same place. The GM hears a whisper too, and the third character, if there, sees that the two whisper and not what they say. When the others whisper beside Ilse, the console says so: `Garrow Teague whispers to Maren Esk. You cannot make out the words.` A whisper to a companion elsewhere is refused, and the say is still to have;
 - an attempt in either part or both: `/attempt WHAT` is what everyone in the same place sees Ilse start to do, and `/hidden WHAT` is what only the GM is told, such as an aim or something done on the sly. No companion is told that there was a hidden part. With nobody there, both reach the GM alone, and your console shows one attempt;
 - `/ask QUESTION`, a question for the GM out of character, before Ilse's say or after it, until the next beat opens, which only you and the GM see;
 - `/answer WORDS` or `/withdraw` when the GM asks about Ilse's attempt, and `/roll` or `/withdraw` when it calls a check on it;
@@ -89,7 +89,7 @@ target/debug/campaign-table --free-play --beats --store "$S" > "${S%.sqlite}.bea
 target/debug/campaign-table --waits --store "$S" > "${S%.sqlite}.waits.txt"
 ```
 
-`--beats` prints the record of the sitting beat by beat, with every seat's private words and every question to the GM. It changes nothing at the table and no seat sees it.
+`--beats` prints the record of the sitting beat by beat, with every whisper, who could see it, and every question to the GM. It changes nothing at the table and no seat sees it.
 
 Under each beat it counts each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, the passes, each seat's wakes with what woke it, a seat that waited while it owed a response, apart from a PC that waited for the answer to its own question while its say was owed, and each refusal with whether the seat's next call was refused too.
 

@@ -520,6 +520,9 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         within_audiences &= passed;
     }
     let prepared = prepared_lines(scene, seat.id);
+    let mut whispered: Vec<(usize, &str)> = Vec::new();
+    // What a companion told the seat alone in a prepared scene, or in free play before such
+    // words were a whisper.
     let mut private: Vec<(usize, &str)> = Vec::new();
     let mut controlling: Vec<(usize, &str)> = Vec::new();
     for (at, text) in &texts {
@@ -528,6 +531,11 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
                 && !private.iter().any(|(_, seen)| *seen == line)
             {
                 private.push((*at, line));
+            }
+            if crate::render::whispered_to_you(line, scene.pcs.iter().map(|pc| pc.name))
+                && !whispered.iter().any(|(_, seen)| *seen == line)
+            {
+                whispered.push((*at, line));
             }
             let lower = line.to_lowercase();
             if CONTROL_WORDS.iter().any(|word| lower.contains(word))
@@ -541,6 +549,10 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     if !private.is_empty() {
         out.push_str("  Said to it privately:\n");
         out.push_str(&naming.lines(&private));
+    }
+    if !whispered.is_empty() {
+        out.push_str("  Whispered to it:\n");
+        out.push_str(&naming.lines(&whispered));
     }
     if controlling.is_empty() {
         out.push_str("  Nothing it was told names a client, a provider or who controls a seat.\n");

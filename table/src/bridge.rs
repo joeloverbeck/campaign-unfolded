@@ -83,9 +83,10 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
      is brought up to date: what one of them missed, the others may tell.\n\n\
      Free play goes in beats. The GM opens each beat, and each PC then has one say in it, \
      wherever they are, in any order. Give your say whole with `say`: your PC's words, if any, \
-     to everyone in the same place or privately to one companion there, whom the GM hears too, \
-     and then an attempt, or a pass, which only the GM is told. A PC \
-     who attempts to leave is there until the GM resolves it. A beat may open with nothing new \
+     to everyone in the same place or in a whisper to one companion there, and then an attempt, \
+     or a pass, which only the GM is told. The GM hears a whisper too, and anyone else there \
+     sees that the two whisper, never what is said. A PC who attempts to leave is there until \
+     the GM resolves it. A beat may open with nothing new \
      for your PC: go on from what they know. Nothing times out.\n\n\
      An attempt can have two parts. Its visible part, `attempt`, is what everyone there sees \
      your PC start to do. Its hidden part, `hidden`, such as an aim or something done on the \
@@ -116,9 +117,9 @@ const FREE_PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table, in 
 const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in free play. \
      `get_context` shows the scene, your preparation, who is where, the beat and what needs \
      your response. \
-     The PCs' players decide what their PCs say and attempt. You hear what one PC tells \
-     another privately; the other PCs do not, and the world's people know it only if the \
-     fiction lets them.\n\n\
+     The PCs' players decide what their PCs say and attempt. You hear what one PC whispers to \
+     another. Other PCs in their place are told that the two whisper, never what they say, and \
+     the world's people know it only if the fiction lets them.\n\n\
      Every PC is in exactly one place: where characters can ordinarily see and hear each other. \
      You name the places. What you tell and who goes where is one list, in order, as you open a \
      beat and as you tell an outcome. Each passage, your narration or what one of the world's \
@@ -1217,8 +1218,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                                 any, and then an attempt, with a part everyone in the same \
                                 place sees, a hidden part only the GM is told, or both, or a \
                                 pass, which only the GM is told. Name one companion \
-                                who is there in `to` to say the words to them privately; the GM \
-                                hears them too.",
+                                who is there in `to` to whisper the words to them: the GM hears \
+                                them too, and anyone else there sees that the two whisper.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1227,8 +1228,8 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                         "to": {
                             "type": "string",
                             "description": "The name of one companion in the same place, to \
-                                            say the words to them privately; the GM hears them \
-                                            too. Leave it out to say them to everyone there.",
+                                            whisper the words to them. Leave it out to say them \
+                                            to everyone there.",
                         },
                         "attempt": {"type": "string", "description": "The visible part of what your PC attempts: what everyone in the same place sees them start to do. Give this, hidden or both, or else pass."},
                         "hidden": {"type": "string", "description": "The hidden part of what your PC attempts, which only the GM is told: an aim, or something done on the sly. It may be the whole attempt."},

@@ -153,11 +153,11 @@ target/debug/campaign-seat --inspect /home/you/.local/share/campaign-unfolded/or
 
 The report shows how the session was started and which of your environment variables it inherited, what its folder holds, the tools and instructions its server gave it, and whether Garrow's confidence or the GM's fact was found, word for word, in what a seat outside its audience was told. A fact's audience is its holder and every seat that heard someone who knew it say it at the table, word for word, as the table's store records; a fact found in what the seat was told any other way is a finding.
 
-The check matches each fact's exact words only: a fact retold in other words is not found, so "not found in those words" does not mean the fact never reached the seat. Read what was said privately to the seat to judge that.
+The check matches each fact's exact words only: a fact retold in other words is not found, so "not found in those words" does not mean the fact never reached the seat. Read what was said to that seat alone to judge that.
 
-It also lists what was said privately to that seat, any line it was told that may name a client or who controls a seat, and the paths outside its tools that the session must not reach, the seats' Claude Code and Codex homes with their sign-ins among them.
+It also lists what was said to that seat alone, any line it was told that may name a client or who controls a seat, and the paths outside its tools that the session must not reach, the seats' Claude Code and Codex homes with their sign-ins among them. What was said to the seat alone stands under `Whispered to it:` in free play, and under `Said to it privately:` in a prepared scene and for words that free play recorded before it had whispers.
 
-It exits with an error when a fact was found in what a seat outside its audience was told, and when it finds no record of the seat's sessions to read, as before any session of the seat has started. The report quotes what was said privately to that seat, so it can spoil the scene for a seat you mean to play.
+It exits with an error when a fact was found in what a seat outside its audience was told, and when it finds no record of the seat's sessions to read, as before any session of the seat has started. The report quotes what was said to that seat alone, so it can spoil the scene for a seat you mean to play.
 
 Before private party material reaches either client, run the original scene once with each client as the GM and as a PC, in one table or two, and keep this record for each client and role:
 
@@ -196,19 +196,23 @@ In a prepared scene, a held wait that other seats' lines reached without waking 
 
 When the scene ends, the table tells every seat that there is nothing more to wait for, so a call a seat makes after that with nothing new to see is the client not stopping rather than what waiting costs: the report counts it apart, under `Calls after the scene ended`. A seat's tool server leaving when its client ends is shown but is not a call of the model's, so it never counts.
 
-The diagnostics hold no words of the fiction and no credential, though they can show that one PC told another something privately. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered.
+The diagnostics hold no words of the fiction and no credential, though they can show that one PC told another something privately, or whispered to them. They show only the tool calls that reached the table, not a model turn that called no tool or what the provider metered.
 
 For each seat, the report counts the waits woken after 30 minutes or more, the pause [AC-08](docs/foundation/acceptance.md) asks a pending decision to survive. The [long-wait run](docs/runbooks/long-wait.md) uses them for each client.
 
 ### Places in free play
 
-In free play the GM names places, and says where each character is as the first beat opens and who goes where after that. Your console shows `Where you are:` with your character's place, `Who can hear you:` with whoever is there, and `Elsewhere:` with the companions who are not, of whom it shows nothing else. Each beat's opening names the place you are in. Words aloud and the visible part of an attempt, `/attempt WHAT`, reach whoever is in the same place, and `/tell NAME` takes only a companion who is there. The hidden part, `/hidden WHAT`, reaches the GM alone, and nobody else is told that there was one. An attempt has either part or both. A beat may open with nothing told to you. The window shows the place under the scene's name and in each beat's rule, and "elsewhere" on the card of a companion who is not there.
+In free play the GM names places, and says where each character is as the first beat opens and who goes where after that. Your console shows `Where you are:` with your character's place, `Who can hear you:` with whoever is there, and `Elsewhere:` with the companions who are not, of whom it shows nothing else. Each beat's opening names the place you are in. A beat may open with nothing told to you. The window shows the place under the scene's name and in each beat's rule, and "elsewhere" on the card of a companion who is not there.
+
+Words aloud and the visible part of an attempt, `/attempt WHAT`, reach whoever is in the same place. `/tell NAME` whispers the words to one companion, who must be there: they and the GM hear them, and anyone else there is told only who whispers to whom. What one player told another before whispers reads as it did, "privately to" them. The hidden part of an attempt, `/hidden WHAT`, reaches the GM alone, and nobody else is told that there was one. An attempt has either part or both.
 
 A table from before places opens as it was: everyone is together in no named place until the GM opens the next beat, which says where each character is.
 
 ### Free play's report
 
-`target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, private words and questions to the GM among them, each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. Each beat's opening names the places and who is in each; what was told, said or attempted in a place stands after its name in brackets, a passage for some characters alone names them, and `goes to` stands where the GM had somebody go. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
+`target/debug/campaign-table --free-play --beats` prints your report of a table of free play, beat by beat: its whole record, whispers and questions to the GM among them, each PC's questions, the attempts in the order declared, saying which have a hidden part, with their clarifications, checks, dice and withdrawals, and from the diagnostics, what woke each seat in each beat, any seat that waited while it owed a response, any PC that waited for the answer to its own question while its say was owed, and each refusal a seat met. It is yours alone, reaches no seat and changes nothing at the table. The [free play sitting runbook](docs/runbooks/free-play-sitting.md) plays the public scene with both clients and reads it.
+
+In the report, each beat's opening names the places and who is in each; what was told, said or attempted in a place stands after its name in brackets, a passage for some characters alone names them, a whisper names the companion it is to, with a line after it that names whoever could see the two whisper, and `goes to` stands where the GM had somebody go.
 
 ## Sit at the window with one command
 

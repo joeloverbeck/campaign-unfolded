@@ -1139,7 +1139,7 @@ impl Drawing<'_> {
                     };
                     let ink = named(palette, line.who);
                     self.text_with(margin, NAME, ink, &name, Justify::Right, 1.3);
-                    let words = if line.sees.is_some() {
+                    let words = if line.sees.is_some() && line.kind != Kind::Whisper {
                         format!("{}, privately", line.words)
                     } else {
                         line.words.clone()
@@ -1303,6 +1303,8 @@ impl Drawing<'_> {
             | Kind::Narration
             | Kind::Speech
             | Kind::Words
+            | Kind::Whisper
+            | Kind::Whispering
             | Kind::Goes => {
                 self.said(content, SAID, palette.ink, index, &line.text);
             }

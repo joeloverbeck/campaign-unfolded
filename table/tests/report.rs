@@ -265,12 +265,13 @@ fn the_owners_report_counts_a_sitting_beat_by_beat_and_running_it_changes_nothin
         "{during}"
     );
 
-    // The record, beat by beat, with every seat's private words and questions to the GM.
+    // The record, beat by beat, with every whisper and every question to the GM.
     let first = &part(&report, "Beat 1, opened with narration:");
     for told in [
         MILL.to_owned(),
         format!("Odile Fenn: \"{ODILE}\""),
-        format!("Maren Esk, privately to Garrow Teague: \"{CONFIDED}\""),
+        format!("Maren Esk whispers to Garrow Teague: \"{CONFIDED}\""),
+        "Ilse Varrow can see that Maren Esk whispers to Garrow Teague.".to_owned(),
         format!("Maren Esk attempts: {LEVER}"),
         format!("Maren Esk asks the GM: {POST}"),
         format!("Garrow Teague attempts: {BRAKE}"),

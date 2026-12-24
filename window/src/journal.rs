@@ -52,6 +52,7 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextCursorStyle, TextLayoutInfo};
 use bevy::ui_widgets::{Activate, Button as Pressable, TextInput};
 use bevy::window::{PrimaryWindow, RequestRedraw};
+use campaign_table::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -169,6 +170,8 @@ impl Note {
             .collect();
         Some(if others.is_empty() {
             format!("privately to {gm}")
+        } else if self.kept.as_ref()?.kind == kind_name(Kind::Whisper) {
+            format!("whispered to {}", listed(&others))
         } else {
             format!("privately to {}", listed(&others))
         })
@@ -2466,6 +2469,19 @@ mod tests {
             kept(3, "Ilse Varrow", 3, Some(&["Maren Esk", "the GM"])).privately(),
             Some("privately to Maren Esk".to_owned())
         );
+        // The same two as whispers, which the table keeps apart from words recorded before.
+        for (speaker, with, label) in [
+            ("Garrow Teague", ["you", "the GM"], "whispered to you"),
+            (
+                "Ilse Varrow",
+                ["Maren Esk", "the GM"],
+                "whispered to Maren Esk",
+            ),
+        ] {
+            let mut whisper = kept(3, speaker, 3, Some(&with));
+            whisper.kept.as_mut().unwrap().kind = "whisper".to_owned();
+            assert_eq!(whisper.privately(), Some(label.to_owned()));
+        }
         // A question for the GM.
         assert_eq!(
             kept(3, "Ilse Varrow", 3, Some(&["the GM"])).privately(),
