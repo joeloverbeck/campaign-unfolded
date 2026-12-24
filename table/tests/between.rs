@@ -333,8 +333,14 @@ fn an_attempt_in_either_part_or_both_is_clarified_rolled_for_and_resolved_alike(
                 json!("Garrow Teague")
             };
             assert_eq!(last["resolves"], whose, "{seat}, {parts}");
-            assert!(!view.to_string().contains("pin out"), "{seat}: {view}");
+            let tells = |line: &String| line.contains("pin out");
+            assert!(!told(&view).iter().any(tells), "{seat}: {view}");
+            assert_eq!(view["beat"]["attempts"], Value::Null, "{seat}: {view}");
         }
+        // The GM's history holds the hidden part, where there is one.
+        let gm = told(&scene.view("gm"));
+        let hidden = gm.iter().any(|line| line.contains("pin out"));
+        assert_eq!(hidden, !parts["hidden"].is_null(), "{gm:?}");
     }
 }
 
@@ -491,6 +497,81 @@ fn a_table_from_before_keeps_every_entry_with_those_it_was_told_to_and_goes_on_b
         });
         assert_eq!(told(&scene.view(seat)), expected, "{seat}");
     }
+}
+
+#[test]
+fn each_answer_names_the_question_of_the_seat_s_own_that_it_is_for() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    scene.opens(1, "Rain drums on the yard.");
+    // Garrow has asked two before Maren asks hers, and hers says nothing of them.
+    for (seat, words) in [
+        ("garrow", "Is the bar new?"),
+        ("garrow", "Is it oak?"),
+        ("maren", "Is it late?"),
+        ("maren", "Is it cold?"),
+    ] {
+        scene.does(seat, "ask", json!({"beat": 1, "words": words}));
+    }
+    for (number, words) in [
+        (4, "Freezing."),
+        (1, "New."),
+        (3, "Past nine."),
+        (2, "Oak."),
+    ] {
+        scene.does(
+            "gm",
+            "answer_question",
+            json!({"question": number, "kind": "can_tell", "words": words}),
+        );
+    }
+    let asked = |scene: &mut Scene, seat: &str| -> Vec<(String, Value)> {
+        let view = scene.view(seat);
+        let history = view["history"].as_array().unwrap().iter();
+        let asked = history.filter(|it| it["kind"] == "question" || it["kind"] == "answer");
+        asked
+            .map(|it| {
+                (
+                    it["text"].as_str().unwrap().to_owned(),
+                    it["question"].clone(),
+                )
+            })
+            .collect()
+    };
+    let expected = |entries: &[(&str, u64)]| -> Vec<(String, Value)> {
+        let entries = entries.iter();
+        entries
+            .map(|(text, number)| ((*text).to_owned(), json!(number)))
+            .collect()
+    };
+    assert_eq!(
+        asked(&mut scene, "maren"),
+        expected(&[
+            ("Is it late?", 1),
+            ("Is it cold?", 2),
+            ("Freezing.", 2),
+            ("Past nine.", 1),
+        ])
+    );
+    assert_eq!(
+        asked(&mut scene, "garrow"),
+        expected(&[
+            ("Is the bar new?", 1),
+            ("Is it oak?", 2),
+            ("New.", 1),
+            ("Oak.", 2),
+        ])
+    );
+    // The GM's are numbered as it answers them by.
+    assert_eq!(
+        asked(&mut scene, "gm")[4..],
+        expected(&[
+            ("Freezing.", 4),
+            ("New.", 1),
+            ("Past nine.", 3),
+            ("Oak.", 2),
+        ])
+    );
 }
 
 /// Where the scene stands in beat 1 of [`stages`], each with its player's work, if any.

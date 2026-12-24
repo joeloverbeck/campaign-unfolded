@@ -10,38 +10,11 @@
 //! told it in another entry, its own words among them, and the table's stock words. A seat that
 //! was told a passage twice, once by mistake, is therefore not caught.
 
-use crate::boundary::{IDENTIFYING_WORDS, of_record, words};
+use crate::boundary::{IDENTIFYING_WORDS, Text, of_record, words};
 use crate::bridge::Role;
 use crate::scene::Scene;
 use crate::store::Event;
-use std::collections::HashMap;
 use std::path::Path;
-
-/// The words of one text, with where each of them stands.
-struct Text {
-    words: Vec<String>,
-    at: HashMap<String, Vec<usize>>,
-}
-
-impl Text {
-    fn new(text: &str) -> Self {
-        let words = words(text);
-        let mut at: HashMap<String, Vec<usize>> = HashMap::new();
-        for (number, word) in words.iter().enumerate() {
-            at.entry(word.clone()).or_default().push(number);
-        }
-        Self { words, at }
-    }
-
-    /// Whether the words `passage` stand in it together and in order.
-    fn holds(&self, passage: &[String]) -> bool {
-        let starts = passage.first().and_then(|first| self.at.get(first));
-        starts
-            .into_iter()
-            .flatten()
-            .any(|start| self.words[*start..].starts_with(passage))
-    }
-}
 
 /// What a seat was told, and what of it is its own to know.
 struct Seeking {

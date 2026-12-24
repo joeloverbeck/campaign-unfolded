@@ -1,7 +1,7 @@
 //! Free play at the running table, as the owner and the seats' tools reach it: the
 //! `campaign-table` process on the public scene of free play, with the owner typing at its
 //! console as one PC, and the real `campaign-seat` bridge driven by scripted MCP clients
-//! for the GM and the other PCs. The GM opens a beat; each PC present has one say, in any
+//! for the GM and the other PCs. The GM opens a beat; each PC has one say, in any
 //! order; the GM resolves the attempts in the order they were declared and opens the next
 //! beat (docs/foundation/time-and-recovery.md, PACE-10 to PACE-13).
 
@@ -679,11 +679,11 @@ fn a_pcs_view_of_a_beat_waiting_for_another_seat_is_the_same_whether_the_owner_o
                 "Had their say: Ilse Varrow and Garrow Teague.",
             ),
             "Maren" => (
-                "Beat 1 is open: each PC present has one say",
+                "Beat 1 is open: each PC has one say, wherever they are",
                 "Had their say: Ilse Varrow and Garrow Teague.",
             ),
             _ => (
-                "Beat 1 is open: each PC present has one say",
+                "Beat 1 is open: each PC has one say, wherever they are",
                 "Had their say: Garrow Teague and Ilse Varrow.",
             ),
         };

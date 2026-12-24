@@ -761,7 +761,7 @@ impl Drawing<'_> {
         }
         // It opens the panel the look's controls stand in, folded.
         if act == Act::Open {
-            key.observe(crate::journal::keeps_focus_in_page);
+            key.observe(crate::journal::keeps_focus_in_writing);
         }
         key.observe(crate::sitting::press).with_children(|key| {
             if marked {
@@ -807,7 +807,7 @@ impl Drawing<'_> {
                     BorderColor::all(palette.line),
                 ))
                 .observe(look::press)
-                .observe(crate::journal::keeps_focus_in_page)
+                .observe(crate::journal::keeps_focus_in_writing)
                 .observe(crate::sitting::kept_open)
                 .with_children(|key| self.control_label(key, KEY, ink, control));
             }
@@ -850,7 +850,7 @@ impl Drawing<'_> {
                         BackgroundColor(fill),
                     ))
                     .observe(look::press)
-                    .observe(crate::journal::keeps_focus_in_page)
+                    .observe(crate::journal::keeps_focus_in_writing)
                     .observe(crate::sitting::kept_open)
                     .with_children(|option| {
                         self.control_label(option, KEY.weighing(weight), ink, control);
@@ -885,8 +885,8 @@ impl Drawing<'_> {
         name
     }
 
-    /// The card of a seat in the rail, which stands out while it `asks` for the owner. That of a companion
-    /// elsewhere has no ground and no edge, and its token and name are faded.
+    /// The card of a seat in the rail, which stands out while it `asks` for the owner. That of
+    /// a companion elsewhere has no ground and no edge, and its token and name are faded.
     fn card(&self, cards: &mut ChildSpawnerCommands, card: &Card, asks: bool) {
         let palette = self.palette;
         // An empty seat's card turns to a dashed outline in the seat's colour, with the
@@ -1456,6 +1456,11 @@ impl Drawing<'_> {
             return;
         }
         self.beside(parent, self.marks.answer.clone(), 13.0, |words| {
+            // Its question does not stand over it, and the one that does may be another.
+            if let Some(asked) = &line.stands.asked {
+                let asked = format!("You asked: {asked}");
+                self.text(words, SAID_QUIETLY, palette.soft, &asked);
+            }
             label(words);
             self.said(words, SAID.italic(), palette.ink, index, &line.text);
         });

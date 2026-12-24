@@ -208,6 +208,8 @@ pub struct SayForm {
     /// The companions who are there, as the PC believes: the words can be whispered to one of
     /// them, and they see the attempt.
     pub companions: Vec<String>,
+    /// Whether the PC hides: who there sees what they do is then not theirs to know.
+    pub in_secret: bool,
 }
 
 impl SayForm {
@@ -216,8 +218,12 @@ impl SayForm {
         self.companions.is_empty()
     }
 
-    /// The label of the field for what the companions there see, when somebody is there.
+    /// The label of the field for what the companions there see, when somebody is there. It
+    /// names nobody while the PC hides.
     fn seen_label(&self) -> Option<String> {
+        if self.in_secret && !self.alone() {
+            return Some("What can be seen of it".to_owned());
+        }
         let first: Vec<String> = self
             .companions
             .iter()
@@ -332,6 +338,7 @@ impl Form {
                 beat: number,
                 hearers: view.hearers.clone(),
                 companions: companions(shown).unwrap_or_default(),
+                in_secret: shown.in_secret(),
             });
         }
         if shown.awaits_roll() {
@@ -2475,6 +2482,17 @@ mod tests {
             Some("What your companions here see you do")
         );
         assert_eq!(label(&[]), None);
+
+        // While she hides, it says nothing of who sees her, whoever is there.
+        let hiding = |there: &[&str]| {
+            let mut form = say_form(&beside(there));
+            form.in_secret = true;
+            form.seen_label()
+        };
+        for there in [&["Maren Esk"][..], &["Garrow Teague", "Maren Esk"]] {
+            assert_eq!(hiding(there).as_deref(), Some("What can be seen of it"));
+        }
+        assert_eq!(hiding(&[]), None);
     }
 
     #[test]

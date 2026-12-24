@@ -35,26 +35,41 @@ pub fn entry(entry: &Entry) -> String {
 /// an empty line, and the mark is told again before the outcome goes on.
 pub fn entries(entries: &[Entry]) -> String {
     let mut out = String::new();
-    // Whether the last line was a passage, and whether it stood under such a mark.
-    let (mut passage, mut under) = (false, false);
+    let mut before = None;
     for line in entries {
-        let follows = line.resolves.as_deref();
-        if line.passage() {
-            match follows {
-                None if under => out.push('\n'),
-                Some(pc) if passage && !under => {
-                    out.push_str(&what_follows(pc));
-                    out.push('\n');
-                }
-                _ => {}
+        match before.and_then(|before| parting(before, line)) {
+            None => {}
+            Some(Parting::Break) => out.push('\n'),
+            Some(Parting::Follows(pc)) => {
+                out.push_str(&what_follows(pc));
+                out.push('\n');
             }
         }
         out.push_str(&entry(line));
         out.push('\n');
-        passage = line.passage();
-        under = follows.is_some() && (passage || line.kind == Kind::Outcome);
+        before = Some(line);
     }
     out
+}
+
+/// What stands between a passage and the entry before it.
+pub enum Parting<'a> {
+    /// The passage is no part of the outcome that the entry before it belongs to.
+    Break,
+    /// The outcome of the attempt of the PC named goes on, after a passage that was no part of it.
+    Follows(&'a str),
+}
+
+/// What parts `entry` from `before`, the entry before it, where an outcome and a passage that
+/// is no part of one meet.
+pub fn parting<'a>(before: &Entry, entry: &'a Entry) -> Option<Parting<'a>> {
+    let follows = entry.passage().then_some(entry.resolves.as_deref())?;
+    let under = before.resolves.is_some() && (before.passage() || before.kind == Kind::Outcome);
+    match follows {
+        None if under => Some(Parting::Break),
+        Some(pc) if before.passage() && !under => Some(Parting::Follows(pc)),
+        _ => None,
+    }
 }
 
 /// The mark over the outcome of the attempt of the PC `pc`.
@@ -62,17 +77,25 @@ fn what_follows(pc: &str) -> String {
     format!("What follows {pc}'s attempt:")
 }
 
+/// What marks a passage that not every companion beside its reader notices, if it is one: who
+/// notices it, the reader and `with`, or for a reader who hides, `not_all`, only that not
+/// everyone there does.
+pub fn noticed_by(with: Option<&[String]>, not_all: bool) -> Option<String> {
+    if not_all {
+        return Some("Not everyone here notices this".to_owned());
+    }
+    let who = [&["you".to_owned()], with?].concat();
+    Some(format!("Only {} notice this", list(&who)))
+}
+
 /// A passage of the GM's with what marks it: whom it is for, when it is not for everyone in a
 /// place, and where it is heard from. The GM is told whom it was for; a player, that only
-/// their PC notices it, or who else there does.
+/// their PC notices it, or who else there does, or while their PC hides, that not everyone does.
 fn passage(entry: &Entry) -> String {
     let heard = entry.heard_from.as_ref();
     let heard = heard.map(|from| format!("heard from {from}"));
     let to = entry.to.as_deref();
-    let alone = entry.noticed_with.as_ref().map(|others| {
-        let who = [&["you".to_owned()], others.as_slice()].concat();
-        format!("Only {} notice this", list(&who))
-    });
+    let alone = noticed_by(entry.noticed_with.as_deref(), entry.not_noticed_by_all);
     let Some(speaker) = &entry.speaker else {
         let marks = [alone, to.map(|to| format!("To {to} alone")), heard];
         let marks: Vec<String> = marks.into_iter().flatten().collect();
@@ -330,8 +353,8 @@ pub fn news(new: &[Entry], view: &View) -> String {
     out
 }
 
-/// Whom the seat plays, where its PC is and who hears it, or for the GM who is where, what it alone was given to know, what needs its
-/// response and, for the GM, its preparation for that.
+/// Whom the seat plays, where its PC is and who hears it, or for the GM who is where, what it
+/// alone was given to know, what needs its response and, for the GM, its preparation for that.
 pub fn status(view: &View) -> String {
     let mut out = if view.gm {
         "You are the GM.\n".to_owned()
@@ -361,7 +384,7 @@ pub fn status(view: &View) -> String {
             }
             if !beat.hidden.is_empty() {
                 out.push_str(&format!(
-                    "In hiding, and not seen by whoever comes in: {}.\n",
+                    "Not seen by whoever comes in: {}.\n",
                     list(&beat.hidden)
                 ));
             }
@@ -460,8 +483,8 @@ fn players_beat(view: &View, beat: &PlayersBeat) -> String {
 /// What a seat is told of beat `number` while it is open for says.
 fn open_beat(number: u64) -> String {
     format!(
-        "Beat {number} is open: each PC present has one say, their words if any and then an \
-         attempt or a pass.\n"
+        "Beat {number} is open: each PC has one say, wherever they are, their words if any and \
+         then an attempt or a pass.\n"
     )
 }
 

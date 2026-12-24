@@ -49,7 +49,7 @@ use crate::beats::{
 };
 use crate::check::{Check, Dice};
 use crate::clock::Clock;
-use crate::places::Places;
+use crate::places::{Noticed, Places, opening};
 use crate::scene::{Briefing, GM, GM_NAME, ORIGINAL, Pc, Scene, Step};
 use crate::store::{Change, Control, Event, HandedOver, Moved, Open, Phase, Store, StoreError};
 use crate::waits::{Asked, Cause, Log, Op};
@@ -234,6 +234,15 @@ pub struct View {
     pub questions: Option<Questions>,
 }
 
+/// What a seat was told of an attempt as it was declared, for what it is told of it later.
+#[derive(Default)]
+struct Declared {
+    /// Its hidden part.
+    hidden: Option<String>,
+    /// Where its visible part began, and who was shown it.
+    visible: Option<(Option<String>, Vec<String>)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// The PC who spoke, the non-player character whose speech it is, or `None` for
@@ -257,6 +266,10 @@ pub struct Entry {
     /// For an answer, the PC whose question it answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asker: Option<String>,
+    /// For a question and its answer, which of those in the seat's own history it is, counted
+    /// from 1: a seat may ask again before it is answered. How many others asked, it never says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<u64>,
     /// For an answer, which of its three kinds it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<Reply>,
@@ -279,6 +292,10 @@ pub struct Entry {
     /// history, the place whose PCs received the entry, or the place a PC goes to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// For where a beat opens, that it brought the seat's PC nothing new: they are told nothing,
+    /// and are where they knew, with the companions they knew of.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchanged: bool,
     /// For where a beat opens, in the GM's history alone: each place, and who was in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<InPlace>,
@@ -290,6 +307,10 @@ pub struct Entry {
     /// companions beside it who notice it too: an empty list when the PC alone does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noticed_with: Option<Vec<String>>,
+    /// In place of `noticed_with` while the seat's PC hides, that not everyone there notices
+    /// the passage. It is the same whoever else does: more would say who has noticed the PC.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_noticed_by_all: bool,
     /// For a PC who goes to a place or hides, in the GM's history alone, the PCs who do not
     /// notice it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -307,7 +328,7 @@ pub struct Entry {
 impl Entry {
     /// Whether it is a passage of what the GM tells in free play.
     pub(crate) fn passage(&self) -> bool {
-        matches!(self.kind, Kind::Narration | Kind::Speech)
+        self.kind.passage()
     }
 }
 
@@ -393,8 +414,42 @@ impl Kind {
         *self == Self::Said
     }
 
-    /// The name the store keeps it by.
-    pub(crate) fn name(self) -> &'static str {
+    /// Whether it is a passage of what the GM tells in free play.
+    pub fn passage(self) -> bool {
+        matches!(self, Self::Narration | Self::Speech)
+    }
+
+    /// Whether it is a part of a PC's say, or the table's mark of one.
+    pub fn of_a_say(self) -> bool {
+        matches!(
+            self,
+            Self::Words
+                | Self::Whisper
+                | Self::Whispering
+                | Self::Attempt
+                | Self::Hidden
+                | Self::Pass
+        )
+    }
+
+    /// Whether it stays between one player and the GM, whichever of the two it is from.
+    pub fn between(self) -> bool {
+        matches!(
+            self,
+            Self::Hidden
+                | Self::Pass
+                | Self::Question
+                | Self::Answer
+                | Self::Clarification
+                | Self::Clarified
+                | Self::Withdrawal
+                | Self::Check
+                | Self::Roll
+        )
+    }
+
+    /// The name the store, a seat's view and a kept note have for it.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Said => "said",
             Self::Opening => "opening",
@@ -420,7 +475,7 @@ impl Kind {
         }
     }
 
-    pub(crate) fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 }
@@ -955,27 +1010,62 @@ impl Play {
 
     /// Every entry `seat` received, in order, as the PCs stood when each was told.
     fn received(&self, seat: &'static str) -> Result<Vec<Received>, StoreError> {
+        let events = self.store.events()?;
+        let reaches = |event: &Event| event.audience.iter().any(|member| member == seat);
+        let tells = |list: &[Event]| list.iter().any(|it| it.kind.passage() && reaches(it));
         let mut places = Places::default();
+        // What the seat's PC knew of who is where when something last reached them. A beat that
+        // opens is held against it: so somebody who went in an outcome of which the PC was told
+        // nothing is new to them as the next beat opens.
+        let mut known = None;
         let mut received = Vec::new();
-        for event in self.store.events()? {
-            if !event.audience.iter().any(|member| member == seat) {
-                places.follows(self.scene, &event);
-                continue;
+        for (index, event) in events.iter().enumerate() {
+            let rest = &events[index + 1..];
+            let mut opened = None;
+            let mut unchanged = false;
+            match event.kind {
+                Kind::Opening => {
+                    let list = opening(rest);
+                    let as_it_opens = places.after(self.scene, list);
+                    let now = as_it_opens.known_to(self.scene, seat);
+                    unchanged = now.0.is_some() && known.as_ref() == Some(&now) && !tells(list);
+                    known = Some(now);
+                    opened = Some(as_it_opens);
+                }
+                Kind::Outcome => {
+                    let told = |it: &&Event| it.resolves == event.resolves;
+                    let list = &rest[..rest.iter().take_while(told).count()];
+                    if tells(list) {
+                        known = Some(places.after(self.scene, list).known_to(self.scene, seat));
+                    }
+                }
+                _ => {}
             }
-            let by_name = matches!(event.kind, Kind::Narration | Kind::Speech)
-                && event.place.is_none()
-                && seat != GM;
-            let noticed = by_name.then(|| places.noticed_with(self.scene, seat, &event.audience));
+            let by_name = event.kind.passage() && event.place.is_none() && seat != GM;
+            let noticed = if by_name && reaches(event) {
+                places.noticed(self.scene, seat, &event.audience)
+            } else {
+                None
+            };
             let missed_by = if seat == GM && event.kind == Kind::Attempt {
-                places.missed_by(self.scene, &event)
+                places.missed_by(self.scene, event)
             } else {
                 Vec::new()
             };
-            places.follows(self.scene, &event);
+            places.follows(self.scene, event);
+            if !reaches(event) {
+                continue;
+            }
+            // Words are the one thing besides the GM's lists that shows who is there.
+            if matches!(event.kind, Kind::Words | Kind::Whisper) {
+                known = Some(places.known_to(self.scene, seat));
+            }
             received.push(Received {
-                event,
-                noticed_with: noticed.flatten(),
+                event: event.clone(),
+                noticed,
                 missed_by,
+                opened,
+                unchanged: unchanged && seat != GM,
             });
         }
         Ok(received)
@@ -988,29 +1078,27 @@ impl Play {
             Flow::Beats(_) => self.store.checks()?,
             Flow::Prepared(_) => HashMap::new(),
         };
-        // Who asked each question the seat saw asked, for the answers it sees: a question
-        // and its answer reach the same seats.
-        let mut askers: HashMap<u64, String> = HashMap::new();
-        // Where each PC went, for the places as each beat opened.
-        let went = match self.flow {
-            Flow::Beats(_) => self.store.went()?,
-            Flow::Prepared(_) => Vec::new(),
-        };
-        // Where each attempt the seat saw begin began.
-        let mut began: HashMap<(Option<u64>, Option<String>), Option<String>> = HashMap::new();
-        // The hidden part of each attempt the seat was told one of, for one withdrawn.
-        let mut hidden_parts: HashMap<(Option<u64>, Option<String>), String> = HashMap::new();
-        // Who received each attempt, for the GM to be told of one withdrawn.
-        let mut attempts: HashMap<(Option<u64>, Option<String>), Vec<String>> = HashMap::new();
+        // Who asked each question the seat saw asked, and which of those it was, for the
+        // answers it sees: a question and its answer reach the same seats.
+        let mut askers: HashMap<u64, (u64, String)> = HashMap::new();
+        // What the seat was told of each attempt, by its beat and the PC whose it is.
+        let mut attempts: HashMap<(Option<u64>, Option<String>), Declared> = HashMap::new();
         let mut history: Vec<Entry> = self
             .received(seat)?
             .into_iter()
             .map(|received| {
                 let Received {
                     event,
-                    noticed_with,
+                    noticed,
                     missed_by,
+                    opened,
+                    unchanged,
                 } = received;
+                let (noticed_with, not_noticed_by_all) = match noticed {
+                    None => (None, false),
+                    Some(Noticed::With(others)) => (Some(others), false),
+                    Some(Noticed::NotByAll) => (None, true),
+                };
                 let called = |member: &str| {
                     if member == seat {
                         "you".to_owned()
@@ -1023,8 +1111,7 @@ impl Play {
                 let to_whoever_was_there = event.place.is_some()
                     || match event.kind {
                         Kind::Outcome => true,
-                        Kind::Narration | Kind::Speech => seat != GM,
-                        _ => false,
+                        kind => kind.passage() && seat != GM,
                     };
                 let to = (!to_whoever_was_there
                     && everyone
@@ -1038,19 +1125,14 @@ impl Play {
                         .audience
                         .iter()
                         .filter(|member| Some(member.as_str()) != event.speaker.as_deref())
-                        .filter(|member| match event.kind {
-                            Kind::Question
-                            | Kind::Clarified
-                            | Kind::Withdrawal
-                            | Kind::Roll
-                            | Kind::Hidden
-                            | Kind::Pass => true,
-                            Kind::Answer
-                            | Kind::Clarification
-                            | Kind::Check
-                            | Kind::Narration
-                            | Kind::Speech => member.as_str() != GM,
-                            _ => event.speaker.is_none() || member.as_str() != GM,
+                        .filter(|member| {
+                            let from_a_pc = event.speaker.is_some();
+                            let names_the_gm = match event.kind {
+                                kind if kind.between() => from_a_pc,
+                                kind if kind.passage() => false,
+                                _ => !from_a_pc,
+                            };
+                            names_the_gm || member.as_str() != GM
                         })
                         .map(|member| called(member))
                         .collect();
@@ -1086,32 +1168,38 @@ impl Play {
                         .as_deref()
                         .map(|seat| self.name(seat).to_owned()),
                 };
-                let asker = match (event.kind, event.question, &speaker) {
+                let (question, asker) = match (event.kind, event.question, &speaker) {
                     (Kind::Question, Some(number), Some(speaker)) => {
-                        askers.insert(number, speaker.clone());
-                        None
+                        let own = askers.len() as u64 + 1;
+                        askers.insert(number, (own, speaker.clone()));
+                        (Some(own), None)
                     }
-                    (Kind::Answer, Some(number), _) => askers.get(&number).cloned(),
-                    _ => None,
+                    (Kind::Answer, Some(number), _) => askers.get(&number).cloned().unzip(),
+                    _ => (None, None),
                 };
                 let declared = (event.beat, event.speaker.clone());
                 let hidden = match event.kind {
                     Kind::Hidden => {
-                        hidden_parts.insert(declared.clone(), event.text.clone());
+                        let attempt = attempts.entry(declared.clone()).or_default();
+                        attempt.hidden = Some(event.text.clone());
                         None
                     }
-                    Kind::Withdrawal => hidden_parts.get(&declared).cloned(),
+                    Kind::Withdrawal => attempts
+                        .get(&declared)
+                        .and_then(|attempt| attempt.hidden.clone()),
                     _ => None,
                 };
                 let saw_it_begin = match event.kind {
-                    Kind::Attempt if seat == GM => {
-                        attempts.insert(declared, event.audience.clone());
+                    Kind::Attempt => {
+                        attempts.entry(declared).or_default().visible =
+                            Some((event.place.clone(), event.audience.clone()));
                         Vec::new()
                     }
                     Kind::Withdrawal if seat == GM => attempts
                         .get(&declared)
+                        .and_then(|attempt| attempt.visible.as_ref())
                         .into_iter()
-                        .flatten()
+                        .flat_map(|(_, saw_it)| saw_it)
                         .filter(|member| !event.audience.contains(member))
                         .map(|member| self.name(member).to_owned())
                         .collect(),
@@ -1131,24 +1219,22 @@ impl Play {
                     Kind::Roll => called.and_then(|called| checks.get(&called)).cloned(),
                     _ => None,
                 };
-                if event.kind == Kind::Attempt {
-                    began.insert((event.beat, event.speaker.clone()), event.place.clone());
-                }
                 // What the GM tells in an outcome says whose attempt it follows to its player,
                 // and to whoever saw it begin where it is told.
                 let resolves = event.resolves.as_deref().filter(|by| {
-                    let passage = matches!(event.kind, Kind::Narration | Kind::Speech);
-                    let there = || began.get(&(event.beat, event.resolves.clone()));
+                    let passage = event.kind.passage();
+                    let there = || {
+                        let attempt = attempts.get(&(event.beat, event.resolves.clone()));
+                        attempt.and_then(|attempt| attempt.visible.as_ref())
+                    };
                     !passage
                         || seat == GM
                         || seat == *by
-                        || there().is_some_and(|began| {
+                        || there().is_some_and(|(began, _)| {
                             Places::told_where_it_began(self.scene, began.as_deref(), &event)
                         })
                 });
                 let resolves = resolves.map(|seat| self.name(seat).to_owned());
-                let opened = event.beat.filter(|_| event.kind == Kind::Opening);
-                let opened = opened.map(|beat| Places::as_opened(&went, beat));
                 let (place, places) = match opened {
                     Some(opened) if seat == GM => (None, opened.each(self.scene)),
                     Some(opened) => (opened.of(seat).map(str::to_owned), Vec::new()),
@@ -1162,15 +1248,18 @@ impl Play {
                     beat: event.beat,
                     resolves,
                     asker,
+                    question,
                     reply: event.reply,
                     check,
                     hidden,
                     saw_it_begin,
                     seen_by,
                     place,
+                    unchanged,
                     places,
                     heard_from: event.heard_from,
                     noticed_with,
+                    not_noticed_by_all,
                     unnoticed_by,
                     missed_by,
                     unheard,
@@ -2938,13 +3027,16 @@ impl Table {
     }
 }
 
-/// An entry a seat received. For a passage told to its PC by name, whom it is marked as
-/// noticed with ([`Places::noticed_with`]), and for an attempt the GM is told, who there is not
-/// shown it ([`Places::missed_by`]).
+/// An entry a seat received. For a passage told to its PC by name, how it is marked
+/// ([`Places::noticed`]); for an attempt the GM is told, who there is not shown it
+/// ([`Places::missed_by`]); and for where a beat opens, where everyone is as it does, and
+/// whether that is nothing new to the seat's PC.
 struct Received {
     event: Event,
-    noticed_with: Option<Vec<String>>,
+    noticed: Option<Noticed>,
     missed_by: Vec<String>,
+    opened: Option<Places>,
+    unchanged: bool,
 }
 
 /// Have each mark of an outcome in `history` stand right before the first passage that is

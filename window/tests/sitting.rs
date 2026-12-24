@@ -2516,7 +2516,15 @@ fn the_whole_scene_is_written_for_the_owner_once_it_has_ended_while_the_window_i
     told = holding(&mid.machine, "transcript.md");
     assert!(told.is_empty(), "{told:?}");
     let now = mid.window.settled();
-    assert!(!now.to_string().contains("transcript"), "{now:#}");
+    let notice = &now["observation"]["notice"];
+    assert_eq!(notice["title"], "The scene has ended", "{now:#}");
+    assert!(!notice.to_string().contains("transcript"), "{notice:#}");
+    let panel = panel_texts(&now);
+    assert!(!panel.is_empty(), "{now:#}");
+    assert!(
+        !panel.iter().any(|text| text.contains("transcript")),
+        "{panel:?}"
+    );
 
     assert_eq!(mid.window.presses("close-window")["status"], "exited");
     let shown = mid.sitting.ends();
@@ -4556,9 +4564,8 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     let places: Vec<&Value> = rules.map(|rule| &rule["place"]).collect();
     assert_eq!(places, [&Value::Null, &Value::Null, &json!("In the yard")]);
     let quiet = |response: &Value| {
-        response["observation"]["stream"]
-            .to_string()
-            .contains("quiet")
+        let mut stream = response["observation"]["stream"].as_array().unwrap().iter();
+        stream.any(|item| !item["quiet"].is_null())
     };
     assert!(!quiet(&opened), "{shown:#}");
     // The notes stay once the scene goes on in places.

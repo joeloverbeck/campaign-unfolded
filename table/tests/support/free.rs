@@ -162,6 +162,20 @@ pub fn told_in(place: &str, mut passage: Value) -> Value {
     passage
 }
 
+/// Two places of the scenes that part the party.
+pub const LANDING: &str = "At the landing";
+pub const IN_THE_MILL: &str = "In the mill";
+
+/// The GM tells whoever is at the landing `words`.
+pub fn landing(words: &str) -> Value {
+    told_in(LANDING, narration(words))
+}
+
+/// The GM tells whoever is in the mill `words`.
+pub fn mill(words: &str) -> Value {
+    told_in(IN_THE_MILL, narration(words))
+}
+
 /// `passage`, for the PCs `readers` alone, by first name.
 pub fn told_to(readers: &[&str], mut passage: Value) -> Value {
     passage["to"] = json!(readers);

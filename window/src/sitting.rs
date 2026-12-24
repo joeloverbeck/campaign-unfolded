@@ -1,15 +1,17 @@
 //! The sitting panel, as the selected direction, F, draws it (`art/rounds/02-journal`): at
 //! the upper right, beside the conversation, what the sitting needs of the owner, over the
 //! window's own settings. In a sitting `campaign` started, it holds "Leave for now", which
-//! closes the window as closing it does, and the sitting with it. It holds "End the scene", which asks once more in its place with
-//! "Go on playing" as the choice that stands out, and the text size and the theme, which
-//! left the rail. Once the scene has ended, or a failed inspection has stopped the sitting,
-//! it offers "Close the window", and the window stays open to read. Only the owner's window may ask the table to end the scene.
+//! closes the window as closing it does, and the sitting with it. It holds "End the scene",
+//! which asks once more in its place with "Go on playing" as the choice that stands out, and
+//! the text size and the theme, which left the rail. Once the scene has ended, or a failed
+//! inspection has stopped the sitting, it offers "Close the window", and the window stays open
+//! to read. Only the owner's window may ask the table to end the scene.
 //!
 //! In a sitting, the panel names a seat only while it is not at the table, wherever its
-//! character is, above everything else: one still arriving, which the owner may read and write meanwhile; one
-//! whose seat is empty, with "Bring back"; one on its way back, whose control takes no
-//! second press; and one that could not be brought back, whose reason is the terminal's.
+//! character is, above everything else: one still arriving, which the owner may read and write
+//! meanwhile; one whose seat is empty, with "Bring back"; one on its way back, whose control
+//! takes no second press; and one that could not be brought back, whose reason is the
+//! terminal's.
 //! With everyone at the table it names none. An empty seat's notice has its card's dashed
 //! outline in the seat's colour, as F draws it. Folded, the panel's button in the rail is
 //! marked while a seat is missing.

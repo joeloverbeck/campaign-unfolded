@@ -4,7 +4,7 @@ use crate::admission::Client;
 use crate::beats::{Attempt, Beat, Began, Clarification, Question, Reply, Said, Stage, Standing};
 use crate::bridge::Role;
 use crate::check::{Check, Difficulty};
-use crate::places::{Places, Went};
+use crate::places::Places;
 use crate::scene::{GM, Pc, Scene};
 use crate::table::Kind;
 use rusqlite::backup::{Backup, StepResult};
@@ -440,32 +440,6 @@ impl Store {
             });
         }
         Ok(questions)
-    }
-
-    /// Every time a PC went to a place, in order.
-    pub fn went(&self) -> Result<Vec<Went>, StoreError> {
-        let mut statement = self.connection.prepare(
-            "SELECT speaker, place, beat, resolves IS NULL FROM events
-             WHERE kind = ?1 ORDER BY seq",
-        )?;
-        let rows = statement.query_map([Kind::Goes.name()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get(1)?,
-                row.get::<_, i64>(2)?,
-                row.get(3)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (seat, place, beat, as_it_opened) = row?;
-            Ok(Went {
-                seat: self.seat(&seat)?.id,
-                place,
-                beat: beat.unsigned_abs(),
-                as_it_opened,
-            })
-        })
-        .collect()
     }
 
     /// Where each attempt in beat `beat` that has a visible part began and who saw it begin, by

@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use support::QUIT_AGAIN;
 use support::free::{
-    YARD, acts, args, goes, hides, narration, notices, opening, outcome, seated, told_in, told_to,
-    unnoticed, waits,
+    IN_THE_MILL as MILL, LANDING, YARD, acts, args, goes, hides, landing, narration, notices,
+    opening, outcome, seated, told_in, told_to, unnoticed, waits,
 };
 use support::play::{Agent, Owner};
 
@@ -305,8 +305,6 @@ fn two_scenes_that_differ_only_in_what_passes_between_one_player_and_the_gm_are_
     same_to_both("What the GM asked before a withdrawal", &asked, &checked);
 }
 
-const MILL: &str = "In the mill";
-
 /// Whose seats are compared, all in the mill, and who else there is, all at the landing.
 struct Party {
     compared: &'static [&'static str],
@@ -346,12 +344,6 @@ struct Elsewhere {
     /// Words the GM's view holds, and the plain scene's does not.
     shows: Vec<&'static str>,
 }
-
-fn landing(words: &str) -> Value {
-    told_in(LANDING, narration(words))
-}
-
-const LANDING: &str = "At the landing";
 
 fn say(seat: &'static str, say: Value) -> Step {
     let mut say = say;
@@ -1250,17 +1242,21 @@ fn a_companion_who_slipped_away_is_the_same_to_whom_they_left_as_one_who_stayed_
 #[test]
 fn a_character_in_hiding_is_shown_nothing_of_who_has_noticed_them() {
     let everyone = ["Ilse", "Garrow", "Maren"];
-    // Maren hides from both, or comes into the yard unnoticed by both.
+    // Maren hides from both, or comes into the yard in secret.
+    let comes = |from: &[&str]| {
+        vec![
+            goes(&everyone, YARD),
+            goes(&["Maren"], MILL),
+            goes(&["Maren"], YARD),
+            hides(&["Maren"], from),
+        ]
+    };
     let ways = [
         vec![
             goes(&everyone, YARD),
             hides(&["Maren"], &["Ilse", "Garrow"]),
         ],
-        vec![
-            goes(&everyone, YARD),
-            goes(&["Maren"], MILL),
-            unnoticed(&["Ilse", "Garrow"], goes(&["Maren"], YARD)),
-        ],
+        comes(&["Ilse", "Garrow"]),
     ];
     let played = |way: &[Value], noticed: Option<&[&str]>| {
         let (_dir, store) = store();
@@ -1319,11 +1315,76 @@ fn a_character_in_hiding_is_shown_nothing_of_who_has_noticed_them() {
             .filter(|it| it["text"] == "The strap gives.")
             .collect();
         assert_eq!(told.len(), 2);
-        assert!(
-            told.iter().all(|it| it["noticed_with"] == json!([])),
-            "{told:?}"
-        );
+        for told in told {
+            assert_eq!(told["noticed_with"], Value::Null, "{told}");
+            assert_eq!(told["not_noticed_by_all"], true, "{told}");
+        }
+        assert_eq!(last["view"]["beat"]["in_secret"], true, "{last}");
     }
+    // Whom the GM says that she does not hide from notices her at once.
+    let (hidden, _) = played(&ways[1], None);
+    for from in [&["Garrow"][..], &["Ilse"], &[]] {
+        let (noticed, ilse) = played(&comes(from), None);
+        assert_eq!(ilse.contains("Maren"), !from.contains(&"Ilse"), "{ilse}");
+        same(&format!("Hidden from {from:?}"), &noticed, &hidden);
+    }
+}
+
+#[test]
+fn a_character_who_comes_openly_is_shown_nothing_of_somebody_who_did_not_notice() {
+    let everyone = ["Ilse", "Garrow", "Maren"];
+    let played = |missed_by: &[&str]| {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        let mut watched = Watched::new("maren");
+        watched.waits(&mut scene);
+        let comes = goes(&["Maren"], YARD);
+        let comes = match missed_by {
+            [] => comes,
+            by => unnoticed(by, comes),
+        };
+        let opens = [
+            goes(&everyone, YARD),
+            goes(&["Maren"], MILL),
+            comes,
+            told_to(&everyone, narration("Rain.")),
+        ];
+        scene.opens_with(1, &opens);
+        watched.notes(&mut scene, "the beat opens", 1);
+        let gm = scene.view("gm")["beat"].clone();
+        assert_eq!(gm["hidden"], Value::Null, "She came openly: {gm}");
+        let whisper = json!({"beat": 1, "words": "Hush.", "to": "Garrow",
+            "attempt": "Reach for the axe."});
+        watched.does(&mut scene, "say", whisper);
+        for seat in ["ilse", "garrow"] {
+            scene.does(seat, "say", json!({"beat": 1, "pass": true}));
+            watched.notes(&mut scene, "another's say", 1);
+        }
+        let told = |readers: &[&str]| told_to(readers, narration("The strap gives."));
+        let told = [told(&["Maren", "Garrow"]), told(&["Maren"])];
+        scene.does("gm", "resolve", outcome(1, "Maren", &told));
+        watched.notes(&mut scene, "what follows it", 1);
+        scene.opens_with(2, &[]);
+        watched.notes(&mut scene, "beat 2 opens", 2);
+        (watched, gm["mistaken"].clone())
+    };
+    let (seen, mistaken) = played(&[]);
+    assert_eq!(mistaken, Value::Null);
+    for by in [&["Ilse"][..], &["Ilse", "Garrow"]] {
+        let (missed, mistaken) = played(by);
+        // The GM is told who does not know that she is there.
+        let mistaken = mistaken.as_array().unwrap().len();
+        assert_eq!(mistaken, by.len(), "Missed by {by:?}");
+        same(&format!("Missed by {by:?}"), &missed, &seen);
+    }
+    let mut given = seen.given.iter();
+    let (_, said) = given.find(|(at, _)| at.contains("'s say ")).unwrap();
+    assert_eq!(
+        said["text"],
+        "Said in beat 1. Your whisper was heard by Garrow Teague and the GM. Ilse Varrow can see \
+         that the two of you whisper, and cannot hear the words. Your attempt is seen by Ilse \
+         Varrow, Garrow Teague and the GM."
+    );
 }
 
 /// Everything Maren's session was answered, in order: what it called, and the whole answer.
@@ -1516,6 +1577,10 @@ fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_th
         "A flint.",
         "It burns.",
     ];
+    let holds = |view: &Value, words: &str| {
+        let mut history = view["history"].as_array().unwrap().iter();
+        history.any(|entry| entry["text"].as_str().unwrap().contains(words))
+    };
     let mut stages = 0;
     let mut check = |scene: &mut Option<Scene>, at: &str| {
         for (seat, elsewhere) in [
@@ -1526,11 +1591,10 @@ fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_th
             let table = scene.as_mut().unwrap();
             let before = table.view(seat);
             for words in elsewhere {
-                assert!(
-                    !before.to_string().contains(words),
-                    "{at}, {seat}: {words:?}"
-                );
+                let told = holds(&before, words);
+                assert!(!told, "{at}, {seat}: {words:?} in {before}");
             }
+            assert_eq!(before["beat"]["attempts"], Value::Null, "{at}, {seat}");
             table.hands_over(seat);
             assert_eq!(table.view(seat), before, "{at}: {seat}'s new controller");
             *scene = None;
@@ -1639,6 +1703,11 @@ fn at_each_stage_of_a_divided_beat_a_restart_and_a_new_controller_show_a_seat_th
         check(&mut scene, at);
     }
     assert_eq!(stages, count);
+    // The same reading finds each of them in the GM's history.
+    let gm = scene.unwrap().view("gm");
+    for words in landed.iter().chain(&milled) {
+        assert!(holds(&gm, words), "{words:?} in {gm}");
+    }
 }
 
 /// Where the beat stands while `watched`'s own say is had and nothing reaches them.

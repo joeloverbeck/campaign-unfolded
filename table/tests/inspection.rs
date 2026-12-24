@@ -379,8 +379,8 @@ const LAMP: &str = "A lamp swings on its hook above the grain sacks.";
 /// What Garrow and Maren each say, neither hearing the other.
 const RAIN: &str = "We wait here until the rain has stopped, all of us.";
 /// What the table tells every player of an open beat.
-const OPEN: &str = "Beat 1 is open: each PC present has one say, their words if any and then an \
-                    attempt or a pass.";
+const OPEN: &str = "Beat 1 is open: each PC has one say, wherever they are, their words if any \
+                    and then an attempt or a pass.";
 /// What every player's instructions say.
 const MEET: &str = "When characters who were apart meet again, nobody is brought up to date.";
 /// What the scene gives Garrow alone to know, and the GM tells Maren.
