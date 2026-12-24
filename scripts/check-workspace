@@ -117,7 +117,7 @@ scripts/test-tmp-room
 
 # The searches of the tests' sources: walks that skip what they cannot list, waits that
 # ignore their response, client checks that use a support module they are not run for, and
-# lines of comment over 100 characters.
+# lines of comment over 100 characters there and in every other Rust source and script.
 scripts/check-tests
 
 step 'rustfmt and Clippy'

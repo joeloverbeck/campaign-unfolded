@@ -7,10 +7,12 @@
 #
 # usage: scripts/in-turn COMMAND [ARGUMENTS...]
 #
-# Run it in the background: it can wait for as long as the others build, and says for whom. A
-# time limit goes inside, as `scripts/in-turn timeout 900 cargo test …`, or it counts the wait
-# too. COMMAND takes this script's place, so its exit status and the signals sent to it are its
-# own. Inside a command that has the turn it runs its own at once. scripts/check-workspace,
+# Run it in the background: it can wait for as long as the others build, and says for whom.
+# A time limit goes inside, as `scripts/in-turn timeout 900 cargo test …`, or it counts the
+# wait too. COMMAND takes this script's place, so its exit status and the signals sent to it
+# are its own. Inside a command that has the turn it runs its own at once. What such a
+# command leaves running when it ends has no turn, so the holder must not wait for a build
+# of its own there: each would wait for the other. scripts/check-workspace,
 # scripts/check-clients, scripts/real-window and scripts/measure-check take their turn by
 # themselves: each starts itself again through this one, unless CAMPAIGN_TURN says that this
 # one started it.

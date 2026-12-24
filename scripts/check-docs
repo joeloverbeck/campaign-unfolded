@@ -8,9 +8,9 @@ cd "$(git rev-parse --show-toplevel)"
 mapfile -d '' -t pages < <(git ls-files -z --cached --others --exclude-standard -- \
     ':(top,glob)*.md' 'docs/*.md' 'art/*.md' ':(exclude)AGENTS.md' ':(exclude)docs/principles/')
 
-# A glossary entry uses the glossary's own words. It fails on a word or pair of words that an _Avoid_
-# line lists, alone or with a plural s, unless the word is part of a term's name, as "question" is.
-# A longer item on an _Avoid_ line is a remark and is not searched for.
+# A glossary entry uses the glossary's own words. It fails on a word or pair of words that an
+# _Avoid_ line lists, alone or with a plural s, unless the word is part of a term's name, as
+# "question" is. A longer item on an _Avoid_ line is a remark and is not searched for.
 # An entry also has one or two sentences, as the domain-modeling skill's GLOSSARY-FORMAT.md says. A
 # sentence ends where a full stop, question mark or exclamation mark comes before a capital letter.
 awk '
@@ -60,10 +60,10 @@ awk '
     END { end_entry(); exit bad }
 ' GLOSSARY.md GLOSSARY.md
 
-# A study opens from any checkout. An editor's project file can save absolute paths, so this fails on
-# the path of a home directory in any file or symlink under art/. It refuses unreadable files and
-# files over 32 MiB, and does not unpack a packed file such as a .figcraft study. A path that follows
-# a host or a folder name is left alone.
+# A study opens from any checkout. An editor's project file can save absolute paths, so this
+# fails on the path of a home directory in any file or symlink under art/. It refuses
+# unreadable files and files over 32 MiB, and does not unpack a packed file such as a .figcraft
+# study. A path that follows a host or a folder name is left alone.
 art_home_pattern='(^|[^A-Za-z0-9._-])/(home|Users)/[A-Za-z0-9._-]+/'
 art_max_bytes=$((32 * 1024 * 1024))
 matches_home_path() {

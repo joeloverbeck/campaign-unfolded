@@ -93,6 +93,7 @@ wrong() {
 }
 # Commit a change to the file $1.
 commit() {
+  mkdir -p "$(dirname "$checkout/$1")"
   echo '// A change.' >>"$checkout/$1"
   in_checkout git add "$1"
   in_checkout git -c user.name=test -c user.email=test@localhost commit -q -m "a change to $1"
@@ -141,7 +142,7 @@ recorded $client"
 
   # A change to a source needs a run of its own, and so do other versions or features of the
   # dependencies. The pass for the sources as they were is kept beside the new ones.
-  for source in table/src/admission.rs Cargo.lock Cargo.toml table/Cargo.toml; do
+  for source in table/src/admission.rs Cargo.lock Cargo.toml table/Cargo.toml window/Cargo.toml; do
     commit "$source"
     expect 0 scripts/check-clients "$client" --no-record
     expect_ran "installed $client ${pin[$client]}"
