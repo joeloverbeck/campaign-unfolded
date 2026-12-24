@@ -234,6 +234,15 @@ pub struct View {
     pub questions: Option<Questions>,
 }
 
+/// What a seat was told of an attempt as it was declared, for what it is told of it later.
+#[derive(Default)]
+struct Declared {
+    /// Its hidden part.
+    hidden: Option<String>,
+    /// Where its visible part began, and who was shown it.
+    visible: Option<(Option<String>, Vec<String>)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// The PC who spoke, the non-player character whose speech it is, or `None` for
@@ -1072,12 +1081,8 @@ impl Play {
         // Who asked each question the seat saw asked, and which of those it was, for the
         // answers it sees: a question and its answer reach the same seats.
         let mut askers: HashMap<u64, (u64, String)> = HashMap::new();
-        // Where each attempt the seat saw begin began.
-        let mut began: HashMap<(Option<u64>, Option<String>), Option<String>> = HashMap::new();
-        // The hidden part of each attempt the seat was told one of, for one withdrawn.
-        let mut hidden_parts: HashMap<(Option<u64>, Option<String>), String> = HashMap::new();
-        // Who received each attempt, for the GM to be told of one withdrawn.
-        let mut attempts: HashMap<(Option<u64>, Option<String>), Vec<String>> = HashMap::new();
+        // What the seat was told of each attempt, by its beat and the PC whose it is.
+        let mut attempts: HashMap<(Option<u64>, Option<String>), Declared> = HashMap::new();
         let mut history: Vec<Entry> = self
             .received(seat)?
             .into_iter()
@@ -1175,21 +1180,26 @@ impl Play {
                 let declared = (event.beat, event.speaker.clone());
                 let hidden = match event.kind {
                     Kind::Hidden => {
-                        hidden_parts.insert(declared.clone(), event.text.clone());
+                        let attempt = attempts.entry(declared.clone()).or_default();
+                        attempt.hidden = Some(event.text.clone());
                         None
                     }
-                    Kind::Withdrawal => hidden_parts.get(&declared).cloned(),
+                    Kind::Withdrawal => attempts
+                        .get(&declared)
+                        .and_then(|attempt| attempt.hidden.clone()),
                     _ => None,
                 };
                 let saw_it_begin = match event.kind {
-                    Kind::Attempt if seat == GM => {
-                        attempts.insert(declared, event.audience.clone());
+                    Kind::Attempt => {
+                        attempts.entry(declared).or_default().visible =
+                            Some((event.place.clone(), event.audience.clone()));
                         Vec::new()
                     }
                     Kind::Withdrawal if seat == GM => attempts
                         .get(&declared)
+                        .and_then(|attempt| attempt.visible.as_ref())
                         .into_iter()
-                        .flatten()
+                        .flat_map(|(_, saw_it)| saw_it)
                         .filter(|member| !event.audience.contains(member))
                         .map(|member| self.name(member).to_owned())
                         .collect(),
@@ -1209,18 +1219,18 @@ impl Play {
                     Kind::Roll => called.and_then(|called| checks.get(&called)).cloned(),
                     _ => None,
                 };
-                if event.kind == Kind::Attempt {
-                    began.insert((event.beat, event.speaker.clone()), event.place.clone());
-                }
                 // What the GM tells in an outcome says whose attempt it follows to its player,
                 // and to whoever saw it begin where it is told.
                 let resolves = event.resolves.as_deref().filter(|by| {
                     let passage = event.kind.passage();
-                    let there = || began.get(&(event.beat, event.resolves.clone()));
+                    let there = || {
+                        let attempt = attempts.get(&(event.beat, event.resolves.clone()));
+                        attempt.and_then(|attempt| attempt.visible.as_ref())
+                    };
                     !passage
                         || seat == GM
                         || seat == *by
-                        || there().is_some_and(|began| {
+                        || there().is_some_and(|(began, _)| {
                             Places::told_where_it_began(self.scene, began.as_deref(), &event)
                         })
                 });
