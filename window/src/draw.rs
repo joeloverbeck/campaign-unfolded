@@ -1026,7 +1026,7 @@ impl Drawing<'_> {
                         .get(index + 1)
                         .filter(|next| answers(next) && goes_on(next, index + 1));
                     let answer = answer.and_then(|next| match next {
-                        Item::Line(answer) => Some(answer),
+                        Item::Line(answer) => Some(answer.as_ref()),
                         Item::Beat { .. } => None,
                     });
                     let last = !items

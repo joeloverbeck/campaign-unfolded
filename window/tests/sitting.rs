@@ -4346,10 +4346,13 @@ fn kept_from_before(machine: &Machine, sql: &str) {
     std::fs::rename(before, own).unwrap();
 }
 
+/// A note that such a journal holds: its words, who said them, their kind, their beat, their place
+/// in Ilse's history and whom they were private with.
+type NotedBefore<'a> = (&'a str, &'a str, &'a str, u64, usize, Option<&'a [&'a str]>);
+
 /// The journal that the window of a table from before places kept beside `machine`'s store, as
-/// that window wrote it: Ilse's `notes`, each its words, who said them, their kind, their beat,
-/// their place in her history and whom they were private with.
-fn noted_before(machine: &Machine, notes: &[(&str, &str, &str, u64, usize, Option<&[&str]>)]) {
+/// that window wrote it, with Ilse's `notes`.
+fn noted_before(machine: &Machine, notes: &[NotedBefore]) {
     let notes: Vec<Value> = notes
         .iter()
         .map(|(text, speaker, kind, beat, entry, private)| {
@@ -4439,7 +4442,7 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
     );
     let knock = "Knock at the barred door.";
     let asked = "\u{201c}Who opened it?\u{201d}";
-    let old_notes: [(&str, &str, &str, u64, usize, Option<&[&str]>); 3] = [
+    let old_notes: [NotedBefore; 3] = [
         (knock, "Ilse Varrow", "attempt", 1, 5, None),
         (
             "Nobody answers her knock.",
@@ -4569,7 +4572,7 @@ fn a_table_from_before_places_opens_with_the_one_command_as_it_was_and_goes_on()
         include_str!("../../table/tests/from_before/ended.sql"),
     );
     let warns = "\u{201c}Mind the men up there!\u{201d}";
-    let old_notes: [(&str, &str, &str, u64, usize, Option<&[&str]>); 2] = [
+    let old_notes: [NotedBefore; 2] = [
         ("The dry side.", "Ilse Varrow", "clarified", 1, 13, None),
         (warns, "Odile Fenn", "speech", 1, 18, None),
     ];

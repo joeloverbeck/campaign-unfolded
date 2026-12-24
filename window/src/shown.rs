@@ -50,7 +50,7 @@ pub enum Item {
         /// Whether it opened with nothing new for them, which [`QUIET`] says under the rule.
         quiet: bool,
     },
-    Line(Line),
+    Line(Box<Line>),
 }
 
 /// An entry: who, what kind of thing in words, and what was said.
@@ -553,7 +553,12 @@ impl Shown {
                         quiet: opens_quietly(&view.pc, &view.history, index),
                     }
                 }
-                _ => Item::Line(self.line(&pcs, &view.history, index, place.is_some())),
+                _ => Item::Line(Box::new(self.line(
+                    &pcs,
+                    &view.history,
+                    index,
+                    place.is_some(),
+                ))),
             })
             .collect()
     }
