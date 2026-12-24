@@ -214,6 +214,8 @@ The GM says when a character does not notice somebody who hides, comes or slips 
 
 A detail that not everyone beside your character notices stands after `Only you notice this`, or names who else there does, and what carries from another place after `heard from` and where. What the GM tells of an outcome stands under `What follows NAME's attempt:`; a passage after an empty line there is no part of it.
 
+In the window, a broken outline stands around what does not reach everyone there: a detail that only you notice or that only some do, a whisper to you, the hidden part of your attempt, and what passes between you and the GM. A mark of waves stands before what carries from another place. A line across the conversation parts an outcome from a passage that is no part of it. Your journal labels each of these the same way when you keep it.
+
 A table from before places opens as it was: everyone is together in no named place until the GM opens the next beat, which says where each character is.
 
 ### Read the whole scene once it has ended
