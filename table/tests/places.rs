@@ -18,7 +18,8 @@ const MILL: &str = "In the mill";
 const EVERYONE: [&str; 3] = ["Ilse", "Garrow", "Maren"];
 
 /// The history of `view` as this test writes it: who, what kind and the words, then whom it
-/// is shown as being for, whose attempt it is shown to follow, and the place it names.
+/// is shown as being for, whose attempt it is shown to follow, the place it names, and who the
+/// GM is told sees two whisper.
 fn told(view: &Value) -> Vec<String> {
     let history = view["history"].as_array().unwrap();
     let entry = |entry: &Value| {
@@ -43,6 +44,9 @@ fn told(view: &Value) -> Vec<String> {
                 .collect();
             told += &format!(" @ {} {}", there["place"].as_str().unwrap(), pcs.join(", "));
         }
+        for seen_by in entry["seen_by"].as_array().into_iter().flatten() {
+            told += &format!(" seen by {}", seen_by.as_str().unwrap());
+        }
         told
     };
     history.iter().map(entry).collect()
@@ -64,7 +68,8 @@ fn resolves(scene: &mut Scene, beat: u64, pc: &str, parts: &[Value]) {
 /// at the landing, and Maren walks off to the mill. In beat 2 she is there alone, and Garrow
 /// follows her as beat 3 opens, of which nobody is told anything but that it opens. Maren comes
 /// back as Ilse's attempt is resolved, and sees what became of it but not what it was; in beat
-/// 4 she sees another begin, of which Ilse alone is told the end.
+/// 4 she sees another begin, of which Ilse alone is told the end. Garrow whispers to Maren with
+/// Ilse beside them in beat 1, and Ilse to him in beat 2, once Maren has gone.
 fn together_and_apart(scene: &mut Scene) {
     scene.opens_with(
         1,
@@ -193,6 +198,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "Odile Fenn speech: Mind the ropes.",
         "Ilse Varrow words: Hold it steady.",
         "Ilse Varrow attempt: Untie the raft.",
+        "Garrow Teague whispering:  > Maren Esk",
         "Maren Esk words: Leave it.",
         "Maren Esk attempt: Walk up to the mill.",
         "- clarification: By hand? > you of Ilse Varrow",
@@ -206,7 +212,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: The rain closes behind her. of Maren Esk",
         "- opening:  @ At the landing",
         "- narration: The raft drifts.",
-        "Ilse Varrow words: She is slow. > Garrow Teague",
+        "Ilse Varrow whisper: She is slow. > Garrow Teague",
         "Ilse Varrow pass:  > the GM",
         "Garrow Teague words: I'll swim.",
         "Garrow Teague attempt: Swim to the raft.",
@@ -227,7 +233,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "Odile Fenn speech: Mind the ropes.",
         "Ilse Varrow words: Hold it steady.",
         "Ilse Varrow attempt: Untie the raft.",
-        "Garrow Teague words: She drinks. > Maren Esk",
+        "Garrow Teague whisper: She drinks. > Maren Esk",
         "Garrow Teague pass:  > the GM",
         "Maren Esk words: Leave it.",
         "Maren Esk attempt: Walk up to the mill.",
@@ -240,7 +246,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: The rain closes behind her. of Maren Esk",
         "- opening:  @ At the landing",
         "- narration: The raft drifts.",
-        "Ilse Varrow words: She is slow. > you",
+        "Ilse Varrow whisper: She is slow. > you",
         "Garrow Teague words: I'll swim.",
         "Garrow Teague attempt: Swim to the raft.",
         "- narration: A light wakes in the mill.",
@@ -259,7 +265,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: The mule's eye is dull.",
         "Ilse Varrow words: Hold it steady.",
         "Ilse Varrow attempt: Untie the raft.",
-        "Garrow Teague words: She drinks. > you",
+        "Garrow Teague whisper: She drinks. > you",
         "Maren Esk question: Is it sick? > the GM",
         "- answer: It is tired. > you",
         "Maren Esk words: Leave it.",
@@ -292,7 +298,8 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: The mule's eye is dull. > Maren Esk",
         "Ilse Varrow words: Hold it steady. @ At the landing",
         "Ilse Varrow attempt: Untie the raft. @ At the landing",
-        "Garrow Teague words: She drinks. > Maren Esk",
+        "Garrow Teague whisper: She drinks. > Maren Esk @ At the landing",
+        "Garrow Teague whispering:  > Maren Esk @ At the landing seen by Ilse Varrow",
         "Garrow Teague pass:  > you",
         "Maren Esk question: Is it sick? > you",
         "- answer: It is tired. > Maren Esk",
@@ -314,7 +321,7 @@ fn each_seat_is_told_what_reaches_its_character_together_and_apart_and_nothing_e
         "- narration: The raft drifts. @ At the landing",
         "Maren Esk words: Anyone? @ In the mill",
         "Maren Esk attempt: Light a lamp. @ In the mill",
-        "Ilse Varrow words: She is slow. > Garrow Teague",
+        "Ilse Varrow whisper: She is slow. > Garrow Teague @ At the landing",
         "Ilse Varrow pass:  > you",
         "Garrow Teague words: I'll swim. @ At the landing",
         "Garrow Teague attempt: Swim to the raft. @ At the landing",
@@ -379,7 +386,8 @@ fn the_owners_report_shows_who_is_where_and_which_place_each_thing_was_told_said
          Maren Esk.",
         "    To Maren Esk alone: The mule's eye is dull.",
         "    [At the landing] Ilse Varrow attempts: Untie the raft.",
-        "    Garrow Teague, privately to Maren Esk: \"She drinks.\"",
+        "    [At the landing] Garrow Teague whispers to Maren Esk: \"She drinks.\"",
+        "    [At the landing] Ilse Varrow can see that Garrow Teague whispers to Maren Esk.",
         "    [At the landing] Maren walks up the path.",
         "    Maren Esk goes to \"In the mill\".",
         "    [In the mill] The mill is dark.",
@@ -578,14 +586,79 @@ fn what_a_player_is_answered_names_only_those_it_reached() {
     );
     assert_eq!(
         elsewhere["reason"],
-        "Maren Esk is elsewhere. You say words privately only to a companion who is with you, \
-         and with you: Ilse Varrow."
+        "Maren Esk is elsewhere. You whisper only to a companion who is with you, and with you: \
+         Ilse Varrow."
     );
     assert_eq!(
         garrow,
-        "Said in beat 1. Your words were heard privately by Ilse Varrow and the GM. Only the \
-         GM is told that you pass."
+        "Said in beat 1. Your whisper was heard by Ilse Varrow and the GM. Only the GM is told \
+         that you pass."
     );
+}
+
+#[test]
+fn a_whisper_reaches_one_companion_there_and_the_others_there_see_it_without_the_words() {
+    let (_dir, store) = store();
+    let mut scene = Scene::new(&store, SUCCEEDS);
+    scene.opens_with(1, &[goes(&EVERYONE, LANDING), landing("Rain.")]);
+    let whisper = json!({"beat": 1, "words": "Now.", "to": "maren", "attempt": "Grin."});
+    let garrow = scene.does("garrow", "say", whisper);
+    assert_eq!(
+        garrow,
+        "Said in beat 1. Your whisper was heard by Maren Esk and the GM. Ilse Varrow can see \
+         that the two of you whisper, and cannot hear the words. Your attempt is seen by Ilse \
+         Varrow, Maren Esk and the GM."
+    );
+    // A say names one companion at most, says something to them, and ends with an attempt or
+    // a pass.
+    for (say, says) in [
+        (
+            json!({"words": "Now.", "to": "Garrow"}),
+            "A say ends with an attempt or a pass",
+        ),
+        (
+            json!({"words": "Now.", "to": "Garrow", "attempt": "Nod.", "pass": true}),
+            "not both",
+        ),
+        (
+            json!({"to": "Garrow", "pass": true}),
+            "There are no words to whisper to Garrow.",
+        ),
+        (
+            json!({"words": "Now.", "to": "Garrow and Maren", "pass": true}),
+            "Name one of your companions: Garrow Teague or Maren Esk.",
+        ),
+    ] {
+        let mut say = say;
+        say["beat"] = json!(1);
+        let refused = scene.asks("ilse", "say", say);
+        assert_eq!(refused["status"], "refused", "{refused}");
+        let reason = refused["reason"].as_str().unwrap();
+        assert!(reason.contains(says), "{says:?} in: {reason}");
+    }
+}
+
+#[test]
+fn a_whisper_to_a_companion_elsewhere_is_refused_in_the_same_words_wherever_they_are() {
+    let refused = |place: &str| {
+        let (_dir, store) = store();
+        let mut scene = Scene::new(&store, SUCCEEDS);
+        let opens = [
+            goes(&["Ilse", "Garrow"], LANDING),
+            goes(&["Maren"], place),
+            landing("Rain."),
+            told_in(place, narration("Dust.")),
+        ];
+        scene.opens_with(1, &opens);
+        let before = SEATS.map(|seat| scene.view(seat));
+        let whisper = json!({"beat": 1, "words": "Now.", "to": "Maren", "pass": true});
+        let garrow = scene.asks("garrow", "say", whisper);
+        assert_eq!(SEATS.map(|seat| scene.view(seat)), before, "{garrow}");
+        garrow
+    };
+    let near = refused(MILL);
+    assert_eq!(near["status"], "refused", "{near}");
+    assert_eq!(near, refused("At the far end of the landing"));
 }
 
 #[test]

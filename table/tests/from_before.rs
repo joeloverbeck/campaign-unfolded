@@ -122,9 +122,50 @@ fn a_scene_left_unfinished_before_places_goes_on_and_its_next_beat_says_where_ev
         json!({"beat": 2, "words": "Look out!", "to": "Maren", "attempt": "Brace the wheel."});
     let garrow = scene.does("garrow", "say", aloud);
     assert!(
-        garrow.contains("heard privately by Maren Esk and the GM."),
+        garrow.contains("Your whisper was heard by Maren Esk and the GM. Ilse Varrow can see"),
         "{garrow}"
     );
+    // It is a whisper now, also to a companion in no named place, and one recorded before
+    // keeps its label beside it.
+    let to_one = |scene: &mut Scene, seat: &str| -> Vec<Value> {
+        let view = scene.view(seat);
+        let history = view["history"].as_array().unwrap().iter();
+        let kinds = ["words", "whisper", "whispering"];
+        let to_one = history.filter(|entry| {
+            entry["to"].is_string() && kinds.contains(&entry["kind"].as_str().unwrap())
+        });
+        to_one
+            .map(|entry| json!([entry["kind"], entry["to"], entry["text"]]))
+            .collect()
+    };
+    let before = json!(["words", "Garrow Teague", "Trust none of them."]);
+    assert_eq!(
+        to_one(&mut scene, "gm"),
+        [
+            before.clone(),
+            json!(["whisper", "Maren Esk", "Look out!"]),
+            json!(["whispering", "Maren Esk", ""]),
+        ]
+    );
+    assert_eq!(
+        to_one(&mut scene, "maren"),
+        [before, json!(["whisper", "you", "Look out!"])]
+    );
+    assert_eq!(
+        to_one(&mut scene, "ilse"),
+        [json!(["whispering", "Maren Esk", ""])]
+    );
+    let report = sitting::report(&store, &FREE_PLAY, None).unwrap();
+    for line in [
+        "    Maren Esk, privately to Garrow Teague: \"Trust none of them.\"",
+        "    Garrow Teague whispers to Maren Esk: \"Look out!\"",
+        "    Ilse Varrow can see that Garrow Teague whispers to Maren Esk.",
+    ] {
+        assert!(
+            report.lines().any(|held| held == line),
+            "{line:?} in:\n{report}"
+        );
+    }
     assert!(
         garrow.contains("Your attempt is seen by Ilse Varrow, Maren Esk and the GM."),
         "{garrow}"
@@ -206,6 +247,7 @@ fn a_scene_left_unfinished_before_places_goes_on_and_its_next_beat_says_where_ev
         ilse,
         [
             &[
+                "whispering:  of -",
                 "attempt: Brace the wheel. of -",
                 "words: I see him. of -",
                 "pass:  of -"
@@ -220,7 +262,7 @@ fn a_scene_left_unfinished_before_places_goes_on_and_its_next_beat_says_where_ev
         [
             &[
                 "answer: Nobody you can see. of -",
-                "words: Look out! of -",
+                "whisper: Look out! of -",
                 "attempt: Brace the wheel. of -",
                 "words: I see him. of -"
             ][..],
@@ -238,7 +280,7 @@ fn a_scene_left_unfinished_before_places_goes_on_and_its_next_beat_says_where_ev
         maren,
         [
             &[
-                "words: Look out! of -",
+                "whisper: Look out! of -",
                 "attempt: Brace the wheel. of -",
                 "words: I see him. of -"
             ][..],

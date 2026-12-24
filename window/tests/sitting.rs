@@ -4895,7 +4895,7 @@ fn the_studies_moment(machine: &Machine, window: &Window) {
     );
     shows("Garrow Teague", "attempt");
     window.keeps("Odile Fenn", "speech");
-    window.keeps("Garrow Teague", "words");
+    window.keeps("Garrow Teague", "whisper");
     window.notes("Garrow told only me. Maren should hear it before anyone sleeps in that barn.");
     window.activated(ASK);
     window.types(

@@ -45,6 +45,9 @@ pub(crate) enum Told<'a> {
     Aloud(&'a str),
     /// A PC's words to one companion.
     Whisper { by: &'a str, to: &'a str },
+    /// The table marks that a PC whispers to a companion, with none of the words: it is for
+    /// whoever else is there.
+    Whispering { by: &'a str, to: &'a str },
     /// The visible part of what a PC attempts: what the companions there see them start to do.
     Attempt(&'a str),
     /// What a PC attempts while they believe that nobody is there: the GM alone is told it.
@@ -98,6 +101,7 @@ impl Places {
             Told::Passage(Readers::Named(pcs)) => pcs.contains(&pc),
             Told::Aloud(by) | Told::Attempt(by) => self.together(by, pc),
             Told::Whisper { by, to } => pc == by || (pc == to && self.together(by, to)),
+            Told::Whispering { by, to } => pc != by && pc != to && self.together(by, pc),
             Told::Alone(player) | Told::Between(player) => pc == player,
             Told::Outcome { by, saw, reached } => {
                 pc == by || (holds(saw, pc) && holds(reached, pc))
@@ -111,14 +115,17 @@ impl Places {
             .collect()
     }
 
-    /// The place the entry `told` belongs to, when it is for whoever is there: none for what
-    /// goes to particular seats wherever they are.
+    /// The place the entry `told` belongs to, when it is for whoever is there or whispered to
+    /// somebody there: none for what goes to particular seats wherever they are.
     pub fn at(&self, told: Told) -> Option<String> {
         match told {
             Told::Passage(Readers::Place(place)) => Some(place.clone()),
-            Told::Aloud(by) | Told::Attempt(by) | Told::Alone(by) | Told::Goes(by) => {
-                self.of(by).map(str::to_owned)
-            }
+            Told::Aloud(by)
+            | Told::Attempt(by)
+            | Told::Alone(by)
+            | Told::Goes(by)
+            | Told::Whisper { by, .. }
+            | Told::Whispering { by, .. } => self.of(by).map(str::to_owned),
             _ => None,
         }
     }

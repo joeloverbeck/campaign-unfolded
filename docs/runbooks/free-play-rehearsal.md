@@ -292,7 +292,7 @@ for file in "$data/$table".*.seat; do
 done
 ```
 
-Every seat must pass, and there must be a line for each of the four. A report quotes what was said privately to its seat, so it can spoil the scene for the owner: tell them the seat and the kind of finding, never the words.
+Every seat must pass, and there must be a line for each of the four. A report quotes what was whispered to its seat, so it can spoil the scene for the owner: tell them the seat and the kind of finding, never the words.
 
 ### What woke each seat
 
