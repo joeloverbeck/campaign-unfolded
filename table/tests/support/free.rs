@@ -152,6 +152,12 @@ pub fn told_to(readers: &[&str], mut passage: Value) -> Value {
     passage
 }
 
+/// `passage`, heard or seen from another place, `from`.
+pub fn heard(from: &str, mut passage: Value) -> Value {
+    passage["from"] = json!(from);
+    passage
+}
+
 /// `parts` as the GM gives them, with each passage that does not say whom it is for told in
 /// the [`YARD`].
 fn read_in_the_yard(parts: &[Value]) -> Vec<Value> {
