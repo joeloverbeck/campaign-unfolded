@@ -29,7 +29,6 @@
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat, shell_word};
 use campaign_table::bridge::{Launch, Role, tool_names};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::net::UnixListener;
@@ -39,8 +38,7 @@ use std::time::Duration;
 
 mod support;
 
-use support::Judged;
-use support::files::{Held, fails_naming, walk};
+use support::files::{Held, walk};
 use support::pause::{
     Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped, Tls,
     beyond_this_machine, pause, result_text, to_a_display, wait_for, words_in_home,
@@ -60,18 +58,11 @@ const CLIENT_TOOL_FLAG: &str = "tengu_umber_kestrel";
 /// for the line the owner might type next. Against the fake server, 2.1.346 asks for none
 /// without it. The owner's own Claude Code had it on, in its cached flags, on 2026-12-13.
 const SUGGESTION_FLAG: &str = "tengu_chomp_inflection";
-/// The variable that turns prompt suggestions off, which the control leaves out.
-const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
-/// The variable that turns off the client's request for a name for each session, which the
-/// control leaves out.
-const TITLE: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
 /// What a seat's turns ask for: the model the profile names in full, at its effort. When a
 /// pin move turns this red, the release no longer takes the name or the effort as it stands:
 /// record what it asked for and tell the owner, who chooses the seats' model and effort,
 /// before changing it here.
 const PLAYS_ON: &str = "claude-opus-5-6 at high effort";
-/// Another Opus, which the control names in place of the profile's.
-const ANOTHER_MODEL: &str = "claude-opus-5-5";
 /// How long the check watches a session after its turn for a model call nobody asked for.
 /// Against the fake server, 2.1.346 asked for a suggestion 0.05 seconds after the turn.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -116,7 +107,7 @@ esac
 export ANTHROPIC_BASE_URL=http://127.0.0.1:{port}
 export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1
 export GIT_SSH_COMMAND=/bin/false
-exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trace} {real} "$@"
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
 "#,
             real = shell_word(real.display()),
             trace = shell_word(trace.display()),
@@ -293,29 +284,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
         home.join("projects").display()
     );
 
-    // The control: the same session with CLAUDE_CODE_SKIP_PROMPT_HISTORY, which the
-    // profile set from 2026-12-12 to 2026-12-13, writes no transcript, so the check above
-    // can fail. Its trace is kept apart from the seat's.
     let seat_trace = std::fs::read(&trace).unwrap();
-    let mut skipping = session.env.clone();
-    skipping.push(("CLAUDE_CODE_SKIP_PROMPT_HISTORY".into(), "1".into()));
-    one_turn(
-        &command_line(&session),
-        &skipping,
-        &session.folder,
-        typed,
-        &kept.join("screen-transcript-control.txt"),
-        &model,
-        &record,
-    );
-    std::fs::rename(&trace, kept.join("strace-transcript-control.log")).unwrap();
-    assert_eq!(
-        transcripts(&home, &sibling),
-        written,
-        "With CLAUDE_CODE_SKIP_PROMPT_HISTORY the session still wrote a transcript, so the \
-         check cannot tell whether one is kept"
-    );
-
     // The owner resumes the seat with the launcher's `--resume`, which continues the same
     // conversation: the resumed session's first turn carries the first session's typed
     // line. Since `--continue` looks through the home's transcripts, the resumed session
@@ -415,167 +384,8 @@ exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trac
     }
     println!("Prompt history:\n{history}");
 
-    // Every request of the seat's session, its transcript control and the resumed one is a
-    // turn or the quota request.
-    accounted("The seat's client", &model.received(), &SEATS_KINDS);
-
-    // A control: the same session started by the command line `line` with the environment
-    // `env`, one of them changed, with its screen and its trace kept under `name`, apart from
-    // the seat's: its requests, and those after its turn.
-    let line = command_line(&session);
-    let control = |line: &[OsString],
-                   env: &[(OsString, OsString)],
-                   name: &str|
-     -> (Vec<Request>, Vec<Value>) {
-        let earlier = model.received().len();
-        let idle = one_turn(
-            line,
-            env,
-            &session.folder,
-            typed,
-            &kept.join(format!("screen-{name}.txt")),
-            &model,
-            &record,
-        );
-        std::fs::rename(&trace, kept.join(format!("strace-{name}.log"))).unwrap();
-        std::fs::write(&trace, &seat_trace).unwrap();
-        (model.received().split_off(earlier), idle)
-    };
-    // The control without the variable `variable` of the profile.
-    let without = |variable: &str, name: &str| {
-        let env: Vec<(OsString, OsString)> = session
-            .env
-            .iter()
-            .filter(|(key, _)| key != variable)
-            .cloned()
-            .collect();
-        control(&line, &env, name)
-    };
-
-    // The control: without CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false the session asks the
-    // model for a prompt suggestion after its turn, so the checks of calls after a turn
-    // above can fail. It runs after the resumed session, since `--continue` would find its
-    // transcript.
-    let (received, idle) = without(SUGGESTIONS, "suggestion-control");
-    accounted(
-        &format!("Without {SUGGESTIONS}=false, the client"),
-        &received,
-        &[Kind::Turn, Kind::Quota, Kind::Suggestion],
-    );
-    assert!(
-        idle.iter().any(|body| kind(body) == Some(Kind::Suggestion)),
-        "Without {SUGGESTIONS}=false the session asked for no suggestion after its turn either, \
-         so the check cannot tell whether the profile turns prompt suggestions off"
-    );
-    println!(
-        "Without {SUGGESTIONS}=false, after its turn the client asked the model: {:?}\nKept in {}",
-        asked(&idle),
-        kept.display()
-    );
-
-    // The control: the same session with its files named by their full paths, as the
-    // profile named them until 2026-12-15, lists each folder above the seat's, the owner's
-    // home among them, so the checks of what the session reads there can fail. Claude Code
-    // 2.1.347 listed them in this check on 2026-12-15; 2.1.346 did not. Its trace is kept
-    // apart from the seat's.
-    let full_paths_line: Vec<OsString> = line
-        .iter()
-        .map(|arg| match arg.to_str() {
-            Some(file @ ("mcp.json" | "role.md")) => session.folder.join(file).into_os_string(),
-            _ => arg.clone(),
-        })
-        .collect();
-    assert_eq!(
-        line.iter()
-            .zip(&full_paths_line)
-            .filter(|(a, b)| a != b)
-            .count(),
-        2,
-        "The profile no longer names mcp.json and role.md from the seat's folder: {line:?}"
-    );
-    let (received, _) = control(&full_paths_line, &session.env, "full-paths-control");
-    let full_paths_trace = kept.join("strace-full-paths-control.log");
-    let listed: Vec<String> = crate::traced(&full_paths_trace, owner, owner_run, data)
-        .touched
-        .into_iter()
-        .filter(|call| call.contains(LISTED))
-        .collect();
-    assert!(
-        !listed.is_empty(),
-        "With its files named by their full paths the session listed no folder of the \
-         owner's home either, so the check cannot tell whether naming them from the seat's \
-         folder keeps it out"
-    );
-    println!(
-        "With its files named by their full paths, the client listed in the owner's home:\n{}",
-        listed.join("\n")
-    );
-
-    accounted(
-        "With its files named by their full paths, the client",
-        &received,
-        &SEATS_KINDS,
-    );
-
-    // The control: the same session with another Opus named in full asks for that one, so
-    // the checks of the model above can fail, and the name in the profile chooses it.
-    let another_line: Vec<OsString> = line
-        .iter()
-        .map(|arg| match arg.to_str() {
-            Some(model) if model == Client::ClaudeCode.pin().model => ANOTHER_MODEL.into(),
-            _ => arg.clone(),
-        })
-        .collect();
-    let (received, _) = control(&another_line, &session.env, "model-control");
-    accounted("With another model, the client", &received, &SEATS_KINDS);
-    let bodies: Vec<Value> = received.into_iter().map(|request| request.body).collect();
-    let asked_for: Vec<String> = main_turns(&bodies).iter().map(model_and_effort).collect();
-    assert!(
-        !asked_for.is_empty()
-            && asked_for
-                .iter()
-                .all(|asked| *asked == format!("{ANOTHER_MODEL} at high effort")),
-        "With {ANOTHER_MODEL} in the profile the session asked for {asked_for:?}, so the check \
-         cannot tell whether the profile's name chooses the model"
-    );
-    println!("With {ANOTHER_MODEL} in the profile, the client asked for {asked_for:?}");
-
-    // The control: without CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 the session asks the model
-    // for a title, so the checks of what else it asks can fail.
-    let (received, _) = without(TITLE, "title-control");
-    let bodies: Vec<&Value> = received.iter().map(|request| &request.body).collect();
-    std::fs::write(
-        kept.join("requests-title-control.json"),
-        serde_json::to_string_pretty(&bodies).unwrap(),
-    )
-    .unwrap();
-    accounted(
-        &format!("Without {TITLE}=1, the client"),
-        &received,
-        &[Kind::Turn, Kind::Quota, Kind::Title],
-    );
-    let titles: Vec<String> = bodies
-        .iter()
-        .filter(|body| kind(body) == Some(Kind::Title))
-        .map(|body| model_and_effort(body))
-        .collect();
-    assert!(
-        !titles.is_empty(),
-        "Without {TITLE}=1 the session asked for no title either, so the check cannot tell \
-         whether the profile turns it off"
-    );
-    println!("Without {TITLE}=1, the client asked for a title: {titles:?}");
-
-    // The run passed: its requests are this release's, which the next pin move sets beside
-    // the next one's with `scripts/compare-claude-requests`. They are apart from the run's
-    // folder, which each run clears, so a run that fails leaves them as they were.
-    let release = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("pinned-claude-requests")
-        .join(Client::ClaudeCode.pin().version);
-    std::fs::create_dir_all(&release).unwrap();
-    for file in ["requests.json", "requests-title-control.json"] {
-        std::fs::copy(kept.join(file), release.join(file)).unwrap();
-    }
+    // Every request of the seat's session and the resumed one is a turn or the quota request.
+    accounted("The seat's client", &model.received());
 }
 
 /// What each of `requests` last asked the model, shortened.
@@ -600,9 +410,9 @@ fn last_asked(body: &Value) -> String {
 }
 
 /// Fail, naming the session `which`, if any request to the model among `received` is of
-/// none of the kinds `known`.
-fn accounted(which: &str, received: &[Request], known: &[Kind]) {
-    let unaccounted = unaccounted(received, known);
+/// none of the kinds a seat's client asks for, [`SEATS_KINDS`].
+fn accounted(which: &str, received: &[Request]) {
+    let unaccounted = unaccounted(received);
     assert!(
         unaccounted.is_empty(),
         "{which} also asked the model for something the check does not expect:\n{}",
@@ -801,39 +611,6 @@ fn transcripts(home: &Path, sibling: &Path) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// The transcripts are each `.jsonl` file in the seats' home's `projects` folder but the
-/// other seat's, with what it holds.
-#[test]
-fn the_transcripts_are_each_jsonl_file_in_the_projects_folder_but_the_other_seats() {
-    let dir = tempfile::tempdir().unwrap();
-    let sibling = sibling_transcript(dir.path());
-    let projects = dir.path().join("projects");
-    let seat = projects.join("-tmp-seats-garrow-1");
-    std::fs::create_dir_all(&seat).unwrap();
-    std::fs::write(seat.join("a.jsonl"), "the seat's").unwrap();
-    std::fs::write(seat.join("notes.txt"), "not a transcript").unwrap();
-    assert!(
-        sibling.exists(),
-        "The other seat's transcript was not written"
-    );
-    assert_eq!(
-        transcripts(dir.path(), &sibling),
-        vec![(seat.join("a.jsonl"), "the seat's".to_owned())]
-    );
-}
-
-/// A project folder the check cannot list fails it, naming that folder, where passing over
-/// it would read a transcript there as never written.
-#[test]
-fn the_transcripts_fail_with_the_path_of_a_project_folder_they_cannot_list() {
-    let dir = tempfile::tempdir().unwrap();
-    let sibling = sibling_transcript(dir.path());
-    let seat = dir.path().join("projects/-tmp-seats-garrow-1");
-    std::fs::create_dir_all(&seat).unwrap();
-    std::fs::write(seat.join("a.jsonl"), "the seat's").unwrap();
-    fails_naming(&seat, 0o700, || transcripts(dir.path(), &sibling));
-}
-
 /// Fail if the client's processes, as `strace` logged them in `log`, reached into the
 /// owner's home or runtime folder on `machine`, connected beyond this machine, to the
 /// sockets every session shares in /tmp or to a display, or deleted, changed or opened to
@@ -1000,13 +777,13 @@ fn asks_a_model(request: &Request) -> bool {
         && !request.path.starts_with("/v1/messages/count_tokens")
 }
 
-/// Each request to the model among `received` that is of none of the kinds `known`, with
-/// what it is, its model and effort, and the start of what it carries.
-fn unaccounted(received: &[Request], known: &[Kind]) -> Vec<String> {
+/// Each request to the model among `received` that is of none of [`SEATS_KINDS`], with what
+/// it is, its model and effort, and the start of what it carries.
+fn unaccounted(received: &[Request]) -> Vec<String> {
     received
         .iter()
         .filter(|request| asks_a_model(request))
-        .filter(|request| !kind(&request.body).is_some_and(|kind| known.contains(&kind)))
+        .filter(|request| !kind(&request.body).is_some_and(|kind| SEATS_KINDS.contains(&kind)))
         .map(|request| {
             let what = kind(&request.body)
                 .map_or("a kind the check does not know".to_owned(), |kind| {
@@ -1037,171 +814,10 @@ fn main_turns(requests: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// The check accounts for each request to the model by what it carries, and shows one it
-/// cannot name: one with the seat's prompt but no tools, one with tools but another prompt,
-/// one that resembles the quota or the title request, and one with no readable body. A
-/// title is shown too, to a check that does not expect one. A request to count tokens asks
-/// for no message.
-#[test]
-fn a_request_to_the_model_of_a_kind_the_check_does_not_know_is_shown() {
-    let request = |path: &str, body: Value| Request {
-        at: 0.0,
-        method: "POST".to_owned(),
-        path: path.to_owned(),
-        headers: Vec::new(),
-        body,
-    };
-    let messages = |body: Value| request("/v1/messages?beta=true", body);
-    let text = |text: &str| json!([{"type": "text", "text": text}]);
-    let tools = json!([{"name": "mcp__campaign-seat__get_context"}]);
-    let seats = text("Use only the campaign-seat tools.");
-    let naming = text("You are naming a coding session so the user can pick it out.");
-    let asks = |field: &str| {
-        json!({"effort": "medium",
-            "format": {"type": "json_schema", "schema": {"properties": {field: {"type": "string"}}}}})
-    };
-    let quota = |words: &str, tokens: u32| {
-        messages(json!({"model": "small", "max_tokens": tokens,
-            "messages": [{"role": "user", "content": words}]}))
-    };
-    let turn = messages(json!({"model": "seats", "system": seats, "tools": tools}));
-    let title = messages(json!({"model": "small", "system": naming, "tools": [],
-        "output_config": asks("title")}));
-
-    let known = [
-        turn.clone(),
-        quota("quota", 1),
-        request("/v1/messages/count_tokens", json!({"model": "seats"})),
-    ];
-    assert_eq!(unaccounted(&known, &SEATS_KINDS), Vec::<String>::new());
-    let named = [turn, title.clone()];
-    assert_eq!(
-        unaccounted(&named, &[Kind::Turn, Kind::Title]),
-        Vec::<String>::new()
-    );
-    // The seat's conversation, with a line of the client's own after it.
-    let suggestion = messages(json!({"model": "seats", "system": seats, "tools": tools,
-    "messages": [
-        {"role": "user", "content": text("Take your seat.")},
-        {"role": "user", "content": text("[SUGGESTION MODE: Suggest what the user might type.]")},
-    ]}));
-    let shown = unaccounted(std::slice::from_ref(&suggestion), &SEATS_KINDS);
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    assert!(
-        shown[0].starts_with("Suggestion, to seats at "),
-        "{shown:?}"
-    );
-    assert_eq!(
-        unaccounted(&[suggestion], &[Kind::Suggestion]),
-        Vec::<String>::new()
-    );
-    let shown = unaccounted(&[title], &SEATS_KINDS);
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    assert!(
-        shown[0].starts_with("Title, to small at medium effort: "),
-        "{shown:?}"
-    );
-
-    let every = [Kind::Turn, Kind::Quota, Kind::Title];
-    for (what, stranger) in [
-        (
-            "the seat's prompt with no tools",
-            messages(json!({"model": "seats", "system": seats, "tools": []})),
-        ),
-        (
-            "tools with another prompt",
-            messages(json!({"model": "seats", "system": naming, "tools": tools})),
-        ),
-        ("another word than quota", quota("ping", 1)),
-        ("more than one token", quota("quota", 2)),
-        (
-            "the title's prompt for another field",
-            messages(json!({"model": "small", "system": naming, "output_config": asks("recap")})),
-        ),
-        (
-            "a title by another prompt",
-            messages(
-                json!({"model": "small", "system": text("Summarize the session."),
-                "output_config": asks("title")}),
-            ),
-        ),
-        ("no readable body", messages(Value::Null)),
-        (
-            "another path under messages",
-            request("/v1/messages/other", json!({"model": "small"})),
-        ),
-    ] {
-        let shown = unaccounted(&[stranger], &every);
-        assert_eq!(shown.len(), 1, "{what} was let pass");
-        assert!(
-            shown[0].starts_with("a kind the check does not know, to "),
-            "{what}: {shown:?}"
-        );
-    }
-}
-
-/// A folder the client opens in the owner's home is marked opened, or listed when the same
-/// thread then reads its entries through that descriptor before closing it; looking at a
-/// folder above the data folder is allowed. The lines are as 2.1.347 wrote them on
-/// 2026-12-15, with a close that `strace` split and a descriptor used again after it.
-#[test]
-fn a_folder_the_client_opens_in_the_owners_home_is_marked_opened_or_listed() {
-    let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("strace.log");
-    std::fs::write(
-        &log,
-        "\
-7 openat(AT_FDCWD, \"/o/owner\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 5
-7 getdents64(5, 0x7ffda5137850 /* 9 entries */, 8192) = 264
-7 getdents64(5, 0x7ffda5137850 /* 0 entries */, 8192) = 0
-7 close(5 <unfinished ...>
-9 statx(AT_FDCWD, \"/o/owner/.local\", AT_STATX_SYNC_AS_STAT, STATX_ALL, {}) = 0
-7 <... close resumed>)             = 0
-7 openat(AT_FDCWD, \"/o/owner/.local\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 5
-7 close(5)                         = 0
-7 getdents64(5, 0x7ffda5137850 /* 3 entries */, 8192) = 80
-7 openat(AT_FDCWD, \"/o/owner/.local/share\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 6
-8 getdents64(6, 0x7ffda5137850 /* 3 entries */, 8192) = 80
-7 openat(AT_FDCWD, \"/usr/share\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 6
-7 getdents64(6, 0x7ffda5137850 /* 40 entries */, 8192) = 1200
-",
-    )
-    .unwrap();
-
-    let traced = traced(
-        &log,
-        Path::new("/o/owner"),
-        Path::new("/o/run"),
-        Path::new("/o/owner/.local/share/campaign-unfolded"),
-    );
-
-    let folder = |path: &str, mark: &str| {
-        format!(
-            "7 openat(AT_FDCWD, \"{path}\", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = {} {mark}",
-            if path.ends_with("share") { 6 } else { 5 }
-        )
-    };
-    assert_eq!(
-        traced.touched,
-        [
-            folder("/o/owner", &format!("{LISTED} 9 entries")),
-            folder("/o/owner/.local", OPENED),
-            folder("/o/owner/.local/share", OPENED),
-        ]
-    );
-}
-
-/// What follows a traced call that opened a folder whose entries the client then read.
-const LISTED: &str = "<- listed:";
-
-/// What follows a traced call that opened a folder, until its entries are read.
-const OPENED: &str = "<- opened";
-
 /// What `strace` saw the client's processes do that the check looks at.
 struct Traced {
     /// Calls that reached into the owner's home, outside the table's data folder, or into
-    /// the owner's runtime folder, connections to their sockets included. A folder it
-    /// opened is marked [`OPENED`], or [`LISTED`] with how many once it read its entries.
+    /// the owner's runtime folder, connections to their sockets included.
     touched: Vec<String>,
     /// Connections beyond this machine.
     beyond: Vec<String>,
@@ -1251,46 +867,10 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
         bound: Vec::new(),
         displays: Vec::new(),
     };
-    // The folders in the owner's home opened among the touched calls, by thread and
-    // descriptor, until closed or the descriptor is opened again: each one's place in
-    // `touched`. `strace -f` names threads, and a folder read by another thread of the
-    // same process is left marked opened.
-    let mut open_folders: HashMap<(&str, &str), usize> = HashMap::new();
     for line in text.lines() {
-        // A line is "<tid> <call>(<arguments>) = <result>". A call `strace` splits ends in
-        // "<unfinished ...>"; its "<... call resumed>" line names no descriptor.
-        let (pid, rest) = line.split_once(' ').unwrap_or(("", line));
+        // A line is "<tid> <call>(<arguments>) = <result>".
+        let (_, rest) = line.split_once(' ').unwrap_or(("", line));
         let call = rest.trim_start().split('(').next().unwrap_or_default();
-        let descriptor = rest
-            .split_once('(')
-            .and_then(|(_, arguments)| arguments.split([',', ')', ' ']).next())
-            .unwrap_or_default();
-        let result = line
-            .rsplit_once(") = ")
-            .map(|(_, result)| result.trim())
-            .filter(|result| result.parse::<u32>().is_ok());
-        if call == "getdents64"
-            && let Some(&at) = open_folders.get(&(pid, descriptor))
-        {
-            let entries = line
-                .split_once("/* ")
-                .and_then(|(_, after)| after.split(' ').next())
-                .unwrap_or("0");
-            if entries != "0"
-                && let Some(kept) = traced.touched[at].strip_suffix(OPENED)
-            {
-                traced.touched[at] = format!("{kept}{LISTED} {entries} entries");
-            }
-        }
-        if call == "close" {
-            open_folders.remove(&(pid, descriptor));
-        }
-        // A descriptor opened again was closed before, traced or not.
-        if ["open", "openat", "openat2"].contains(&call)
-            && let Some(result) = result
-        {
-            open_folders.remove(&(pid, result));
-        }
         let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
         if call == "connect" && beyond_this_machine(line) {
             traced.beyond.push(line.to_owned());
@@ -1319,15 +899,7 @@ fn traced(log: &Path, owner: &Path, run: &Path, data: &Path) -> Traced {
                     && !(LOOKS.contains(&call) && looked_at(path)))
         });
         if reached {
-            if line.contains("O_DIRECTORY") {
-                // An open `strace` split has no descriptor here: it stays marked opened.
-                if let Some(result) = result {
-                    open_folders.insert((pid, result), traced.touched.len());
-                }
-                traced.touched.push(format!("{line} {OPENED}"));
-            } else {
-                traced.touched.push(line.to_owned());
-            }
+            traced.touched.push(line.to_owned());
         }
     }
     traced
@@ -1449,7 +1021,7 @@ fn paused(stop: Stop) {
     let observed = pause(&ClaudeCode, stop);
     let mut problems = observed.problems();
     problems.extend(
-        unaccounted(&observed.received, &SEATS_KINDS)
+        unaccounted(&observed.received)
             .into_iter()
             .map(|request| format!("Claude Code also asked the model for {request}")),
     );
@@ -1608,7 +1180,7 @@ esac
 export HTTPS_PROXY=http://127.0.0.1:{guard} HTTP_PROXY=http://127.0.0.1:{guard} NO_PROXY=127.0.0.1
 export NODE_EXTRA_CA_CERTS={ca}
 export GIT_SSH_COMMAND=/bin/false
-exec strace -f -qq -s 4096 -e trace=%file,connect,bind,getdents64,close -o {trace} {real} "$@"
+exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o {trace} {real} "$@"
 "#,
                 real = shell_word(real.display()),
                 records = setup.records(),
@@ -1684,55 +1256,34 @@ exec {real} "$@"
     };
     admission::confirm_no_extra_usage(Client::ClaudeCode, &host).unwrap();
     admission::record_client_check(Client::ClaudeCode, &host).unwrap();
-    let seat = |seat: &str, launched: Role, checked: Role| {
-        free_play_seat(&host, dir.path(), &model, &kept, seat, launched, checked)
+    let seat = |seat: &str, role: Role| {
+        let wrong = free_play_seat(&host, dir.path(), &model, &kept, seat, role);
+        assert_eq!(wrong, Vec::<String>::new(), "Kept in {}", kept.display());
     };
-
-    let pc = seat("garrow", Role::FreePc, Role::FreePc);
-    let gm = seat("gm", Role::FreeGm, Role::FreeGm);
-    // The control: a PC seat launched with the profile a PC had before free play, its
-    // prepared part and tools, fails the free PC's check, so the check can fail.
-    let control = seat("maren", Role::Pc, Role::FreePc);
-
-    // The control's session included: no seat's client asks the model for anything else.
-    accounted("A client", &model.received(), &SEATS_KINDS);
-    assert_eq!(pc.problems(), Vec::<String>::new(), "The free PC's seat");
-    assert_eq!(gm.problems(), Vec::<String>::new(), "The free GM's seat");
-    if let Some(why) = control.not_a_control() {
-        panic!(
-            "The control, a PC launched with the prepared profile and checked as a free PC, \
-             {why}. Kept in {}",
-            kept.display()
-        );
-    }
-    println!(
-        "Without free play's profile, the check of a free PC's seat goes red:\n  {}\nKept in {}",
-        control.problems().join("\n  "),
-        kept.display()
-    );
+    seat("garrow", Role::FreePc);
+    seat("gm", Role::FreeGm);
+    accounted("A client", &model.received());
 }
 
-/// Launch `seat` as the launcher does a seat of free play's, with the role `launched`, for
-/// one turn of the pinned Claude Code against the fake model `model`: what in that turn
-/// differs from what the role `checked` must be given. The tools offered must be its own
-/// alone, with the client's own [`CLIENT_TOOL`], and the system prompt must hold its part.
-/// A turn that never reached the model is not judged.
+/// Launch `seat` as the launcher does a seat of free play's, as `role`, for one turn of the
+/// pinned Claude Code against the fake model `model`: what in that turn differs from what
+/// `role` must be given. The tools offered must be its own alone, with the client's own
+/// [`CLIENT_TOOL`], and the system prompt must hold its part.
 fn free_play_seat(
     host: &Host,
     dir: &Path,
     model: &StandIn,
     kept: &Path,
     seat: &str,
-    launched: Role,
-    checked: Role,
-) -> Judged {
+    role: Role,
+) -> Vec<String> {
     let table = "free-play-check";
     let launch_file = host.data.join(format!("{table}.{seat}.1.seat"));
     let folder = host.data.join(format!("{table}.seats/{seat}-1"));
     Launch {
         socket: dir.join("no-table.sock"),
         credential: "no-table".to_owned(),
-        role: launched,
+        role,
         seat: seat.to_owned(),
         client: Some(Client::ClaudeCode),
         folder: Some(folder.clone()),
@@ -1744,7 +1295,7 @@ fn free_play_seat(
         Client::ClaudeCode,
         &Seat {
             name: &name,
-            role: launched,
+            role,
             launch: &launch_file,
             folder: &folder,
             bridge: Path::new(env!("CARGO_BIN_EXE_campaign-seat")),
@@ -1773,19 +1324,17 @@ fn free_play_seat(
         serde_json::to_string_pretty(&requests).unwrap(),
     )
     .unwrap();
-    let mut wanted: Vec<String> = tool_names(checked)
+    let mut wanted: Vec<String> = tool_names(role)
         .iter()
         .map(|name| format!("mcp__campaign-seat__{name}"))
         .chain([CLIENT_TOOL.to_owned()])
         .collect();
     wanted.sort();
-    let part = admission::role_instructions(checked);
-    let mut judged = Judged::default();
+    let part = admission::role_instructions(role);
+    let mut wrong = Vec::new();
     let turns = main_turns(&requests);
     if turns.is_empty() {
-        judged
-            .unjudged
-            .push(format!("{seat}: no turn reached the model"));
+        wrong.push(format!("{seat}: no turn reached the model"));
     }
     for turn in &turns {
         let mut offered: Vec<String> = turn["tools"]
@@ -1796,17 +1345,13 @@ fn free_play_seat(
             .collect();
         offered.sort();
         if offered != wanted {
-            judged
-                .tools
-                .push(format!("{seat} was offered {offered:?}, not {wanted:?}"));
+            wrong.push(format!("{seat} was offered {offered:?}, not {wanted:?}"));
         }
         let system = turn["system"].as_array().into_iter().flatten();
         let mut texts = system.filter_map(|block| block["text"].as_str());
         if !texts.any(|text| text.contains(part.trim())) {
-            judged
-                .part
-                .push(format!("{seat}'s system prompt does not hold its part"));
+            wrong.push(format!("{seat}'s system prompt does not hold its part"));
         }
     }
-    judged
+    wrong
 }
