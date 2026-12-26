@@ -1520,7 +1520,7 @@ fn started(client: Client, start: Start, args: &mut Vec<OsString>) -> Option<&'s
 /// `--append-system-prompt-file` with a full path and another argument after it, lists
 /// every folder from `/` down to that file's, and a seat's folder lies in the owner's home;
 /// given a name from its working folder, it lists none above it. 2.1.346 listed none.
-/// `tests/pinned_claude.rs` checks it, with a control that names both by full paths.
+/// `tests/pinned_claude.rs` checks it.
 const MCP_CONFIG_FILE: &str = "mcp.json";
 
 /// The file in a Claude Code seat's folder that holds its part: see [`MCP_CONFIG_FILE`].

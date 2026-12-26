@@ -57,7 +57,7 @@ A resumed Claude Code seat plays on the model its start asks for, not on the one
 
 Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2026-12-15, and [each pin move's record](agents/pin-moves.md#claude-code) says that its control found it again.
 
-Each pin's next live run confirms its subscription route. The launcher, and a check that records, refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile. A check that records nothing runs the pinned release's program instead, while the client's installer still keeps it.
+Each pin's next live run confirms its subscription route. The launcher and `scripts/check-clients` refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile.
 
 A confirmation of no charges past the plan holds for the version it was recorded for, and none is recorded for a version the table does not admit.
 
@@ -219,7 +219,7 @@ Each line typed into any seat's window goes to that history with the seat's fold
 
 ## Checking the Codex profile
 
-To check the Codex profile against the installed client, without reaching OpenAI, run `CAMPAIGN_CODEX_LIVE=1 cargo test -p campaign-table --test codex_live`. It starts the pinned Codex with a PC seat's and then a GM seat's exact profile and environment at one table, each in a tmux session of its own, with only the provider pointed at a stand-in model on 127.0.0.1 and a stand-in seat server that holds `wait_for_event` for five minutes (`CAMPAIGN_CODEX_LIVE_BLOCK` sets the seconds).
+To check the Codex profile against the installed client, without reaching OpenAI, run `CAMPAIGN_CODEX_LIVE=1 cargo test -p campaign-table --test codex_live`. It starts the pinned Codex with a PC seat's and then a GM seat's exact profile and environment at one table, each in a tmux session of its own, with only the provider pointed at a stand-in model on 127.0.0.1 and a stand-in seat server that holds `wait_for_event` for a minute.
 
 It records the tools and instructions of every request and counts the requests that arrive while the wait is held. From the GM's session it tries tools that read files or run code, and the thread tools on the PC's conversation. It fails if any tool beyond the seat's own is offered, a forbidden tool answers, or the GM reaches the PC's conversation.
 
@@ -231,7 +231,7 @@ It fails unless the launcher names the line to type, the same conversation retur
 
 It then pauses a PC seat at a usage limit and at a refused sign-in, as described under [usage limits](#at-a-usage-limit-or-after-a-lost-sign-in) above; the resume and pause parts need `strace`, `socat`, `openssl`, `script` and tmux.
 
-`scripts/check-clients codex` took 8 minutes on 2026-12-21 with the tests already built, five of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed, for the record above after a pin move.
+`scripts/check-clients codex` took 3 and a half minutes on 2026-12-26 with the tests already built, one of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed, for the record above after a pin move.
 
 Run it after any change to the Codex profile and before moving the Codex pin; `scripts/check-clients codex` runs it and records it when it passes. CI has no Codex, so there it only says it was skipped.
 
