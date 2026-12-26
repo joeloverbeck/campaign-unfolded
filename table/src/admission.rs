@@ -65,8 +65,7 @@
 //! levels and `low` as its default). The model configuration page, read again on 2026-12-22
 //! for 2.1.355, says to use a model's full name to pin its version.
 //!
-//! What each move of a pin rested on, and what was read in each client's sources for it, is
-//! in `docs/agents/pin-moves.md`.
+//! What was read in Codex's source for its profile is in `docs/agents/codex-profile.md`.
 
 use crate::private;
 use serde::{Deserialize, Serialize};

@@ -75,7 +75,7 @@ The shared client can exchange requests with a headless local server. On the ser
 
 ### Reuse for free play and the first window
 
-Inspected on 15 December 2026 for the spec that follows G1 ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). The owner decided that the conversation panel and the pacing rule stay in Campaign, with no extraction into the shared repository. The owner also decided that Campaign duplicates no behavior the shared repository already holds. Campaign's [`EVID-6` waiver of 2026-12-11](engineering.md#evid-6-waiver-accepted-2026-12-11) covers seat mechanisms only. [Spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40) therefore named each further shared mechanism that the table, the window and their tests consume, and on the same day the owner [widened the waiver](engineering.md#evid-6-waiver-widened-2026-12-15) to them.
+Inspected on 15 December 2026 for the spec that follows G1 ([#34](https://github.com/joeloverbeck/campaign-unfolded/issues/34)). The owner decided that the conversation panel and the pacing rule stay in Campaign, with no extraction into the shared repository. The owner also decided that Campaign duplicates no behavior the shared repository already holds.
 
 - **Typing and scrolling come from Bevy 0.20.0.** Its `EditableText` and `TextInput` widgets take typed text, and `Overflow::scroll_y` with `ScrollPosition` scrolls a panel. Cuba Libre uses both. The shared repository has no text field, scrolling panel, conversation view or typeface loading for Bevy UI.
 - **The conversation panel is Campaign's.** Arkham and Baseball Highlights each built a talk panel. Neither shows several speakers, private audiences or attempts, and two cases cannot meet `EVID-6` for a shared one.
@@ -94,7 +94,7 @@ Inspected on 15 December 2026 for the spec that follows G1 ([#34](https://github
 
 ### Reuse for a sitting at the window
 
-Inspected on 16 December 2026 for [the sitting and its journal](playing.md#a-sitting-at-the-window) (#82, #83). Campaign pins unfolded-tabletop `8d470d27906b4ff5ec2986fda3fe673b450331ab`, whose crates offer the same items as the commit below. No checkout starts agents' clients with one command, closes an agent's process, lets a person select displayed text, or keeps a journal. Nothing can be adopted for those, so Campaign builds them, starting from its own `scripts/seat-windows`. Sharing any of them would need a new `EVID-6` waiver.
+Inspected on 16 December 2026 for [the sitting and its journal](playing.md#a-sitting-at-the-window) (#82, #83). Campaign pins unfolded-tabletop `8d470d27906b4ff5ec2986fda3fe673b450331ab`, whose crates offer the same items as the commit below. No checkout starts agents' clients with one command, closes an agent's process, lets a person select displayed text, or keeps a journal. Nothing can be adopted for those, so Campaign builds them, starting from its own `scripts/seat-windows`.
 
 | Checkout and inspected commit | Behavior traced and decision for this spec |
 | --- | --- |

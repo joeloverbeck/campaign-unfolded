@@ -44,7 +44,7 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.356 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
+The table admits Claude Code 2.1.356 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22.
 
 Until that day the profile asked for the alias `opus`, which does not hold a seat to one Opus:
 
@@ -55,7 +55,7 @@ That page says to use the full name to pin a version. No live run has yet played
 
 A resumed Claude Code seat plays on the model its start asks for, not on the one its conversation was saved with: 2.1.355, resumed with `--model claude-opus-5-5` after a session on Opus 5.6, asked the fake model server for Opus 5.5 on 2026-12-22. The sitting of that day showed the same on the subscription: when the owner came back and both seats were started again, both asked for `claude-opus-5-6`, the one that had begun on Opus 5.5 among them. The fake-server check fails if a seat, fresh or resumed, asks for another model or effort than the check names.
 
-Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2026-12-15, and [each pin move's record](agents/pin-moves.md#claude-code) says that its control found it again.
+Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2026-12-15.
 
 Each pin's next live run confirms its subscription route. The launcher, and a check that records, refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile. A check that records nothing runs the pinned release's program instead, while the client's installer still keeps it.
 
@@ -147,7 +147,7 @@ The seats' profile turns this call off, with `auto_recap = false` under `[tui]`.
 
 Left on, Codex asks for a recap of the conversation once it has three completed turns and 30 minutes have passed since its terminal lost focus and its last turn ended, unless a turn is running, as one is while a seat holds its wait. In the table's own tmux windows, detaching with Ctrl-b d counts as losing focus for the window on show, if it was also on show when you attached. A seat you start by hand loses it in any terminal that reports focus.
 
-On 2026-12-21, Codex 0.179.0 was run at two seats against a stand-in model, and each one's window was left with Ctrl-b d after three turns. The seat as launched asked for no recap in 32 minutes, and a control without the setting asked for one after 30. The [record](agents/pin-moves.md#the-recap-turned-off-the-titles-model-and-the-startup-warning-01790-2026-12-21) has the runs that showed the check can fail. The check takes half an hour, so it runs only when it is [named](#checking-the-codex-profile).
+On 2026-12-21, Codex 0.179.0 was run at two seats against a stand-in model, and each one's window was left with Ctrl-b d after three turns. The seat as launched asked for no recap in 32 minutes, and a control without the setting asked for one after 30. The check takes half an hour, so it runs only when it is [named](#checking-the-codex-profile).
 
 ## What a Codex seat can use and reach
 
