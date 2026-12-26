@@ -44,7 +44,7 @@ pub fn program(name: &str) -> PathBuf {
     );
     // Cargo builds its own programs for the table's tests, but the window's tests take the
     // ones beside the window's program, which `cargo test -p campaign-window` leaves as
-    // they were: after an edit or a `scripts/mutate` of the table, they are stale. The table
+    // they were: after an edit of the table, they are stale. The table
     // starts `campaign-seat` from beside itself, so both are checked.
     if !cargo_built {
         for table_program in ["campaign-table", "campaign-seat"] {
