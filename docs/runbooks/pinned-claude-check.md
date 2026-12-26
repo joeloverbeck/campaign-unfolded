@@ -6,7 +6,7 @@ This check runs the pinned Claude Code with a seat's own launch profile and the 
 | --- | --- |
 | **When** | After the Claude Code pin moves, and before each live probe of the seats. |
 | **Needs** | The pinned Claude Code on `PATH`, `strace`, `script` (util-linux), tmux, `socat` and `openssl`. CI has none of them, so the tests are ignored unless asked for. |
-| **Burden** | `scripts/check-clients claude` took 44 seconds on 2026-12-21 with the tests already built; its four tests go side by side. When it passes there is nothing to read. Its output, kept in `target/tmp/check-clients/claude.log`, holds what each paused run showed: the client's screen, its model turns after the stop, the console's note and the seat's waits; read it only after a pin move, to bring the [record of what Claude Code shows](../what-clients-do-at-a-seat.md#what-each-client-showed) up to date. |
+| **Burden** | `scripts/check-clients claude` took 23 seconds on 2026-12-26 with the tests already built; its four tests go side by side. When it passes there is nothing to read. Its output, kept in `target/tmp/check-clients/claude.log`, holds what each paused run showed: the client's screen, its model turns after the stop, the console's note and the seat's waits; read it only after a pin move, to bring the [record of what Claude Code shows](../what-clients-do-at-a-seat.md#what-each-client-showed) up to date. |
 
 Before any live run, run it with `scripts/check-clients claude`, which records the check only when it passes; the launcher plays no Claude Code seat until that record matches the installed version and the table's current launch profile. It runs:
 
