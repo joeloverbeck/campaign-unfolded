@@ -10,7 +10,7 @@
 //! `CAMPAIGN_CODEX_LIVE` accepts `1` or `all` for the full profile check (which
 //! `scripts/check-clients codex` requires), or a comma-separated subset of `check`,
 //! `cloud`, `resume`, and `pause` to iterate on one section during development.
-//! `recap` runs only when it is named, as moving Codex's pin does: it takes 33 minutes.
+//! `recap` runs only when it is named: it takes 33 minutes.
 //! Each request the stand-in model received is kept, with its tools and instructions, in the
 //! folder the check prints. Each run removes all but the five newest folders of each check it
 //! makes.

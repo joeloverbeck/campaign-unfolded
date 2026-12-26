@@ -107,6 +107,13 @@ Before a session's first turn, the client also sends a one-token `quota` request
 
 The fake-server check fails on any request to the model but a seat's turn and this one, and shows it.
 
+### Two things a seat's window can do
+
+These were read in the changelog of 2.1.354 and in the documentation, both on 2026-12-21, and not tried.
+
+- Shift+Up and Shift+Down set the effort, and a level picked in the session outranks the profile's `--effort`. A stray key in a seat's own window could move the seat off high effort.
+- A seat you start by hand in Ghostty or Kitty may show the start of Claude's reply in a desktop notification. The setting `showNotificationPreviews` turns that off, and the profile does not set it. None leaves the table's own tmux windows.
+
 ### Your email address
 
 Each Claude Code session tells its model your account's email address, from the sign-in's cached profile in the seats' home, with an instruction to keep it private. No flag, setting or environment variable of 2.1.346 removes it: `IS_DEMO`, `CLAUDE_CODE_USER_EMAIL` and turning attachments off left it in place against a fake server signed in as a subscription. The table does not change the client's sign-in state to hide it. Treat the address as known to every Claude Code seat.
@@ -231,8 +238,8 @@ It fails unless the launcher names the line to type, the same conversation retur
 
 It then pauses a PC seat at a usage limit and at a refused sign-in, as described under [usage limits](#at-a-usage-limit-or-after-a-lost-sign-in) above; the resume and pause parts need `strace`, `socat`, `openssl`, `script` and tmux.
 
-`scripts/check-clients codex` took 3 and a half minutes on 2026-12-26 with the tests already built, one of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed, for the record above after a pin move.
+`scripts/check-clients codex` took 3 and a half minutes on 2026-12-26 with the tests already built, one of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed.
 
-Run it after any change to the Codex profile and before moving the Codex pin; `scripts/check-clients codex` runs it and records it when it passes. CI has no Codex, so there it only says it was skipped.
+Run it after any change to the Codex profile and when [the Codex pin moves](agents/clients.md#moving-a-pin); `scripts/check-clients codex` runs it and records it when it passes. CI has no Codex, so there it only says it was skipped.
 
-One part runs only when it is named, because Codex waits 30 minutes before it asks for a recap and no setting shortens that: `CAMPAIGN_CODEX_LIVE=recap cargo test -p campaign-table --test codex_live`. Run it when Codex's pin moves and after a change to `auto_recap`.
+One part runs only when it is named, because Codex waits 30 minutes before it asks for a recap and no setting shortens that: `CAMPAIGN_CODEX_LIVE=recap cargo test -p campaign-table --test codex_live`. Run it after a change to `auto_recap`, or where a new version changed how Codex asks for recaps (`tui/src/app/recap.rs`).

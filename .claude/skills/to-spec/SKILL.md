@@ -18,7 +18,7 @@ Check with the user that these seams match their expectations.
 
 3. Write the spec using the template below, as a draft outside the checkout.
 
-4. Have one fresh reader check the draft: a sub-agent with its own context window, the draft and the sources it cites. Ask for (a) each place where it contradicts a source or itself, leaves out a decision the user made, or says something about today's code that the code does not bear out, with both lines quoted; and (b) each case in which a build that follows it exactly would still break what the spec is for. Check each finding against its source and correct the draft.
+4. Have one fresh reader check the draft: a sub-agent with its own context window, the draft, the sources it cites and a list of the decisions the user made in this conversation. Ask for (a) each place where it contradicts a source or itself, leaves out a decision the user made, or says something about today's code that the code does not bear out, with both lines quoted; and (b) each case in which a build that follows it exactly would still break what the spec is for. Check each finding against its source and correct the draft.
 
 5. Publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
 

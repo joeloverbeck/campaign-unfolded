@@ -41,7 +41,7 @@ That does not widen permissions or load ancestor configuration: `sandbox_mode = 
 
 A client started with `--profile`, as every seat is, fresh or resumed, neither starts nor joins Codex's background server (`tui/src/daemon_startup.rs`, `exclusion`). On 2026-12-21 a seat's client was one process that left none behind after Ctrl-C twice. The same settings without `--profile` started an `app-server --managed-daemon` and its updater from the seat's home, which outlived the client and served its resume.
 
-No repeatable check shows this. Every session of the live check passes `-c` to reach its stand-in model, and such an override keeps a client off the server by itself (`config_exclusion`). Read `daemon_startup.rs` again when the pin moves.
+No repeatable check shows this. Every session of the live check passes `-c` to reach its stand-in model, and such an override keeps a client off the server by itself (`config_exclusion`).
 
 ## The owner's Codex Cloud tasks, measured at 0.179.0
 
@@ -50,4 +50,4 @@ No repeatable check shows this. Every session of the live check passes `-c` to r
 ## Calls that Codex makes by itself, read and measured at 0.179.0
 
 - *The title.* The first prompt of a conversation that has no name is sent for a title (`tui/src/app/thread_routing.rs`, `handle_active_thread_event`), and no setting stops it. It goes to `gpt-5.6-luna` only where the client's catalog lists that model (`tui/src/app/thread_title.rs`). A seat's catalog lists the seat's model alone.
-- *The recap* (`tui/src/app/recap.rs`), which `[tui] auto_recap = false` stops. On 2026-12-21 a seat without the setting asked for one 30 minutes after its window was left with Ctrl-b d, and a seat with it asked for none in 32. A client takes its terminal to have focus until told otherwise (`tui/src/tui.rs`), and tmux reports lost focus to the window on show when the owner detaches.
+- *The recap* (`tui/src/app/recap.rs`), which `[tui] auto_recap = false` stops. When it comes, and what showed it, is in [A recap while you are away](../what-clients-do-at-a-seat.md#a-recap-while-you-are-away). A client takes its terminal to have focus until told otherwise (`tui/src/tui.rs`).
