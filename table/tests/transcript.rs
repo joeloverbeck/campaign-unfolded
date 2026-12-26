@@ -2,8 +2,7 @@
 //! with `--transcript`, on a table's store in a scratch data folder (spec #205, "The
 //! transcript"). The documents expected, `transcript/divided.md` and
 //! `transcript/before_places.md`, were written by hand from the scenes and the foundations
-//! before there was a transcript. `window/tests/sitting.rs` asks for one in a real sitting,
-//! beside its window and its seats.
+//! before there was a transcript.
 
 #[allow(dead_code)]
 mod sample;

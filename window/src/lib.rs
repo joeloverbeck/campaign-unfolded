@@ -41,10 +41,6 @@ pub struct Options {
     pub launch: PathBuf,
     /// Sit an agent at the window without a display, held on this socket when one is given.
     pub seat: Option<SeatOptions>,
-    /// Whether the table's answers wake the window on a display. Only the control run of
-    /// the real-window route (`scripts/real-window`) turns this off, to show that nothing
-    /// else draws the sleeping window.
-    pub woken: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,13 +49,12 @@ pub struct SeatOptions {
     pub size: UVec2,
 }
 
-pub const USAGE: &str = "Usage: campaign-window --launch FILE [--without-waker | --agent-seat \
-                         [--socket PATH] [--seat-size WIDTHxHEIGHT]]";
+pub const USAGE: &str = "Usage: campaign-window --launch FILE [--agent-seat [--socket PATH] \
+                         [--seat-size WIDTHxHEIGHT]]";
 
 impl Options {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut launch = None;
-        let mut woken = true;
         let mut seated = false;
         let mut socket = None;
         let mut size = draw::SMALLEST;
@@ -71,7 +66,6 @@ impl Options {
             };
             match arg.as_str() {
                 "--launch" => launch = Some(PathBuf::from(value("--launch")?)),
-                "--without-waker" => woken = false,
                 "--agent-seat" => seated = true,
                 "--socket" => socket = Some(PathBuf::from(value("--socket")?)),
                 "--seat-size" => size = seat_size(&value("--seat-size")?)?,
@@ -82,16 +76,9 @@ impl Options {
         if !seated && socket.is_some() {
             return Err(format!("--socket is for --agent-seat. {USAGE}"));
         }
-        if seated && !woken {
-            return Err(format!(
-                "--without-waker is for the window on a display: the agent seat runs the \
-                 window's frames itself. {USAGE}"
-            ));
-        }
         Ok(Self {
             launch,
             seat: seated.then_some(SeatOptions { socket, size }),
-            woken,
         })
     }
 }
@@ -126,7 +113,7 @@ pub fn run(options: Options) -> Result<(), String> {
     let launch = table::Launch::read(&options.launch)?;
     match options.seat {
         None => {
-            let mut app = window(launch, options.woken);
+            let mut app = window(launch);
             app.run();
             Ok(())
         }
@@ -137,8 +124,8 @@ pub fn run(options: Options) -> Result<(), String> {
     }
 }
 
-/// The window on the owner's desktop, which the table's answers wake when `woken`.
-fn window(launch: table::Launch, woken: bool) -> App {
+/// The window on the owner's desktop, which the table's answers wake.
+fn window(launch: table::Launch) -> App {
     let (kept, look) = look_of(&launch);
     let mut app = App::new();
     // It opens full screen, or maximized, as the owner left it; this size is the one a
@@ -159,15 +146,12 @@ fn window(launch: table::Launch, woken: bool) -> App {
     app.add_systems(Update, (look::screen.after(look::keys), redrawn));
     // The window sleeps until something happens to it: input, a change to the window, or
     // the table telling it something, which wakes it through the shared window waker. No
-    // frame runs on a timer, so an idle window draws nothing, and the real-window route's
-    // control shows that nothing but the waker draws a new entry.
+    // frame runs on a timer, so an idle window draws nothing.
     app.insert_resource(WinitSettings {
         focused_mode: UpdateMode::reactive(Duration::MAX),
         unfocused_mode: UpdateMode::reactive_low_power(Duration::MAX),
     });
-    let waker = woken
-        .then(|| unfolded_tabletop::agent_transport::window_waker(app.world()))
-        .flatten();
+    let waker = unfolded_tabletop::agent_transport::window_waker(app.world());
     shared(&mut app, launch, waker, (kept, look));
     app
 }
@@ -365,7 +349,6 @@ mod tests {
             Ok(Options {
                 launch: "a.window".into(),
                 seat: None,
-                woken: true,
             })
         );
         assert_eq!(
@@ -376,7 +359,6 @@ mod tests {
                     socket: Some("s".into()),
                     size: UVec2::new(1920, 1080)
                 }),
-                woken: true,
             })
         );
         assert_eq!(
@@ -384,27 +366,5 @@ mod tests {
             Err("The window supports 1280\u{d7}720 and larger, not 1279x720.".to_owned())
         );
         assert!(parsed("--agent-seat").is_err(), "The launch file is needed");
-    }
-
-    #[test]
-    fn the_window_on_a_display_is_woken_by_the_table_unless_the_route_s_control_turns_its_waker_off()
-     {
-        assert!(
-            parsed("--launch a.window").unwrap().woken,
-            "The window the console opens is woken"
-        );
-        assert!(
-            !parsed("--launch a.window --without-waker").unwrap().woken,
-            "The control runs without the waker"
-        );
-        assert_eq!(
-            parsed("--launch a.window --agent-seat --without-waker"),
-            Err(
-                "--without-waker is for the window on a display: the agent seat runs the \
-                 window's frames itself. "
-                    .to_owned()
-                    + USAGE
-            )
-        );
     }
 }
