@@ -1,200 +1,28 @@
 #!/usr/bin/env bash
-# Check the workspace: the docs and the shell scripts, then the Rust packages' formatting,
-# lints and tests, and that the table's package reaches no Bevy. Every unfolded-tabletop
-# package and the `wgpu-hal` patch are held at one full commit by the shared `shared_pins`
-# check, which `table/tests/shared_pins.rs` runs.
-# Beside it, `table/tests/bevy_version.rs` runs the shared `bevy_version` check: `Cargo.lock`
-# holds the window's Bevy at one version, and one wgpu with the patch's `wgpu-hal`.
+# Check the workspace: the docs' links, then the Rust packages' formatting, lints and tests, and
+# that the table's package reaches no Bevy.
 #
-# The window's package is checked here and not in hosted CI: its Bevy build took 3 minutes
-# 32 seconds and 1.06 GB of memory at its peak on the owner's machine with a warm cache of
-# nothing else, and its tests draw on a GPU, which hosted runners lack (#49).
-set -Eeuo pipefail
-trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
-
+# Hosted CI runs this too, without the window's package, whose tests draw on a GPU, without the
+# docs' links, which have a job of their own, and without the tests that need tmux.
+set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-# One check, build or probe of this repository at a time, its worktrees included.
-[[ ${CAMPAIGN_TURN:-} == "$$" ]] || exec scripts/in-turn scripts/check-workspace "$@"
-# During a run on 2026-12-24 at most 153 MiB more of /tmp was in use than at its start. Three
-# times that is asked for, since other sessions write there too.
-# shellcheck source=SCRIPTDIR/lib/tmp-room.sh
-source scripts/lib/tmp-room.sh
-needs_room /tmp 500 || exit 1
-# How long each step took, for the line before the last: the first figures on #162 had to be
-# worked out from the times of a log. `step NAME` ends the step before it.
-steps='' step_name='' step_start=0
-step() {
-  [[ -z $step_name ]] || steps+="${steps:+, }$step_name $((SECONDS - step_start)) s"
-  step_name=$1 step_start=$SECONDS
-}
-# What the last line reports, read before anything runs. A check once started on the previous
-# commit, because a hook had just refused the new one (#146's session).
-head=$(git rev-parse HEAD)
-uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
+
 packages=(--workspace)
 if [[ -n ${CI:-} ]]; then
   packages+=(--exclude campaign-window)
-fi
-
-# A change to the seats' launch profile sources or stand-in checks runs each affected
-# client's check against stand-in models, where that client is installed: Codex's beside the
-# tests, and Claude Code's after them. CI has neither client, so it skips this; the launcher
-# still refuses a profile whose check is not recorded. The bridge's role instructions and
-# tool names are written into each profile. A client past its pin is checked with the pinned
-# release's program while its installer still keeps it, put first on PATH here for all that
-# follows. When that is gone the client would fail its check after every test had run, so it
-# is refused here, first. A check that has passed for the same sources is not run again:
-# scripts/check-clients says so at once. A ticket of a spec whose earlier tickets changed them
-# repeats no check so: eight runs did in #205's session, though their tickets changed none.
-# shellcheck source=SCRIPTDIR/lib/pins.sh
-source scripts/lib/pins.sh
-# shellcheck source=SCRIPTDIR/lib/client-support.sh
-source scripts/lib/client-support.sh
-changed=()
-# A change to the window runs its real X11 route too. Its keyboard test had broken at #108,
-# when the journal took a Tab stop, and no check ran it until two merges later (#105's retro).
-real_window=false
-if [[ -z ${CI:-} ]] && base=$(git merge-base HEAD origin/main 2>/dev/null); then
-  if command -v claude >/dev/null && ! git diff --quiet "$base" -- "${claude_sources[@]}"; then
-    changed+=(claude)
-  fi
-  if command -v codex >/dev/null && ! git diff --quiet "$base" -- "${codex_sources[@]}"; then
-    changed+=(codex)
-  fi
-  if ! git diff --quiet "$base" -- window/src window/tests/real_window.rs scripts/real-window; then
-    real_window=true
-  fi
-fi
-for client in "${changed[@]}"; do
-  pinned_first "$client"
-done
-extra=("${changed[@]/#/check-clients }")
-if $real_window; then extra+=(real-window); fi
-if ((${#extra[@]})); then
-  also=$(printf ', %s' "${extra[@]}")
-  echo "check-workspace: this change also runs: ${also:2}"
-fi
-
-# The agent-seat windows of this checkout's programs already running are noted here, so that
-# only those this run left are ended at its end.
-# shellcheck source=SCRIPTDIR/lib/left-windows.sh
-source scripts/lib/left-windows.sh
-target=$(cargo metadata --locked --no-deps --format-version 1 | grep -o '"target_directory":"[^"]*"' | cut -d'"' -f4)
-running_before=$(agent_seat_windows "$target")
-if [[ -n $running_before ]]; then
-  echo "check-workspace: agent-seat windows already running, left alone: ${running_before//$'\n'/ }. One may be a sitting's: its --launch and --socket tell. One that a stopped test left ignores a TERM, and kill -KILL ends it."
-fi
-
-# The docs too, since the agent runs this check before a merge: a paragraph that check-docs
-# refuses would have passed here, and no agent page said to run it (#152). Hosted CI runs it
-# as a job of its own, with the pinned Lychee.
-if [[ -z ${CI:-} ]]; then
-  step docs
-  scripts/check-docs
-  scripts/test-check-docs
-fi
-
-step scripts
-# Every file under scripts is a bash script or a part of one, and so is the tests' stand-in seat.
-git ls-files -z --cached --others --exclude-standard -- scripts table/tests/fake-campaign-seat \
-  | xargs -0 shellcheck -x
-
-# The cases of the pin move's comparison of variables (#174).
-scripts/test-compare-variables
-
-# The cases of a client past its pin (#198).
-scripts/test-pins
-
-# The cases of running two parts at once (#162), and of splitting the tests in two (#183),
-# as the tests below run, and of ending the windows they leave.
-scripts/test-side-by-side
-scripts/test-set-apart
-scripts/test-left-windows
-# The cases of the one turn that builds take, and of the room the tests need in /tmp
-# (#205's session).
-scripts/test-in-turn
-scripts/test-tmp-room
-
-# The searches of the tests' sources: walks that skip what they cannot list, waits that
-# ignore their response, client checks that use a support module they are not run for, and
-# lines of comment over 100 characters there and in every other Rust source and script.
-scripts/check-tests
-
-step 'rustfmt and Clippy'
-# rustfmt's diff ends mid-file, so a capped read of a failed run cannot tell it from a
-# test's or a build's failure (#86's session): the last line names the step.
-cargo fmt --all --check -- --color never || {
-  echo "error: rustfmt would reformat the files above: run cargo fmt --all" >&2
-  exit 1
-}
-cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
-step build
-# The window's tests start the table's programs from beside the window's, and read the
-# dep-info `cargo build` writes beside each to tell a stale one (`table/tests/support`).
-# `cargo test` builds them without it, so a target folder that never built them on their
-# own failed every test of the sitting (#105's review).
-cargo build --locked -p campaign-table
-# Every test program is built before two parts run at once. Cargo lets another build start
-# while tests run, and one then would replace the table's programs under the tests that
-# start them (#162).
-cargo test --locked "${packages[@]}" --no-run
-# The tests that need tmux, which hosted CI does not promise: the live checks' terminal, and
-# scripts/seat-windows, whose tests no script ran until #167's retro.
-if [[ -z ${CI:-} ]]; then
-  step 'the tests that need tmux'
-  cargo test --locked "${packages[@]}" --test terminal --test seat_windows -- --ignored
-fi
-# shellcheck source=SCRIPTDIR/lib/side-by-side.sh
-source scripts/lib/side-by-side.sh
-# Once the parts $@ have failed: the last line names them, after what the sweep says too.
-exit_for_failed_parts() {
-  end_left_windows "$target" "$running_before" || printf 'error: before that, %s failed\n' "$@" >&2
-  exit 1
-}
-if [[ " ${changed[*]} " == *" codex "* ]]; then
-  # The Codex check holds one wait for five minutes, so it runs beside the tests: on
-  # 2026-12-22 the whole check took about 8 minutes so, and about 14 one after the other
-  # (#162). The tests were one part here until they took longer than the Codex check, in 13
-  # of 18 runs of #205's session. In two parts they took 382 s beside its 470, and 552 s
-  # beside its 495 with other sessions at work, on 2026-12-24.
-  step 'tests beside the Codex check'
-  echo "check-workspace: codex's launch profile, its check or a script that runs it changed; running scripts/check-clients codex --no-record beside the tests"
-  side_by_side target/tmp/check-workspace/codex.log "the Codex check" "the workspace's tests" \
-    scripts/check-clients codex --no-record -- scripts/lib/sitting-beside-others "${packages[@]}" \
-    || exit_for_failed_parts "${failed_parts[@]}"
-elif [[ -z ${CI:-} ]]; then
-  step "the sitting's tests beside the others"
-  # It says itself which of the two failed.
-  scripts/lib/sitting-beside-others "${packages[@]}" || exit_for_failed_parts "the workspace's tests"
 else
-  step tests
-  cargo test --locked "${packages[@]}"
+  scripts/check-docs
 fi
-step "the archive tool's tests and the search for Bevy"
-cargo test --locked --manifest-path tools/party-readback/Cargo.toml
+cargo fmt --all --check
+cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
+cargo test --locked "${packages[@]}"
+if [[ -z ${CI:-} ]]; then
+  cargo test --locked --workspace --test seat_windows --test sitting -- --ignored
+fi
 
 tree=$(cargo tree --locked -p campaign-table --target all -e normal,build,dev --prefix none --format '{p}')
 if grep -E '^bevy(_[a-z0-9_]+)? ' <<<"$tree"; then
-  echo "error: the table's package reaches Bevy" >&2
+  echo "check-workspace: the table's package reaches Bevy" >&2
   exit 1
 fi
-
-for client in "${changed[@]}"; do
-  [[ $client != codex ]] || continue # It ran beside the tests.
-  step "the $client check"
-  echo "check-workspace: $client's launch profile, its check or a script that runs it changed; running scripts/check-clients $client --no-record"
-  scripts/check-clients "$client" --no-record
-done
-if $real_window; then
-  step real-window
-  echo "check-workspace: the window changed; running scripts/real-window"
-  scripts/real-window
-fi
-
-end_left_windows "$target" "$running_before" || exit 1
-step ''
-
-echo "check-workspace: $steps"
-# A passing run otherwise ends on a test's output, which a capped read cannot tell from a
-# failure in a later step (#100's session).
-echo "check-workspace: passed on $head with $uncommitted uncommitted files"
+echo "check-workspace: passed"

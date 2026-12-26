@@ -5,7 +5,7 @@ This is the live evidence for [ticket #117](https://github.com/joeloverbeck/camp
 | | |
 | --- | --- |
 | **Decision** | Whether real clients can be started, continued, brought back and closed this way. Closing #117 is the owner's acceptance of how a sitting starts and stops. |
-| **Why live** | The sitting's tests do each of these steps with stand-in clients. Stand-ins cannot show how Claude Code and Codex continue a session, take a typed line or end. |
+| **Why live** | Tests use stand-in clients. Stand-ins cannot show how Claude Code and Codex continue a session, take a typed line or end. |
 | **Burden** | One run of about 30 minutes, after about 30 minutes of setup. The driver's attention throughout. The owner's for the two checks of [the setup](#set-up-once) that are theirs, and for reading one report. |
 | **Ceiling** | One run of about 30 minutes, counted from the first start to the end of the last command, and one repeat. At 30 minutes, go to [step 8](#8-end-the-scene) from wherever the run stands. |
 | **Stop** | The first of [what stops the run](#what-stops-the-run). |
@@ -16,7 +16,7 @@ The driver plays Ilse Varrow at the window. Claude Code plays the GM and Garrow 
 
 The window runs at its agent seat: the same window program without a display, which answers requests on a socket in the words it shows. The driver reads the panel as text, names the control to press and types key by key, and each request is refused with a reason when it does not land. On a display that Xvfb serves, the driver would have to read pictures and aim a pointer. Neither opens anything on the owner's desktop.
 
-**What this leaves unproved.** The window on a display: that the table wakes a sleeping window, real keys and a real pointer, full screen, and closing it from the desktop. `scripts/real-window` checks the first two on Xvfb, and #118 is the owner's own sitting. The check for a display passes on a stand-in name. The run keeps its list of tables and its look in a folder of its own, so it does not show the bare command opening the owner's last table.
+**What this leaves unproved.** The window on a display: that the table wakes a sleeping window, real keys and a real pointer, full screen, and closing it from the desktop. #118 is the owner's own sitting. The check for a display passes on a stand-in name. The run keeps its list of tables and its look in a folder of its own, so it does not show the bare command opening the owner's last table.
 
 ## What stops the run
 

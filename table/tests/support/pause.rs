@@ -527,11 +527,6 @@ impl Terminal {
         }
     }
 
-    /// The file of the server's socket.
-    pub fn socket_file(&self) -> &Path {
-        &self.socket_file
-    }
-
     fn tmux(&self, args: &[&str]) -> Option<String> {
         let out = Command::new("tmux")
             .args(["-L", &self.socket])

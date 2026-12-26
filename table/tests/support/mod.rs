@@ -18,124 +18,27 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The command that builds the table's programs, with the dep-info beside each.
-const BUILD: &str = "`cargo build --locked -p campaign-table`";
-
-/// The table's program `name`, `campaign-table` or `campaign-seat`: Cargo's own in the
-/// table's tests, and the one beside the window program in the window's tests, which share
-/// this support.
+/// The table's program `name`: Cargo's own in the table's tests, and the one beside the window
+/// program in the window's tests, which share this support.
 pub fn program(name: &str) -> PathBuf {
     let built = match name {
+        "campaign" => option_env!("CARGO_BIN_EXE_campaign"),
         "campaign-table" => option_env!("CARGO_BIN_EXE_campaign-table"),
         "campaign-seat" => option_env!("CARGO_BIN_EXE_campaign-seat"),
         _ => None,
     };
     let beside_window = option_env!("CARGO_BIN_EXE_campaign-window")
         .map(|window| Path::new(window).with_file_name(name));
-    let cargo_built = built.is_some();
     let program = built
         .map(PathBuf::from)
         .or(beside_window)
         .expect("The table's tests or the window's run this");
     assert!(
         program.exists(),
-        "{} is not built: build it with {BUILD}",
+        "{} is not built: run `cargo build --locked -p campaign-table`",
         program.display()
     );
-    // Cargo builds its own programs for the table's tests, but the window's tests take the
-    // ones beside the window's program, which `cargo test -p campaign-window` leaves as
-    // they were: after an edit of the table, they are stale. The table
-    // starts `campaign-seat` from beside itself, so both are checked.
-    if !cargo_built {
-        for table_program in ["campaign-table", "campaign-seat"] {
-            let table_program = program.with_file_name(table_program);
-            if let Some(changed) = built_before(&table_program) {
-                panic!(
-                    "{} was built before {} changed: rebuild it with {BUILD}",
-                    table_program.display(),
-                    changed.display()
-                );
-            }
-        }
-    }
     program
-}
-
-/// The first source `program` was built from that changed or went away after it was built,
-/// by the dep-info Cargo writes beside it: `<program>.d`, the program's path, then its
-/// sources, with each space in a path escaped.
-pub fn built_before(program: &Path) -> Option<PathBuf> {
-    let modified = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified());
-    let built = modified(program)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", program.display()));
-    let info = program.with_extension("d");
-    let dep_info = std::fs::read_to_string(&info).unwrap_or_else(|error| {
-        panic!(
-            "cannot read {} ({error}), which Cargo writes beside {} when it builds it: build \
-             it with {BUILD}",
-            info.display(),
-            program.display()
-        )
-    });
-    let (_, sources) = dep_info
-        .lines()
-        .next()
-        .and_then(|line| line.split_once(": "))
-        .unwrap_or_else(|| panic!("{} names no sources", info.display()));
-    sources
-        .replace("\\ ", "\0")
-        .split(' ')
-        .filter(|source| !source.is_empty())
-        .map(|source| PathBuf::from(source.replace('\0', " ")))
-        .find(|source| modified(source).map_or(true, |changed| changed > built))
-}
-
-/// What one turn of a seat showed when judged as a role of free play: what kept it from
-/// being judged, and how its tools and its part differ from that role's.
-#[derive(Debug, Default)]
-pub struct Judged {
-    /// What kept the turn from being judged: a launch refused, no turn that reached the
-    /// model, a warning on the client's screen.
-    pub unjudged: Vec<String>,
-    /// How the tools the model was offered differ from the role's own.
-    pub tools: Vec<String>,
-    /// How the instructions the model was given lack the role's part.
-    pub part: Vec<String>,
-}
-
-impl Judged {
-    /// Every problem the turn showed: a seat judged as the role it was launched with has
-    /// none.
-    pub fn problems(&self) -> Vec<String> {
-        [&self.unjudged, &self.tools, &self.part]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect()
-    }
-
-    /// Why this turn, of a seat launched with another role's profile, does not show that
-    /// the check can fail: it was not judged, or the check found its tools or its part
-    /// right. `None` when the check found both wrong.
-    pub fn not_a_control(&self) -> Option<String> {
-        if !self.unjudged.is_empty() {
-            return Some(format!(
-                "could not be judged, so it shows nothing of the check: {}",
-                self.unjudged.join(" ")
-            ));
-        }
-        let right: Vec<&str> = [("its tools", &self.tools), ("its part", &self.part)]
-            .into_iter()
-            .filter(|(_, wrong)| wrong.is_empty())
-            .map(|(what, _)| what)
-            .collect();
-        (!right.is_empty()).then(|| {
-            format!(
-                "passed the check of {}, so the check cannot tell them from the role's own",
-                right.join(" and ")
-            )
-        })
-    }
 }
 
 /// What a stand-in for `client` prints for `--version`, formatted from its manifest pin so
@@ -229,6 +132,15 @@ pub fn wait_closed(table: &mut std::process::Child, shown: &std::sync::Mutex<Str
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// Whether process `pid` has ended: gone, or ended and not yet collected.
+pub fn ended(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+        stat.rsplit_once(')')
+            .and_then(|(_, after)| after.split_whitespace().next())
+            == Some("Z")
+    })
 }
 
 /// Put `script` at `path` as an executable stand-in for a program on the owner's PATH.

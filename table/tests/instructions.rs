@@ -141,8 +141,7 @@ fn every_seat_told() -> (Told, Vec<(&'static str, Told)>) {
     (gm.expect("The GM's seat was a session's"), pcs)
 }
 
-/// Whether `text` uses `word` as a word of its own, alone or with a plural s, in any case:
-/// as `scripts/check-docs` searches the glossary for the words it avoids.
+/// Whether `text` uses `word` as a word of its own, alone or with a plural s, in any case.
 fn uses(text: &str, word: &str) -> bool {
     let text = text.to_lowercase();
     let letter = |at: Option<char>| at.is_some_and(|c| c.is_ascii_lowercase());
@@ -157,9 +156,9 @@ fn uses(text: &str, word: &str) -> bool {
     })
 }
 
-/// The glossary's terms of free play, and the words the glossary avoids, as
-/// `scripts/check-docs` reads them: a term is a bold line; an avoided word is an item of
-/// an `_Avoid_` line, of one or two words, that is not a word of a term's name.
+/// The glossary's terms of free play, and the words the glossary avoids: a term is a bold
+/// line; an avoided word is an item of an `_Avoid_` line, of one or two words, that is not a
+/// word of a term's name.
 fn glossary() -> (Vec<String>, Vec<String>) {
     let bold = |line: &str| {
         line.strip_prefix("**")

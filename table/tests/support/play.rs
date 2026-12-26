@@ -13,6 +13,21 @@ use std::time::{Duration, Instant};
 /// How long the owner waits to see what they expect.
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
+/// Add to `shown` whatever `output` prints, as it prints it, until it ends.
+pub fn shows(mut output: impl Read + Send + 'static, shown: &Arc<Mutex<String>>) {
+    let shown = shown.clone();
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(read) = output.read(&mut chunk) {
+            if read == 0 {
+                break;
+            }
+            let text = String::from_utf8_lossy(&chunk[..read]);
+            shown.lock().unwrap().push_str(&text);
+        }
+    });
+}
+
 /// The owner at a running table: what they type, and everything the table has shown them.
 pub struct Owner {
     pub table: Child,
@@ -64,21 +79,8 @@ impl Owner {
             .spawn()
             .expect("The table starts");
         let typing = table.stdin.take().unwrap();
-        let mut output = table.stdout.take().unwrap();
         let shown = Arc::new(Mutex::new(String::new()));
-        let filling = shown.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 4096];
-            while let Ok(read) = output.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                filling
-                    .lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&chunk[..read]));
-            }
-        });
+        shows(table.stdout.take().unwrap(), &shown);
         Self {
             table,
             typing,

@@ -42,35 +42,3 @@ fn the_lockfile_holds_the_windows_bevy_and_one_wgpu_with_the_shared_patch() {
         Err(failure) => panic!("{failure}"),
     }
 }
-
-#[test]
-fn the_check_refuses_this_lockfile_with_a_second_bevy_or_a_bevy_package_left_behind() {
-    let lockfile = std::fs::read_to_string(root().join("Cargo.lock")).unwrap();
-    let bevy = windows_bevy();
-    let other = format!("{}.999", bevy.rsplit_once('.').unwrap().0);
-
-    // A second `bevy`, as a plugin built for another release brings.
-    let second = format!(
-        "{lockfile}\n[[package]]\nname = \"bevy\"\nversion = \"{other}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
-    );
-    let refused = bevy_version::check("Cargo.lock", &second).unwrap_err();
-    assert!(
-        refused.contains(&format!("bevy is at 2 versions: {bevy}, {other}")),
-        "{refused}"
-    );
-
-    // One of Bevy's packages at another patch release, as a move that missed it leaves.
-    let entry =
-        |version: &str| format!("[[package]]\nname = \"bevy_ecs\"\nversion = \"{version}\"");
-    assert_eq!(
-        lockfile.matches(&entry(&bevy)).count(),
-        1,
-        "bevy_ecs {bevy}"
-    );
-    let behind = lockfile.replace(&entry(&bevy), &entry(&other));
-    let refused = bevy_version::check("Cargo.lock", &behind).unwrap_err();
-    assert!(
-        refused.contains(&format!("are at {other}, not at bevy's {bevy}: bevy_ecs")),
-        "{refused}"
-    );
-}

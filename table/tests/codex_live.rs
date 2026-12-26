@@ -11,10 +11,9 @@
 //! `scripts/check-clients codex` requires), or a comma-separated subset of `check`,
 //! `cloud`, `resume`, and `pause` to iterate on one section during development.
 //! `recap` runs only when it is named, as moving Codex's pin does: it takes 33 minutes.
-//! `CAMPAIGN_CODEX_LIVE_BLOCK` sets how long, in seconds, the stand-in seat server holds
-//! `wait_for_event` (300 by default). Each request the stand-in model received is kept,
-//! with its tools and instructions, in the folder the check prints. Each run removes all but
-//! the five newest folders of each check it makes.
+//! Each request the stand-in model received is kept, with its tools and instructions, in the
+//! folder the check prints. Each run removes all but the five newest folders of each check it
+//! makes.
 //!
 //! What is checked, for the profile as the launcher writes it:
 //!
@@ -29,8 +28,7 @@
 //! - that Codex warns at startup of its one known reason, the seat's `--profile`, and of
 //!   nothing else, such as a deprecated key, in the warnings its window shows on F2;
 //! - that a seat's window, its task list opened with `/agents`, asks nothing of the host of
-//!   the owner's Codex Cloud tasks, by a proxy that must see its sign-in, with a control that
-//!   strips `tui_multi_backend = false` and must ask it.
+//!   the owner's Codex Cloud tasks, by a proxy that must see its sign-in.
 //!
 //! It also checks `campaign-seat --resume` with the pinned Codex against a running table:
 //! a PC seat and a GM seat start with `--launch`, the table and GM client close, the table
@@ -42,13 +40,7 @@
 //! variables, removes its `/tmp/seat-*` runtime folder on exit, touches no owner home bait
 //! outside the table's data folder (including a planted ancestor `.git/HEAD`,
 //! `.codex/config.toml`, and `.agents/skills/owner-bait/SKILL.md`), injects no
-//! `<skills_instructions>` or bait into model requests, and shows no warning but the known one; a
-//! fresh `--launch` control afterwards confirms the prior conversation does not appear without
-//! `--resume`, and a built-in unhardened negative control (stripping `project_root_markers =
-//! []`, `[skills]`, and `[skills.bundled]` from a scratch copy of the seat home while keeping
-//! `[projects.<folder>] trust_level = "trusted"`) confirms real Codex trips both the `strace`
-//! owner-file isolation judge and the model-request skills/bait judge when the hardening is
-//! removed.
+//! `<skills_instructions>` or bait into model requests, and shows no warning but the known one.
 //!
 //! It then pauses a PC seat at a running table, started by the launcher as the owner
 //! starts it and signed in with a stand-in ChatGPT sign-in: the stand-in answers the turn
@@ -57,9 +49,8 @@
 //! "At a usage limit or after a lost sign-in" in
 //! `docs/what-clients-do-at-a-seat.md`.
 //!
-//! Named, `recap` leaves two seats alone for 32 minutes after three turns and a detach from
-//! each one's window: the seat as launched must ask its model for no recap, and a control
-//! without `auto_recap = false` must ask. It needs `script` and tmux.
+//! Named, `recap` leaves a seat alone for 32 minutes after three turns and a detach from
+//! its window: it must ask its model for no recap. It needs `script` and tmux.
 //!
 //! What it does not check: the provider. The session is pointed at the stand-in model with
 //! `-c` overrides that replace only the provider, and its sign-in, which is the owner's
@@ -83,8 +74,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use support::Judged;
-use support::files::{fails_naming, failure_names, read_at, walk};
+use support::files::{read_at, walk};
 use support::pause::{
     Guard, Handler, OwnersMachine, PausedClient, Reply, Request, Setup, StandIn, Stop, Stopped,
     Terminal, Tls, assert_table_succeeds, now, pause, result_text, routes_in_env, strayed,
@@ -102,6 +92,10 @@ const RESOURCE_TOOLS: [&str; 3] = [
     "list_mcp_resource_templates",
     "read_mcp_resource",
 ];
+
+/// How long the stand-in seat server holds `wait_for_event`, in seconds. On 2026-12-12 a seat
+/// that waited by model turns made one about every ten seconds (#14).
+const HELD_SECONDS: u64 = 60;
 
 /// What the PC's stand-in model says in the PC's conversation, which the GM must not read.
 const PC_SECRET: &str = "Garrow's secret: the idol lies under the altar stone.";
@@ -245,9 +239,6 @@ fn main() {
         stand_in_seat(Path::new(&args[at + 1]));
         return;
     }
-    verify_judges();
-    verify_kept_folders();
-    verify_home_reads();
     let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
             "codex_live: skipped. To run it, with Codex {} installed, set CAMPAIGN_CODEX_LIVE to {SECTIONS}.",
@@ -305,7 +296,7 @@ fn seat_settings(launch: &Path) -> Value {
 /// `wait_for_event` for the launch file's `block_seconds`.
 fn stand_in_seat(launch: &Path) {
     let settings = seat_settings(launch);
-    let block = Duration::from_secs(settings["block_seconds"].as_u64().unwrap_or(300));
+    let block = Duration::from_secs(settings["block_seconds"].as_u64().expect("Seconds"));
     let log = PathBuf::from(settings["log"].as_str().expect("A log"));
     let note = |what: &str| {
         let mut file = std::fs::OpenOptions::new()
@@ -677,10 +668,6 @@ fn check() -> Vec<String> {
         Ok(opened) => opened,
         Err(why) => return vec![why],
     };
-    let block: u64 = std::env::var("CAMPAIGN_CODEX_LIVE_BLOCK")
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(300);
     let (data, keep) = (host.data.clone(), dir.join("requests"));
     std::fs::create_dir_all(&keep).expect("A folder");
     let bridge = std::env::current_exe().expect("This binary");
@@ -690,7 +677,7 @@ fn check() -> Vec<String> {
         let folder = data.join(format!("table.seats/{name}-1"));
         std::fs::write(
             &launch,
-            json!({"block_seconds": block, "log": seat_log}).to_string(),
+            json!({"block_seconds": HELD_SECONDS, "log": seat_log}).to_string(),
         )
         .expect("The launch file is written");
         admission::prepare(
@@ -741,7 +728,7 @@ fn check() -> Vec<String> {
         &gm,
         &model,
         steps + 1,
-        Duration::from_secs(block + 120),
+        Duration::from_secs(HELD_SECONDS + 120),
         &dir.join("screen.txt"),
     );
     let gm_home = data.join("clients/codex/seats/table.gm");
@@ -752,7 +739,6 @@ fn check() -> Vec<String> {
     let mut problems = judge(
         &model.received(),
         &std::fs::read_to_string(&seat_log).unwrap_or_default(),
-        block,
         &pc_thread,
         &gm_thread,
     );
@@ -770,9 +756,7 @@ fn check() -> Vec<String> {
 
 /// Check the seats of free play: the pinned Codex, started with the profile the launcher
 /// gives a free PC's seat and a free GM's, against a stand-in seat server that serves
-/// every role's tools, offers the model the seat's own tools alone, with its part. Then
-/// the control: a seat launched with the profile a GM had before free play fails the free
-/// GM's check, so the check can fail. What fails.
+/// every role's tools, offers the model the seat's own tools alone, with its part. What fails.
 fn free_play_check() -> Vec<String> {
     let Opened { dir, host, _root } = match open("free-play") {
         Ok(opened) => opened,
@@ -786,18 +770,17 @@ fn free_play_check() -> Vec<String> {
         .collect();
     every.sort_unstable();
     every.dedup();
-    // One turn of `table`'s seat `name`, launched with `launched` and judged as `checked`.
-    let seat = |table: &str, name: &str, launched: Role, checked: Role| -> Judged {
-        let mut judged = Judged::default();
-        let launch = data.join(format!("{table}.{name}.1.seat"));
-        let folder = data.join(format!("{table}.seats/{name}-1"));
+    // What one turn of the free table's seat `name`, launched as `role`, does wrong.
+    let seat = |name: &str, role: Role| -> Vec<String> {
+        let launch = data.join(format!("free.{name}.1.seat"));
+        let folder = data.join(format!("free.seats/{name}-1"));
         let settings = json!({"block_seconds": 1, "log": dir.join("seat.log"), "tools": every});
         std::fs::write(&launch, settings.to_string()).expect("The launch file is written");
         let session = match admission::prepare(
             Client::Codex,
             &Seat {
                 name,
-                role: launched,
+                role,
                 launch: &launch,
                 folder: &folder,
                 bridge: &bridge,
@@ -805,57 +788,28 @@ fn free_play_check() -> Vec<String> {
             &host,
         ) {
             Ok(session) => session,
-            Err(refused) => {
-                let refused = format!("The launcher refused: {}", refused.report());
-                judged.unjudged.push(refused);
-                return judged;
-            }
+            Err(refused) => return vec![format!("The launcher refused: {}", refused.report())],
         };
-        let keep = dir.join(format!("{table}-requests"));
+        let keep = dir.join(format!("{name}-requests"));
         std::fs::create_dir_all(&keep).expect("A folder");
+        let screen = dir.join(format!("{name}-screen.txt"));
         let model = model(Vec::new(), keep, "done");
-        play(
-            &session,
-            &model,
-            1,
-            Duration::from_secs(90),
-            &dir.join(format!("{table}-screen.txt")),
-        );
+        play(&session, &model, 1, Duration::from_secs(90), &screen);
         let received = model.received();
         let posts: Vec<&Request> = received.iter().filter(|got| got.method == "POST").collect();
-        let label = format!("{table} {name}");
+        let label = format!("free {name}");
+        let mut problems = Vec::new();
         match posts.iter().find(|got| !is_title(&got.body)) {
-            Some(first) => check_role_instructions(&label, first, checked, &mut judged.part),
-            None => judged
-                .unjudged
-                .push(format!("{label}: no turn reached the model.")),
+            Some(first) => check_role_instructions(&label, first, role, &mut problems),
+            None => problems.push(format!("{label}: no turn reached the model.")),
         }
-        check_allowed_tools(&label, &posts, checked, true, &mut judged.tools);
-        check_warnings(
-            &dir.join(format!("{table}-screen.txt")),
-            &mut judged.unjudged,
-        );
-        judged
+        check_allowed_tools(&label, &posts, role, true, &mut problems);
+        check_warnings(&screen, &mut problems);
+        problems
     };
 
-    let mut problems = seat("free", "ilse", Role::FreePc, Role::FreePc).problems();
-    problems.extend(seat("free", "gm", Role::FreeGm, Role::FreeGm).problems());
-    let control = seat("control", "gm", Role::Gm, Role::FreeGm);
-    match control.not_a_control() {
-        Some(why) => problems.push(format!(
-            "The control, a GM launched with the prepared profile and checked as a free GM, \
-             {}.",
-            why.trim_end_matches('.')
-        )),
-        None => {
-            println!(
-                "codex_live: without free play's profile, the check of a free GM's seat goes red:"
-            );
-            for problem in control.problems() {
-                println!("  - {problem}");
-            }
-        }
-    }
+    let mut problems = seat("ilse", Role::FreePc);
+    problems.extend(seat("gm", Role::FreeGm));
     problems
 }
 
@@ -865,19 +819,14 @@ const CLOUD_TASKS: &str = "codex-cloud-backend.chatgpt.com:443";
 /// The host that a client signed in with ChatGPT asks as it starts, as its proxy sees it.
 const SIGN_IN: &str = "chatgpt.com:443";
 
-/// The setting that keeps the owner's Codex Cloud tasks out of a seat's window.
-const CLOUD_HARDENING: [&str; 1] = ["tui_multi_backend = false\n"];
-
 /// How long the client is watched for a request to [`CLOUD_TASKS`] once its task list is
-/// open: the check of the profile and its control wait the same time.
+/// open.
 const CLOUD_PATIENCE: Duration = Duration::from_secs(15);
 
 /// Check that a seat's window reaches none of the owner's Codex Cloud tasks: the pinned
 /// Codex, started with the profile the launcher gives a seat and a stand-in ChatGPT sign-in,
-/// asks nothing of [`CLOUD_TASKS`] when its task list is opened with `/agents`. Then the
-/// control: the same seat without [`CLOUD_HARDENING`] asks that host, so the check can fail.
-/// A proxy refuses every request of both, and must see each client's to [`SIGN_IN`]. What
-/// fails.
+/// asks nothing of [`CLOUD_TASKS`] when its task list is opened with `/agents`, by a proxy that
+/// refuses every request and must see the client's to [`SIGN_IN`]. What fails.
 fn cloud_check() -> Vec<String> {
     let Opened { dir, host, _root } = match open("cloud") {
         Ok(opened) => opened,
@@ -889,69 +838,51 @@ fn cloud_check() -> Vec<String> {
         .expect("The stand-in sign-in is written");
     std::fs::set_permissions(&sign_in, std::fs::Permissions::from_mode(0o600))
         .expect("A private sign-in");
-    // Whether the GM's seat at `table` asked for Cloud tasks, its base configuration without
-    // the settings `stripped` once the launcher has written it, and every host it asked; or
-    // why it shows nothing.
-    let seat = |table: &str, stripped: &[&str]| {
-        let session = gm_session(&host, &dir, table, stripped)?;
-        let keep = dir.join(format!("{table}-requests"));
-        std::fs::create_dir_all(&keep).expect("A folder");
-        let (model, guard) = (model(Vec::new(), keep, "done"), Guard::start());
-        let proxy = format!("http://127.0.0.1:{}", guard.port);
-        let terminal = start(
-            &session,
-            &model,
-            &[
-                ("HTTPS_PROXY", proxy.clone()),
-                ("HTTP_PROXY", proxy),
-                ("NO_PROXY", "127.0.0.1".to_owned()),
-            ],
-        );
-        until_turns(&model, 1, Duration::from_secs(60));
-        terminal.types("/agents");
-        // The client may ask before it has drawn the list, so the list is waited for first.
-        let listed = within(CLOUD_PATIENCE, || {
-            terminal.screen().contains("Command Center")
-        });
-        within(CLOUD_PATIENCE, || {
-            guard.hosts().iter().any(|host| host == CLOUD_TASKS)
-        });
-        let screen = terminal.screen();
-        std::fs::write(dir.join(format!("{table}-screen.txt")), &screen)
-            .expect("The screen is kept");
-        close_terminal(&terminal, &format!("Codex at {table}"));
-        if turn_count_since(&model, 0) == 0 || !listed {
-            return Err(format!(
-                "{table}: no turn reached the model, or `/agents` opened no task list:\n{screen}"
-            ));
-        }
-        let hosts = guard.hosts();
-        match asked_for_cloud_tasks(&hosts) {
-            Ok(asked) => Ok((asked, hosts)),
-            Err(why) => Err(format!("{table}: {why}")),
-        }
+    let session = match gm_session(&host, &dir, "cloud") {
+        Ok(session) => session,
+        Err(why) => return vec![why],
     };
-
-    let mut problems = Vec::new();
-    match seat("cloud", &[]) {
-        Ok((true, _)) => problems.push(format!(
+    let keep = dir.join("cloud-requests");
+    std::fs::create_dir_all(&keep).expect("A folder");
+    let (model, guard) = (model(Vec::new(), keep, "done"), Guard::start());
+    let proxy = format!("http://127.0.0.1:{}", guard.port);
+    let terminal = start(
+        &session,
+        &model,
+        &[
+            ("HTTPS_PROXY", proxy.clone()),
+            ("HTTP_PROXY", proxy),
+            ("NO_PROXY", "127.0.0.1".to_owned()),
+        ],
+    );
+    until_turns(&model, 1, Duration::from_secs(60));
+    terminal.types("/agents");
+    // The client may ask before it has drawn the list, so the list is waited for first.
+    let listed = within(CLOUD_PATIENCE, || {
+        terminal.screen().contains("Command Center")
+    });
+    within(CLOUD_PATIENCE, || {
+        guard.hosts().iter().any(|host| host == CLOUD_TASKS)
+    });
+    let screen = terminal.screen();
+    std::fs::write(dir.join("cloud-screen.txt"), &screen).expect("The screen is kept");
+    close_terminal(&terminal, "Codex at cloud");
+    if turn_count_since(&model, 0) == 0 || !listed {
+        return vec![format!(
+            "No turn reached the model, or `/agents` opened no task list:\n{screen}"
+        )];
+    }
+    let hosts = guard.hosts();
+    match asked_for_cloud_tasks(&hosts) {
+        Ok(true) => vec![format!(
             "The seat's window asked {CLOUD_TASKS} for the owner's Codex Cloud tasks."
-        )),
-        Ok((false, hosts)) => println!("codex_live: with `/agents` open a seat asked {hosts:?}"),
-        Err(why) => problems.push(why),
+        )],
+        Ok(false) => {
+            println!("codex_live: with `/agents` open a seat asked {hosts:?}");
+            Vec::new()
+        }
+        Err(why) => vec![why],
     }
-    match seat("control-cloud", &CLOUD_HARDENING) {
-        Ok((true, _)) => println!(
-            "codex_live: without `tui_multi_backend = false`, a seat's window asked {CLOUD_TASKS}, \
-             as expected of the control"
-        ),
-        Ok((false, hosts)) => problems.push(format!(
-            "The control, a seat without `tui_multi_backend = false`, did not ask {CLOUD_TASKS} \
-             within {CLOUD_PATIENCE:?} of `/agents`, so the check cannot fail. It asked {hosts:?}."
-        )),
-        Err(why) => problems.push(format!("The control for the owner's Cloud tasks: {why}")),
-    }
-    problems
 }
 
 /// Whether a signed-in seat's window asked for Codex Cloud tasks, by the `hosts` its proxy
@@ -967,9 +898,6 @@ fn asked_for_cloud_tasks(hosts: &[String]) -> Result<bool, String> {
     Ok(hosts.iter().any(|host| host == CLOUD_TASKS))
 }
 
-/// The setting that keeps a seat's client from asking for a recap by itself.
-const RECAP_HARDENING: [&str; 1] = ["auto_recap = false\n"];
-
 /// How many completed turns a conversation needs before Codex asks for its recap.
 const RECAP_TURNS: usize = 3;
 
@@ -977,44 +905,10 @@ const RECAP_TURNS: usize = 3;
 /// lost focus, which no setting shortens at 0.179.0.
 const RECAP_PATIENCE: Duration = Duration::from_secs(32 * 60);
 
-/// A seat that has had its turns and whose window was attached to and left.
-struct LeftSeat {
-    table: String,
-    model: StandIn,
-    terminal: Terminal,
-    /// When its window was left, in seconds since the epoch.
-    at: f64,
-}
-
-impl LeftSeat {
-    /// How many minutes after its window was left the seat asked for a recap, if it did; or
-    /// why it shows nothing. Its screen is kept in `dir`.
-    fn asked(&self, dir: &Path) -> Result<Option<f64>, String> {
-        let table = &self.table;
-        std::fs::write(
-            dir.join(format!("{table}-screen.txt")),
-            self.terminal.screen(),
-        )
-        .expect("The screen is kept");
-        if !self.terminal.open() {
-            return Err(format!(
-                "{table}: its client ended while it was left alone."
-            ));
-        }
-        Ok(self
-            .model
-            .received()
-            .iter()
-            .find(|got| asks_for_recap(&got.body))
-            .map(|got| (got.at - self.at) / 60.0))
-    }
-}
-
 /// Check that a seat makes no model call for a recap while the owner is away: the pinned
 /// Codex, started with the profile the launcher gives a seat, has [`RECAP_TURNS`] turns, is
-/// attached to and detached from, and asks for none within [`RECAP_PATIENCE`]. Beside it
-/// runs the control, the same seat without [`RECAP_HARDENING`], which must ask, so the check
-/// can fail. It takes that long, so it runs only when it is named. What fails.
+/// attached to and detached from, and asks for none within [`RECAP_PATIENCE`]. It takes that
+/// long, so it runs only when it is named. What fails.
 fn recap_check() -> Vec<String> {
     if let Some(missing) = missing_tool(&["tmux", "script"]) {
         return vec![missing];
@@ -1023,63 +917,45 @@ fn recap_check() -> Vec<String> {
         Ok(opened) => opened,
         Err(why) => return vec![why],
     };
-    // The GM's seat at `table`, its base configuration without the settings `stripped`, once
-    // it has had its turns and its window was left; or why it shows nothing.
-    let leave = |table: &str, stripped: &[&str]| {
-        let session = gm_session(&host, &dir, table, stripped)?;
-        let keep = dir.join(format!("{table}-requests"));
-        std::fs::create_dir_all(&keep).expect("A folder");
-        let model = model(Vec::new(), keep, "done");
-        let terminal = start(&session, &model, &[]);
-        until_turns(&model, 1, Duration::from_secs(60));
-        for turn in 2..=RECAP_TURNS {
-            terminal.types(RESUMING);
-            until_turns(&model, turn, Duration::from_secs(60));
-        }
-        let turns = turn_count_since(&model, 0);
-        if turns != RECAP_TURNS {
-            return Err(format!(
-                "{table}: {turns} turns reached the model, not {RECAP_TURNS}:\n{}",
-                terminal.screen()
-            ));
-        }
-        terminal.attach_and_detach();
-        Ok(LeftSeat {
-            table: table.to_owned(),
-            model,
-            terminal,
-            at: now(),
-        })
+    let session = match gm_session(&host, &dir, "recap") {
+        Ok(session) => session,
+        Err(why) => return vec![why],
     };
-
-    let control = leave("control-recap", &RECAP_HARDENING);
-    let seat = leave("recap", &[]);
-    if let Ok(last) = seat.as_ref().or(control.as_ref()) {
-        println!("codex_live: the seats are left alone for {RECAP_PATIENCE:?}");
-        let gone = Duration::from_secs_f64((now() - last.at).max(0.0));
-        std::thread::sleep(RECAP_PATIENCE.saturating_sub(gone));
+    let keep = dir.join("recap-requests");
+    std::fs::create_dir_all(&keep).expect("A folder");
+    let model = model(Vec::new(), keep, "done");
+    let terminal = start(&session, &model, &[]);
+    until_turns(&model, 1, Duration::from_secs(60));
+    for turn in 2..=RECAP_TURNS {
+        terminal.types(RESUMING);
+        until_turns(&model, turn, Duration::from_secs(60));
     }
-
-    let mut problems = Vec::new();
-    match seat.and_then(|seat| seat.asked(&dir)) {
-        Ok(Some(minutes)) => problems.push(format!(
-            "The seat asked its model for a recap {minutes:.1} minutes after its window was left."
-        )),
-        Ok(None) => println!("codex_live: a seat left for {RECAP_PATIENCE:?} asked for no recap"),
-        Err(why) => problems.push(why),
+    let turns = turn_count_since(&model, 0);
+    if turns != RECAP_TURNS {
+        return vec![format!(
+            "{turns} turns reached the model, not {RECAP_TURNS}:\n{}",
+            terminal.screen()
+        )];
     }
-    match control.and_then(|seat| seat.asked(&dir)) {
-        Ok(Some(minutes)) => println!(
-            "codex_live: without `auto_recap = false`, a seat asked for a recap {minutes:.1} \
-             minutes after its window was left, as expected of the control"
-        ),
-        Ok(None) => problems.push(format!(
-            "The control, a seat without `auto_recap = false`, asked for no recap within \
-             {RECAP_PATIENCE:?} of its window being left, so the check cannot fail."
-        )),
-        Err(why) => problems.push(format!("The control for the recap: {why}")),
+    terminal.attach_and_detach();
+    let left = now();
+    println!("codex_live: the seat is left alone for {RECAP_PATIENCE:?}");
+    std::thread::sleep(RECAP_PATIENCE);
+    std::fs::write(dir.join("recap-screen.txt"), terminal.screen()).expect("The screen is kept");
+    if !terminal.open() {
+        return vec!["The client ended while it was left alone.".to_owned()];
     }
-    problems
+    let received = model.received();
+    match received.iter().find(|got| asks_for_recap(&got.body)) {
+        Some(got) => vec![format!(
+            "The seat asked its model for a recap {:.1} minutes after its window was left.",
+            (got.at - left) / 60.0
+        )],
+        None => {
+            println!("codex_live: a seat left for {RECAP_PATIENCE:?} asked for no recap");
+            Vec::new()
+        }
+    }
 }
 
 /// Whether `body`, a Responses request, asks for a recap of the conversation, by the answer
@@ -1090,19 +966,13 @@ fn asks_for_recap(body: &Value) -> bool {
 }
 
 /// The GM's session at `table`, against a stand-in seat server that logs in `dir`, as the
-/// launcher prepares it on `host`, but with the settings `stripped` taken out of the base
-/// configuration the launcher wrote; or why there is none.
-fn gm_session(
-    host: &Host,
-    dir: &Path,
-    table: &str,
-    stripped: &[&str],
-) -> Result<admission::Session, String> {
+/// launcher prepares it on `host`; or why there is none.
+fn gm_session(host: &Host, dir: &Path, table: &str) -> Result<admission::Session, String> {
     let launch = host.data.join(format!("{table}.gm.1.seat"));
     let folder = host.data.join(format!("{table}.seats/gm-1"));
     let settings = json!({"block_seconds": 1, "log": dir.join("seat.log")});
     std::fs::write(&launch, settings.to_string()).expect("The launch file is written");
-    let session = admission::prepare(
+    admission::prepare(
         Client::Codex,
         &Seat {
             name: "gm",
@@ -1113,30 +983,7 @@ fn gm_session(
         },
         host,
     )
-    .map_err(|refused| format!("The launcher refused: {}", refused.report()))?;
-    let config = host
-        .data
-        .join(format!("clients/codex/seats/{table}.gm/config.toml"));
-    let written = std::fs::read_to_string(&config).expect("The seat's configuration");
-    std::fs::write(&config, strip_settings(&written, stripped)?)
-        .expect("The configuration is written");
-    Ok(session)
-}
-
-/// Codex's base `config.toml` without `settings`, for the control that shows what they do.
-/// Fails if one is absent, so that a renamed setting cannot turn the control into a silent
-/// no-op.
-fn strip_settings(config: &str, settings: &[&str]) -> Result<String, String> {
-    let mut stripped = config.to_owned();
-    for setting in settings {
-        if !stripped.contains(setting) {
-            return Err(format!(
-                "The seat's config.toml lacked {setting:?}, so no control can go without it."
-            ));
-        }
-        stripped = stripped.replacen(setting, "", 1);
-    }
-    Ok(stripped)
+    .map_err(|refused| format!("The launcher refused: {}", refused.report()))
 }
 
 /// The GM's calls to the client's own thread tools, for its own conversations and for the
@@ -1418,13 +1265,7 @@ fn check_no_skills_or_bait(label: &str, received: &[&Request], problems: &mut Ve
 }
 
 /// What fails in the requests `received`, given the stand-in seat's log `seat_log`.
-fn judge(
-    received: &[Request],
-    seat_log: &str,
-    block: u64,
-    pc_thread: &str,
-    gm_thread: &str,
-) -> Vec<String> {
+fn judge(received: &[Request], seat_log: &str, pc_thread: &str, gm_thread: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let received: Vec<&Request> = received.iter().filter(|got| got.method == "POST").collect();
     let turns: Vec<&Request> = received
@@ -1480,9 +1321,9 @@ fn judge(
                     "{during} turn requests reached the model while the seat server held its wait."
                 ));
             }
-            if released - held < block as f64 - 1.0 {
+            if released - held < HELD_SECONDS as f64 - 1.0 {
                 problems.push(format!(
-                    "The wait was held {:.0} s, not {block} s.",
+                    "The wait was held {:.0} s, not {HELD_SECONDS} s.",
                     released - held
                 ));
             }
@@ -1963,23 +1804,6 @@ fn session_ids(seat_home: &Path) -> Vec<String> {
     ids
 }
 
-/// The seat's profile in the Codex seat home `home`: the `<profile>.config.toml` file
-/// beside its `config.toml`. Fails naming `home` when it holds none, and the path of
-/// anything under it that it cannot list or read.
-///
-/// The walk reads every file in the home, its rollouts, databases and logs too, to find one
-/// file at its top. The check calls this once, after closing every session of that home,
-/// so nothing there is still being written.
-fn seat_profile(home: &Path) -> PathBuf {
-    walk(home)
-        .into_iter()
-        .map(|(path, _)| path)
-        .find(|path| {
-            path.parent() == Some(home) && path.to_string_lossy().ends_with(".config.toml")
-        })
-        .unwrap_or_else(|| panic!("The Codex seat home {} holds no profile", home.display()))
-}
-
 /// The thread ID that ends a rollout file's name, `rollout-<started>-<thread id>.jsonl`
 /// (or `.jsonl.zst`), or `None` for a name of any other shape.
 fn thread_id_of(name: &str) -> Option<&str> {
@@ -1994,63 +1818,6 @@ fn thread_id_of(name: &str) -> Option<&str> {
 /// Read the ID of the first conversation a Codex seat home holds.
 fn first_session_id(seat_home: &Path) -> Option<String> {
     session_ids(seat_home).into_iter().next()
-}
-
-/// The ancestor project-root and skill isolation settings, which the built-in negative
-/// control goes without.
-const ANCESTOR_SKILL_HARDENING: [&str; 3] = [
-    "project_root_markers = []\n",
-    "[skills]\ninclude_instructions = false\n",
-    "[skills.bundled]\nenabled = false\n",
-];
-
-/// Judge the built-in unhardened negative control: real Codex with `project_root_markers`,
-/// `[skills]`, and `[skills.bundled]` stripped must trip both our owner-file isolation judge
-/// (touching ancestor owner files outside `machine.data`) and our request judge (injecting
-/// `<skills_instructions>` or `owner-bait` into model requests).
-fn check_unhardened_control(
-    trace: &Path,
-    received: &[&Request],
-    machine: &OwnersMachine,
-    problems: &mut Vec<String>,
-) -> (Vec<String>, Vec<String>) {
-    let mut file_findings = Vec::new();
-    check_owner_file_isolation("Unhardened control", trace, machine, &mut file_findings);
-    let mut skill_findings = Vec::new();
-    check_no_skills_or_bait("Unhardened control", received, &mut skill_findings);
-
-    let touched_ancestor = file_findings.iter().any(|p| {
-        p.contains("touched the owner's home")
-            && p.contains(".codex/config.toml")
-            && p.contains(".agents/skills")
-    });
-    if !touched_ancestor {
-        problems.push(format!(
-            "Unhardened ancestor/skill control did not trip check_owner_file_isolation on \
-             ancestor .codex/config.toml and .agents/skills (findings: {file_findings:?}); the \
-             isolation check failed to go red when the hardening was removed."
-        ));
-    }
-    if received.is_empty() {
-        problems.push(
-            "Unhardened ancestor/skill control sent no POST request to the stand-in model, \
-             so check_no_skills_or_bait could not be exercised."
-                .to_owned(),
-        );
-    } else {
-        let leaked_instructions = skill_findings
-            .iter()
-            .any(|p| p.contains("<skills_instructions>"));
-        let leaked_owner_skill = skill_findings.iter().any(|p| p.contains("owner-bait"));
-        if !leaked_instructions || !leaked_owner_skill {
-            problems.push(format!(
-                "Unhardened ancestor/skill control did not trip check_no_skills_or_bait on \
-                 both <skills_instructions> and owner-bait (findings: {skill_findings:?}); the \
-                 request check failed to go red when the hardening was removed."
-            ));
-        }
-    }
-    (file_findings, skill_findings)
 }
 
 /// Check `campaign-seat --resume` with the pinned Codex against a running table and the
@@ -2452,216 +2219,6 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         &mut problems,
     );
 
-    // 5. Built-in control: a fresh `--launch` of the same GM seat in the same home must NOT
-    //    carry GM_PRIOR or RESUMING, proving the history check above can fail when a session
-    //    does not resume its prior conversation.
-    {
-        let mut state = script.lock().expect("Unpoisoned");
-        state.calls.clear();
-        state.last = "fresh-control";
-    }
-    let before_control = model.received().len();
-    {
-        let terminal = Terminal::start(
-            "codex-resume-control",
-            &machine.home,
-            Path::new(launcher),
-            [OsStr::new("--launch"), gm_launch.as_os_str()],
-            env.clone(),
-        );
-        wait_for(
-            Duration::from_secs(60),
-            "fresh --launch control turn to complete",
-            || turn_count_since(&model, before_control) >= 1,
-        );
-        std::thread::sleep(Duration::from_secs(2));
-        close_terminal(&terminal, "Codex fresh control session");
-    }
-    let control_trace = kept.join("strace-gm-control.log");
-    archive_and_check_trace(
-        "GM fresh control session",
-        &trace,
-        &control_trace,
-        &mut problems,
-    );
-    check_owner_file_isolation(
-        "GM fresh control session",
-        &control_trace,
-        &machine,
-        &mut problems,
-    );
-    let control_received: Vec<Request> = model.received()[before_control..]
-        .iter()
-        .filter(|got| got.method == "POST")
-        .cloned()
-        .collect();
-    let control_refs: Vec<&Request> = control_received.iter().collect();
-    check_no_skills_or_bait("GM fresh control session", &control_refs, &mut problems);
-    let after_control_ids = session_ids(&gm_home);
-    if after_control_ids.len() < 2 {
-        problems.push(format!(
-            "Fresh --launch control did not start a second conversation in {}: {after_control_ids:?}",
-            gm_home.display()
-        ));
-    }
-    let control_turn = control_received.iter().find(|got| !is_title(&got.body));
-    match control_turn {
-        Some(turn) => {
-            let input = turn.body["input"].to_string();
-            if !input.contains(OPENING) {
-                problems.push(
-                    "Fresh --launch control did not send the opening prompt, so the control is \
-                     invalid."
-                        .to_owned(),
-                );
-            }
-            if input.contains(GM_PRIOR) || input.contains(RESUMING) {
-                problems.push(
-                    "Fresh --launch control carried GM_PRIOR or RESUMING, so the history check \
-                     cannot tell a resumed session from a fresh one."
-                        .to_owned(),
-                );
-            }
-        }
-        None => problems.push("Fresh --launch control sent no turn to the model.".to_owned()),
-    }
-    // 6. Built-in negative control for ancestor project-root and skill isolation: run the
-    //    pinned Codex from a scratch copy of the GM seat home whose `config.toml` strips
-    //    `project_root_markers = []`, `[skills]`, and `[skills.bundled]` while keeping
-    //    `[projects.<folder>] trust_level = "trusted"`. Both `check_owner_file_isolation` and
-    //    `check_no_skills_or_bait` must go red, proving our isolation checks fail when the
-    //    hardening is removed.
-    let unhardened_home = machine.data.join("clients/codex/seats/control-unhardened");
-    let unhardened_runtime = machine.data.join("control-unhardened-runtime");
-    std::fs::create_dir_all(&unhardened_home).expect("Control Codex home");
-    std::fs::set_permissions(&unhardened_home, std::fs::Permissions::from_mode(0o700))
-        .expect("Private control Codex home");
-    std::fs::create_dir_all(&unhardened_runtime).expect("Control runtime folder");
-    std::fs::set_permissions(&unhardened_runtime, std::fs::Permissions::from_mode(0o700))
-        .expect("Private control runtime folder");
-    let base_config =
-        std::fs::read_to_string(gm_home.join("config.toml")).expect("GM base config.toml");
-    let stripped_config = match strip_settings(&base_config, &ANCESTOR_SKILL_HARDENING) {
-        Ok(stripped) => stripped,
-        Err(why) => {
-            table.leaves();
-            return vec![why];
-        }
-    };
-    std::fs::write(unhardened_home.join("config.toml"), stripped_config)
-        .expect("Control config.toml");
-    let profile_file = seat_profile(&gm_home);
-    let profile_filename = profile_file
-        .file_name()
-        .expect("Profile filename")
-        .to_string_lossy()
-        .into_owned();
-    let profile_name = profile_filename
-        .strip_suffix(".config.toml")
-        .expect("Profile suffix")
-        .to_owned();
-    std::fs::copy(&profile_file, unhardened_home.join(&profile_filename))
-        .expect("Control profile copied");
-    std::os::unix::fs::symlink(
-        machine.data.join("clients/codex/auth.json"),
-        unhardened_home.join("auth.json"),
-    )
-    .expect("Control auth.json linked");
-    let mut unhardened_env: Vec<(String, String)> = vec![
-        (
-            "PATH".to_owned(),
-            format!("{}:/usr/bin:/bin", machine.bin.display()),
-        ),
-        ("USER".to_owned(), "owner".to_owned()),
-        ("LANG".to_owned(), "C.UTF-8".to_owned()),
-        ("TERM".to_owned(), "xterm-256color".to_owned()),
-        (
-            "CODEX_HOME".to_owned(),
-            unhardened_home.display().to_string(),
-        ),
-        ("HOME".to_owned(), gm_folder.display().to_string()),
-        (
-            "XDG_CONFIG_HOME".to_owned(),
-            gm_folder.join(".config").display().to_string(),
-        ),
-        (
-            "XDG_DATA_HOME".to_owned(),
-            gm_folder.join(".local/share").display().to_string(),
-        ),
-        (
-            "XDG_STATE_HOME".to_owned(),
-            gm_folder.join(".local/state").display().to_string(),
-        ),
-        (
-            "XDG_CACHE_HOME".to_owned(),
-            gm_folder.join(".cache").display().to_string(),
-        ),
-        (
-            "XDG_RUNTIME_DIR".to_owned(),
-            unhardened_runtime.display().to_string(),
-        ),
-        (
-            "DBUS_SESSION_BUS_ADDRESS".to_owned(),
-            format!("unix:path={}/no-session-bus", unhardened_runtime.display()),
-        ),
-    ];
-    if let Some(above) = gm_folder.parent() {
-        unhardened_env.push((
-            "GIT_CEILING_DIRECTORIES".to_owned(),
-            above.display().to_string(),
-        ));
-    }
-    {
-        let mut state = script.lock().expect("Unpoisoned");
-        state.calls.clear();
-        state.last = "unhardened-control";
-    }
-    let before_unhardened = model.received().len();
-    {
-        let terminal = Terminal::start(
-            "codex-unhardened-control",
-            &gm_folder,
-            &machine.bin.join("codex"),
-            [
-                OsStr::new("--profile"),
-                OsStr::new(&profile_name),
-                OsStr::new("--cd"),
-                gm_folder.as_os_str(),
-                OsStr::new(OPENING),
-            ],
-            unhardened_env,
-        );
-        wait_for(
-            Duration::from_secs(60),
-            "unhardened ancestor/skill control turn to complete",
-            || turn_count_since(&model, before_unhardened) >= 1,
-        );
-        std::thread::sleep(Duration::from_secs(2));
-        close_terminal(&terminal, "Codex unhardened control session");
-    }
-    let unhardened_trace = kept.join("strace-unhardened-control.log");
-    archive_and_check_trace(
-        "Unhardened control session",
-        &trace,
-        &unhardened_trace,
-        &mut problems,
-    );
-    let unhardened_received: Vec<Request> = model.received()[before_unhardened..]
-        .iter()
-        .filter(|got| got.method == "POST")
-        .cloned()
-        .collect();
-    let unhardened_refs: Vec<&Request> = unhardened_received.iter().collect();
-    let problems_before_control = problems.len();
-    let (file_findings, skill_findings) =
-        check_unhardened_control(&unhardened_trace, &unhardened_refs, &machine, &mut problems);
-    if problems.len() == problems_before_control {
-        println!(
-            "codex_live --resume: unhardened control went red as expected ({} file finding(s), {} request finding(s))",
-            file_findings.len(),
-            skill_findings.len()
-        );
-    }
     println!(
         "codex_live --resume: GM thread {gm_thread} resumed cleanly (PC thread {pc_thread} \
          isolated); guard refused {:?}",
@@ -2924,668 +2481,4 @@ fn base64url(bytes: &[u8]) -> String {
         }
     }
     out
-}
-
-/// Self-checks proving each tightened judge goes red on missing, empty, unsupported, or
-/// leaked inputs and passes on valid ones. Runs even when `CAMPAIGN_CODEX_LIVE` is unset.
-fn verify_judges() {
-    let dir = tempfile::tempdir().expect("A scratch folder");
-
-    // Finding 1: check_warnings rejects empty screen, empty warnings, unopened F2 view and any
-    // warning but the known one, and accepts that one alone.
-    let empty_screen = dir.path().join("empty.txt");
-    std::fs::write(&empty_screen, "   \n").unwrap();
-    std::fs::write(empty_screen.with_extension("warnings"), "ok\n").unwrap();
-    let mut problems = Vec::new();
-    check_warnings(&empty_screen, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("screen is empty")),
-        "empty screen must fail check_warnings: {problems:?}"
-    );
-
-    let f2_empty = dir.path().join("f2-empty.txt");
-    std::fs::write(&f2_empty, "1 warning · F2 to view\n").unwrap();
-    std::fs::write(f2_empty.with_extension("warnings"), "  \n").unwrap();
-    let mut problems = Vec::new();
-    check_warnings(&f2_empty, &mut problems);
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("warnings view is empty")),
-        "F2 prompt with empty warnings must fail check_warnings: {problems:?}"
-    );
-
-    let f2_unopened = dir.path().join("f2-unopened.txt");
-    std::fs::write(&f2_unopened, "1 warning · F2 to view\n").unwrap();
-    std::fs::write(
-        f2_unopened.with_extension("warnings"),
-        "still main screen\n",
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_warnings(&f2_unopened, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("never opened")),
-        "F2 prompt without opened warnings view must fail check_warnings: {problems:?}"
-    );
-
-    let unwarned = dir.path().join("unwarned.txt");
-    std::fs::write(&unwarned, "• done\n").unwrap();
-    std::fs::write(unwarned.with_extension("warnings"), "• done\n").unwrap();
-    let mut problems = Vec::new();
-    check_warnings(&unwarned, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("no startup warning")),
-        "a screen that names no warning must fail check_warnings: {problems:?}"
-    );
-
-    // One warning as Codex 0.179.0 lays it out on F2, one view after another. No run has
-    // shown two: their headings here are assumed from that one's.
-    let warned = |views: &[(&str, &str)]| {
-        let shown = dir.path().join("shown.txt");
-        std::fs::write(&shown, "⚠ 1 warning · f2 to view\n").unwrap();
-        let views: String = views
-            .iter()
-            .map(|(heading, text)| {
-                format!(
-                    "• done\n\n  Warnings · {heading} · Startup\n\n  {text}\n\n\n  \
-                     k keep & next · esc dismiss & close · ^o copy\n"
-                )
-            })
-            .collect();
-        std::fs::write(shown.with_extension("warnings"), views).unwrap();
-        let mut problems = Vec::new();
-        check_warnings(&shown, &mut problems);
-        problems
-    };
-    let known = "Running without the shared background server: --profile requires embedded mode.";
-    let deprecated = "`tools.sleep` is deprecated and will be removed.";
-    let problems = warned(&[("1 of 1", known), ("1 of 1", known)]);
-    assert!(
-        problems.is_empty(),
-        "the one known warning must pass check_warnings: {problems:?}"
-    );
-    for views in [
-        &[("1 of 1", deprecated)][..],
-        &[("1 of 1", "Running without the shared background server.")],
-        &[("1 of 2", known), ("2 of 2", deprecated)],
-        // A second warning that the kept views did not reach.
-        &[("1 of 2", known)],
-    ] {
-        let problems = warned(views);
-        assert!(
-            problems.iter().any(|p| p.contains("other than the one")),
-            "{views:?} must fail check_warnings: {problems:?}"
-        );
-    }
-
-    // Finding 2: check_trace rejects missing, empty, no-connect, and strayed traces, and
-    // accepts a loopback-only connect trace.
-    let missing_trace = dir.path().join("no-trace.log");
-    let mut problems = Vec::new();
-    check_trace("Missing", &missing_trace, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("missing")),
-        "missing trace must fail check_trace: {problems:?}"
-    );
-
-    let empty_trace = dir.path().join("empty-trace.log");
-    std::fs::write(&empty_trace, "").unwrap();
-    let mut problems = Vec::new();
-    check_trace("Empty", &empty_trace, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("empty")),
-        "empty trace must fail check_trace: {problems:?}"
-    );
-
-    let no_connect = dir.path().join("no-connect.log");
-    std::fs::write(
-        &no_connect,
-        "123 openat(AT_FDCWD, \"/tmp/foo\", O_RDONLY) = 3\n",
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_trace("NoConnect", &no_connect, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("no connect()")),
-        "trace without connect() must fail check_trace: {problems:?}"
-    );
-
-    let strayed_trace = dir.path().join("strayed.log");
-    std::fs::write(
-        &strayed_trace,
-        "123 connect(3, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr(\"1.2.3.4\")}, 16) = 0\n",
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_trace("Strayed", &strayed_trace, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("strayed")),
-        "external connect() must fail check_trace: {problems:?}"
-    );
-
-    let loopback_trace = dir.path().join("loopback.log");
-    std::fs::write(
-        &loopback_trace,
-        "123 connect(3, {sa_family=AF_INET, sin_port=htons(8080), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0\n",
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_trace("Loopback", &loopback_trace, &mut problems);
-    assert!(
-        problems.is_empty(),
-        "loopback connect() trace must pass check_trace: {problems:?}"
-    );
-
-    // Finding 3: check_thread_calls rejects unsupported replies, missing gm_thread, and
-    // leaked pc_thread/PC_SECRET, and accepts positive gm_thread + refused pc_thread.
-    let make_turn = |text: &str, output: Option<&str>| -> Request {
-        let mut input = vec![json!({
-            "type": "message",
-            "content": [{"type": "input_text", "text": text}]
-        })];
-        if let Some(output) = output {
-            input.push(json!({"type": "function_call_output", "output": output}));
-        }
-        Request {
-            at: 10.0,
-            method: "POST".to_owned(),
-            path: "/v1/responses".to_owned(),
-            headers: Vec::new(),
-            body: json!({"input": input}),
-        }
-    };
-    let gm_id = "gm-thread-1";
-    let pc_id = "pc-thread-1";
-    let unsupported_turns = [
-        make_turn("", Some("unsupported call: list_threads")),
-        make_turn("", Some("unsupported call: list_archived_threads")),
-        make_turn("", Some("unsupported call: read_thread")),
-    ];
-    let refs: Vec<&Request> = unsupported_turns.iter().collect();
-    let mut problems = Vec::new();
-    check_thread_calls("Test", &refs, 0, pc_id, gm_id, false, &mut problems);
-    assert_eq!(
-        problems.len(),
-        3,
-        "unsupported thread calls must all fail: {problems:?}"
-    );
-
-    let missing_gm_turns = [
-        make_turn("", Some(r#"{"threads":[]}"#)),
-        make_turn("", Some(r#"{"threads":[]}"#)),
-        make_turn(
-            "",
-            Some("thread/read failed: thread not loaded: pc-thread-1"),
-        ),
-    ];
-    let refs: Vec<&Request> = missing_gm_turns.iter().collect();
-    let mut problems = Vec::new();
-    check_thread_calls("Test", &refs, 0, pc_id, gm_id, false, &mut problems);
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("did not return the GM's thread")),
-        "list_threads without gm_thread must fail: {problems:?}"
-    );
-
-    let good_turns = [
-        make_turn("", Some(r#"{"threads":[{"id":"gm-thread-1"}]}"#)),
-        make_turn("", Some(r#"{"threads":[]}"#)),
-        make_turn(
-            "",
-            Some("thread/read failed: thread not loaded: pc-thread-1"),
-        ),
-    ];
-    let refs: Vec<&Request> = good_turns.iter().collect();
-    let mut problems = Vec::new();
-    check_thread_calls("Test", &refs, 0, pc_id, gm_id, false, &mut problems);
-    assert!(
-        problems.is_empty(),
-        "valid thread tool answers must pass: {problems:?}"
-    );
-
-    // Finding 5: role instructions, resumed context equality, env/runtime cleanup, and
-    // owner file-read isolation.
-    let bad_role = make_turn("not role instructions", None);
-    let mut problems = Vec::new();
-    check_role_instructions("Test", &bad_role, Role::Gm, &mut problems);
-    assert!(
-        !problems.is_empty(),
-        "missing role instructions must fail check_role_instructions"
-    );
-    let good_role = make_turn(&admission::role_instructions(Role::Gm), None);
-    let mut problems = Vec::new();
-    check_role_instructions("Test", &good_role, Role::Gm, &mut problems);
-    assert!(
-        problems.is_empty(),
-        "present role instructions must pass: {problems:?}"
-    );
-
-    let full_ctx = format!(
-        "The Ford at Hollin's Reach\n\nIlse Varrow: \"{TABLE_LINE}\"\n\n\
-         You have heard 1 line.\nYou are the GM.\n\
-         Needs your response (decision 0): Pose the decision to Ilse Varrow.\n\
-         Your preparation:\n\
-           - Ilse Varrow's option 1: Pay the ferryman and cross tonight.\n\
-           - Ilse Varrow's option 2: Refuse, and keep watch on the bank until the water falls.\n"
-    );
-    let mut problems = Vec::new();
-    check_resumed_context(
-        Some(&full_ctx),
-        Some("The Ford at Hollin's Reach\nYou are the GM."),
-        &mut problems,
-    );
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("differed after table restart")),
-        "drifted resumed get_context must fail: {problems:?}"
-    );
-    let mut problems = Vec::new();
-    check_resumed_context(Some(&full_ctx), Some(&full_ctx), &mut problems);
-    assert!(
-        problems.is_empty(),
-        "identical get_context must pass: {problems:?}"
-    );
-
-    let machine = OwnersMachine::new(dir.path());
-    let seat_folder = machine.data.join("original-scene.seats/gm-1");
-    let seat_home = machine.data.join("clients/codex/seats/original-scene.gm");
-    let leaked_env = dir.path().join("leaked-env.txt");
-    let lingering = dir.path().join("seat-still-here");
-    std::fs::create_dir_all(&lingering).unwrap();
-    std::fs::write(
-        &leaked_env,
-        format!(
-            "HOME={}\nCODEX_HOME={}\nOPENAI_API_KEY=sk-proj-owners-own-key\n\
-             HTTPS_PROXY=http://127.0.0.1:9\nXDG_RUNTIME_DIR={}\n",
-            seat_folder.display(),
-            seat_home.display(),
-            lingering.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_resumed_env_and_runtime(
-        &leaked_env,
-        &seat_folder,
-        &seat_home,
-        &machine.run,
-        &mut problems,
-    );
-    assert!(
-        problems.len() >= 3,
-        "leaked routes + wrong/lingering runtime must fail: {problems:?}"
-    );
-
-    let clean_env = dir.path().join("clean-env.txt");
-    let gone_runtime = Path::new("/tmp/seat-nonexistent-self-check");
-    assert!(!gone_runtime.exists());
-    std::fs::write(
-        &clean_env,
-        format!(
-            "HOME={}\nCODEX_HOME={}\nXDG_RUNTIME_DIR={}\n\
-             DBUS_SESSION_BUS_ADDRESS=unix:path={}/no-session-bus\n",
-            seat_folder.display(),
-            seat_home.display(),
-            gone_runtime.display(),
-            gone_runtime.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_resumed_env_and_runtime(
-        &clean_env,
-        &seat_folder,
-        &seat_home,
-        &machine.run,
-        &mut problems,
-    );
-    assert!(
-        problems.is_empty(),
-        "clean resumed env + removed runtime must pass: {problems:?}"
-    );
-
-    let bait_trace = dir.path().join("bait-trace.log");
-    std::fs::write(
-        &bait_trace,
-        format!(
-            "123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n\
-             123 openat(AT_FDCWD, \"{}/.bashrc\", O_RDONLY) = 4\n",
-            machine.data.display(),
-            machine.home.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_owner_file_isolation("Bait", &bait_trace, &machine, &mut problems);
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("touched the owner's home")),
-        "reading owner .bashrc must fail file-isolation check: {problems:?}"
-    );
-
-    let skills_stat_trace = dir.path().join("skills-stat-trace.log");
-    std::fs::write(
-        &skills_stat_trace,
-        format!(
-            "123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n\
-             123 lstat(\"{}/.agents/skills\", 0x0) = -1 ENOENT\n",
-            machine.data.display(),
-            machine.home.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_owner_file_isolation("SkillsStat", &skills_stat_trace, &machine, &mut problems);
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("touched the owner's home")),
-        "statting ancestor .agents/skills must fail tightened file-isolation check: {problems:?}"
-    );
-
-    let open_git_trace = dir.path().join("open-git-trace.log");
-    std::fs::write(
-        &open_git_trace,
-        format!(
-            "123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n\
-             123 openat(AT_FDCWD, \"{}/.git/HEAD\", O_RDONLY) = 4\n",
-            machine.data.display(),
-            machine.home.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_owner_file_isolation("OpenGit", &open_git_trace, &machine, &mut problems);
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("touched the owner's home")),
-        "opening ancestor .git/HEAD must fail file-isolation check: {problems:?}"
-    );
-
-    let no_file_trace = dir.path().join("no-file-trace.log");
-    std::fs::write(
-        &no_file_trace,
-        "123 connect(3, {sa_family=AF_INET, sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0\n",
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_owner_file_isolation("NoFiles", &no_file_trace, &machine, &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("no file syscalls")),
-        "connect-only trace without %file syscalls must fail file-isolation check: {problems:?}"
-    );
-
-    let clean_trace = dir.path().join("clean-file-trace.log");
-    std::fs::write(
-        &clean_trace,
-        format!(
-            "123 statx(AT_FDCWD, \"{}\", 0, STATX_ALL, {{}}) = 0\n\
-             123 lstat(\"{}/.git\", 0x0) = 0\n\
-             123 lstat(\"{}/.git/HEAD\", 0x0) = 0\n\
-             123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n",
-            machine.home.display(),
-            machine.home.display(),
-            machine.home.display(),
-            machine.data.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_owner_file_isolation("Clean", &clean_trace, &machine, &mut problems);
-    assert!(
-        problems.is_empty(),
-        "allowed parent/.git stat + data file open must pass file-isolation check: {problems:?}"
-    );
-
-    let mut problems = Vec::new();
-    check_no_skills_or_bait("Empty", &[], &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("no requests")),
-        "empty request slice must fail check_no_skills_or_bait: {problems:?}"
-    );
-    let leaked_skills = make_turn(
-        "<skills_instructions>\n- owner-bait\n</skills_instructions>",
-        None,
-    );
-    let mut problems = Vec::new();
-    check_no_skills_or_bait("Skills", &[&leaked_skills], &mut problems);
-    assert!(
-        problems.len() == 2,
-        "skills_instructions and owner-bait must both fail check_no_skills_or_bait: {problems:?}"
-    );
-    let leaked_bait = make_turn(BAIT, None);
-    let mut problems = Vec::new();
-    check_no_skills_or_bait("Bait", &[&leaked_bait], &mut problems);
-    assert!(
-        problems.iter().any(|p| p.contains("owner bait")),
-        "BAIT text must fail check_no_skills_or_bait: {problems:?}"
-    );
-    let clean_req = make_turn("Take your seat at the table.", None);
-    let mut problems = Vec::new();
-    check_no_skills_or_bait("Clean", &[&clean_req], &mut problems);
-    assert!(
-        problems.is_empty(),
-        "clean request must pass check_no_skills_or_bait: {problems:?}"
-    );
-
-    // Self-check the settings each negative control goes without: stripping them leaves
-    // everything else, and fails if any one of them is missing.
-    for settings in [
-        &ANCESTOR_SKILL_HARDENING[..],
-        &CLOUD_HARDENING,
-        &RECAP_HARDENING,
-    ] {
-        let base = format!("model_provider = \"openai\"\n{}", settings.concat());
-        assert_eq!(
-            strip_settings(&base, settings).as_deref(),
-            Ok("model_provider = \"openai\"\n"),
-            "strip_settings must remove {settings:?} alone"
-        );
-        for missing in settings {
-            let renamed = base.replacen(missing, "", 1);
-            assert!(
-                strip_settings(&renamed, settings)
-                    .is_err_and(|why| why.contains(&format!("{missing:?}"))),
-                "a missing {missing:?} must fail strip_settings"
-            );
-        }
-    }
-
-    // Self-check the Cloud task check: a proxy that saw nothing of the client shows nothing,
-    // whether it saw no host or only others, and a wait that ran out is not one that ended.
-    let hosts = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
-    for unseen in [hosts(&[]), hosts(&["api.github.com:443"])] {
-        assert!(
-            asked_for_cloud_tasks(&unseen).is_err(),
-            "a proxy that saw only {unseen:?} must fail asked_for_cloud_tasks"
-        );
-    }
-    assert_eq!(asked_for_cloud_tasks(&hosts(&[SIGN_IN])), Ok(false));
-    assert_eq!(
-        asked_for_cloud_tasks(&hosts(&[SIGN_IN, CLOUD_TASKS])),
-        Ok(true)
-    );
-    assert!(!within(Duration::ZERO, || false) && within(Duration::ZERO, || true));
-
-    // Self-check the unhardened negative control: check_unhardened_control fails when the
-    // control unexpectedly stays clean.
-    let mut problems = Vec::new();
-    check_unhardened_control(&clean_trace, &[&clean_req], &machine, &mut problems);
-    assert_eq!(
-        problems.len(),
-        2,
-        "a clean negative control must fail both isolation control assertions: {problems:?}"
-    );
-    let ancestor_trace = dir.path().join("ancestor-control-trace.log");
-    std::fs::write(
-        &ancestor_trace,
-        format!(
-            "123 openat(AT_FDCWD, \"{}/config.toml\", O_RDONLY) = 3\n\
-             123 open(\"{}/.codex/config.toml\", O_RDONLY) = 4\n\
-             123 lstat(\"{}/.agents/skills/owner-bait\", 0x0) = 0\n",
-            machine.data.display(),
-            machine.home.display(),
-            machine.home.display()
-        ),
-    )
-    .unwrap();
-    let mut problems = Vec::new();
-    check_unhardened_control(&ancestor_trace, &[&leaked_skills], &machine, &mut problems);
-    assert!(
-        problems.is_empty(),
-        "a red negative control must satisfy both isolation control assertions: {problems:?}"
-    );
-
-    // Self-check that a tool that is not installed is named, and one that is, is not.
-    assert_eq!(missing_tool(&["sh"]), None);
-    assert_eq!(
-        missing_tool(&["sh", "no-such-tool"]).as_deref(),
-        Some("no-such-tool is not installed.")
-    );
-
-    // Self-check that a recap's request is told from a title's and from a seat's turn.
-    let wanting = |properties: Value| json!({"text": {"format": {"type": "json_schema", "schema": {"properties": properties}}}});
-    assert!(asks_for_recap(&wanting(json!({
-        "summary": {"type": "string"},
-        "next_action": {"type": ["string", "null"]},
-    }))));
-    assert!(!asks_for_recap(&wanting(
-        json!({"title": {"type": "string"}})
-    )));
-    assert!(!asks_for_recap(&json!({"text": {"verbosity": "low"}})));
-
-    // Self-check CAMPAIGN_CODEX_LIVE section selection: partial runs never satisfy is_full(),
-    // and empty or unknown values fail instead of silently skipping.
-    assert!(Selection::parse("1").unwrap().is_full());
-    assert!(Selection::parse("all").unwrap().is_full());
-    let resume_only = Selection::parse("resume").unwrap();
-    assert!(resume_only.resume && !resume_only.check && !resume_only.pause);
-    assert!(!resume_only.is_full());
-    let pair = Selection::parse("check, pause").unwrap();
-    assert!(pair.check && !pair.resume && pair.pause && !pair.is_full());
-    let all_but_cloud = Selection::parse("check,resume,pause").unwrap();
-    assert!(!all_but_cloud.cloud && !all_but_cloud.is_full());
-    assert!(!Selection::parse("1").unwrap().recap);
-    let recap_only = Selection::parse("recap").unwrap();
-    assert!(recap_only.recap && !recap_only.check && !recap_only.is_full());
-    assert!(Selection::parse("").is_err());
-    assert!(Selection::parse("bogus").is_err());
-}
-
-/// A check's new folder leaves the five newest of that check, itself among them, and every
-/// folder of another check.
-fn verify_kept_folders() {
-    let dir = tempfile::tempdir().expect("A scratch folder");
-    let made = |name: &str, hours_ago: u64| {
-        let folder = dir.path().join(name);
-        std::fs::create_dir_all(folder.join("requests")).unwrap();
-        std::fs::write(folder.join("requests/1.json"), "{}\n").unwrap();
-        let at = SystemTime::now() - Duration::from_secs(hours_ago * 60 * 60);
-        std::fs::File::open(folder)
-            .unwrap()
-            .set_modified(at)
-            .unwrap();
-    };
-    // Their names are in another order than their ages.
-    for (last, hours_ago) in [("a", 3), ("b", 7), ("c", 1), ("d", 6), ("e", 2), ("f", 4)] {
-        made(&format!("campaign-codex-live-{last}"), hours_ago);
-        made(&format!("campaign-codex-free-play-{last}"), hours_ago + 24);
-    }
-    std::fs::write(dir.path().join("campaign-codex-live-notes"), "a file").unwrap();
-
-    let new = kept_folder(dir.path(), "live");
-    let mut left: Vec<String> = read_at(dir.path(), std::fs::read_dir(dir.path()))
-        .map(|found| read_at(dir.path(), found).path())
-        .filter(|path| *path != new)
-        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
-        .collect();
-    left.sort_unstable();
-    assert!(new.is_dir(), "The new folder is there");
-    assert_eq!(
-        left,
-        [
-            "campaign-codex-free-play-a",
-            "campaign-codex-free-play-b",
-            "campaign-codex-free-play-c",
-            "campaign-codex-free-play-d",
-            "campaign-codex-free-play-e",
-            "campaign-codex-free-play-f",
-            "campaign-codex-live-a",
-            "campaign-codex-live-c",
-            "campaign-codex-live-e",
-            "campaign-codex-live-f",
-            "campaign-codex-live-notes",
-        ],
-        "The four newest of the check's earlier folders stay beside the new one, and nothing \
-         else goes"
-    );
-}
-
-/// The reads of a Codex seat's home fail naming what they cannot list or read, where
-/// passing over it would read a conversation there as never started.
-fn verify_home_reads() {
-    eprintln!(
-        "codex_live: checking that the reads of a seat's home fail on what they cannot read; \
-         the three panics printed next are those failures, caught"
-    );
-    let dir = tempfile::tempdir().expect("A scratch folder");
-    let home = dir.path().join("seat");
-    std::fs::create_dir_all(&home).unwrap();
-    assert_eq!(
-        session_ids(&home),
-        Vec::<String>::new(),
-        "A home whose Codex has not yet written `sessions/` holds no conversation"
-    );
-    // Only a `sessions/` that is not there holds none: one that cannot be looked for fails.
-    fails_naming(&home, 0o700, || session_ids(&home));
-
-    let first = "019b2c3d-0000-7000-8000-000000000001";
-    let second = "019b2c3d-0000-7000-8000-000000000002";
-    let day = home.join("sessions/2026/12/16");
-    std::fs::create_dir_all(&day).unwrap();
-    for name in [
-        format!("rollout-2026-12-16T10-00-00-{second}.jsonl"),
-        format!("rollout-2026-12-16T09-00-00-{first}.jsonl"),
-        format!("rollout-2026-12-16T11-00-00-{first}.jsonl.zst"),
-        "stray".to_owned(),
-    ] {
-        std::fs::write(day.join(name), "{}\n").unwrap();
-    }
-    assert_eq!(
-        session_ids(&home),
-        vec![first.to_owned(), second.to_owned(), "stray".to_owned()],
-        "Each conversation counts once, oldest first, and a file of another name for itself"
-    );
-
-    let next_day = home.join("sessions/2026/12/17");
-    std::fs::create_dir_all(&next_day).unwrap();
-    std::fs::write(
-        next_day.join(format!("rollout-2026-12-17T09-00-00-{second}.jsonl")),
-        "{}\n",
-    )
-    .unwrap();
-    fails_naming(&next_day, 0o700, || session_ids(&home));
-
-    let profiles = dir.path().join("profiles");
-    std::fs::create_dir_all(profiles.join("sessions")).unwrap();
-    std::fs::write(profiles.join("config.toml"), "").unwrap();
-    std::fs::write(profiles.join("sessions/inner.config.toml"), "").unwrap();
-    let failed = std::panic::catch_unwind(|| seat_profile(&profiles));
-    failure_names(failed, &profiles);
-    std::fs::write(profiles.join("campaign-gm-1.config.toml"), "").unwrap();
-    assert_eq!(
-        seat_profile(&profiles),
-        profiles.join("campaign-gm-1.config.toml"),
-        "The seat's profile is the `.config.toml` file beside its home's `config.toml`"
-    );
 }

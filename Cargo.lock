@@ -1946,20 +1946,15 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "campaign-table",
- "image",
  "parley",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "skrifa 0.44.0",
  "tempfile",
  "unfolded-agent-players",
- "unfolded-dev-tools",
  "unfolded-seat-client",
  "unfolded-tabletop",
- "x11rb",
- "zip",
 ]
 
 [[package]]
