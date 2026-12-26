@@ -19,7 +19,8 @@
 //!   them, until they are found, speak aloud or go to another place. They are found once
 //!   somebody who does not hide is there and everyone there has noticed them, whether as they
 //!   hide or later ([`Places::finds`]). Who hides with nobody else there is not found, nor is
-//!   one whose deceived companions have left.
+//!   one whose deceived companions have left. Nor is anyone found by a companion's words
+//!   aloud: of two who hide together, the silent one hides on when the other speaks.
 //! - Words aloud make their speaker known to everyone there, and a whisper to the one it is for.
 //!
 //! **What the one concerned can tell.** A PC knows that they hide, because the GM says so of
@@ -152,7 +153,8 @@ impl Places {
             return;
         };
         let others: Vec<&'static str> = event.others.iter().filter_map(|pc| id(pc)).collect();
-        // Who hides on, though everyone there knows of them: those they deceived have left.
+        // Who hides on, though everyone there knows of them: those they deceived have left, or
+        // a companion who hid beside them has spoken.
         let hiding = self.hiding.iter().copied();
         let left_hidden: Vec<&'static str> = hiding.filter(|hid| self.found(scene, hid)).collect();
         match event.kind {
@@ -191,9 +193,9 @@ impl Places {
                 for belief in ends {
                     self.mistaken.remove(&belief);
                 }
+                // Whoever hides beside them and is silent hides on.
                 self.hiding.remove(pc);
                 self.in_secret.remove(pc);
-                self.finds(scene, pc, &[], &left_hidden);
             }
             Kind::Whisper => {
                 let to = event.whispers_to.as_deref().and_then(id);

@@ -298,8 +298,8 @@ fn ways() -> Vec<Way> {
             ],
         ),
         way(
-            "Of two who hide together, one who speaks aloud is in the open, and the other is \
-             found",
+            "Of two who hide together, one who speaks aloud is in the open, and the silent one \
+             hides on",
             two_hide(),
             ["", "Maren", "Garrow"],
             vec![
@@ -307,7 +307,25 @@ fn ways() -> Vec<Way> {
                     Says("garrow", json!({"words": "Hm.", "pass": true})),
                     ["", "Maren", "Garrow"],
                 ),
-                (go("Ilse", MILL), ALL),
+                (go("Ilse", MILL), ["Garrow", "Ilse Maren", "Ilse Garrow"]),
+                (Gm(vec![notices(&["Ilse"], &["Maren"])]), ALL),
+            ],
+        ),
+        way(
+            "So they do where the companion they hid from has left and comes back",
+            together(),
+            ALL,
+            vec![
+                (
+                    Gm(vec![hides(&["Garrow", "Maren"], &["Ilse"])]),
+                    ["", "Ilse Maren", "Ilse Garrow"],
+                ),
+                (go("Ilse", MILL), ["", "Maren", "Garrow"]),
+                (
+                    Says("garrow", json!({"words": "Hm.", "pass": true})),
+                    ["", "Maren", "Garrow"],
+                ),
+                (go("Ilse", LANDING), ["Garrow", "Ilse Maren", "Ilse Garrow"]),
             ],
         ),
         way(
