@@ -153,7 +153,8 @@ impl Places {
             return;
         };
         let others: Vec<&'static str> = event.others.iter().filter_map(|pc| id(pc)).collect();
-        // Who hides on, though everyone there knows of them: those they deceived have left.
+        // Who hides on, though everyone there knows of them: those they deceived have left, or
+        // a companion who hid beside them has spoken.
         let hiding = self.hiding.iter().copied();
         let left_hidden: Vec<&'static str> = hiding.filter(|hid| self.found(scene, hid)).collect();
         match event.kind {
