@@ -15,16 +15,17 @@ mod support;
 use campaign_table::admission::Client;
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use support::ended;
 use support::files::{Held, walk};
 use support::free::{MILL, narration, opening};
 use support::pause::wait_for;
-use support::play::Agent;
+use support::play::{Agent, shows};
 
 /// How long a sitting may take to show what a test waits for.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -230,24 +231,8 @@ CAMPAIGN_STAND_IN='{root}' exec '{test}' --exact stand_in_client --include-ignor
             .spawn()
             .expect("campaign starts");
         let shown = Arc::new(Mutex::new(String::new()));
-        for mut output in [
-            Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>,
-            Box::new(child.stderr.take().unwrap()),
-        ] {
-            let filling = shown.clone();
-            std::thread::spawn(move || {
-                let mut chunk = [0u8; 4096];
-                while let Ok(read) = output.read(&mut chunk) {
-                    if read == 0 {
-                        break;
-                    }
-                    filling
-                        .lock()
-                        .unwrap()
-                        .push_str(&String::from_utf8_lossy(&chunk[..read]));
-                }
-            });
-        }
+        shows(child.stdout.take().unwrap(), &shown);
+        shows(child.stderr.take().unwrap(), &shown);
         Sitting {
             child,
             shown,
@@ -343,15 +328,6 @@ impl Drop for Machine {
                 .status();
         }
     }
-}
-
-/// Whether process `pid` has ended: gone, or ended and not yet collected.
-fn ended(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
-        stat.rsplit_once(')')
-            .and_then(|(_, after)| after.split_whitespace().next())
-            == Some("Z")
-    })
 }
 
 /// The `campaign` command running in the owner's terminal.
@@ -526,8 +502,8 @@ fn a_leak_stops_the_sitting_and_a_window_that_joins_after_it_reads_the_scene_and
     machine.all_closed(&[]);
 }
 
-/// #127: `campaign` once opened the store before it claimed the table's socket, so a second
-/// start could write in the store of a table that was open.
+/// A second start of a table that is open is refused before it writes in the table's store.
+/// #127 closed a gap between this refusal and the store's opening, too short to show here.
 #[test]
 #[ignore = "needs tmux; scripts/check-workspace runs it"]
 fn a_second_start_of_an_open_table_changes_nothing_and_starts_nothing() {

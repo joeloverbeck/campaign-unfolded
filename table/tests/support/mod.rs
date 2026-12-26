@@ -134,6 +134,15 @@ pub fn wait_closed(table: &mut std::process::Child, shown: &std::sync::Mutex<Str
     }
 }
 
+/// Whether process `pid` has ended: gone, or ended and not yet collected.
+pub fn ended(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+        stat.rsplit_once(')')
+            .and_then(|(_, after)| after.split_whitespace().next())
+            == Some("Z")
+    })
+}
+
 /// Put `script` at `path` as an executable stand-in for a program on the owner's PATH.
 ///
 /// The script is copied into place by a separate `install` process, so this test process

@@ -244,11 +244,7 @@ impl Drop for Window {
         let Ok(pid) = std::fs::read_to_string(self.socket.with_extension("pid")) else {
             return;
         };
-        let runs = || {
-            std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
-                .is_ok_and(|stat| !stat.contains(") Z "))
-        };
-        while runs() {
+        while !support::ended(pid.trim().parse().unwrap()) {
             if soon().is_err() {
                 let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
                 return;

@@ -5,7 +5,7 @@ This is the live evidence for [ticket #117](https://github.com/joeloverbeck/camp
 | | |
 | --- | --- |
 | **Decision** | Whether real clients can be started, continued, brought back and closed this way. Closing #117 is the owner's acceptance of how a sitting starts and stops. |
-| **Why live** | The sitting's tests do each of these steps with stand-in clients. Stand-ins cannot show how Claude Code and Codex continue a session, take a typed line or end. |
+| **Why live** | Tests use stand-in clients. Stand-ins cannot show how Claude Code and Codex continue a session, take a typed line or end. |
 | **Burden** | One run of about 30 minutes, after about 30 minutes of setup. The driver's attention throughout. The owner's for the two checks of [the setup](#set-up-once) that are theirs, and for reading one report. |
 | **Ceiling** | One run of about 30 minutes, counted from the first start to the end of the last command, and one repeat. At 30 minutes, go to [step 8](#8-end-the-scene) from wherever the run stands. |
 | **Stop** | The first of [what stops the run](#what-stops-the-run). |

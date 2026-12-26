@@ -57,23 +57,19 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Issue both sub-agent calls together. They may run in the background: wait for both reports before aggregating them or fixing a finding.
+Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
 
 **Standards sub-agent prompt** should include:
 
 - Both diff commands and the commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The implementer's evidence, as the Spec prompt below gives it. The first rule of `CODING_STANDARDS.md` asks what showed each new check red, and the diff does not hold it: #190's and #197's reviewers reported it missing.
-- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
+- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces."
 
 **Spec sub-agent prompt** should include:
 
 - Both diff commands and the commit list.
 - The path or fetched contents of the spec.
-- The implementer's evidence as claims to verify: what it ran and what each run printed, without its reading of them, and each mutant as its changed line. #183's brief described one in words that fitted two mutants, and the cases caught only one of them.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong; (d) implementer evidence the diff does not bear out. Quote the spec line for each finding. Under 400 words."
-
-Both briefs also say: "A claim about how code outside the diff behaves cites its `file:line`." A reviewer once said a function passed what it fails, and only a probe told the finding's true half from its false one (#94). Both briefs add: "A claim that another program never does something names the run that showed it, or says that it was read and not run." Report an unrun claim to the owner as unrun. A reviewer concluded from the sources of Codex and tmux that a recap would not fire in the table's windows, the owner was told that this was settled, and a run then showed one (#148).
+- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 

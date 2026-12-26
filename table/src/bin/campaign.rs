@@ -635,20 +635,6 @@ fn sit(args: Vec<String>) -> Result<(), String> {
         .offer_window(character.id)
         .map_err(|refused| refused.0)?;
     let mut supervisor = Supervisor::new(&name, &store, &bridge, running.wake());
-    // How long each seat's client has to call the table; the sitting's tests shorten it.
-    if let Some(seconds) = std::env::var("CAMPAIGN_SEAT_PATIENCE")
-        .ok()
-        .and_then(|seconds| seconds.parse().ok())
-    {
-        supervisor = supervisor.patience(std::time::Duration::from_secs(seconds));
-    }
-    // How long each seat has to read the end of the scene; the sitting's tests shorten it.
-    if let Some(seconds) = std::env::var("CAMPAIGN_ENDING_LIMIT")
-        .ok()
-        .and_then(|seconds| seconds.parse().ok())
-    {
-        supervisor = supervisor.ending_limit(std::time::Duration::from_secs(seconds));
-    }
     println!(
         "The table {name} is open: {}, kept in {}.",
         scene.title,

@@ -156,8 +156,9 @@ fn uses(text: &str, word: &str) -> bool {
     })
 }
 
-/// The glossary's terms of free play, and the words the glossary avoids: a term is a bold line; an avoided word is an item of
-/// an `_Avoid_` line, of one or two words, that is not a word of a term's name.
+/// The glossary's terms of free play, and the words the glossary avoids: a term is a bold
+/// line; an avoided word is an item of an `_Avoid_` line, of one or two words, that is not a
+/// word of a term's name.
 fn glossary() -> (Vec<String>, Vec<String>) {
     let bold = |line: &str| {
         line.strip_prefix("**")

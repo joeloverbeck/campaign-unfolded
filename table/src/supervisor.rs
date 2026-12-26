@@ -168,8 +168,6 @@ struct Hearing {
     wake: Wake,
     /// Kept until every client has started.
     captures: Arc<Captures>,
-    /// How long a seat's client has, from its start, to call the table.
-    patience: Duration,
 }
 
 impl Hearing {
@@ -187,19 +185,14 @@ impl Hearing {
             }));
         };
         let mut up = false;
-        self.terminals.arrive(
-            arriving,
-            &self.launcher,
-            self.patience,
-            &stopped,
-            &mut |heard| {
+        self.terminals
+            .arrive(arriving, &self.launcher, PATIENCE, &stopped, &mut |heard| {
                 up |= matches!(heard, Heard::Up(_));
                 tell(heard);
-            },
-        );
+            });
         if up {
             self.terminals
-                .first_call(arriving, self.patience, &stopped, &mut tell);
+                .first_call(arriving, PATIENCE, &stopped, &mut tell);
         }
     }
 }
@@ -245,8 +238,6 @@ pub struct Supervisor {
     captures: Arc<Captures>,
     /// The seats whose clients the sitting started.
     started: Vec<Started>,
-    /// How long a seat's client has, from its start, to call the table.
-    patience: Duration,
     /// For each seat, set once its client is replaced or closed: the thread that hears it
     /// start stops.
     replaced: HashMap<String, Arc<AtomicBool>>,
@@ -257,8 +248,6 @@ pub struct Supervisor {
     seats: Option<Changing>,
     /// Whether where the seats stand changed since the table was last told.
     moved: bool,
-    /// How long a seat's session has, once the scene has ended, to read the ending.
-    ending_limit: Duration,
     /// Set once the scene has ended: the clients still to close.
     ending: Option<Ending>,
 }
@@ -280,12 +269,10 @@ impl Supervisor {
             closing: None,
             captures: Arc::new(Captures::new()),
             started: Vec::new(),
-            patience: PATIENCE,
             replaced: HashMap::new(),
             changing: Arc::new(Mutex::new(())),
             seats: None,
             moved: true,
-            ending_limit: ENDING_LIMIT,
             ending: None,
         }
     }
@@ -307,20 +294,6 @@ impl Supervisor {
             windowing,
             playing: Some(playing.to_owned()),
         });
-    }
-
-    /// Give each seat's client `patience`, from its start, to call the table, in place of
-    /// [`PATIENCE`].
-    pub fn patience(mut self, patience: Duration) -> Self {
-        self.patience = patience;
-        self
-    }
-
-    /// Give each seat's session `limit`, once the scene has ended, to read the ending, in
-    /// place of [`ENDING_LIMIT`].
-    pub fn ending_limit(mut self, limit: Duration) -> Self {
-        self.ending_limit = limit;
-        self
     }
 
     /// End the clients an earlier sitting of this table left running on its `tmux` server,
@@ -437,7 +410,6 @@ impl Supervisor {
             stopped: self.stopped.clone(),
             wake: self.wake.clone(),
             captures: self.captures.clone(),
-            patience: self.patience,
         }
     }
 
@@ -887,7 +859,7 @@ impl Supervisor {
                 not_back(format!(
                     "{name} was not ready after {} seconds: {missing}. Its client stays \
                      open.\n{}\n",
-                    self.patience.as_secs(),
+                    PATIENCE.as_secs(),
                     self.terminals.watching()
                 ))
             }
@@ -916,7 +888,7 @@ impl Supervisor {
                     "{name}'s client is open but has not called the table in {} seconds, as when \
                  it is at a usage limit. Nothing replaces it, and its session stays open: look \
                  at it in its window, {}.\n{}\n",
-                    self.patience.as_secs(),
+                    PATIENCE.as_secs(),
                     seat.map_or("", |seat| self.started[seat].seat.seat.as_str()),
                     self.terminals.watching()
                 ))
@@ -1021,7 +993,6 @@ impl Supervisor {
         let terminals = self.terminals.clone();
         let stopped = self.stopped.clone();
         let wake = self.wake.clone();
-        let patience = self.patience;
         let replaced = self
             .replaced
             .entry(arriving.seat.clone())
@@ -1032,7 +1003,7 @@ impl Supervisor {
             let file = arriving.file.clone();
             // A client replaced or closed meanwhile is heard no more.
             let stopped = || stopped.load(Ordering::SeqCst) || replaced.load(Ordering::SeqCst);
-            terminals.first_call(&arriving, patience, &stopped, &mut |heard| {
+            terminals.first_call(&arriving, PATIENCE, &stopped, &mut |heard| {
                 wake.tell(Told::Seat(SeatNews {
                     name: name.clone(),
                     file: file.clone(),
@@ -1145,7 +1116,7 @@ impl Supervisor {
                 .collect();
             if !open.is_empty() {
                 let wake = self.wake.clone();
-                let limit = self.ending_limit;
+                let limit = ENDING_LIMIT;
                 std::thread::spawn(move || {
                     std::thread::sleep(limit);
                     wake.tell(Told::EndingLimit);
@@ -1154,11 +1125,11 @@ impl Supervisor {
                     "The scene has ended, and every seat waiting is told. Each seat's client is closed \
                      once its session has read the ending, or after {} seconds. The window \
                      stays open for you to read; close it to finish.\n",
-                    self.ending_limit.as_secs()
+                    ENDING_LIMIT.as_secs()
                 ));
             }
             self.ending = Some(Ending {
-                limit: Instant::now() + self.ending_limit,
+                limit: Instant::now() + ENDING_LIMIT,
                 open,
                 closing: Vec::new(),
                 unfinished: 0,
@@ -1195,7 +1166,7 @@ impl Supervisor {
             let wake = self.wake.clone();
             let stopped = self.stopped.clone();
             let limit = ending.limit;
-            let seconds = self.ending_limit.as_secs();
+            let seconds = ENDING_LIMIT.as_secs();
             ending.closing.push(std::thread::spawn(move || {
                 let mut idle = false;
                 while !stopped.load(Ordering::SeqCst) && Instant::now() < limit {
@@ -1231,13 +1202,13 @@ impl Supervisor {
                 format!(
                     "{name}'s session has not read the ending in {} seconds: its client is \
                      closed.\n",
-                    self.ending_limit.as_secs()
+                    ENDING_LIMIT.as_secs()
                 )
             } else if read.contains(&seat.as_str()) {
                 format!(
                     "{name}'s session was told the ending, but its client was not back at its \
                      prompt in {} seconds: it is closed.\n",
-                    self.ending_limit.as_secs()
+                    ENDING_LIMIT.as_secs()
                 )
             } else {
                 format!("{name}'s client is closed: its session is not at the table.\n")
