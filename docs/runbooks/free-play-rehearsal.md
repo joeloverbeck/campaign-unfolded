@@ -150,10 +150,9 @@ SITUATION=$data/rehearsal/$table.json
    install -d -m 700 "$RECORD" && touch "$RECORD/before"
    cargo build --locked -p campaign-table -p campaign-window
    ```
-2. `scripts/check-pins` prints nothing when both clients are at their pins. A client past its pin is not ready: [move its pin](../agents/clients.md#moving-a-pin), pull the merged move and start again.
-3. `scripts/check-clients claude`, then `scripts/check-clients codex`, which takes about eight minutes. Each records its check only when it passes against a stand-in model, spending no quota.
-4. Hand over [the owner's step 1](#1-agree-and-check-the-accounts). The agent cannot see the accounts.
-5. Both clients must be ready. Keep the output, which holds each client's version, model and effort:
+2. `scripts/check-clients claude`, then `scripts/check-clients codex`. Each records its check only when it passes against a stand-in model, spending no quota, and refuses a client that is not at its pin: [move the pin](../agents/clients.md#moving-a-pin), pull the merged move and start again.
+3. Hand over [the owner's step 1](#1-agree-and-check-the-accounts). The agent cannot see the accounts.
+4. Both clients must be ready. Keep the output, which holds each client's version, model and effort:
 
    ```sh
    target/debug/campaign-table --readiness | tee "$RECORD/readiness.txt"

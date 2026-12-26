@@ -1,88 +1,83 @@
 #!/usr/bin/env bash
 # Check the pinned clients with the launch profiles this checkout's table gives their seats,
-# against a stand-in model on 127.0.0.1, and record each client whose checks pass.
-# The launcher plays no client until its record matches the installed version and the
-# current launch profile. The checks spend no quota and use none of the owner's sign-ins:
-# see docs/runbooks/pinned-claude-check.md for Claude Code, and "Checking the Codex profile"
-# in docs/what-clients-do-at-a-seat.md for Codex.
+# against a stand-in model on 127.0.0.1, and record each client whose checks pass. Run it after a
+# client's pin moves or its launch profile changes, before the next live session: the launcher
+# plays no client until its record matches the installed version and the current profile. The
+# checks spend no quota and use none of the owner's sign-ins: see
+# docs/runbooks/pinned-claude-check.md for Claude Code, and "Checking the Codex profile" in
+# docs/what-clients-do-at-a-seat.md for Codex.
 #
-# usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record] [--force]
+# usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record]
 #
-# --no-record runs the checks and records nothing, as scripts/check-workspace does. It
-# checks a client that has updated past its pin with the pinned release's program, while the
-# client's installer still keeps that, and says so.
-# When the working tree is clean, --no-record takes a pass kept for the same sources of that
-# client's check and the same client version, under the shared .git directory; pass --force to
-# rerun. The sources are listed in scripts/lib/client-support.sh.
-#
-# --store names the table whose private data folder keeps the record, as it does for
-# campaign-table; by default, the default table's.
-set -Eeuo pipefail
-trap '((BASH_SUBSHELL)) || echo "${0##*/}: stopped at line $LINENO" >&2' ERR
-
+# --no-record runs the checks and records nothing. --store names the table whose private data
+# folder keeps the record, as it does for campaign-table; by default, the default table's.
+set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[[ ${CAMPAIGN_TURN:-} == "$$" ]] || exec scripts/in-turn scripts/check-clients "$@"
+
 which=${1:-all}
 [[ $# -gt 0 ]] && shift
 case $which in
   claude | codex) clients=("$which") ;;
   all) clients=(claude codex) ;;
   *)
-    echo "usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record] [--force]" >&2
+    echo "usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record]" >&2
     exit 2
     ;;
 esac
-
-record=1
-force=0
-args=()
+record=1 args=()
 for arg in "$@"; do
-  case $arg in
-    --no-record) record=0 ;;
-    --force) force=1 ;;
-    *) args+=("$arg") ;;
-  esac
+  if [[ $arg == --no-record ]]; then record=0; else args+=("$arg"); fi
 done
 
-# The table admits one version of each client, its pin in table/src/admission.rs. A client
-# that has updated past its pin is refused here, before any build, with the way on: always in
-# a run that records, since the launcher runs the installed client, and otherwise only when
-# the pinned release's program is gone.
-# shellcheck source=SCRIPTDIR/lib/pins.sh
-source scripts/lib/pins.sh
-# shellcheck source=SCRIPTDIR/lib/client-support.sh
-source scripts/lib/client-support.sh
-
-logs=target/tmp/check-clients
-mkdir -p "$logs"
-cache_dir="$(git rev-parse --git-common-dir)/check-clients-cache"
-
-# Key a pass by the contents of the sources that scripts/check-workspace goes by when it asks
-# whether a branch needs the check at all, by the workspace's manifests and the dependencies'
-# versions, and by the version of the client checked. Like that question, it leaves out the
-# table's other modules, though the check builds them too: --force runs it all the same. The
-# passes of the last few sources are kept, since branches of one spec are checked in turn. A
-# dirty tree, a shortened Codex wait block, or a missing client is never cached.
-passes_kept=20
-cache_key() {
-  local client=$1
-  local -n sources=${client}_sources
-  [[ -z $(git status --porcelain) ]] || return 1
-  if [[ $client == codex ]]; then
-    local block=${CAMPAIGN_CODEX_LIVE_BLOCK:-300}
-    [[ $block =~ ^[0-9]+$ ]] && (( block >= 300 )) || return 1
-  fi
-  local files version
-  local manifests=(Cargo.lock Cargo.toml table/Cargo.toml window/Cargo.toml)
-  # The tree is clean, so the index holds the commit's files.
-  files=$(git ls-files -s -- "${sources[@]}" "${manifests[@]}") || return 1
-  version=$("$client" --version 2>/dev/null | head -n 1) || return 1
-  [[ -n $files && -n $version ]] || return 1
-  printf '%s\n%s\n' "$files" "$version" | sha256sum | cut -d' ' -f1
+# Print the version pinned for client $1, claude or codex.
+pin_of() {
+  local name
+  case $1 in
+    claude) name=ClaudeCode ;;
+    codex) name=Codex ;;
+    *) return 1 ;;
+  esac
+  # The version is read inside its own client's entry of PINNED, never the next one's.
+  awk -v want="client: Client::$name," '
+    /^pub const PINNED/ { pins = 1; next }
+    pins && /^\];/ { exit }
+    pins && index($0, want) { found = 1; next }
+    found && /^ *}/ { exit }
+    found && /version: "/ { sub(/.*version: "/, ""); sub(/".*/, ""); print; exit }
+  ' table/src/admission.rs
 }
 
-# Run the opt-in checks of client $1, keeping their output in $2. They pass only when
-# they ran and said so: a check that skipped itself records nothing.
+# Print the version that client $1's program $2 says it is, as the table reads it
+# (admission.rs): Claude Code's first word, Codex's last. Nothing when it says none.
+version_of() {
+  { "$2" --version 2>/dev/null || true; } | awk -v last="$([[ $1 == codex ]] && echo 1)" '
+    NF { if (!seen) { first = $1; seen = 1 } final = $NF }
+    END { print (last ? final : first) }'
+}
+
+# Succeed when the installed client $1 is the version the table pins; otherwise say how it
+# differs, and fail.
+at_pin() {
+  local client=$1 pin installed
+  pin=$(pin_of "$client")
+  if [[ -z $pin ]]; then
+    echo "check-clients: no $client pin found in PINNED in table/src/admission.rs." >&2
+    return 1
+  fi
+  installed=$(version_of "$client" "$client")
+  if [[ -z $installed ]]; then
+    echo "check-clients: $client is not installed, or printed no version." >&2
+    return 1
+  fi
+  if [[ $installed != "$pin" ]]; then
+    echo "check-clients: $client $installed is installed, and the table admits $pin alone." \
+      "Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
+    return 1
+  fi
+}
+
+# Run the opt-in checks of client $1, keeping their output in $2. They pass only when they ran
+# and said so: a check that skipped itself records nothing.
 passes() {
   local status=0
   case $1 in
@@ -92,50 +87,28 @@ passes() {
       [[ $status -eq 0 ]] && grep -qE '^test result: ok\. [1-9][0-9]* passed' "$2"
       ;;
     codex)
-      # With the workspace's packages selected, as scripts/check-workspace selects them for
-      # the tests it runs beside this. Cargo picks dependencies' features by the selection,
-      # so `-p campaign-table` would build the table's programs again and replace them under
-      # those tests (#162).
-      CAMPAIGN_CODEX_LIVE=1 cargo test --locked --workspace --test codex_live \
+      CAMPAIGN_CODEX_LIVE=1 cargo test --locked -p campaign-table --test codex_live \
         2>&1 | tee "$2" || status=$?
       [[ $status -eq 0 ]] && grep -qF "codex_live: the Codex seat's profile passes." "$2"
       ;;
   esac
 }
 
-failed=()
-pin_check=pinned_first
-if [[ $record -eq 1 ]]; then pin_check=at_pin; fi
+logs=target/tmp/check-clients
+mkdir -p "$logs"
+failed=0
 for client in "${clients[@]}"; do
-  if ! "$pin_check" "$client"; then
-    failed+=("$client")
-    continue
-  fi
-  key=""
-  if key=$(cache_key "$client"); then :; else key=""; fi
-  if [[ $record -eq 0 && $force -eq 0 && -n $key ]] &&
-    grep -qxF "$key" "$cache_dir/$client.passes" 2>/dev/null; then
-    echo "check-clients: $client already passed for these sources of its check; skipping (--force to rerun)."
-    continue
-  fi
-  echo "check-clients: checking $client"
-  if passes "$client" "$logs/$client.log"; then
-    if [[ -n $key ]] && mkdir -p "$cache_dir" 2>/dev/null; then
-      { grep -vxF "$key" "$cache_dir/$client.passes" 2>/dev/null || true; echo "$key"; } \
-        | tail -n "$passes_kept" >"$cache_dir/$client.passes.$$" \
-        && mv "$cache_dir/$client.passes.$$" "$cache_dir/$client.passes" || true
-    fi
-    if [[ $record -eq 1 ]]; then
-      cargo run --locked --quiet -p campaign-table --bin campaign-table -- \
-        --record-client-check "$client" ${args[@]+"${args[@]}"}
-    else
-      echo "check-clients: $client passed; not recorded (--no-record)."
-    fi
-  else
+  # The table admits one version of each client, so another is refused here, before any build.
+  if ! at_pin "$client"; then
+    failed=1
+  elif ! passes "$client" "$logs/$client.log"; then
     echo "check-clients: $client failed; nothing was recorded. Its output is in $logs/$client.log." >&2
-    failed+=("$client")
+    failed=1
+  elif [[ $record -eq 1 ]]; then
+    cargo run --locked --quiet -p campaign-table --bin campaign-table -- \
+      --record-client-check "$client" ${args[@]+"${args[@]}"}
+  else
+    echo "check-clients: $client passed; not recorded (--no-record)."
   fi
 done
-if [[ ${#failed[@]} -gt 0 ]]; then
-  exit 1
-fi
+exit "$failed"

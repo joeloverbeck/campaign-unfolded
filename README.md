@@ -120,7 +120,7 @@ scripts/seat-windows close --store STORE            # Ctrl-C twice in each, then
 
 Without `--store`, they act on the default table. A seat you took back with `/take-back` keeps its launch file, so name the seats to `open` after one. The commands above stay the way to start a seat by hand.
 
-The script's own test, `cargo test -p campaign-table --test seat_windows -- --ignored`, drives a stand-in for the launcher, with the real `campaign-seat --inspect`, and needs tmux and jq. `scripts/check-workspace` runs it, but hosted CI does not. The two live sittings of [#47](https://github.com/joeloverbeck/campaign-unfolded/issues/47) on 2026-12-15 used the script, before its work moved into the `campaign` program ([#111](https://github.com/joeloverbeck/campaign-unfolded/issues/111)).
+The two live sittings of [#47](https://github.com/joeloverbeck/campaign-unfolded/issues/47) on 2026-12-15 used the script, before its work moved into the `campaign` program ([#111](https://github.com/joeloverbeck/campaign-unfolded/issues/111)).
 
 The profile also sets the model and effort each session plays on, so no client default chooses them: Claude Code seats play on Opus 5.6 at high effort (`--model claude-opus-5-6 --effort high`, the full name, since [the alias `opus` can mean another version](docs/what-clients-do-at-a-seat.md#the-versions-the-table-admits)), and Codex seats on `gpt-6.2-sol` at high reasoning effort (`model` and `model_reasoning_effort` in the seat's Codex profile). `--readiness` and `/seats` show them to you; no seat is told what plays it.
 
@@ -282,7 +282,7 @@ A client that stays open without calling the table, as at a usage limit, is neve
 
 If the command itself was killed, its window ends with it, and the next start closes the clients it left on the table's own tmux server before it goes on; no other tmux server is touched.
 
-`scripts/seat-windows` now runs the same code through `target/debug/campaign --seat-windows`, so it needs the `campaign` program built. The sitting's tests, `cargo test -p campaign-window --test sitting`, play stand-in clients through the real bridge and fail without tmux or a GPU; the local workspace check runs them.
+`scripts/seat-windows` now runs the same code through `target/debug/campaign --seat-windows`, so it needs the `campaign` program built. The sitting's tests, `cargo test -p campaign-table --test sitting -- --ignored`, play stand-in clients through the real bridge and need tmux; the local workspace check runs them.
 
 ## Rehearse with your own party
 
@@ -318,17 +318,9 @@ A shorter passage, such as a heading, a label or a one-word reply, is too short 
 
 Use the [party archive inventory](docs/foundation/private-data.md#inspecting-a-private-party-archive) for a spoiler-free readback of an owner-supplied ZIP. Its regression tests run on invented documents with `cargo test --locked --manifest-path tools/party-readback/Cargo.toml`.
 
-Run `scripts/check-workspace` to check the docs and the Rust workspace. It needs ShellCheck on your path, and runs it on every file under `scripts/` and on the tests' stand-in seat, beside `scripts/check-docs`, formatting, Clippy and the tests. Its last line names the commit it began on and how many files were uncommitted, and the line before it how long each step took. It also confirms that every unfolded-tabletop package comes from one revision, that the lockfile holds the window's Bevy at one version and one wgpu with unfolded-tabletop's `wgpu-hal`, and that the table's package reaches no Bevy.
+Run `scripts/check-workspace` before a merge: it checks the docs' links, the Rust packages' formatting, lints and tests, and that the table's package reaches no Bevy. It needs [Lychee](https://github.com/lycheeverse/lychee) 0.24.2, tmux, jq and a GPU. Hosted CI runs the same checks without the window's package and the tests that need tmux.
 
-Run `scripts/real-window` to see, in the real window on an X11 display, that an idle window shows a new entry by itself. A scripted seat speaks at a running table while the window receives no input, and the window's pixels, read through unfolded-tabletop's window reader, must show the say within 10 seconds. Its control, the same run with the window's waker turned off, must not show the say in that time, and must show it once the window is exposed.
-
-It then types into the window with real keys, which xdotool sends through the X server: a pass chosen with Tab and Space, then two lines of words with Enter between them, which must send nothing though the say is ready, and Ctrl+Enter, after which Garrow's seat must hear the say as it was typed. It also pastes more lines into a note than the journal can show, and the line with the caret must be whole in sight. And it types on in a note as the next beat opens and as the theme, the text size and the window's size change, and the note must hold every key.
-
-It runs the window as an X11 client on an isolated display that Xvfb serves, so no window opens on your screen, and says so in plain words when no X11 display is available or xdotool is not installed.
-
-Hosted CI does not run it. `scripts/check-workspace` runs it when the branch changes the window against `origin/main`.
-
-Run `scripts/check-docs` with Lychee 0.24.2 on your path to check local links and heading anchors in the project's Markdown. It also searches the glossary's entries for the words the glossary avoids, and the files under `art/` for the path of a home directory. It fails on a line of over 1,000 characters, and on a path under `docs/` or `art/` that code names and that does not exist. `scripts/check-workspace` runs it before any build, and CI installs the pinned Linux release and runs the same command. The inventory's tests and both scripts run without private inputs.
+The window's package has three tests that open the window, in `window/tests/window.rs`, each for a fault that was seen in it.
 
 ## Licensing and upstream material
 

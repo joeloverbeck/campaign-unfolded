@@ -20,4 +20,4 @@ What the first round met, on 2026-12-15:
 - **FigCraft's `export`** failed when the target folder did not exist. Create the folder first.
 - **Previews:** `art/` is the write root of all three editors, and EffectCraft refused a preview path outside it. Send previews to the round's `tmp/` folder, which Git ignores.
 - **EffectCraft's anchor** is the property `transform/anchor`. It refused `transform/anchorPoint`.
-- **EffectCraft project files** save absolute paths. Write them relative to the project's folder before committing, as the first round's `finish_project.py` does. The editor reopened such a project with no missing file. `scripts/check-docs` fails on a home path in a file under `art/`, and does not look inside a packed file such as a `.figcraft` study.
+- **EffectCraft project files** save absolute paths. Write them relative to the project's folder before committing, as the first round's `finish_project.py` does. The editor reopened such a project with no missing file.

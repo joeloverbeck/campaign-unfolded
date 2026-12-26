@@ -87,7 +87,7 @@ After each turn, Claude Code asks the session's model, with the session's conver
 
 The profile turns them off with `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`, which Claude Code's documentation gives and ranks above the `promptSuggestionEnabled` setting; the documentation names no other effect of `false`.
 
-The fake-server check holds that flag in its seats' home and fails if a session, fresh or resumed, calls the model again once its turn has ended; its control, the same session without the variable, must ask for a suggestion.
+The fake-server check holds that flag in its seats' home and fails if a session, fresh or resumed, calls the model again once its turn has ended.
 
 Only a live run in which a seat ends a turn and stays open can show that none comes on your subscription. In [that of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319), each seat's one finished turn ended about two seconds before its client was closed.
 
@@ -97,7 +97,7 @@ Claude Code asks a model to name each session: a call beside the seat's turns, o
 
 Claude Code's documentation says that the variable skips this request, and names two other effects: the client no longer sets the terminal's title, nor reports its status there. The table uses neither.
 
-The fake-server check fails if a session, fresh or resumed, asks for a name; its control, the same session without the variable, must ask for one. Every release checked since 2.1.353 asked for none with the variable, and on 2.1.353 the seat's turns were the same as without it.
+The fake-server check fails if a session, fresh or resumed, asks for a name. Every release checked since 2.1.353 asked for none with the variable, and on 2.1.353 the seat's turns were the same as without it.
 
 Without the variable, the call goes to the seat's own model at medium effort against the fake model server. On your subscription it very likely went to Haiku 5.5, not the seat's model: the documentation names a Haiku-class model, and in the [live run of 2026-12-21](https://github.com/joeloverbeck/campaign-unfolded/issues/117#issuecomment-7913954319) the client's own totals showed the same small Haiku amount in each of its two conversations. Nobody has seen that request itself. [#152](https://github.com/joeloverbeck/campaign-unfolded/issues/152) holds the evidence.
 
@@ -159,7 +159,7 @@ Codex 0.179.0 would otherwise run `gpt-6.2-sol`'s tools through code mode, a Jav
 
 Each home's configuration also turns off `view_image`, the sleep, goal and user-question tools, the shell snapshot, bundled skills, skill instructions, and ancestor project-root discovery (`project_root_markers = []`), so a `.git` directory in your home or above `--store` does not pull ancestor `.codex/config.toml` or `.agents/skills` into a seat.
 
-`scripts/check-clients codex` checks this on the pinned version under `strace` and against model requests with an ancestor `.git/HEAD`, `.codex/config.toml` and `.agents/skills/owner-bait/SKILL.md` planted in the stand-in owner's home, together with a built-in negative control that strips those settings and confirms Codex reads them and injects `<skills_instructions>` naming `owner-bait`.
+`scripts/check-clients codex` checks this on the pinned version under `strace` and against model requests with an ancestor `.git/HEAD`, `.codex/config.toml` and `.agents/skills/owner-bait/SKILL.md` planted in the stand-in owner's home.
 
 Each seat's profile marks its canonicalized table-created folder trusted so Codex does not pause at its folder-trust prompt under an ancestor Git directory, while keeping `sandbox_mode = "read-only"` and `approval_policy = "never"` explicit.
 
@@ -171,7 +171,7 @@ The interactive client always gives the model its own thread tools, which no set
 
 ### Codex's task list
 
-Since 0.179.0 the task list that `/agents` opens in a Codex window also holds your account's Codex Cloud tasks unless a setting turns that off. No tool reaches them, but whoever sits at the window could open one there, so each home sets `tui_multi_backend = false`; `scripts/check-clients codex` opens the list and fails if the window asks the Cloud's host, and its control, a seat without that setting, must ask it.
+Since 0.179.0 the task list that `/agents` opens in a Codex window also holds your account's Codex Cloud tasks unless a setting turns that off. No tool reaches them, but whoever sits at the window could open one there, so each home sets `tui_multi_backend = false`; `scripts/check-clients codex` opens the list and fails if the window asks the Cloud's host.
 
 ### The warning in a Codex seat's status line
 
@@ -223,11 +223,11 @@ To check the Codex profile against the installed client, without reaching OpenAI
 
 It records the tools and instructions of every request and counts the requests that arrive while the wait is held. From the GM's session it tries tools that read files or run code, and the thread tools on the PC's conversation. It fails if any tool beyond the seat's own is offered, a forbidden tool answers, or the GM reaches the PC's conversation.
 
-It opens the task list of a seat signed in with a made-up ChatGPT sign-in, behind a proxy that refuses everything, and fails if the window asks for Codex Cloud tasks, if a control without `tui_multi_backend = false` does not, or if the proxy sees nothing of either client's sign-in.
+It opens the task list of a seat signed in with a made-up ChatGPT sign-in, behind a proxy that refuses everything, and fails if the window asks for Codex Cloud tasks, or if the proxy sees nothing of the client's sign-in.
 
 It then runs a PC seat and a GM seat through `campaign-seat --launch` at a running table with an ancestor `.git/HEAD`, `.codex/config.toml` and `.agents/skills/owner-bait/SKILL.md` planted in the stand-in owner's home, closes the table and clients, restarts the table from its store, and resumes the GM with `campaign-seat --resume` (`codex resume --last --profile … --cd …`).
 
-It fails unless the launcher names the line to type, the same conversation returns with the seat's tools alone and no forbidden tool, PC conversation, ancestor skill/config read, `<skills_instructions>` or deprecation warning, a fresh `--launch` control carries none of the prior conversation, and a built-in unhardened negative control (stripping `project_root_markers = []`, `[skills]` and `[skills.bundled]`) fails both the `strace` owner-file isolation check and the model-request skills/bait check.
+It fails unless the launcher names the line to type, the same conversation returns with the seat's tools alone and no forbidden tool, PC conversation, ancestor skill/config read, `<skills_instructions>` or deprecation warning.
 
 It then pauses a PC seat at a usage limit and at a refused sign-in, as described under [usage limits](#at-a-usage-limit-or-after-a-lost-sign-in) above; the resume and pause parts need `strace`, `socat`, `openssl`, `script` and tmux.
 

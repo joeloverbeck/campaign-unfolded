@@ -16,7 +16,7 @@ The driver plays Ilse Varrow at the window. Claude Code plays the GM and Garrow 
 
 The window runs at its agent seat: the same window program without a display, which answers requests on a socket in the words it shows. The driver reads the panel as text, names the control to press and types key by key, and each request is refused with a reason when it does not land. On a display that Xvfb serves, the driver would have to read pictures and aim a pointer. Neither opens anything on the owner's desktop.
 
-**What this leaves unproved.** The window on a display: that the table wakes a sleeping window, real keys and a real pointer, full screen, and closing it from the desktop. `scripts/real-window` checks the first two on Xvfb, and #118 is the owner's own sitting. The check for a display passes on a stand-in name. The run keeps its list of tables and its look in a folder of its own, so it does not show the bare command opening the owner's last table.
+**What this leaves unproved.** The window on a display: that the table wakes a sleeping window, real keys and a real pointer, full screen, and closing it from the desktop. #118 is the owner's own sitting. The check for a display passes on a stand-in name. The run keeps its list of tables and its look in a folder of its own, so it does not show the bare command opening the owner's last table.
 
 ## What stops the run
 
