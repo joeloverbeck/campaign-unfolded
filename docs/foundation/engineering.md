@@ -9,68 +9,9 @@ Campaign Unfolded owns the RPG's legal decisions, GM and player authority, campa
 3. When the shared dependency supplies the required behavior, consume its public interface directly. Pin every package from unfolded-tabletop to the same full, immutable Git commit, including development tools and any required patches. Use its documented feature and version constraints. Verify the behavior at the RPG entry point that needs it.
 4. When a sibling owns behavior the RPG also needs, plan the refactor in the affected repositories first. Identify the shared part, the policy the sibling retains and the real consumer check. Follow each repository's own instructions. Land the shared implementation and migrate the originating consumer through the necessary PRs in dependency order. Merge those PRs, pull each affected local `main`, and verify its required checks pass at the resulting revision. Only then adopt the merged shared revision in Campaign Unfolded. Record the PRs, revisions and passing results in the spec or its linked work. A copied implementation or unmerged branch pin cannot satisfy this handoff.
 5. Where the investigation finds genuinely RPG-specific behavior, keep it local and explain which requirement makes it different. If a potential extraction cannot satisfy the shared repository's adoption rules, bring that conflict back to the spec before implementing a duplicate.
-6. When a mechanism to consume or extract falls outside every waiver in force below, put the fields `ADOPT-2` requires of a waiver to the owner before publishing the spec. Record the owner's decision on the spec, which holds its authoritative text. Record an accepted waiver as a section of this file and in unfolded-tabletop's governance record as well, each linking that text.
+6. Settle what is shared without a waiver of its own. Since 2026-12-26 the owner's one standing waiver of `EVID-6`, in unfolded-tabletop's [governance record](https://github.com/joeloverbeck/unfolded-tabletop/blob/0f48b10c53c47b3a5d7fbf7f766dc6e45ec51557/docs/governance.md#sharing-waiver), lets the Unfolded games share a concrete, game-neutral mechanism once one game uses it and a second uses it or has an open ticket that needs it. Campaign runs its own check when it moves its pin.
 
 Development may inspect sibling checkouts. An installed game or a clean build must consume declared dependencies and explicit private inputs independently of those checkouts. The first implementation spec chooses the smallest needed Rust workspace and its first exercised shared package.
-
-## EVID-6 waiver accepted 2026-12-11
-
-The owner accepted a scoped waiver of `EVID-6` under `ADOPT-2`: three materially different real cases and an independent holdout before cross-product adoption. It does not edit the constitution.
-
-It covers seat mechanisms only, used by Campaign Unfolded and at least one existing Unfolded game: `unfolded-agent-players`' `seats` and `client`, the agent transport once split out of Bevy, and `unfolded-seat-client`'s `Connection::ask`. Spec #11 requires reusing the shared seat registry and transport, and duplicating them would defeat that reuse. Campaign's headless, durable, epoch-bound seats may expose assumptions the existing games share, so a later case may force an interface change or a reversal.
-
-Reassess after two active hours per extraction attempt. For a given mechanism the waiver ends at an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. Each extraction still follows step 4 above: its shared and consumer pull requests merge and their main branches pull before Campaign adopts the merged revision. [Owner's decision on spec #11](https://github.com/joeloverbeck/campaign-unfolded/issues/11#issuecomment-7634054091)
-
-## EVID-6 waiver widened 2026-12-15
-
-The owner widened that waiver on 15 December 2026 under `ADOPT-2`, for [spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40). It waives the same rule: `EVID-6`'s three materially different real cases and an independent holdout before cross-product adoption. The waiver of 2026-12-11 stays as it is, and this one does not edit the constitution either.
-
-- **Scope.** These mechanisms, as Campaign Unfolded uses them with at least one existing Unfolded game:
-  - `unfolded-random`'s fresh seed, generator and index;
-  - the agent seat as one mechanism, with `unfolded-seat-protocol` and the rest of `unfolded-seat-client`;
-  - `capture`;
-  - `agent_transport::window_waker`;
-  - `unfolded-dev-tools`' `window_capture`, `compare-captures`, `shared_pins` and `bevy_version`;
-  - the `wgpu-hal` patch;
-  - the upstream change that gives typed text to the agent seat's keys, whose other consumer is Cuba Libre.
-- **Not covered.** `unfolded-lettering`, `drawable_text`, and any extraction of the conversation panel, the pacing rule or the themes.
-- **Reason.** Spec #40 needs dice for its stand-in check and a window that tests can drive, observe and picture. The shared repository holds each of these, and on the same day the owner ruled that Campaign duplicates no behavior it holds.
-- **Accepted risk.** Campaign is the first game whose window is a client of a separate headless table, and the first to type whole paragraphs and scroll a conversation through the agent seat. That may expose assumptions the existing games share, so a later case may force an interface change or a reversal. The typing change may also reach a game whose own text field reads typed text, so its pull request checks every consumer.
-- **Appetite.** Two active hours per extraction attempt, then reassess. One extraction is planned: the typing change.
-- **Ends.** For a given mechanism: an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. It also ends when spec #40 closes, for any mechanism Campaign does not consume by then. The owner added this end because the window's mechanisms are decided before step 1 of that spec is accepted. If the pacing proof changes the plan, nothing stays waived unused.
-
-The typing change still follows step 4 above.
-
-[Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7729934988)
-
-The owner added `unfolded_dev_tools::bevy_version` to the scope on 16 December 2026 ([owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7760972383)).
-
-## EVID-6 waiver extended 2026-12-21
-
-The owner extended the waiver of 2026-12-15 on 21 December 2026 under `ADOPT-2`, for the three mechanisms below alone. It waives the same rule: `EVID-6`'s three materially different real cases and an independent holdout before cross-product adoption. That waiver ends for a given mechanism at an eighth game, and Poker Unfolded is the eighth game. Its adoption of `unfolded-random`, for its spec [#19](https://github.com/joeloverbeck/poker-unfolded/issues/19), ends that waiver for those three. This one covers Campaign's use of them from that adoption on. It does not edit the constitution, and it activates no work.
-
-- **Scope.** `unfolded-random`'s fresh seed, generator and index, as Campaign Unfolded uses them with at least one existing Unfolded game.
-- **Not covered.** The shuffle, which no Campaign waiver covers. Every other mechanism of the waiver of 2026-12-15 keeps its own ends.
-- **Reason.** As on 15 December: Campaign needs dice for its stand-in check, the shared repository holds them, and the owner ruled that Campaign duplicates no behavior it holds.
-- **Accepted risk.** As on 15 December: Campaign's use may expose assumptions the existing games share, so a later case may force an interface change or a reversal.
-- **Appetite.** As on 15 December: two active hours per extraction attempt, then reassess. This extension plans no extraction.
-- **Ends.** For a given mechanism: a ninth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer.
-
-[Owner's decision on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7900235220)
-
-## EVID-6 waiver extended 2026-12-21 for the window's mechanisms
-
-The owner extended the waiver of 2026-12-15 again on 21 December 2026 under `ADOPT-2`, in the decision that covers the first illustrated hand of Poker Unfolded, the eighth game. It waives the same rule: `EVID-6`'s three materially different real design cases and a further holdout unused in design. For each mechanism below, the extension covers Campaign's use from the day Poker adopts it. Until then the waiver of 2026-12-15 applies as it stands. The extension does not edit the constitution, and it activates no work in Campaign.
-
-- **Scope.** The `wgpu-hal` patch, and from `unfolded-dev-tools` `shared_pins`, `bevy_version`, `window_capture::geometry` and `window_capture::capture`, as Campaign Unfolded uses them.
-- **Not covered.** Every other mechanism and every earlier waiver keeps its own terms.
-- **Reason.** Poker needs the family's tested graphics versions and patch, and a way to verify what its owner can click and see. Copies of these tools would be a second version to maintain.
-- **Accepted risk.** The existing uses establish no independent holdout. The games may share a mistaken assumption about a driver, manifest coverage, scaling, focus or pixel format. A check may miss drift, and a capture may differ from the owner's display. The adoption may have to be narrowed or reversed.
-- **Required evidence.** One immutable merged revision across the shared packages and the patch, and checks of the actual manifests, locked build, window, inputs and captured consequences. Campaign keeps its own policy, checks, decision and reversible change, and reverts an adapter and its dependency change together.
-- **Appetite.** The existing interfaces and the necessary records only. Work stops after two active hours without an inspectable result, after three failed repair cycles at one boundary, or sooner at any applicable stop. It returns to the owner if shared code, a consumer migration or another mechanism is needed. The decision's ticket and play-session numbers are for Poker's hand.
-- **Ends.** For a given mechanism: a ninth game adopting it, publication to crates.io, a promise of general reuse, or loss of the second real consumer. If the interface or the accepted risk materially changes, reassess before relying on it again.
-
-[Owner's decision on Poker Unfolded #36](https://github.com/joeloverbeck/poker-unfolded/issues/36#issuecomment-7923497462), which is the authoritative text, and the [owner's comment on spec #40](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7923913022)
 
 ## Visual direction before a spec
 
@@ -83,5 +24,5 @@ Show comparable previews, keep the editable sources, and explain what each alter
 ## Examples to investigate
 
 - **Holding a seat.** The shared agent-player package supplies claims, waits and stale-session bookkeeping. An RPG seat also needs a private view, neutral controller identity and a handover that preserves pending choices. Examine the actual shared interfaces and demonstrate the role boundary with each real client. [Candidate mechanisms and examined revision](architecture.md)
-- **Native verification.** The shared dev tools expose X11 window geometry, pixels and capture comparison. Cuba Libre's `docs/agents/native-tests.md` and Arkham's `docs/agents/native-verification.md` show how consumers reach the real running client. Trace a relevant path before proposing a new capture tool or native test runner. Campaign Unfolded owns the expectation a test must observe, such as a private message reaching the correct visible seat. [Shared dev tools at the founding revision](https://github.com/joeloverbeck/unfolded-tabletop/tree/ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80/dev-tools)
+- **Native verification.** The shared dev tools expose X11 window geometry and pixels. Cuba Libre's `docs/agents/native-tests.md` and Arkham's `docs/agents/native-verification.md` show how consumers reach the real running client. Trace a relevant path before proposing a new capture tool or native test runner. Campaign Unfolded owns the expectation a test must observe, such as a private message reaching the correct visible seat. [Shared dev tools at the founding revision](https://github.com/joeloverbeck/unfolded-tabletop/tree/ce63320f8b4f6bcdaf6782dd4b252fbb1230fb80/dev-tools)
 - **Recorded dice.** The shared random package is a candidate for bounded draw operations. The RPG owns authorization of a check, durable recording before reveal, legal pushes and idempotent retry. Verify each claim at the layer that owns it. [Resolution lifecycle](authority-and-rules.md)

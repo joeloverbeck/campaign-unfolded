@@ -44,7 +44,7 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.356 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22. [What each pin move rested on](agents/pin-moves.md) is recorded apart.
+The table admits Claude Code 2.1.356 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22.
 
 Until that day the profile asked for the alias `opus`, which does not hold a seat to one Opus:
 
@@ -55,7 +55,7 @@ That page says to use the full name to pin a version. No live run has yet played
 
 A resumed Claude Code seat plays on the model its start asks for, not on the one its conversation was saved with: 2.1.355, resumed with `--model claude-opus-5-5` after a session on Opus 5.6, asked the fake model server for Opus 5.5 on 2026-12-22. The sitting of that day showed the same on the subscription: when the owner came back and both seats were started again, both asked for `claude-opus-5-6`, the one that had begun on Opus 5.5 among them. The fake-server check fails if a seat, fresh or resumed, asks for another model or effort than the check names.
 
-Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2026-12-15, and [each pin move's record](agents/pin-moves.md#claude-code) says that its control found it again.
+Given `--mcp-config` or `--append-system-prompt-file` with a full path and another argument after it, every release of Claude Code checked since 2.1.347 lists every folder from `/` down to that file's, your home included, so a seat's session names both files from its own folder. The check against a fake model server found this under `strace` on 2026-12-15.
 
 Each pin's next live run confirms its subscription route. The launcher and `scripts/check-clients` refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin), which include a live check of the new version with its launch profile.
 
@@ -107,6 +107,13 @@ Before a session's first turn, the client also sends a one-token `quota` request
 
 The fake-server check fails on any request to the model but a seat's turn and this one, and shows it.
 
+### Two things a seat's window can do
+
+These were read in the changelog of 2.1.354 and in the documentation, both on 2026-12-21, and not tried.
+
+- Shift+Up and Shift+Down set the effort, and a level picked in the session outranks the profile's `--effort`. A stray key in a seat's own window could move the seat off high effort.
+- A seat you start by hand in Ghostty or Kitty may show the start of Claude's reply in a desktop notification. The setting `showNotificationPreviews` turns that off, and the profile does not set it. None leaves the table's own tmux windows.
+
 ### Your email address
 
 Each Claude Code session tells its model your account's email address, from the sign-in's cached profile in the seats' home, with an instruction to keep it private. No flag, setting or environment variable of 2.1.346 removes it: `IS_DEMO`, `CLAUDE_CODE_USER_EMAIL` and turning attachments off left it in place against a fake server signed in as a subscription. The table does not change the client's sign-in state to hide it. Treat the address as known to every Claude Code seat.
@@ -147,7 +154,7 @@ The seats' profile turns this call off, with `auto_recap = false` under `[tui]`.
 
 Left on, Codex asks for a recap of the conversation once it has three completed turns and 30 minutes have passed since its terminal lost focus and its last turn ended, unless a turn is running, as one is while a seat holds its wait. In the table's own tmux windows, detaching with Ctrl-b d counts as losing focus for the window on show, if it was also on show when you attached. A seat you start by hand loses it in any terminal that reports focus.
 
-On 2026-12-21, Codex 0.179.0 was run at two seats against a stand-in model, and each one's window was left with Ctrl-b d after three turns. The seat as launched asked for no recap in 32 minutes, and a control without the setting asked for one after 30. The [record](agents/pin-moves.md#the-recap-turned-off-the-titles-model-and-the-startup-warning-01790-2026-12-21) has the runs that showed the check can fail. The check takes half an hour, so it runs only when it is [named](#checking-the-codex-profile).
+On 2026-12-21, Codex 0.179.0 was run at two seats against a stand-in model, and each one's window was left with Ctrl-b d after three turns. The seat as launched asked for no recap in 32 minutes, and a control without the setting asked for one after 30. The check takes half an hour, so it runs only when it is [named](#checking-the-codex-profile).
 
 ## What a Codex seat can use and reach
 
@@ -231,8 +238,8 @@ It fails unless the launcher names the line to type, the same conversation retur
 
 It then pauses a PC seat at a usage limit and at a refused sign-in, as described under [usage limits](#at-a-usage-limit-or-after-a-lost-sign-in) above; the resume and pause parts need `strace`, `socat`, `openssl`, `script` and tmux.
 
-`scripts/check-clients codex` took 3 and a half minutes on 2026-12-26 with the tests already built, one of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed, for the record above after a pin move.
+`scripts/check-clients codex` took 3 and a half minutes on 2026-12-26 with the tests already built, one of them the GM's held wait. When it passes there is nothing to read; its output in `target/tmp/check-clients/codex.log` holds what each paused run showed.
 
-Run it after any change to the Codex profile and before moving the Codex pin; `scripts/check-clients codex` runs it and records it when it passes. CI has no Codex, so there it only says it was skipped.
+Run it after any change to the Codex profile and when [the Codex pin moves](agents/clients.md#moving-a-pin); `scripts/check-clients codex` runs it and records it when it passes. CI has no Codex, so there it only says it was skipped.
 
-One part runs only when it is named, because Codex waits 30 minutes before it asks for a recap and no setting shortens that: `CAMPAIGN_CODEX_LIVE=recap cargo test -p campaign-table --test codex_live`. Run it when Codex's pin moves and after a change to `auto_recap`.
+One part runs only when it is named, because Codex waits 30 minutes before it asks for a recap and no setting shortens that: `CAMPAIGN_CODEX_LIVE=recap cargo test -p campaign-table --test codex_live`. Run it after a change to `auto_recap`, or where a new version changed how Codex asks for recaps (`tui/src/app/recap.rs`).

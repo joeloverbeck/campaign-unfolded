@@ -26,20 +26,23 @@ Inspect the exact text of each proposed tracker update for private paths, restri
 
 ## Repository changes
 
-1. Read the spec and tickets to understand the task graph. When the spec has an appetite in hours, set the build time against it before the first ticket and tell the user if it does not fit: builds run one at a time, and each ticket took about 30 minutes of them. #205's 16 tickets and their repairs built for 8 and a half of 12 and a half hours, with an appetite of 9.
+1. Read the spec and tickets to understand the task graph.
 
-2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo that `mktemp -d` made, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
+2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 
-3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing each ticket it completes, and the spec when it completes the spec.
+3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
 
-4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Brief it with pointers to its ticket, the spec, any notes and [`docs/agents/implementers.md`](../../../docs/agents/implementers.md), which it follows. A spec decision that constrains code no ticket's criteria carry goes in the brief of each ticket that touches that code, quoted with where the spec says it. Move the pin of a client that is past it ([Moving a pin](../../../docs/agents/clients.md#moving-a-pin)) before a live run, or before a ticket that changes a source of the client's check when `scripts/check-pins` says that the pinned program is gone.
+4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
+   - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
+   - calls the Skill tool with `tdd` to build the ticket;
+   - merges the integration branch tip into its own branch before reporting done
 
-5. Once an **implementer subagent** completes, merge its branch into the integration branch yourself with `scripts/merge-ticket INTEGRATION BRANCH CHECKED-HEAD MESSAGE`. Its last line names the merge commit and the run it rests on. This is the one exception to delegating hands-on work: a merger subagent spends a fresh context on one command. Hand a merge that conflicts to a **merger subagent**. After the push, comment the implementer's [report](../../../docs/agents/implementers.md#report) on its ticket, without its `Private:` line, adding that last line's merge commit and run. Read the comment's exact text first: a public repository's comment names no private repository, path or detail.
+5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 
-7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. When a ticket completes only through a live run that sends private material to a model, run this review before that run instead, and review the changes made since then before step 8. Fix all issues raised by each review in a single fresh **implementer subagent**.
+7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
 
-8. Merge: if a draft PR exists, merge it as [`docs/agents/merging.md`](../../../docs/agents/merging.md) says. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
+8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 
 9. Clean up all **implementer subagent** worktrees.

@@ -8,6 +8,14 @@ The next implementation requires a selected spec. Keep books, adaptations, saves
 
 When handing a local document to the owner, include a clickable link, its absolute path in plain text, and a copyable `xdg-open` command with the path shell-quoted in the first private reply.
 
+## Way of working
+
+**No process machinery unasked** (Jon, 2026-12-26). When something snags, work around it and finish the task. Do not add, propose or open tickets for checks, scripts, hooks, tests of tooling, or skill and doc rules because of it. If it cost real time or risked data, say so in one sentence at the end. Never plant faults or run mutation tests unless Jon asks for that by name. Do not install or run a retrospective skill. A product bug found on the way still gets a ticket.
+
+A **native test** opens the real window and drives it, also without a display through the agent seat. Add one only for a fault that was seen in the window and that nothing cheaper can catch. To see a change for yourself, look through the agent seat instead: `campaign-window --agent-seat`, as the [live run's driver](docs/runbooks/window-sitting.md) does.
+
+Run `scripts/check-workspace` before a merge.
+
 ## Development subagents
 
 In Codex, follow the global subagent policy. Recommend `gpt-6.2-sol` unless the work warrants `gpt-6.3-astra`. Get the owner's model and reasoning effort for each agent, and get the separate named batch confirmation for Astra. Apply both settings explicitly and continue inline if the client cannot do so.
@@ -20,7 +28,7 @@ In Antigravity, follow its global subagent policy and the owner's standing choic
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). Read `docs/agents/issue-tracker.md` before `gh` reads, writing an issue and its done-when or another multiline body, or issue closures.
+Issues and specs live in GitHub Issues for `joeloverbeck/campaign-unfolded` (`gh` CLI). Read `docs/agents/issue-tracker.md` before using it or merging a pull request.
 
 ### Triage labels
 
