@@ -11,7 +11,7 @@
 //! **Typing.** Where the launcher shows a line to type into the client's window, it is
 //! typed once, after the seat's server has listed its tools and the client shows its
 //! prompt: Claude Code starts idle and every resumed session does; a fresh Codex takes its
-//! opening at launch (`admission::started`).
+//! opening at launch, and has none to type (`Session::typed`).
 //!
 //! **Going on or starting afresh.** A seat whose launcher has started a session under its
 //! present controller, in the seat's folder of that controller's epoch, continues it

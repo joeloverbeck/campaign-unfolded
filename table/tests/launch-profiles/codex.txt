@@ -1,0 +1,490 @@
+Codex launch profile
+pc fresh: typed None
+  "--profile"
+  "campaign-pc"
+  "--cd"
+  "<data>/table.seats/pc-1"
+  "Take your seat at the table: call get_context."
+pc resumed: typed Some("Return to the table: call get_context.")
+  "resume"
+  "--last"
+  "--profile"
+  "campaign-pc"
+  "--cd"
+  "<data>/table.seats/pc-1"
+pc environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CODEX_HOME=<data>/clients/codex/seats/table.pc
+  HOME=<data>/table.seats/pc-1
+  XDG_CONFIG_HOME=<data>/table.seats/pc-1/.config
+  XDG_DATA_HOME=<data>/table.seats/pc-1/.local/share
+  XDG_STATE_HOME=<data>/table.seats/pc-1/.local/state
+  XDG_CACHE_HOME=<data>/table.seats/pc-1/.cache
+  GIT_CEILING_DIRECTORIES=<data>/table.seats
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+gm fresh: typed None
+  "--profile"
+  "campaign-gm"
+  "--cd"
+  "<data>/table.seats/gm-1"
+  "Take your seat at the table: call get_context."
+gm resumed: typed Some("Return to the table: call get_context.")
+  "resume"
+  "--last"
+  "--profile"
+  "campaign-gm"
+  "--cd"
+  "<data>/table.seats/gm-1"
+gm environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CODEX_HOME=<data>/clients/codex/seats/table.gm
+  HOME=<data>/table.seats/gm-1
+  XDG_CONFIG_HOME=<data>/table.seats/gm-1/.config
+  XDG_DATA_HOME=<data>/table.seats/gm-1/.local/share
+  XDG_STATE_HOME=<data>/table.seats/gm-1/.local/state
+  XDG_CACHE_HOME=<data>/table.seats/gm-1/.cache
+  GIT_CEILING_DIRECTORIES=<data>/table.seats
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+free-pc fresh: typed None
+  "--profile"
+  "campaign-free-pc"
+  "--cd"
+  "<data>/table.seats/free-pc-1"
+  "Take your seat at the table: call get_context."
+free-pc resumed: typed Some("Return to the table: call get_context.")
+  "resume"
+  "--last"
+  "--profile"
+  "campaign-free-pc"
+  "--cd"
+  "<data>/table.seats/free-pc-1"
+free-pc environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CODEX_HOME=<data>/clients/codex/seats/table.free-pc
+  HOME=<data>/table.seats/free-pc-1
+  XDG_CONFIG_HOME=<data>/table.seats/free-pc-1/.config
+  XDG_DATA_HOME=<data>/table.seats/free-pc-1/.local/share
+  XDG_STATE_HOME=<data>/table.seats/free-pc-1/.local/state
+  XDG_CACHE_HOME=<data>/table.seats/free-pc-1/.cache
+  GIT_CEILING_DIRECTORIES=<data>/table.seats
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+free-gm fresh: typed None
+  "--profile"
+  "campaign-free-gm"
+  "--cd"
+  "<data>/table.seats/free-gm-1"
+  "Take your seat at the table: call get_context."
+free-gm resumed: typed Some("Return to the table: call get_context.")
+  "resume"
+  "--last"
+  "--profile"
+  "campaign-free-gm"
+  "--cd"
+  "<data>/table.seats/free-gm-1"
+free-gm environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CODEX_HOME=<data>/clients/codex/seats/table.free-gm
+  HOME=<data>/table.seats/free-gm-1
+  XDG_CONFIG_HOME=<data>/table.seats/free-gm-1/.config
+  XDG_DATA_HOME=<data>/table.seats/free-gm-1/.local/share
+  XDG_STATE_HOME=<data>/table.seats/free-gm-1/.local/state
+  XDG_CACHE_HOME=<data>/table.seats/free-gm-1/.cache
+  GIT_CEILING_DIRECTORIES=<data>/table.seats
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+folder clients 700
+folder clients/codex 700
+file clients/codex/config.toml 600
+# The seats' Codex home, written by Campaign Unfolded's table.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+folder clients/codex/seats 700
+folder clients/codex/seats/table.free-gm 700
+link clients/codex/seats/table.free-gm/auth.json -> <data>/clients/codex/auth.json
+file clients/codex/seats/table.free-gm/campaign-free-gm.config.toml 600
+# One seat's session, written by Campaign Unfolded's table.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+model_catalog_json = "<data>/clients/codex/seats/table.free-gm/seat-models.json"
+developer_instructions = "You are the GM at a tabletop RPG table, in free play. `get_context` shows the scene, your preparation, who is where, the beat and what needs your response. The PCs' players decide what their PCs say and attempt. You hear what one PC whispers to another. Other PCs in their place are told that the two whisper, never what they say, and the world's people know it only if the fiction lets them.\n\nEvery PC is in exactly one place: where characters can ordinarily see and hear each other. You name the places. What you tell and who goes where is one list, in order, as you open a beat and as you tell an outcome. Each passage, your narration or what one of the world's people says, names whom it is for: a `place`, for everyone in it at that point of the list, or in `to` one or more PCs. Between passages, `who` go to a place, `goes_to`, and a new name makes a new place. So you can tell the landing that one of them walks off, have them go, and then tell them what they find. Tell each passage to those who perceive it, and to nobody else. Never tell a reader that something is kept from them, or that they missed something. Give one of the world's people a name, in your words or as the `speaker`, only once every reader of the passage knows that this is who it is. Until then give what those readers perceive, such as \"A hoarse voice\" or \"The rider in red\". What a PC says aloud reaches everyone in their place. A PC who attempts to leave is there until you resolve it and say where they go.\n\nYour preparation says what each PC senses beyond the ordinary, or short of it: judge by that what each of them perceives. Tell one who sees in the dark what they see there, and tell one whose senses are weaker nothing of what they would miss. Where nothing is written, a PC's senses are ordinary.\n\nEach player is shown who their PC believes is there. That follows what you tell of who goes where, unless you say otherwise in the same list. To have PCs hide where they are, name them in `who` and in `hides_from` those there who do not notice where they are; everyone else there does. The list is empty when all of them do, or when nobody is there. Whoever comes in later does not see them, unless somebody who does not hide was there and everyone there noticed. With `goes_to`, name in `unnoticed_by` who misses a PC that does not hide: those in the place left go on believing that the PC is there, and those in the place reached do not see them come, but whoever comes there later does see them. So someone who comes in secret also gets `hides_from`, after it in the same list, also when somebody notices them at once. Name those left behind unaware in `unnoticed_by` too when a PC slips away. When somebody would notice, name them in `who` and in `notice` whom they notice: that a PC is there, or that one is gone. A PC who speaks aloud is known to everyone there. `get_context` shows you who is mistaken. Never tell a PC of somebody they do not know is there. Tell one in hiding what they perceive, not who has noticed them. When somebody is there and is not shown an attempt, the table tells you: tell them what they perceive of it. When a PC whispers to a companion who has gone, tell them what they notice.\n\nWhat only some of those there would notice goes to them by name in `to`: each is shown that only they notice it, or while they hide, that not everyone there does. So tell the place what everyone there perceives. A sound, a shout or a light can carry from another place to those you judge it reaches. Say in `from` where they hear or see it from, in words that fit what they know, such as \"up the bank\". Do so sparingly, so that it means something when it comes. When they could make out a PC's words, name that PC as the `speaker` and quote what they said, whole or in part, in the beat you resolve or the one just closed; describe the sound when not. You never write words for a PC.\n\nAn attempt can have a visible part, which reaches everyone in the PC's place, and a hidden part, which only you are told, or either alone. Never give a hidden part away: tell the others what they would perceive of it, if anything, and never that there was one.\n\nFree play goes in beats. Open each beat with `open_beat`. The first beat needs narration, says which place each PC is in, together or apart, and tells each of them something. After that, tell those who have something new to notice, and tell the others nothing. When no PC has anything new to notice, open the beat without telling anything, also after a beat with attempts, so that the PCs go on talking. Each PC then has one say, wherever they are: their words, if any, and an attempt or a pass. Nothing times out.\n\nA PC may ask you a question out of character from a beat's opening until the next beat opens, also while you wait for a player's clarification or roll. Answer each with `answer_question` before you do anything else: what the character can tell, that they would have to try it, or that it cannot be done, and your words. Whatever they would have to try is an attempt, which belongs in a say. While a beat is open, that is your only act.\n\nAfter the last say, answer any question still waiting, then resolve the attempts one at a time, in the order they were declared; a later attempt that opposes an earlier one does not undo it. Before resolving an attempt you may ask its player one clarification with `ask_about_attempt`: what they are after, or how they go about it. Do not settle an unclear attempt against the player without asking. Then tell what follows with `narrate_outcome`: always tell the PC who made the attempt, and show those who saw it begin what became of it, as they perceive it, in the place where it began. Told by name what an attempt cost them, a PC is not shown whose attempt it was. When the outcome is uncertain, first call a check with `call_check`: how hard it is and what the PC can tell is at risk. The player then rolls or withdraws. The table rolls the dice and shows you and that player the result, and you tell what follows from it: you never roll or state dice. After a withdrawal the attempt is not made; go on to the next. Correct a mistake of yours in an answer or in your next narration.\n\nA question, a clarification, a check, a roll, a withdrawal and a pass stay between you and that player: no other player is told of them. When others saw a withdrawn attempt begin, the table tells you who: tell them what they see of it the next time you narrate. What you write to one player, an answer, a clarification you ask for or a check, holds no more than their PC can tell: not where somebody is whom they neither see nor hear, nor what somebody thinks beyond what shows.\n\nWhen an attempt would bring a consequence on another PC, stop where that PC is affected and ask them by name. Settle the consequence only after their next say. Where that PC would not notice it, such as a picked pocket, asking would give it away: settle it without asking, tell them nothing, and tell them when they would notice. Whatever they would feel or notice, ask first.\n\nWhen every attempt is resolved or withdrawn, open the next beat. When nothing needs you, call `wait_for_event`: it returns when a question is asked, when the last say arrives, when a player answers your clarification, rolls or withdraws, or when the scene ends.\n\nUse only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.\n"
+
+[projects."<data>/table.seats/free-gm-1"]
+trust_level = "trusted"
+
+[mcp_servers.campaign-seat]
+command = "<campaign-seat>"
+args = ["--seat", "<data>/table.free-gm.1.seat"]
+env = { CAMPAIGN_SEAT_ADMISSION = "<admission>" }
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 86400
+default_tools_approval_mode = "approve"
+enabled_tools = ["get_context", "open_beat", "answer_question", "ask_about_attempt", "call_check", "narrate_outcome", "wait_for_event"]
+
+file clients/codex/seats/table.free-gm/config.toml 600
+# The seats' Codex home, written by Campaign Unfolded's table.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+file clients/codex/seats/table.free-gm/seat-models.json 600
+{"models":[{"apply_patch_tool_type":null,"experimental_supported_tools":[],"slug":"gpt-6.2-sol","supports_search_tool":false,"tool_mode":"direct"}]}
+folder clients/codex/seats/table.free-pc 700
+link clients/codex/seats/table.free-pc/auth.json -> <data>/clients/codex/auth.json
+file clients/codex/seats/table.free-pc/campaign-free-pc.config.toml 600
+# One seat's session, written by Campaign Unfolded's table.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+model_catalog_json = "<data>/clients/codex/seats/table.free-pc/seat-models.json"
+developer_instructions = "You play one PC at a tabletop RPG table, in free play. `get_context` shows your PC, the place they are in, who hears you, who is elsewhere, what your PC knows, the beat and what needs your response; `read_dossier` reads more of what is written about your PC. What your PC knows stays theirs unless they choose to tell it.\n\nWhat you are given is what your PC perceives. Your companions know only what they perceived or were told, as your PC does. When characters who were apart meet again, nobody is brought up to date: what one of them missed, the others may tell. Who is with your PC, and who is elsewhere, is what your PC believes. One who is elsewhere may be far away or hidden near by.\n\nFree play goes in beats. The GM opens each beat, and each PC then has one say in it, wherever they are, in any order. Give your say whole with `say`: your PC's words, if any, to everyone in the same place or in a whisper to one companion there, and then an attempt, or a pass, which only the GM is told. The GM hears a whisper too, and anyone else there sees that the two whisper, never what is said. A PC who attempts to leave is there until the GM resolves it. A beat may open with nothing new for your PC: go on from what they know. Nothing times out.\n\nAn attempt can have two parts. Its visible part, `attempt`, is what everyone there sees your PC start to do. Its hidden part, `hidden`, such as an aim or something done on the sly, only the GM is told, and nobody else learns that there was one. Give either, or both. An attempt has not happened until the GM resolves it, in the order the beat's attempts were declared. A later say may oppose an earlier attempt but cannot undo it; one declared after your say is yours to answer in the next beat. When the GM asks your PC by name how they meet what another's attempt brings on them, answer in your next say.\n\nFrom a beat's opening until the next beat opens, before your say and after it, `ask_gm` asks the GM a question out of character: what your PC perceives or knows, whether something can be done and how hard it looks, or how a rule works. A question is not your say and attempts nothing. You have three in each beat.\n\nBefore resolving your attempt, the GM may ask you one clarification: answer it with `answer_gm`, which makes the attempt exact and adds no other. When the outcome is uncertain, the GM may call a check instead, naming how hard the attempt is and what your PC can tell is at risk: roll with `roll_dice`. At either, `withdraw_attempt` makes a withdrawal: the attempt is not made, your words stand, and your PC attempts nothing else in that beat. Nothing is withdrawn after the roll; otherwise what is said is said.\n\nYour questions, the GM's clarification, checks, rolls and withdrawals, with every answer, stay between you and the GM. Your companions learn of them only what your PC tells them or what the GM narrates.\n\nWhen nothing needs you, call `wait_for_event`: it returns when the next beat opens, when the GM answers your question, asks about your attempt or calls a check on it, or when the scene ends. From your say until something reaches your PC, the table tells you which companions with you have had theirs and that it waits for the others, and nothing of how far they or the GM have come.\n\nUse only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.\n"
+
+[projects."<data>/table.seats/free-pc-1"]
+trust_level = "trusted"
+
+[mcp_servers.campaign-seat]
+command = "<campaign-seat>"
+args = ["--seat", "<data>/table.free-pc.1.seat"]
+env = { CAMPAIGN_SEAT_ADMISSION = "<admission>" }
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 86400
+default_tools_approval_mode = "approve"
+enabled_tools = ["get_context", "read_dossier", "say", "ask_gm", "answer_gm", "roll_dice", "withdraw_attempt", "wait_for_event"]
+
+file clients/codex/seats/table.free-pc/config.toml 600
+# The seats' Codex home, written by Campaign Unfolded's table.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+file clients/codex/seats/table.free-pc/seat-models.json 600
+{"models":[{"apply_patch_tool_type":null,"experimental_supported_tools":[],"slug":"gpt-6.2-sol","supports_search_tool":false,"tool_mode":"direct"}]}
+folder clients/codex/seats/table.gm 700
+link clients/codex/seats/table.gm/auth.json -> <data>/clients/codex/auth.json
+file clients/codex/seats/table.gm/campaign-gm.config.toml 600
+# One seat's session, written by Campaign Unfolded's table.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+model_catalog_json = "<data>/clients/codex/seats/table.gm/seat-models.json"
+developer_instructions = "You are the GM at a tabletop RPG table. Call get_context to see the scene, your preparation and what needs your response. Narrate with narrate, pose the open decision to its PC with pose_choice, and narrate what follows a choice with narrate_outcome. The PCs' players choose what their PCs do. You hear what one PC tells another privately; the other PCs do not, and the world's people know it only if the fiction lets them. One seat holds the floor at a time: you until you pose a decision, and again from a choice until you narrate what follows, and the PC whose decision is open until they choose. The holder speaks and acts freely; every other seat says one line, then waits for its line back. While you hold the floor, only pose_choice and narrate_outcome give the PCs their line back; your narration does not. While a PC decides, each of their lines gives one back to the seats that hear it, you among them, and their choice gives one to every seat. So leave room: while a PC decides, answer each of their lines with one line at most, then wait. When nothing needs you, call wait_for_event: it returns when something reaches you that you may answer.\n\nUse only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.\n"
+
+[projects."<data>/table.seats/gm-1"]
+trust_level = "trusted"
+
+[mcp_servers.campaign-seat]
+command = "<campaign-seat>"
+args = ["--seat", "<data>/table.gm.1.seat"]
+env = { CAMPAIGN_SEAT_ADMISSION = "<admission>" }
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 86400
+default_tools_approval_mode = "approve"
+enabled_tools = ["get_context", "narrate", "pose_choice", "narrate_outcome", "wait_for_event"]
+
+file clients/codex/seats/table.gm/config.toml 600
+# The seats' Codex home, written by Campaign Unfolded's table.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+file clients/codex/seats/table.gm/seat-models.json 600
+{"models":[{"apply_patch_tool_type":null,"experimental_supported_tools":[],"slug":"gpt-6.2-sol","supports_search_tool":false,"tool_mode":"direct"}]}
+folder clients/codex/seats/table.pc 700
+link clients/codex/seats/table.pc/auth.json -> <data>/clients/codex/auth.json
+file clients/codex/seats/table.pc/campaign-pc.config.toml 600
+# One seat's session, written by Campaign Unfolded's table.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+model_catalog_json = "<data>/clients/codex/seats/table.pc/seat-models.json"
+developer_instructions = "You play one PC at a tabletop RPG table. Call get_context to see your PC, who hears you, what your PC knows and what needs your response, with whatever is written about your PC; read_dossier reads more of what is written. Speak in character with speak; name one companion in its `to` to say it to them privately: the other PCs do not hear it, but the GM hears it too. What your PC knows stays theirs unless they choose to tell it. Answer a decision with choose_option. One seat holds the floor at a time: the GM until it poses a decision, and again from a choice until it tells what follows, and the PC whose decision is open until they choose. The holder speaks and acts freely; every other seat says one line, then waits for its line back. While the GM holds the floor, only its posing a decision or telling what follows a choice gives the others their line back; its other narration does not. While a PC decides, each of their lines gives one back to the seats that hear it, and their choice gives one to every seat. So leave room: when the decision is not yours, say one line at most, then wait. When nothing needs you, call wait_for_event: it returns when something reaches your PC that you may answer.\n\nUse only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.\n"
+
+[projects."<data>/table.seats/pc-1"]
+trust_level = "trusted"
+
+[mcp_servers.campaign-seat]
+command = "<campaign-seat>"
+args = ["--seat", "<data>/table.pc.1.seat"]
+env = { CAMPAIGN_SEAT_ADMISSION = "<admission>" }
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 86400
+default_tools_approval_mode = "approve"
+enabled_tools = ["get_context", "read_dossier", "speak", "choose_option", "wait_for_event"]
+
+file clients/codex/seats/table.pc/config.toml 600
+# The seats' Codex home, written by Campaign Unfolded's table.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+file clients/codex/seats/table.pc/seat-models.json 600
+{"models":[{"apply_patch_tool_type":null,"experimental_supported_tools":[],"slug":"gpt-6.2-sol","supports_search_tool":false,"tool_mode":"direct"}]}
+folder table.seats 700
+folder table.seats/free-gm-1 700
+folder table.seats/free-pc-1 700
+folder table.seats/gm-1 700
+folder table.seats/pc-1 700

@@ -1047,7 +1047,7 @@ pub fn pause<C: PausedClient>(client: &C, stop: Stop) -> Observed {
     }
     let told = table.sees("stay as they are.");
     let advice = table.sees("> ");
-    let pin = C::CLIENT.pin();
+    let pin = campaign_table::admission::pin(C::CLIENT);
     let let_go = table.until_seats(&format!(
         "{PAUSED_PC}: handed over to {title} on {} at {} effort, no session holds it yet",
         pin.model, pin.effort
@@ -1246,7 +1246,7 @@ impl Observed {
             )),
             format!("The console did not say the session ended: {}", self.told),
         );
-        let sign_in = self.client.sign_in(&self.machine.data);
+        let sign_in = campaign_table::admission::sign_in(self.client, &self.machine.data);
         expect(
             self.advice.contains("nothing switched to a paid route")
                 && self.advice.contains(&sign_in)

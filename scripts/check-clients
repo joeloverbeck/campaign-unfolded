@@ -33,22 +33,22 @@ done
 pin_of() {
   local name
   case $1 in
-    claude) name=ClaudeCode ;;
-    codex) name=Codex ;;
+    claude) name=claude_code ;;
+    codex) name=codex ;;
     *) return 1 ;;
   esac
-  # The version is read inside its own client's entry of PINNED, never the next one's.
-  awk -v want="client: Client::$name," '
-    /^pub const PINNED/ { pins = 1; next }
-    pins && /^\];/ { exit }
-    pins && index($0, want) { found = 1; next }
+  # The version is read inside its own client's pin in GAME, never the next one's.
+  awk -v want=" $name: Pin {" '
+    /^const GAME: Game/ { game = 1; next }
+    game && /^};/ { exit }
+    game && index($0, want) { found = 1; next }
     found && /^ *}/ { exit }
     found && /version: "/ { sub(/.*version: "/, ""); sub(/".*/, ""); print; exit }
   ' table/src/admission.rs
 }
 
-# Print the version that client $1's program $2 says it is, as the table reads it
-# (admission.rs): Claude Code's first word, Codex's last. Nothing when it says none.
+# Print the version that client $1's program $2 says it is, as the launcher reads it
+# (unfolded-client-launch): Claude Code's first word, Codex's last. Nothing when it says none.
 version_of() {
   { "$2" --version 2>/dev/null || true; } | awk -v last="$([[ $1 == codex ]] && echo 1)" '
     NF { if (!seen) { first = $1; seen = 1 } final = $NF }
@@ -61,7 +61,7 @@ at_pin() {
   local client=$1 pin installed
   pin=$(pin_of "$client")
   if [[ -z $pin ]]; then
-    echo "check-clients: no $client pin found in PINNED in table/src/admission.rs." >&2
+    echo "check-clients: no $client pin found in GAME in table/src/admission.rs." >&2
     return 1
   fi
   installed=$(version_of "$client" "$client")

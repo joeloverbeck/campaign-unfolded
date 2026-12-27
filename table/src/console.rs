@@ -855,7 +855,7 @@ fn seats(table: &Table) -> String {
 fn client_name(client: Option<Client>) -> String {
     match client {
         Some(client) => {
-            let pin = client.pin();
+            let pin = crate::admission::pin(client);
             format!(
                 " to {} on {} at {} effort",
                 client.title(),
