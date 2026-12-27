@@ -1936,7 +1936,7 @@ impl Goes {
     }
 }
 
-/// One passage of what the GM tells: narration, what a named non-player character says, or
+/// One passage of what the GM tells: narration, what a non-player character says, or
 /// what a PC said as it is heard from another place. It is for everyone in a place or for
 /// named PCs, and it says which.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

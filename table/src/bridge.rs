@@ -130,9 +130,10 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      new name makes a new place. So you can tell the landing that one of them walks off, have \
      them go, and then tell them what they find. Tell each passage to those who perceive it, \
      and to nobody else. Never tell a reader that something is kept from them, or that they \
-     missed something. Name who speaks as every reader of the passage knows them by then. Until \
-     all of them have heard a name, it is what they perceive, such as \"A voice overhead\" or \
-     \"The man at the tiller\". What a PC says aloud reaches everyone in their place. A PC \
+     missed something. Give one of the world's people a name, in your words or as the \
+     `speaker`, only once every reader of the passage knows that this is who it is. Until then \
+     give what those readers perceive, such as \"A hoarse voice\" or \"The rider in red\". What \
+     a PC says aloud reaches everyone in their place. A PC \
      who attempts to leave is there until you resolve it and say where they go.\n\n\
      Your preparation says what each PC senses beyond the ordinary, or short of it: judge by \
      that what each of them perceives. Tell one who sees in the dark what they see there, and \
@@ -196,8 +197,8 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      and that player: no other player is told of them. When others saw a withdrawn attempt \
      begin, the table tells you who: tell them what they see of it the next time you narrate. \
      What you write to one player, an answer, a clarification you ask for or a check, holds no \
-     more than you would tell their PC in a passage: not where somebody out of their sight is \
-     now, nor what somebody thinks.\n\n\
+     more than their PC can tell: not where somebody is whom they neither see nor hear, nor what \
+     somebody thinks beyond what shows.\n\n\
      When an attempt would bring a consequence on another PC, stop where that PC is affected \
      and ask them by name. Settle the consequence only after their next say. Where that PC \
      would not notice it, such as a picked pocket, asking would give it away: settle it without \
@@ -755,8 +756,8 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
         serde_json::from_value::<Vec<crate::beats::Part>>(parts).map_err(|_| {
             format!(
                 "{tool}'s parts are a list, in order. A passage has its words, whom it is for, \
-                 a place or PCs in to, and for what a non-player character says, their name as \
-                 its speaker. A part without words has who, and one of goes_to, hides_from and \
+                 a place or PCs in to, and for what a non-player character says, its \
+                 speaker. A part without words has who, and one of goes_to, hides_from and \
                  notice; unnoticed_by goes with goes_to."
             )
         })
@@ -1112,10 +1113,10 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "words": {"type": "string", "description": "A passage: what is told or said."},
                     "speaker": {
                         "type": "string",
-                        "description": "The non-player character who says the words, named \
-                                        as every reader of the passage knows them by then: \
-                                        by what they perceive, such as \"A voice overhead\", \
-                                        until all of them have heard a name. Or with \
+                        "description": "The non-player character who says the words: by \
+                                        name only once every reader of the passage knows \
+                                        that this is who it is, and until then by what they \
+                                        perceive, such as \"A hoarse voice\". Or with \
                                         `from`, the PC whose own words you quote. Leave it \
                                         out for narration.",
                     },
@@ -1197,7 +1198,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "type": "object",
                     "properties": {
                         "beat": beat,
-                        "parts": parts("In order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place, hides or notices somebody."),
+                        "parts": parts("In order: passages, which are narration or what non-player characters say, each for a place or for the PCs it names, and who goes to which place, hides or notices somebody."),
                     },
                     "required": ["beat", "parts"],
                     "additionalProperties": false,
@@ -1284,7 +1285,7 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "properties": {
                         "beat": beat,
                         "pc": {"type": "string", "description": "The PC whose attempt this resolves, by name."},
-                        "parts": parts("What follows the attempt, in order: passages, which are narration or what named non-player characters say, each for a place or for the PCs it names, and who goes to which place, hides or notices somebody."),
+                        "parts": parts("What follows the attempt, in order: passages, which are narration or what non-player characters say, each for a place or for the PCs it names, and who goes to which place, hides or notices somebody."),
                     },
                     "required": ["beat", "pc", "parts"],
                     "additionalProperties": false,

@@ -527,14 +527,15 @@ fn the_gm_is_told_when_to_tell_some_of_those_there_and_to_let_a_sound_carry_spar
 }
 
 #[test]
-fn the_gm_is_told_to_name_who_speaks_and_to_write_to_one_player_only_as_that_reader_knows() {
+fn the_gm_is_told_to_name_nobody_before_its_readers_know_who_it_is_nor_tell_one_player_more() {
     let (gm, _) = every_seat_told();
     for words in [
-        "Name who speaks as every reader of the passage knows them by then. Until all of them \
-         have heard a name, it is what they perceive, such as \"A voice overhead\"",
+        "Give one of the world's people a name, in your words or as the `speaker`, only once \
+         every reader of the passage knows that this is who it is. Until then give what those \
+         readers perceive",
         "What you write to one player, an answer, a clarification you ask for or a check, holds \
-         no more than you would tell their PC in a passage: not where somebody out of their \
-         sight is now, nor what somebody thinks.",
+         no more than their PC can tell: not where somebody is whom they neither see nor hear, \
+         nor what somebody thinks beyond what shows.",
     ] {
         assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
     }
@@ -543,7 +544,7 @@ fn the_gm_is_told_to_name_who_speaks_and_to_write_to_one_player_only_as_that_rea
         let part = &takes.unwrap()["inputSchema"]["properties"]["parts"]["items"]["properties"];
         let speaker = part["speaker"]["description"].as_str().unwrap();
         assert!(
-            speaker.contains("as every reader of the passage knows them by then"),
+            speaker.contains("only once every reader of the passage knows that this is who it is"),
             "{tool}: {speaker}"
         );
     }

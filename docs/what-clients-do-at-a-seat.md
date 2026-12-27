@@ -103,7 +103,7 @@ Without the variable, the call goes to the seat's own model at medium effort aga
 
 The sitting of 2026-12-22 ([#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118)), on 2.1.355, was the first live run with the variable. The client's own records of it show no name asked for: neither of its two Claude Code conversations kept an `ai-title` row, and neither's totals name a Haiku model. The same holds for the three Claude Code seats of 2026-12-27, on 2.1.358. The seven earlier seat conversations kept on the subscription, of 2.1.346 to 2.1.353, each have such rows, and Haiku 5.5 in their totals. No request was watched on its way out.
 
-Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server, every release checked since 2.1.353 named Haiku 4.5 for it. The totals of the live runs of 2026-12-21 and 2026-12-22 name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
+Before a session's first turn, the client also sends a one-token `quota` request. Against the fake model server, every release checked since 2.1.353 named Haiku 4.5 for it. The totals of the live runs of 2026-12-21, 2026-12-22 and 2026-12-27 name no Haiku 4.5, so whether the request goes out on the subscription is unknown.
 
 The fake-server check fails on any request to the model but a seat's turn and this one, and shows it.
 
