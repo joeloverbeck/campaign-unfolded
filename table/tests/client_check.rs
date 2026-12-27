@@ -86,11 +86,16 @@ fn handed(launches: &[PathBuf], resumed: &Path) -> Vec<Handed> {
 /// A seat of every role, of the scene's and of free play's, with no table running.
 struct EveryRole(Vec<PathBuf>);
 
+/// The table that those seats are of, with a name as long as a usual one: their folders are
+/// then too deep to hold Claude Code's messaging socket, as those of a live run are.
+const EVERY_ROLE: &str = "a-seat-of-every-role-2026-12-12";
+
 impl EveryRole {
     fn hand_over(machine: &Machine, client: Client) -> Result<Self, String> {
         let launch = |(seat, role): (&str, Role)| {
-            let folder = machine.data().join(format!("every-role.seats/{seat}-1"));
-            let file = machine.data().join(format!("every-role.{seat}.1.seat"));
+            let folder = machine.data().join(format!("{EVERY_ROLE}.seats/{seat}-1"));
+            assert!(folder.join("cc-socks/4194304.sock").as_os_str().len() >= 104);
+            let file = machine.data().join(format!("{EVERY_ROLE}.{seat}.1.seat"));
             Launch {
                 socket: machine.data().join("no-table.sock"),
                 credential: "no-table".to_owned(),
@@ -133,9 +138,13 @@ impl Table for EveryRole {
     }
 }
 
+/// The GM's place among the seats that a sitting hands over.
+const GM: usize = 1;
+
 /// A running table with seats handed over to one client.
 struct Running {
     client: Client,
+    part: Part,
     env: Vec<(String, String)>,
     kept: PathBuf,
     /// `None` only while the table is closed to open again.
@@ -146,6 +155,8 @@ struct Running {
     before: String,
     /// What `get_context` told the last session that looked, of the seat it is kept for.
     looked: Option<(usize, String)>,
+    /// Whether the table closed and opened again, so that the next session is continued.
+    reopened: bool,
     /// Where a continued session's launcher shows its words.
     resumed: PathBuf,
 }
@@ -154,17 +165,17 @@ impl Running {
     fn open(machine: &Machine, client: Client, part: Part) -> Self {
         let env = machine.env();
         let name = client.name();
-        let (mine, handed): (&str, &[&str]) = match part {
+        let (mine, given): (&str, &[&str]) = match part {
             Part::Stopped(_) => ("garrow", &[STOPPED]),
             _ => (STOPPED, &["garrow", "gm"]),
         };
-        let over: Vec<String> = handed.iter().map(|seat| format!("{seat}={name}")).collect();
+        let over: Vec<String> = given.iter().map(|seat| format!("{seat}={name}")).collect();
         let mut args = vec!["--seat", mine];
         for over in &over {
             args.extend(["--hand-over", over]);
         }
         let mut table = Owner::launch_in(&args, env.clone());
-        let launches = handed
+        let launches = given
             .iter()
             .map(|_| {
                 table.sees(&format!(
@@ -179,12 +190,14 @@ impl Running {
         let before = table.seats();
         Self {
             client,
+            part,
             env,
             kept: machine.kept().to_owned(),
             table: Some(table),
             launches,
             before,
             looked: None,
+            reopened: false,
             resumed: machine.kept().join("resumed.txt"),
         }
     }
@@ -197,7 +210,7 @@ impl Running {
     fn looked(&mut self, seat: usize, told: &str) -> Vec<String> {
         let mut problems = Vec::new();
         let earlier = self.looked.replace((seat, told.to_owned()));
-        if self.launches.len() == 1 {
+        if matches!(self.part, Part::Stopped(_)) {
             if !told.contains("Needs your response (decision 1)") {
                 problems.push(format!("the seat was told of no open decision: {told}"));
             }
@@ -208,7 +221,7 @@ impl Running {
                      to\n{told}"
                 ));
             }
-        } else if seat == 1 {
+        } else if seat == GM {
             for wanted in GM_SEES.iter().filter(|wanted| !told.contains(**wanted)) {
                 problems.push(format!("get_context lacks {wanted:?}: {told}"));
             }
@@ -337,6 +350,7 @@ impl Table for Running {
         let mut banner = table.sees("The Ford at Hollin's Reach");
         banner.push_str(&table.sees("> "));
         self.table = Some(table);
+        self.reopened = true;
         Ok(self
             .launches
             .iter()
@@ -350,8 +364,8 @@ impl Table for Running {
         match moment {
             Moment::Looked(told) => self.looked(seat, told),
             Moment::Stopped(_) => self.stopped(),
-            Moment::Ended if self.launches.len() == 1 => self.let_go(),
-            Moment::Ended if self.resumed.exists() => self.resumed(),
+            Moment::Ended if matches!(self.part, Part::Stopped(_)) => self.let_go(),
+            Moment::Ended if self.reopened => self.resumed(),
             _ => Vec::new(),
         }
     }
@@ -385,13 +399,11 @@ fn part(name: &str) -> Option<Part> {
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words = words.iter().filter(|word| !word.starts_with('-'));
-    let Some(client) = words.next() else {
+    // Cargo gives every test of the package the filter that it is run with, so another word
+    // than a client's name is one of those.
+    let Some(client) = words.next().and_then(|word| Client::named(word)) else {
         println!("client_check: skipped. Name an installed client to check it: claude, codex.");
         return ExitCode::SUCCESS;
-    };
-    let Some(client) = Client::named(client) else {
-        eprintln!("client_check: {client} is no client; name claude or codex first.");
-        return ExitCode::FAILURE;
     };
     let mut parts = Vec::new();
     for word in words {

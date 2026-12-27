@@ -936,7 +936,7 @@ impl Supervisor {
             // No launcher started this session again: if it ends before it calls, it is
             // not continued or replaced, and nothing more is started for it.
             self.started[at].start = Start::Fresh;
-            self.hear_return(name.clone(), seat.to_owned(), file);
+            self.hear_return(self.started[at].seat.clone());
             return format!(
                 "Bringing {name} back: its client is still open, so the returning line is \
                  typed into it again.\n"
@@ -962,22 +962,22 @@ impl Supervisor {
         }
     }
 
-    /// Type the returning line into the client of `seat`, whose launch file is `file` and
-    /// whose terminal is open, and hear, on a thread of its own, whether its session calls the
-    /// table again.
-    fn hear_return(&mut self, name: String, seat: String, file: PathBuf) {
+    /// Type the returning line into the client of `seat`, whose terminal is open, and hear,
+    /// on a thread of its own, whether its session calls the table again.
+    fn hear_return(&mut self, seat: Seat) {
         let terminals = self.terminals.clone();
         let stopped = self.stopped.clone();
         let wake = self.wake.clone();
-        let replaced = self.replaced.entry(seat.clone()).or_default().clone();
+        let replaced = self.replaced.entry(seat.seat.clone()).or_default().clone();
         std::thread::spawn(move || {
-            let arriving = terminals.wake(&seat, &file, crate::admission::RESUMING);
+            let returning = crate::admission::RESUMING;
+            let arriving = terminals.wake(&seat.seat, seat.client, &seat.file, returning);
             // A client replaced or closed meanwhile is heard no more.
             let stopped = || stopped.load(Ordering::SeqCst) || replaced.load(Ordering::SeqCst);
             let mut tell = |heard| {
                 wake.tell(Told::Seat(SeatNews {
-                    name: name.clone(),
-                    file: file.clone(),
+                    name: seat.name.clone(),
+                    file: seat.file.clone(),
                     heard,
                 }));
             };

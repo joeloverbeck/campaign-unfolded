@@ -265,9 +265,9 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 }
 
 /// Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server has
-/// connected, so that first turn reaches the model with no tools. Measured against a fake
-/// model server (`tests/client_check.rs`): no setting makes it wait. A prompt typed once
-/// the session shows its prompt reaches the model with the seat's tools.
+/// connected, so that first turn reaches the model with no tools, and no setting makes it wait;
+/// see unfolded-tabletop's `docs/agents/clients.md`. A prompt typed once the session shows its
+/// prompt reaches the model with the seat's tools.
 #[test]
 fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
     let machine = Machine::new().confirmed();

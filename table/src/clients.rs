@@ -175,10 +175,10 @@ impl Terminals {
         })
     }
 
-    /// Type `line` into `seat`'s client, whose launch file is `file` and whose window is
-    /// still open: the client as it comes back, for [`Terminals::first_call`], from now.
-    pub fn wake(&self, seat: &str, file: &Path, line: &str) -> Option<Arriving> {
-        let (client, _) = client_of(seat, file).ok()?;
+    /// Type `line` into `seat`'s client, `client`, whose launch file is `file`: the client as
+    /// it comes back, for [`Terminals::first_call`], from now. `None` where its window has
+    /// closed.
+    pub fn wake(&self, seat: &str, client: Client, file: &Path, line: &str) -> Option<Arriving> {
         Some(Arriving {
             seat: seat.to_owned(),
             file: file.to_owned(),
