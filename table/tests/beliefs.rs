@@ -520,9 +520,9 @@ fn context(scene: &mut Scene, seat: &str) -> String {
     let credential = scene.table.hand_over(seat).unwrap();
     let calls = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "get_context", "arguments": {}}});
-    let mut line = scripted::Line::new(credential, role);
-    line.send(&calls.to_string());
-    let answer = line.answer(&mut scene.table);
+    let mut connection = scripted::Connection::new(credential, role);
+    connection.send(&calls.to_string());
+    let answer = connection.answer(&mut scene.table);
     let answer: Value = serde_json::from_str(&answer).unwrap();
     let text = answer["result"]["content"][0]["text"].as_str();
     text.unwrap_or_else(|| panic!("Text content: {answer}"))

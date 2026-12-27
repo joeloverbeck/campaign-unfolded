@@ -7,7 +7,7 @@ mod scripted;
 use campaign_table::admission::{Client, OPENING, role_instructions};
 use campaign_table::bridge::Role;
 use campaign_table::{Console, Table};
-use scripted::Line;
+use scripted::Connection;
 use serde_json::{Value, json};
 
 /// Words that would tell a seat who or what controls it.
@@ -31,7 +31,7 @@ const CONTROL_WORDS: [&str; 15] = [
 
 /// A scripted MCP client holding one seat's bridge, keeping everything it was told.
 struct Scripted {
-    line: Line,
+    connection: Connection,
     next: u64,
     told: Vec<String>,
 }
@@ -39,7 +39,7 @@ struct Scripted {
 impl Scripted {
     fn new(credential: String, role: Role, table: &mut Table) -> Self {
         let mut scripted = Self {
-            line: Line::new(credential, role),
+            connection: Connection::new(credential, role),
             next: 0,
             told: Vec::new(),
         };
@@ -56,8 +56,8 @@ impl Scripted {
         self.next += 1;
         let message =
             json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
-        self.line.send(&message.to_string());
-        let answer = self.line.answer(table);
+        self.connection.send(&message.to_string());
+        let answer = self.connection.answer(table);
         self.told.push(answer.clone());
         serde_json::from_str(&answer).unwrap()
     }

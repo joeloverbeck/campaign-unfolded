@@ -28,8 +28,8 @@ unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tab
 unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
 # The stand-in check's dice: a fresh seed from the operating system, and the generator.
 unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
-# Serves a seat's tools to its client's session and records what it was sent. The table gives
-# it the tools, their requests and every word (`src/bridge.rs`).
+# Serves a seat's tools to its client's session and records what it asked and was told. The
+# table gives it the tools, their requests and every word (`src/bridge.rs`).
 unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
 
 [dev-dependencies]

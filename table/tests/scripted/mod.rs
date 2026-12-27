@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use unfolded_agent_transport::{Protocol, Transport};
 
 /// One session's connection to its tool server.
-pub struct Line {
+pub struct Connection {
     /// Dropped first, so that a session that a test is done with doesn't leave its seat.
     transport: Transport,
     client: BufReader<UnixStream>,
@@ -29,7 +29,7 @@ impl Protocol for Words {
     }
 }
 
-impl Line {
+impl Connection {
     /// The session of the seat that `credential` was given for, which plays `role`.
     pub fn new(credential: String, role: Role) -> Self {
         let folder = tempfile::tempdir().unwrap();

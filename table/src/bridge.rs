@@ -4,8 +4,8 @@
 //! instructions for its [`Role`], the request line that each call makes, and the words that
 //! the table's answer becomes. That package speaks MCP to the client, joins the table on the
 //! first tool call through the shared seat registry, holds a wait, leaves the seat when the
-//! client ends, and records what the session was sent. The seat's credential is given when
-//! the server is launched and is never a tool argument: no tool names a seat. The
+//! client ends, and records what the session asked and was told. The seat's credential is
+//! given when the server is launched and is never a tool argument: no tool names a seat. The
 //! [`Launch`] file the table wrote names it and the running table's socket.
 //!
 //! **Roles.** In a prepared scene, a PC's session gets the tools to speak and to choose;
@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use unfolded_agent_players::client::Unanswered;
-use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Server, Tool};
+use unfolded_tool_server::{Answer, Cancelled, Kept, Offer, Protocol, Record, Server, Tool};
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
      your PC, who hears you, what your PC knows and what needs your response, with whatever is \
@@ -264,6 +264,12 @@ impl Launch {
             .map_err(|_| format!("{} is not a seat's launch file", path.display()))
     }
 
+    /// The folder of the seat's sessions, which only a launch file from an early table lacks.
+    pub fn session_folder(&self) -> Result<&Path, String> {
+        let none = "the launch file names no folder for the seat's session";
+        self.folder.as_deref().ok_or(none.to_owned())
+    }
+
     /// Write the file at `path`, readable only by the owner.
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string(self).expect("A launch is JSON");
@@ -274,9 +280,7 @@ impl Launch {
 /// The tool server of the seat that `launch` hands over, for one session, which `session`
 /// names if its client does.
 pub fn server(launch: Launch, session: Option<String>) -> Result<Server<Seat>, String> {
-    let folder = launch
-        .folder
-        .ok_or("the launch file names no folder for the seat's session")?;
+    let record = Record::of(launch.session_folder()?);
     Ok(Server {
         offer: Offer {
             name: "campaign-seat".to_owned(),
@@ -291,7 +295,7 @@ pub fn server(launch: Launch, session: Option<String>) -> Result<Server<Seat>, S
             shown: Mutex::new(None),
         },
         socket: launch.socket,
-        record: Record::of(&folder),
+        record,
     })
 }
 
@@ -629,18 +633,10 @@ pub(crate) fn stock(role: Role) -> Vec<String> {
         STOP.to_owned(),
         MEANWHILE.to_owned(),
     ];
-    strings(&tools(role), &mut stock);
+    // As the inspection reads what the seat's record says it was told.
+    let told = Kept::Told(tools(role));
+    stock.extend(told.texts().into_iter().map(str::to_owned));
     stock
-}
-
-/// Every string in `value`.
-fn strings(value: &Value, into: &mut Vec<String>) {
-    match value {
-        Value::String(text) => into.push(text.clone()),
-        Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
-        Value::Object(fields) => fields.values().for_each(|field| strings(field, into)),
-        _ => {}
-    }
 }
 
 /// The names of the tools a seat that plays `role` has.

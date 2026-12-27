@@ -100,10 +100,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let client = launch
         .client
         .ok_or("no client was chosen for this seat; hand it over with =claude or =codex")?;
-    let folder = launch
-        .folder
-        .clone()
-        .ok_or("the launch file names no folder for the seat's session")?;
+    let folder = launch.session_folder()?;
     let data = file.parent().ok_or("the launch file has no folder")?;
     let bridge =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
@@ -119,7 +116,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
         name: &name,
         role: launch.role,
         launch: &file,
-        folder: &folder,
+        folder,
         bridge: &bridge,
     };
     let host = Host::this(data);
@@ -137,7 +134,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             refused.report()
         ),
     })?;
-    let record = Record::of(&folder);
+    let record = Record::of(folder);
     record
         .starting(&session.command(), host.clock.wall())
         .map_err(|error| format!("cannot write {}: {error}", record.started_path().display()))?;
