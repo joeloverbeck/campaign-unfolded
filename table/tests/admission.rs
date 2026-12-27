@@ -44,7 +44,7 @@ esac
 "#;
 
 /// The catalog the stand-in Codex says it ships with, `codex debug models --bundled`: the
-/// pinned model as 0.179.0 ships it, which runs every tool through code mode, and another.
+/// pinned model as 0.180.0 ships it, which runs every tool through code mode, and another.
 const BUNDLED_MODELS: &str = r#"{"models": [
   {"slug": "gpt-6.3-astra", "tool_mode": "code_mode_only"},
   {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "tool_mode": "code_mode_only",

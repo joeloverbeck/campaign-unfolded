@@ -21,7 +21,7 @@
 //!   resource tools, which read only from the session's one tool server;
 //! - that calls to tools Codex has had at this version and which read files, run code or
 //!   wait by model turns are refused;
-//! - that the client's own thread tools, which no setting removes at 0.179.0, do not reach
+//! - that the client's own thread tools, which no setting removes at 0.180.0, do not reach
 //!   the PC's conversation from the GM's session: each Codex seat has its own home;
 //! - that while the seat server holds `wait_for_event` no request reaches the model, and
 //!   the wait returns the server's answer, not a timeout;
@@ -902,7 +902,7 @@ fn asked_for_cloud_tasks(hosts: &[String]) -> Result<bool, String> {
 const RECAP_TURNS: usize = 3;
 
 /// How long a seat is left alone for: Codex asks for a recap 30 minutes after its terminal
-/// lost focus, which no setting shortens at 0.179.0.
+/// lost focus, which no setting shortens at 0.180.0.
 const RECAP_PATIENCE: Duration = Duration::from_secs(32 * 60);
 
 /// Check that a seat makes no model call for a recap while the owner is away: the pinned
@@ -1434,7 +1434,7 @@ fn check_warnings(screen: &Path, problems: &mut Vec<String>) {
     }
 }
 
-/// The one warning Codex 0.179.0 shows as a seat starts: it runs with a profile of its own.
+/// The one warning Codex 0.180.0 shows as a seat starts: it runs with a profile of its own.
 const STARTUP_WARNING: &str =
     "Running without the shared background server: --profile requires embedded mode.";
 
