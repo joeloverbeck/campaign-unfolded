@@ -10,9 +10,9 @@
 //! words, what the launcher found and refused.
 //!
 //! **The only route.** A client's session reaches its seat only through the launcher,
-//! whose admission the seat's tool server asks for before it serves ([`may_serve`]). A seat
-//! handed over without a client is played by a stand-in the owner drives by hand, and its
-//! seat server serves no client's session.
+//! whose session admission `unfolded-tool-server` checks before it serves. A seat handed
+//! over without a client is played by a stand-in the owner drives by hand, and its seat
+//! server serves no client's session ([`may_serve_stand_in`]).
 //!
 //! **What the clients do with it**, and why the profile is as it is, is in
 //! unfolded-tabletop's `docs/agents/clients.md`. What the table does about it is in
@@ -593,39 +593,34 @@ pub fn launch_profile(client: Client) -> Result<Profile, String> {
     GAME.profile(client).map_err(|cause| failed(&cause))
 }
 
-/// Whether the seat server, this process, may serve the seat `launch` names, the launch
-/// file `file`. A seat handed to a client is served only to the session its launcher
-/// started after the client passed its checks: the admission that launcher gave is in
-/// this process's environment. A seat handed to the stand-in is served to the owner
-/// driving it by hand, never to a client's session: a session's identifiers are in this
-/// process's environment too, as [`unfolded_agent_players::client::session`] reads them.
-/// `bridge` is this program, for the owner's message.
-pub fn may_serve(launch: &crate::bridge::Launch, file: &Path, bridge: &Path) -> Result<(), String> {
-    let seat = crate::table::capitalized(&launch.seat);
-    match launch.client {
-        Some(client) => {
-            let title = client.title();
-            let given = std::env::var(ADMISSION).ok();
-            if launch.folder.as_deref().is_some_and(|folder| {
-                unfolded_client_launch::admitted(client, folder, given.as_deref())
-            }) {
-                return Ok(());
-            }
-            Err(format!(
-                "{seat}'s seat is handed to {title}, and its server serves only the session \
-                 the launcher starts once {title} passes its checks. Start that session with:\n  \
-                 {} --launch {}",
-                shell_word(bridge.display()),
-                shell_word(file.display())
-            ))
-        }
-        None if unfolded_agent_players::client::session().is_some() => Err(format!(
+/// Whether a stand-in's seat server may serve: a seat handed over without a client is
+/// played by the owner driving it by hand, never by an agent session (whose identifiers are
+/// in this process's environment, as [`unfolded_agent_players::client::session`] reads
+/// them). A seat handed over to a client is checked by `unfolded-tool-server` itself.
+pub fn may_serve_stand_in(launch: &crate::bridge::Launch) -> Result<(), String> {
+    if launch.client.is_none() && unfolded_agent_players::client::session().is_some() {
+        let seat = crate::table::capitalized(&launch.seat);
+        return Err(format!(
             "{seat}'s seat is handed to a stand-in you drive by hand, not to an agent \
              session. To have Claude Code or Codex play it, hand it over with =claude or \
              =codex and start its session with campaign-seat --launch."
-        )),
-        None => Ok(()),
+        ));
     }
+    Ok(())
+}
+
+/// The table's words when `unfolded-tool-server` refuses a session that the launcher did not
+/// admit for `client`'s seat `seat`, whose launch file is `file`. `bridge` is this program.
+pub fn not_admitted(seat: &str, client: Client, file: &Path, bridge: &Path) -> String {
+    let seat = crate::table::capitalized(seat);
+    let title = client.title();
+    format!(
+        "{seat}'s seat is handed to {title}, and its server serves only the session \
+         the launcher starts once {title} passes its checks. Start that session with:\n  \
+         {} --launch {}",
+        shell_word(bridge.display()),
+        shell_word(file.display())
+    )
 }
 
 /// What a seat's session is: whom it plays and how its bridge is started.

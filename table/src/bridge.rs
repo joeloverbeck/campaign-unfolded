@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use unfolded_agent_players::client::Unanswered;
-use unfolded_tool_server::{Answer, Cancelled, Kept, Offer, Protocol, Record, Server, Tool};
+use unfolded_tool_server::{
+    Answer, Cancelled, Kept, Offer, Protocol, Record, Served, Server, Tool,
+};
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
      your PC, who hears you, what your PC knows and what needs your response, with whatever is \
@@ -281,6 +283,10 @@ impl Launch {
 /// names if its client does.
 pub fn server(launch: Launch, session: Option<String>) -> Result<Server<Seat>, String> {
     let record = Record::of(launch.session_folder()?);
+    let served = match launch.client {
+        Some(client) => Served::launched(client, crate::admission::GAME.admission),
+        None => Served::ByHand,
+    };
     Ok(Server {
         offer: Offer {
             name: "campaign-seat".to_owned(),
@@ -296,6 +302,7 @@ pub fn server(launch: Launch, session: Option<String>) -> Result<Server<Seat>, S
         },
         socket: launch.socket,
         record,
+        served,
     })
 }
 
