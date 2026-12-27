@@ -196,9 +196,9 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     } else {
         admission::prepare(client, &seat, &host)
     };
-    let session = session.map_err(|refused| match refused.refused.last() {
-        Some(words) if refused.unheld => words.clone(),
-        _ => format!(
+    let session = session.map_err(|refused| match refused.unheld() {
+        Some(why) => why.to_owned(),
+        None => format!(
             "{} may not play {} now; nothing was started.\n{}",
             client.title(),
             launch.seat,

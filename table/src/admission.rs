@@ -41,7 +41,7 @@ use unfolded_client_launch::{
     SettingsFault, Start,
 };
 
-pub use unfolded_client_launch::{Client, Profile, Session, admission_path};
+pub use unfolded_client_launch::{Client, Profile, Session};
 
 /// The one tool server a seat's session has.
 const SERVER: &str = "campaign-seat";
@@ -155,7 +155,7 @@ impl Host {
         }
     }
 
-    fn shared(&self) -> shared::Machine {
+    fn machine(&self) -> shared::Machine {
         shared::Machine {
             env: self.env.clone(),
             root: self.root.clone(),
@@ -166,23 +166,22 @@ impl Host {
     /// The folder `client` plays seats from. For Codex it is the clients' root, which
     /// keeps the owner's one sign-in; each seat plays from its own home inside it.
     pub fn home(&self, client: Client) -> PathBuf {
-        self.shared().home(client)
+        self.machine().home(client)
     }
 
     /// The home the session of the seat whose launch file is `launch` plays from: for
     /// Codex one per table and seat, which that seat's later Codex controllers share. The
-    /// owner's decision of 2026-12-12 keeps Claude Code's one shared home as a known
-    /// limitation, to revisit before #17's private rehearsal: a seat's client process can
-    /// reach the other seats' transcripts there, and only its tool list stops it. See
-    /// `docs/what-clients-do-at-a-seat.md`.
+    /// owner's decisions of 2026-12-12 and 2026-12-13 keep Claude Code's one shared home as a
+    /// known limitation: a seat's client process can reach the other seats' transcripts
+    /// there, and only its tool list stops it. See `docs/what-clients-do-at-a-seat.md`.
     pub fn seat_home(&self, client: Client, launch: &Path) -> PathBuf {
-        self.shared().seat_home(client, &seat_key(launch))
+        self.machine().seat_home(client, &seat_key(launch))
     }
 
     fn launcher(&self) -> Launcher {
         Launcher {
             game: GAME,
-            machine: self.shared(),
+            machine: self.machine(),
         }
     }
 }
@@ -190,7 +189,7 @@ impl Host {
 /// The command that signs in the seats' home of the table whose private data folder is
 /// `data`, as the owner types it.
 pub fn sign_in(client: Client, data: &Path) -> String {
-    let sign_in = Host::this(data).shared().sign_in(client);
+    let sign_in = Host::this(data).machine().sign_in(client);
     format!(
         "{}={} {}",
         sign_in.variable,
@@ -242,10 +241,8 @@ pub struct Readiness {
     pub refused: Vec<String>,
     /// What the owner can do about it.
     pub fix: Vec<String>,
-    /// Whether the client passed every check and only the seat's runtime folder could not
-    /// be held, as when the seat's last session was just removing it. The last refusal says
-    /// so, and the owner is told it without the rest.
-    pub unheld: bool,
+    /// Whether the last refusal is that the seat's runtime folder could not be held.
+    unheld: bool,
 }
 
 impl Readiness {
@@ -265,19 +262,27 @@ impl Readiness {
         }
         for cause in &checked.refused {
             told.refused.push(refused(checked, cause));
-            told.fix.extend(fix(checked.client, cause, host));
-        }
-        told.unheld = matches!(
-            checked.refused.last(),
-            Some(
+            told.unheld = matches!(
+                cause,
                 Refusal::RuntimeRemoved { .. }
                     | Refusal::File {
                         doing: Doing::Open | Doing::Hold,
                         ..
                     }
-            )
-        );
+            );
+            told.fix.extend(fix(checked.client, cause, host));
+        }
         told
+    }
+
+    /// Why the seat's runtime folder could not be held, as when the seat's last session was
+    /// just removing it. The client itself passed every check, so the owner is told this
+    /// alone, without the rest.
+    pub fn unheld(&self) -> Option<&str> {
+        self.refused
+            .last()
+            .filter(|_| self.unheld)
+            .map(String::as_str)
     }
 
     /// The result in words, for the owner.
@@ -459,7 +464,9 @@ fn failed(cause: &Refusal) -> String {
                 Doing::Link => format!("cannot link {path}: {error}"),
                 Doing::Open => format!("cannot open {path}: {error}"),
                 Doing::Hold => format!("cannot hold {path}: {error}"),
-                _ => format!("cannot read {path}: {error}"),
+                Doing::Read => format!("cannot read {path}: {error}"),
+                // Something that a later revision of the launcher does with a file.
+                other => format!("{other:?} {path}: {error}"),
             }
         }
         // A cause that a later revision of the launcher adds.

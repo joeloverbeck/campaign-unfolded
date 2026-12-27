@@ -37,7 +37,7 @@ Run every command below from one shell, and start the table and `scripts/seat-wi
 4. `target/debug/campaign-table --readiness`. Fix what it reports.
 5. **The owner** checks each account: Claude's extra usage at claude.ai, Settings > Usage, kept off; Codex credits at chatgpt.com, Settings > Usage, with a zero balance and automatic reload off. Then `target/debug/campaign-table --confirm-no-extra-usage claude` and `--confirm-no-extra-usage codex`. The driver cannot see the accounts, so this step is the owner's.
 6. **The owner** runs `/usage` in their own Claude Code and accepts the share of the weekly limit that remains. Development agents and Claude Code seats share one weekly limit. Both sittings have Claude Code seats.
-7. `target/debug/campaign-table --readiness` again. Both clients must be ready: each signed in with the subscription, no machine-wide setting routing sessions elsewhere, the seats' home settings clean, the owner's confirmation and the client check recorded. That is the billing route verified as in G1, before any model is called. Keep its output for the report.
+7. `target/debug/campaign-table --readiness` again. Both clients must be ready: each signed in with the subscription, no machine-wide settings file of either client's, the seats' home settings clean, the owner's confirmation and the client check recorded. That is the billing route verified as in G1, before any model is called. Keep its output for the report.
 
 Keep the machine awake throughout and leave the client windows alone. Note any suspend, network loss or update.
 

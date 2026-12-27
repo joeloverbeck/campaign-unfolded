@@ -65,12 +65,6 @@ Before each live run, run `scripts/check-clients`. For Claude Code it runs the [
 
 Before adding a flag, setting or environment variable to either launch profile, check it against the [client sources](agents/clients.md).
 
-## Why a Claude Code seat starts idle
-
-Claude Code sends a prompt given at launch before the seat's tool server has connected, so that turn offers the model no tools. Measured on 2026-12-12 with 2.1.346 against a fake model server: neither `MCP_CONNECTION_NONBLOCKING=0`, `alwaysLoad`, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` nor naming the server's tools makes it wait. So a Claude Code session opens with no prompt, and you type it.
-
-Every later turn offers the seat's tools, with a placeholder of the client's own unless tool search is off, as the profile has it. `--tools ""`, `--permission-mode dontAsk` with the `mcp__campaign-seat` rule, `--strict-mcp-config` and `--disable-slash-commands` remove none of the seat's tools.
-
 ## What Claude Code adds on your subscription
 
 On your subscription, Claude Code 2.1.346 offers a seat's model more than the seat's tools, and tells it who you are. The [live probe of 2026-12-12](https://github.com/joeloverbeck/campaign-unfolded/issues/13#issuecomment-7651339050) found both. The check against a fake model server signs the seats' home in as a made-up subscription, so it sees what the client adds of its own; what the API adds, and what your own account holds, only a live run shows.
