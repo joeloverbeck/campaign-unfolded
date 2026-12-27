@@ -25,7 +25,7 @@ Each store lies in the table's data folder, `~/.local/share/campaign-unfolded/`,
 Run every command below from one shell, and start the table and `scripts/seat-windows` from it too.
 
 1. `cargo build --locked -p campaign-table`
-2. **Check that each client is the version the table admits**, its pin in `PINNED` (`table/src/admission.rs`):
+2. **Check that each client is the version the table admits**, its pin in `GAME` (`table/src/admission.rs`):
 
    ```sh
    command claude --version

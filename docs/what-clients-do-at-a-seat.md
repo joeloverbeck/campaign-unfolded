@@ -1,6 +1,6 @@
 # What each client does at a seat
 
-What Claude Code and Codex do at a usage limit, add to a session or call by themselves when they play a seat, and how the seats' homes are signed in. Findings keep the version and date they were recorded with. To start a seat, see the README's [Play a seat with Claude Code or Codex](../README.md#play-a-seat-with-claude-code-or-codex).
+What Claude Code and Codex do at a usage limit, add to a session or call by themselves when they play a seat, and how the seats' homes are signed in. Findings keep the version and date they were recorded with. The launcher and the launch profiles that this page speaks of are [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/1b5e923fa74587fdffceccd0297510ca7f36f001/client-launch/src/lib.rs)'s, which came from this table; [what stays here](agents/clients.md) is each client's version, model and effort, the seats' parts and tools, and the checks. To start a seat, see the README's [Play a seat with Claude Code or Codex](../README.md#play-a-seat-with-claude-code-or-codex).
 
 ## At a usage limit or after a lost sign-in
 
@@ -44,7 +44,7 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.358 and codex-cli 0.180.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22.
+The table admits Claude Code 2.1.358 and codex-cli 0.180.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `GAME` (`table/src/admission.rs`). The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22.
 
 Until that day the profile asked for the alias `opus`, which does not hold a seat to one Opus:
 
@@ -64,6 +64,12 @@ A confirmation of no charges past the plan holds for the version it was recorded
 Before each live run, run `scripts/check-clients`. For Claude Code it runs the [check of the pinned client against a fake model server](runbooks/pinned-claude-check.md), which shows the seat's tools alone reach the model, the client calls the model no more once a turn has ended, and it reads nothing of your home; a move of the Claude Code pin runs it on the new version.
 
 Before adding a flag, setting or environment variable to either launch profile, check it against the [client sources](agents/clients.md).
+
+## Why a Claude Code seat starts idle
+
+Claude Code sends a prompt given at launch before the seat's tool server has connected, so that turn offers the model no tools. Measured on 2026-12-12 with 2.1.346 against a fake model server: neither `MCP_CONNECTION_NONBLOCKING=0`, `alwaysLoad`, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` nor naming the server's tools makes it wait. So a Claude Code session opens with no prompt, and you type it.
+
+Every later turn offers the seat's tools, with a placeholder of the client's own unless tool search is off, as the profile has it. `--tools ""`, `--permission-mode dontAsk` with the `mcp__campaign-seat` rule, `--strict-mcp-config` and `--disable-slash-commands` remove none of the seat's tools.
 
 ## What Claude Code adds on your subscription
 

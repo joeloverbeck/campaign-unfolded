@@ -535,7 +535,7 @@ fn installed_claude() -> PathBuf {
     let real = on_path("claude").expect("Claude Code is not installed");
     let version = Command::new(&real).arg("--version").output().unwrap();
     let version = String::from_utf8_lossy(&version.stdout);
-    let pinned = Client::ClaudeCode.pin().version;
+    let pinned = admission::pin(Client::ClaudeCode).version;
     assert!(
         version.split_whitespace().next() == Some(pinned),
         "This check is for Claude Code {pinned}; {version} is installed"

@@ -810,7 +810,7 @@ fn the_owner_starts_a_seats_claude_code_session_and_a_lost_sign_in_leaves_its_de
     );
     owner.sees(&format!(
         "Claude Code ({}): not ready",
-        Client::ClaudeCode.pin().version
+        campaign_table::admission::pin(Client::ClaudeCode).version
     ));
     owner.sees("campaign-table --confirm-no-extra-usage claude");
     owner.sees("Ilse Varrow's seat is handed over to Claude Code.");

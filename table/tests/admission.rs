@@ -7,7 +7,6 @@ mod support;
 use campaign_table::Clock;
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat};
 use campaign_table::bridge::Role;
-use campaign_table::runtime::RuntimeHold;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -304,10 +303,11 @@ fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
     assert_eq!(codex.typed, None);
     assert_eq!(codex_resumed.typed, Some(RESUMING));
     // A Claude Code seat has no slash commands: the owner is told how to close it.
-    assert_eq!(fresh.closing, Some(support::CLAUDE_CLOSES));
-    assert_eq!(resumed.closing, Some(support::CLAUDE_CLOSES));
-    assert_eq!(codex.closing, None);
-    assert_eq!(codex_resumed.closing, None);
+    assert_eq!(
+        admission::closing(Client::ClaudeCode),
+        Some(support::CLAUDE_CLOSES)
+    );
+    assert_eq!(admission::closing(Client::Codex), None);
 }
 
 #[test]
@@ -630,39 +630,6 @@ fn a_claude_code_seats_client_deletes_no_sessions_transcripts() {
             .is_some_and(|days| days >= 36_500),
         "{written}"
     );
-
-    // Machine-wide settings outrank the home's: one that keeps transcripts for less time is
-    // refused, with what to change and where; one that keeps them as long or longer is not.
-    let managed = machine.host.root.join("etc/claude-code");
-    std::fs::create_dir_all(&managed).unwrap();
-    let file = managed.join("managed-settings.json");
-    let with_managed = |days: &str| {
-        std::fs::write(&file, format!(r#"{{"cleanupPeriodDays": {days}}}"#)).unwrap();
-        admission::readiness(Client::ClaudeCode, &machine.host)
-    };
-    let shorter = with_managed("30");
-    let as_long = with_managed("36500");
-    let longer = with_managed("50000");
-
-    assert!(!shorter.ready, "{}", shorter.report());
-    let shown = file.display().to_string();
-    assert!(
-        shorter
-            .refused
-            .iter()
-            .any(|why| why.contains("cleanupPeriodDays to 30") && why.contains(&shown)),
-        "{}",
-        shorter.report()
-    );
-    assert!(
-        shorter.fix.iter().any(|fix| fix.contains(&shown)
-            && fix.contains("cleanupPeriodDays")
-            && fix.contains("36500")),
-        "{}",
-        shorter.report()
-    );
-    assert!(as_long.ready, "{}", as_long.report());
-    assert!(longer.ready, "{}", longer.report());
 }
 
 /// The table writes a few keys into the seats' own settings, and the check, which refuses
@@ -986,32 +953,49 @@ fn a_sign_in_that_bills_by_use_is_refused() {
     assert!(!folder.exists(), "Nothing is written for a refused client");
 }
 
+/// No session can escape a machine-wide settings file, so any is refused, a harmless one
+/// too, with the file to remove.
 #[test]
-fn machine_wide_settings_that_route_every_session_are_refused() {
+fn machine_wide_settings_are_refused_whatever_they_say() {
+    for (file, text) in [
+        ("managed-settings.json", r#"{"apiKeyHelper": "/bin/key"}"#),
+        ("managed-settings.json", r#"{"cleanupPeriodDays": 36500}"#),
+        ("managed-settings.d/10-theme.json", r#"{"theme": "dark"}"#),
+        ("managed-mcp.json", r#"{"mcpServers": {}}"#),
+    ] {
+        let machine = Machine::new().confirmed();
+        let file = machine.host.root.join("etc/claude-code").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        let shown = file.display();
+
+        let claude = admission::readiness(Client::ClaudeCode, &machine.host);
+
+        assert!(!claude.ready, "{text}: {}", claude.report());
+        assert_eq!(
+            claude.refused,
+            [format!(
+                "Machine-wide Claude Code settings in {shown} apply to every session, and the \
+                 table cannot check where they route it, which tools they give it or what they \
+                 run."
+            )]
+        );
+        assert_eq!(
+            claude.fix,
+            [format!(
+                "Remove {shown}: Claude Code plays no seat while it is there, whatever it says."
+            )]
+        );
+    }
+
     let machine = Machine::new().confirmed();
-    let claude_managed = machine.host.root.join("etc/claude-code");
-    std::fs::create_dir_all(&claude_managed).unwrap();
-    std::fs::write(
-        claude_managed.join("managed-settings.json"),
-        r#"{"apiKeyHelper": "/usr/local/bin/key"}"#,
-    )
-    .unwrap();
     let codex_managed = machine.host.root.join("etc/codex");
     std::fs::create_dir_all(&codex_managed).unwrap();
     std::fs::write(codex_managed.join("managed_config.toml"), "").unwrap();
 
-    let claude = admission::readiness(Client::ClaudeCode, &machine.host);
     let codex = admission::readiness(Client::Codex, &machine.host);
 
-    assert!(!claude.ready && !codex.ready);
-    assert!(
-        claude
-            .refused
-            .iter()
-            .any(|why| why.contains("apiKeyHelper")),
-        "{:?}",
-        claude.refused
-    );
+    assert!(!codex.ready);
     assert!(
         codex
             .refused
@@ -1148,56 +1132,53 @@ fn claude_code_reports_the_owners_profiles_out_of_reach_only_once_it_finds_its_o
     );
 }
 
+/// Any key that the launcher does not write into the seats' own settings is refused by name,
+/// one that no version of Claude Code has among them, and so is another sign-in.
 #[test]
-fn the_seats_claude_code_settings_that_could_bill_or_reroute_a_session_are_refused() {
+fn the_seats_claude_code_settings_are_refused_every_key_the_launcher_does_not_write() {
     let machine = Machine::new().confirmed();
     let settings = machine.host.data.join("clients/claude/settings.json");
-    let with = |extra: &str| {
-        std::fs::write(
-            &settings,
-            format!(r#"{{"forceLoginMethod": "claudeai", "theme": "dark"{extra}}}"#),
-        )
-        .unwrap();
+    let shown = settings.display();
+    let with = |text: &str| {
+        std::fs::write(&settings, text).unwrap();
         admission::readiness(Client::ClaudeCode, &machine.host)
     };
+    let remove = format!(
+        "Remove it from {shown}; the table writes only cleanupPeriodDays, crossSessionInbound, \
+         forceLoginMethod and theme there."
+    );
 
-    let plain = with("");
-    let refused: Vec<(&str, admission::Readiness)> = [
-        (
-            "env",
-            r#", "env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}"#,
-        ),
-        ("env", r#", "env": {"DISABLE_TELEMETRY": "1"}"#),
-        ("apiKeyHelper", r#", "apiKeyHelper": "/usr/local/bin/key""#),
-        ("hooks", r#", "hooks": {"SessionStart": []}"#),
-        (
-            "statusLine",
-            r#", "statusLine": {"type": "command", "command": "x"}"#,
-        ),
-        (
-            "enabledPlugins",
-            r#", "enabledPlugins": {"helper@market": true}"#,
-        ),
-    ]
-    .into_iter()
-    .map(|(key, extra)| (key, with(extra)))
-    .collect();
-    std::fs::write(&settings, r#"{"forceLoginMethod": "console"}"#).unwrap();
-    let console = admission::readiness(Client::ClaudeCode, &machine.host);
+    let plain = with(r#"{"forceLoginMethod": "claudeai", "theme": "dark"}"#);
+    let extra = with(r#"{"theme": "dark", "env": {"DISABLE_TELEMETRY": "1"}, "noSuchKey": 1}"#);
+    let console = with(r#"{"forceLoginMethod": "console"}"#);
+    let no_object = with("[]");
 
     assert!(plain.ready, "{}", plain.report());
-    for (key, ready) in &refused {
-        assert!(!ready.ready, "{key}: {}", ready.report());
-        assert!(
-            ready
-                .refused
-                .iter()
-                .any(|why| why.contains(key) && why.contains(&settings.display().to_string())),
-            "{key}: {}",
-            ready.report()
-        );
-    }
-    assert!(!console.ready, "{}", console.report());
+    let sets = |key: &str| {
+        format!(
+            "The seats' Claude Code settings in {shown} set {key}, which the table did not write \
+             there and cannot check: a setting can bill a session, route it elsewhere or run \
+             commands in it."
+        )
+    };
+    assert_eq!(extra.refused, [sets("env"), sets("noSuchKey")]);
+    assert_eq!(extra.fix, [remove.as_str(), remove.as_str()]);
+    assert_eq!(
+        console.refused,
+        [format!(
+            "The seats' Claude Code settings in {shown} set forceLoginMethod to another sign-in \
+             than a Claude subscription."
+        )]
+    );
+    assert_eq!(console.fix, [remove.as_str()]);
+    assert_eq!(
+        no_object.refused,
+        [format!(
+            "The seats' Claude Code settings in {shown} cannot be read, so the session's route \
+             cannot be checked."
+        )]
+    );
+    assert_eq!(no_object.fix, [remove.as_str()]);
 }
 
 #[test]
@@ -1825,56 +1806,4 @@ fn a_check_recorded_with_another_launch_profile_is_refused() {
         "{}",
         codex.report()
     );
-}
-
-/// Sessions of one seat share its runtime folder: it is removed when the last of them
-/// ends, never while another still runs in it.
-#[test]
-fn a_seats_runtime_folder_is_removed_when_its_last_session_ends() {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join("seat-0123abcd");
-    std::fs::create_dir(&runtime).unwrap();
-    std::fs::write(runtime.join("left-behind"), "").unwrap();
-
-    let first = RuntimeHold::take(&runtime).unwrap();
-    let second = RuntimeHold::take(&runtime).unwrap();
-    drop(first);
-    let kept = runtime.exists();
-    drop(second);
-
-    assert!(kept, "A session still running in the folder kept it");
-    assert!(!runtime.exists(), "The last session's end removed it");
-    let gone = RuntimeHold::take(&runtime).err().unwrap_or_default();
-    assert!(
-        gone.contains("start again"),
-        "A removed folder is not held: {gone}"
-    );
-}
-
-/// A session that starts while the seat's last one is removing the folder does not run
-/// in a folder that is being removed, or lose it: it is refused, and told to start again.
-#[test]
-fn a_session_starting_while_its_seats_runtime_folder_is_removed_is_told_to_start_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join("seat-0123abcd");
-    std::fs::create_dir(&runtime).unwrap();
-    // The ending session's launcher holds the folder alone while it removes it.
-    let removing = std::fs::File::open(&runtime).unwrap();
-    removing.lock().unwrap();
-
-    let starting = {
-        let runtime = runtime.clone();
-        std::thread::spawn(move || RuntimeHold::take(&runtime).err())
-    };
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    let waited = !starting.is_finished();
-    std::fs::remove_dir_all(&runtime).unwrap();
-    removing.unlock().unwrap();
-    let refused = starting.join().unwrap().unwrap_or_default();
-
-    assert!(
-        waited,
-        "The starting session waited for the removal to finish"
-    );
-    assert!(refused.contains("start again"), "{refused}");
 }

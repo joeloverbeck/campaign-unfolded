@@ -1,11 +1,12 @@
 //! Files and folders only the owner can read: the table's data folder, the seats' launch
-//! files, the clients' homes and the records beside them.
+//! files and folders, and what the table and its window keep beside a store. The clients'
+//! homes, in the same data folder, are written by their launcher (`crate::admission`).
 //!
 //! A file is replaced whole, never rewritten in place: its new text goes to a file of its
-//! own beside it, which then takes its name. Whoever reads it, a seat server reading its
-//! launch file or a client reading its settings, sees the old text or the new. A change
-//! that reads the file first holds the file's lock, beside it, until the file is
-//! replaced, so two launchers changing one client home's settings make both changes.
+//! own beside it, which then takes its name. Whoever reads it, such as a seat server
+//! reading its launch file, sees the old text or the new. A change that reads the file
+//! first holds the file's lock, beside it, until the file is replaced, so two programs
+//! changing one file make both changes.
 
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::Write;

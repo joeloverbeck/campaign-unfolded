@@ -4,9 +4,9 @@
 use campaign_table::admission::{self, Host, Seat};
 use campaign_table::boundary;
 use campaign_table::bridge::{self, Bridge, Launch, Socket};
-use campaign_table::runtime::RuntimeHold;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use unfolded_client_launch::RunError;
 
 const USAGE: &str = "usage: campaign-seat --launch FILE
        campaign-seat --resume FILE
@@ -196,20 +196,15 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     } else {
         admission::prepare(client, &seat, &host)
     };
-    let session = session.map_err(|refused| {
-        format!(
+    let session = session.map_err(|refused| match refused.refused.last() {
+        Some(words) if refused.unheld => words.clone(),
+        _ => format!(
             "{} may not play {} now; nothing was started.\n{}",
             client.title(),
             launch.seat,
             refused.report()
-        )
+        ),
     })?;
-    // The session's runtime folder is held from here, and let go on every way out of this
-    // function: removed once the session ends or if it cannot start.
-    let hold = match session.runtime() {
-        Some(runtime) => Some(RuntimeHold::take(&runtime)?),
-        None => None,
-    };
     boundary::started(&folder, &session, &host.clock)?;
     if let Some(words) = session.typed {
         eprintln!(
@@ -217,28 +212,13 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             client.title()
         );
     }
-    if let Some(closing) = session.closing {
+    if let Some(closing) = admission::closing(client) {
         eprintln!("{closing}");
     }
-    // The session runs as this process's child, so that its runtime folder can be removed
-    // once it ends.
-    let mut child = session
-        .command()
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", client.title()))?;
-    // The terminal's signals are the client's to answer: this process only waits for it.
-    // The child was started with them as they were.
-    // SAFETY: setting a signal's disposition to ignore is always sound.
-    unsafe {
-        for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGHUP] {
-            libc::signal(signal, libc::SIG_IGN);
-        }
-    }
-    let status = child
-        .wait()
-        .map_err(|error| format!("lost {}: {error}", client.title()))?;
-    // Exiting runs no destructor, so the folder is let go first.
-    drop(hold);
+    let status = session.run().map_err(|error| match error {
+        RunError::Start(error) => format!("cannot start {}: {error}", client.title()),
+        RunError::Lost(error) => format!("lost {}: {error}", client.title()),
+    })?;
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
         (Some(0), _) => Ok(()),

@@ -65,7 +65,7 @@ impl Handing {
         match client {
             Some(client) => Resume {
                 client: Some(client),
-                sign_in: Some(client.sign_in(self.folder())),
+                sign_in: Some(admission::sign_in(client, self.folder())),
                 same: Some(command("--resume")),
                 fresh: Some(command("--launch")),
                 by_hand: None,
