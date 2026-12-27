@@ -322,12 +322,13 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     }
 
     // Every string the seat was told, with its line in the record.
-    let mut texts: Vec<(usize, String)> = Vec::new();
-    for (at, message) in &sent {
-        let mut found = Vec::new();
-        strings(message, &mut found);
-        texts.extend(found.into_iter().map(|text| (*at, text)));
-    }
+    let texts: Vec<(usize, String)> = lines()
+        .filter(|entry| matches!(entry.kept, Kept::Told(_)))
+        .flat_map(|entry| {
+            let texts = entry.kept.texts().into_iter();
+            texts.map(|text| (entry.line, text.to_owned()))
+        })
+        .collect();
     let calls = sent
         .iter()
         .filter(|(_, message)| message["result"]["content"].is_array())

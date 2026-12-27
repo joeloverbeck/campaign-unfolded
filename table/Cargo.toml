@@ -21,22 +21,22 @@ sha2 = "0.10"
 # the archive's layout, and its dossiers' sections.
 pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "6cacafb76b71d61b43ddec9a4428b3de44f653a8" }
-unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "6cacafb76b71d61b43ddec9a4428b3de44f653a8" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "84b8efe95146a3b683fc0bb47ed1d5fcffb6bf84" }
+unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "84b8efe95146a3b683fc0bb47ed1d5fcffb6bf84" }
 # Starts the seats' clients: the checks before play, their homes, launch profiles and
 # sessions. The table gives it its values and words (`src/admission.rs`).
-unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "6cacafb76b71d61b43ddec9a4428b3de44f653a8" }
+unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "84b8efe95146a3b683fc0bb47ed1d5fcffb6bf84" }
 # The stand-in check's dice: a fresh seed from the operating system, and the generator.
-unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "6cacafb76b71d61b43ddec9a4428b3de44f653a8" }
+unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "84b8efe95146a3b683fc0bb47ed1d5fcffb6bf84" }
 # Serves a seat's tools to its client's session and records what it was sent. The table gives
 # it the tools, their requests and every word (`src/bridge.rs`).
-unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "6cacafb76b71d61b43ddec9a4428b3de44f653a8" }
+unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "84b8efe95146a3b683fc0bb47ed1d5fcffb6bf84" }
 
 [dev-dependencies]
 tempfile = "3"
 # Every manifest's unfolded-tabletop packages and its `wgpu-hal` patch at one full commit, and
 # the lockfile's one Bevy and one wgpu.
-unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "6cacafb76b71d61b43ddec9a4428b3de44f653a8" }
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "84b8efe95146a3b683fc0bb47ed1d5fcffb6bf84" }
 
 # The live check of the Codex seat's profile: opt-in, and its own stand-in seat server.
 [[test]]
