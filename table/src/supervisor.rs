@@ -15,7 +15,7 @@
 //! owner goes, so a window that fails loses none of it.
 //!
 //! **Going on or starting afresh.** Each seat's client continues its earlier session under
-//! the seat's present controller, where it has one ([`Start::of`]). One whose launcher
+//! the seat's present controller, where it has one ([`start_of`]). One whose launcher
 //! ends before its session calls the table, as when it refuses to continue, gets one fresh
 //! session, which the table brings up to date when it calls; a fresh session that does the
 //! same gets nothing more. A client still open that has not called the table in time is
@@ -67,11 +67,10 @@
 
 use crate::admission::Client;
 use crate::arrangement::Arrangement;
-use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals};
+use crate::clients::{Arriving, Heard, PATIENCE, Start, Terminals, start_of};
 use crate::console::{Change, Windowing, client_named, command_of};
 use crate::handing::Handing;
 use crate::running::Wake;
-use crate::seat_windows::Captures;
 use crate::table::{Caller, Controller, Controls, Lapse, Presence, SeatControl, Table};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -166,8 +165,6 @@ struct Hearing {
     launcher: PathBuf,
     stopped: Arc<AtomicBool>,
     wake: Wake,
-    /// Kept until every client has started.
-    captures: Arc<Captures>,
 }
 
 impl Hearing {
@@ -234,8 +231,6 @@ pub struct Supervisor {
     halted: bool,
     /// The thread that closes every seat's client after the sitting stopped.
     closing: Option<JoinHandle<()>>,
-    /// Where the launchers' lines to type are kept while the clients start.
-    captures: Arc<Captures>,
     /// The seats whose clients the sitting started.
     started: Vec<Started>,
     /// For each seat, set once its client is replaced or closed: the thread that hears it
@@ -267,7 +262,6 @@ impl Supervisor {
             leaving: false,
             halted: false,
             closing: None,
-            captures: Arc::new(Captures::new()),
             started: Vec::new(),
             replaced: HashMap::new(),
             changing: Arc::new(Mutex::new(())),
@@ -349,14 +343,10 @@ impl Supervisor {
         let mut arriving = Vec::new();
         let mut said = String::new();
         for seat in seats {
-            let start = Start::of(&seat.file);
-            let opened = self.terminals.open(
-                &seat.seat,
-                &self.launcher,
-                start,
-                &seat.file,
-                &self.captures.0,
-            );
+            let start = start_of(&seat.file);
+            let opened = self
+                .terminals
+                .open(&seat.seat, &self.launcher, start, &seat.file);
             match opened {
                 Ok(opened) => arriving.push((seat.name.clone(), opened)),
                 Err(why) => {
@@ -370,7 +360,7 @@ impl Supervisor {
                 "{} {}'s {} session.\n",
                 match start {
                     Start::Fresh => "Starting",
-                    Start::Resumed => "Continuing",
+                    Start::Continued => "Continuing",
                 },
                 seat.name,
                 seat.client.title()
@@ -409,7 +399,6 @@ impl Supervisor {
             launcher: self.launcher.clone(),
             stopped: self.stopped.clone(),
             wake: self.wake.clone(),
-            captures: self.captures.clone(),
         }
     }
 
@@ -471,7 +460,6 @@ impl Supervisor {
                         &hearing.launcher,
                         Start::Fresh,
                         &incoming.file,
-                        &hearing.captures.0,
                     );
                     match opened {
                         Ok(arriving) => {
@@ -818,16 +806,13 @@ impl Supervisor {
             Heard::EndedBeforeCalling => match seat {
                 // A stopped sitting starts no client, and its own closing ended this one.
                 _ if self.halted => String::new(),
-                Some(at) if self.started[at].start == Start::Resumed => {
+                Some(at) if self.started[at].start == Start::Continued => {
                     self.started[at].start = Start::Fresh;
                     let seat = self.started[at].seat.clone();
-                    match self.terminals.open(
-                        &seat.seat,
-                        &self.launcher,
-                        Start::Fresh,
-                        &seat.file,
-                        &self.captures.0,
-                    ) {
+                    match self
+                        .terminals
+                        .open(&seat.seat, &self.launcher, Start::Fresh, &seat.file)
+                    {
                         Ok(arriving) => {
                             self.arrive(seat.name, arriving);
                             format!(
@@ -948,35 +933,25 @@ impl Supervisor {
         let open = self.terminals.is_open(seat)
             && self.terminals.epoch(seat) == Some(crate::clients::epoch_of(&file));
         if open {
-            let arriving = match self.terminals.returning(seat, &file) {
-                Ok(arriving) => arriving,
-                Err(why) => {
-                    self.lose(Some(at));
-                    return format!("{name} could not be brought back: {why}\n");
-                }
-            };
             // No launcher started this session again: if it ends before it calls, it is
             // not continued or replaced, and nothing more is started for it.
             self.started[at].start = Start::Fresh;
-            self.hear_return(name.clone(), arriving);
+            self.hear_return(name.clone(), seat.to_owned(), file);
             return format!(
                 "Bringing {name} back: its client is still open, so the returning line is \
                  typed into it again.\n"
             );
         }
-        let start = Start::of(&file);
+        let start = start_of(&file);
         self.started[at].start = start;
-        match self
-            .terminals
-            .open(seat, &self.launcher, start, &file, &self.captures.0)
-        {
+        match self.terminals.open(seat, &self.launcher, start, &file) {
             Ok(arriving) => {
                 self.arrive(name.clone(), arriving);
                 format!(
                     "Bringing {name} back: {} its session.\n",
                     match start {
                         Start::Fresh => "starting",
-                        Start::Resumed => "continuing",
+                        Start::Continued => "continuing",
                     }
                 )
             }
@@ -987,29 +962,32 @@ impl Supervisor {
         }
     }
 
-    /// Type the returning line into `arriving`'s client, open in its terminal, and hear, on
-    /// a thread of its own, whether its session calls the table again.
-    fn hear_return(&mut self, name: String, arriving: Arriving) {
+    /// Type the returning line into the client of `seat`, whose launch file is `file` and
+    /// whose terminal is open, and hear, on a thread of its own, whether its session calls the
+    /// table again.
+    fn hear_return(&mut self, name: String, seat: String, file: PathBuf) {
         let terminals = self.terminals.clone();
         let stopped = self.stopped.clone();
         let wake = self.wake.clone();
-        let replaced = self
-            .replaced
-            .entry(arriving.seat.clone())
-            .or_default()
-            .clone();
+        let replaced = self.replaced.entry(seat.clone()).or_default().clone();
         std::thread::spawn(move || {
-            terminals.type_line(&arriving.seat, crate::admission::RESUMING);
-            let file = arriving.file.clone();
+            let arriving = terminals.wake(&seat, &file, crate::admission::RESUMING);
             // A client replaced or closed meanwhile is heard no more.
             let stopped = || stopped.load(Ordering::SeqCst) || replaced.load(Ordering::SeqCst);
-            terminals.first_call(&arriving, PATIENCE, &stopped, &mut |heard| {
+            let mut tell = |heard| {
                 wake.tell(Told::Seat(SeatNews {
                     name: name.clone(),
                     file: file.clone(),
                     heard,
                 }));
-            });
+            };
+            match arriving {
+                Some(arriving) => {
+                    terminals.first_call(&arriving, PATIENCE, &stopped, &mut tell);
+                }
+                None if !stopped() => tell(Heard::EndedBeforeCalling),
+                None => {}
+            }
         });
     }
 

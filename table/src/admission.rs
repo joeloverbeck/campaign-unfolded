@@ -14,9 +14,9 @@
 //! handed over without a client is played by a stand-in the owner drives by hand, and its
 //! seat server serves no client's session.
 //!
-//! **What the clients do with it** was measured here, and is in
-//! `docs/what-clients-do-at-a-seat.md`. What was read in Codex's source for its profile is
-//! in `docs/agents/codex-profile.md`.
+//! **What the clients do with it**, and why the profile is as it is, is in
+//! unfolded-tabletop's `docs/agents/clients.md`. What the table does about it is in
+//! `docs/what-clients-do-at-a-seat.md`.
 //!
 //! **The seats' model and effort**, read on 2026-12-12 for Claude Code 2.1.346 and
 //! codex-cli 0.177.3. Claude Code: `claude --help` (`--model` takes an alias such as
@@ -77,11 +77,11 @@ pub fn closing(client: Client) -> Option<&'static str> {
 /// them. Any other version is refused, so a client update cannot silently change how a
 /// seat's session runs or bills; a pin moves only after a live check of the new version
 /// with its launch profile. `scripts/check-clients` reads the versions here.
-const GAME: Game = Game {
+pub const GAME: Game = Game {
     claude_code: Pin {
         version: "2.1.358",
         // The full name: on 2026-12-22 the alias `opus` gave two seats started by one
-        // profile different versions (`docs/what-clients-do-at-a-seat.md`).
+        // profile different versions (unfolded-tabletop's `docs/agents/clients.md`).
         model: "claude-opus-5-6",
         effort: "high",
     },
@@ -642,7 +642,8 @@ pub struct Seat<'a> {
 }
 
 impl Seat<'_> {
-    fn shared(&self) -> shared::Seat {
+    /// The seat as the clients' launcher takes it.
+    pub fn shared(&self) -> shared::Seat {
         shared::Seat {
             name: format!("campaign-{}", self.name),
             key: seat_key(self.launch),

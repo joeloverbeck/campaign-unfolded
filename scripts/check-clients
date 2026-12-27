@@ -3,9 +3,8 @@
 # against a stand-in model on 127.0.0.1, and record each client whose checks pass. Run it after a
 # client's pin moves or its launch profile changes, before the next live session: the launcher
 # plays no client until its record matches the installed version and the current profile. The
-# checks spend no quota and use none of the owner's sign-ins: see
-# docs/runbooks/pinned-claude-check.md for Claude Code, and "Checking the Codex profile" in
-# docs/what-clients-do-at-a-seat.md for Codex.
+# checks spend no quota and use none of the owner's sign-ins: see "Checking the clients" in
+# docs/agents/clients.md.
 #
 # usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record]
 #
@@ -39,7 +38,7 @@ pin_of() {
   esac
   # The version is read inside its own client's pin in GAME, never the next one's.
   awk -v want=" $name: Pin {" '
-    /^const GAME: Game/ { game = 1; next }
+    /^pub const GAME: Game/ { game = 1; next }
     game && /^};/ { exit }
     game && index($0, want) { found = 1; next }
     found && /^ *}/ { exit }
@@ -76,22 +75,12 @@ at_pin() {
   fi
 }
 
-# Run the opt-in checks of client $1, keeping their output in $2. They pass only when they ran
-# and said so: a check that skipped itself records nothing.
+# Run the opt-in check of client $1, keeping its output in $2. It passes only when it ran and
+# said so: a check that skipped itself records nothing.
 passes() {
   local status=0
-  case $1 in
-    claude)
-      cargo test --locked -p campaign-table --test pinned_claude -- --ignored --nocapture \
-        2>&1 | tee "$2" || status=$?
-      [[ $status -eq 0 ]] && grep -qE '^test result: ok\. [1-9][0-9]* passed' "$2"
-      ;;
-    codex)
-      CAMPAIGN_CODEX_LIVE=1 cargo test --locked -p campaign-table --test codex_live \
-        2>&1 | tee "$2" || status=$?
-      [[ $status -eq 0 ]] && grep -qF "codex_live: the Codex seat's profile passes." "$2"
-      ;;
-  esac
+  cargo test --locked -p campaign-table --test client_check -- "$1" 2>&1 | tee "$2" || status=$?
+  [[ $status -eq 0 ]] && grep -qxF "client_check: $1 passes." "$2"
 }
 
 logs=target/tmp/check-clients

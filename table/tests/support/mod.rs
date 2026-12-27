@@ -9,14 +9,15 @@
 
 pub mod files;
 pub mod free;
-pub mod pause;
 pub mod play;
 pub mod window;
 
 use campaign_table::admission::Client;
 use serde_json::Value;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// The table's program `name`: Cargo's own in the table's tests, and the one beside the window
 /// program in the window's tests, which share this support.
@@ -81,7 +82,7 @@ pub fn types(mut stdin: std::process::ChildStdin, typed: &str) {
 pub const QUIT_AGAIN: &str = "`/quit` again leaves now.";
 
 /// How long a table that was told to close may take to close.
-const CLOSING: std::time::Duration = std::time::Duration::from_secs(60);
+const CLOSING: Duration = Duration::from_secs(60);
 
 /// The owner leaves the running `table` by typing `/quit` into `typing`. Where the table
 /// first says what quitting leaves open, as it does while a seat is handed over and the
@@ -100,7 +101,7 @@ pub fn leave(
         typing.flush().unwrap();
     };
     quit();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     while table.try_wait().unwrap().is_none() {
         if unread().contains(QUIT_AGAIN) {
             quit();
@@ -111,7 +112,7 @@ pub fn leave(
             "The table neither closed nor said what quitting leaves open:\n{}",
             unread()
         );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
     wait_closed(table, shown, read);
 }
@@ -119,7 +120,7 @@ pub fn leave(
 /// Wait for the running `table` to close by itself, and check it closed cleanly. `shown`
 /// is everything it showed, of which the test has read the first `read` bytes.
 pub fn wait_closed(table: &mut std::process::Child, shown: &std::sync::Mutex<String>, read: usize) {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     loop {
         if let Some(ended) = table.try_wait().unwrap() {
             assert!(ended.success(), "{ended}");
@@ -130,8 +131,40 @@ pub fn wait_closed(table: &mut std::process::Child, shown: &std::sync::Mutex<Str
             "The table did not close. It showed:\n{}",
             &shown.lock().unwrap()[read..]
         );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Wait until `done`, for at most `patience`, or fail naming `what` never came.
+pub fn wait_for(patience: Duration, what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < patience, "Timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Run `campaign-table` with `args` and `env` alone as its environment, assert that it
+/// succeeds, and give what it printed.
+pub fn assert_table_succeeds<K, V>(args: &[&str], env: impl IntoIterator<Item = (K, V)>) -> String
+where
+    K: AsRef<OsStr>,
+    V: AsRef<OsStr>,
+{
+    let out = Command::new(program("campaign-table"))
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .output()
+        .expect("campaign-table runs");
+    assert!(
+        out.status.success(),
+        "campaign-table {args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// Whether process `pid` has ended: gone, or ended and not yet collected.
@@ -267,7 +300,7 @@ fn codex_profile(launch: &Path) -> (String, Vec<String>, Vec<(String, String)>) 
 
 /// A stand-in for the machine's root, `/`, as admission sees it: a folder of the test's own
 /// holding a `tmp` folder. Prefer the real `/tmp` so a seat's runtime folder is as short as
-/// a real one regardless of `TMPDIR` (see `docs/what-clients-do-at-a-seat.md`); fall back
+/// a real one regardless of `TMPDIR` (see unfolded-tabletop's `docs/agents/clients.md`); fall back
 /// to `std::env::temp_dir()` when `/tmp` is read-only (for example in a sandboxed test
 /// runner). Dropping it removes the folder and every runtime folder in it.
 pub fn stand_in_root() -> tempfile::TempDir {
@@ -300,7 +333,7 @@ const RECORD_RUNTIME: &str = "if [ -n \"$XDG_RUNTIME_DIR\" ]; then \
 
 /// A test's scratch folder, whose stand-in clients are in its `bin`. The launcher gives a
 /// seat's sessions a runtime folder in the machine's real `/tmp`, `/tmp/seat-` and a short
-/// name (see `docs/what-clients-do-at-a-seat.md`); dropping the scratch folder removes
+/// name (see unfolded-tabletop's `docs/agents/clients.md`); dropping the scratch folder removes
 /// those its stand-ins were given, then the folder itself.
 pub struct Scratch(tempfile::TempDir);
 

@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 use support::ended;
 use support::files::{Held, walk};
 use support::free::{MILL, narration, opening};
-use support::pause::wait_for;
 use support::play::{Agent, shows};
+use support::wait_for;
 
 /// How long a sitting may take to show what a test waits for.
 const PATIENCE: Duration = Duration::from_secs(60);

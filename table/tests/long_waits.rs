@@ -5,7 +5,7 @@
 
 mod support;
 
-use support::pause::assert_table_succeeds;
+use support::assert_table_succeeds;
 use support::play::Owner;
 
 use campaign_table::admission::Client;
