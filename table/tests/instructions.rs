@@ -527,6 +527,29 @@ fn the_gm_is_told_when_to_tell_some_of_those_there_and_to_let_a_sound_carry_spar
 }
 
 #[test]
+fn the_gm_is_told_to_name_who_speaks_and_to_write_to_one_player_only_as_that_reader_knows() {
+    let (gm, _) = every_seat_told();
+    for words in [
+        "Name who speaks as every reader of the passage knows them by then. Until all of them \
+         have heard a name, it is what they perceive, such as \"A voice overhead\"",
+        "What you write to one player, an answer, a clarification you ask for or a check, holds \
+         no more than you would tell their PC in a passage: not where somebody out of their \
+         sight is now, nor what somebody thinks.",
+    ] {
+        assert!(gm.part.contains(words), "{words:?} in:\n{}", gm.part);
+    }
+    for tool in ["open_beat", "narrate_outcome"] {
+        let takes = gm.tools.iter().find(|offered| offered["name"] == tool);
+        let part = &takes.unwrap()["inputSchema"]["properties"]["parts"]["items"]["properties"];
+        let speaker = part["speaker"]["description"].as_str().unwrap();
+        assert!(
+            speaker.contains("as every reader of the passage knows them by then"),
+            "{tool}: {speaker}"
+        );
+    }
+}
+
+#[test]
 fn words_to_one_companion_are_a_whisper_to_every_seat_and_each_is_told_who_can_tell_of_one() {
     let (gm, pcs) = every_seat_told();
     let (_, pc) = &pcs[0];

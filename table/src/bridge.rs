@@ -130,7 +130,9 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      new name makes a new place. So you can tell the landing that one of them walks off, have \
      them go, and then tell them what they find. Tell each passage to those who perceive it, \
      and to nobody else. Never tell a reader that something is kept from them, or that they \
-     missed something. What a PC says aloud reaches everyone in their place. A PC \
+     missed something. Name who speaks as every reader of the passage knows them by then. Until \
+     all of them have heard a name, it is what they perceive, such as \"A voice overhead\" or \
+     \"The man at the tiller\". What a PC says aloud reaches everyone in their place. A PC \
      who attempts to leave is there until you resolve it and say where they go.\n\n\
      Your preparation says what each PC senses beyond the ordinary, or short of it: judge by \
      that what each of them perceives. Tell one who sees in the dark what they see there, and \
@@ -192,7 +194,10 @@ const FREE_GM_INSTRUCTIONS: &str = "You are the GM at a tabletop RPG table, in f
      narration.\n\n\
      A question, a clarification, a check, a roll, a withdrawal and a pass stay between you \
      and that player: no other player is told of them. When others saw a withdrawn attempt \
-     begin, the table tells you who: tell them what they see of it the next time you narrate.\n\n\
+     begin, the table tells you who: tell them what they see of it the next time you narrate. \
+     What you write to one player, an answer, a clarification you ask for or a check, holds no \
+     more than you would tell their PC in a passage: not where somebody out of their sight is \
+     now, nor what somebody thinks.\n\n\
      When an attempt would bring a consequence on another PC, stop where that PC is affected \
      and ask them by name. Settle the consequence only after their next say. Where that PC \
      would not notice it, such as a picked pocket, asking would give it away: settle it without \
@@ -1107,9 +1112,12 @@ fn free_tools(role: Role, get_context: Value) -> Value {
                     "words": {"type": "string", "description": "A passage: what is told or said."},
                     "speaker": {
                         "type": "string",
-                        "description": "The non-player character who says the words, by \
-                                        name, or with `from`, the PC whose own words you \
-                                        quote. Leave it out for narration.",
+                        "description": "The non-player character who says the words, named \
+                                        as every reader of the passage knows them by then: \
+                                        by what they perceive, such as \"A voice overhead\", \
+                                        until all of them have heard a name. Or with \
+                                        `from`, the PC whose own words you quote. Leave it \
+                                        out for narration.",
                     },
                     "place": {
                         "type": "string",
