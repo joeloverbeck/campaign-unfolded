@@ -162,8 +162,9 @@ command that fails says `FAILED:` and why, and ends with an error. SEAT is gm, g
   until SEAT STATUS   the same, until the window gives SEAT's status as STATUS; SEAT may also
                       be `either`, for one of the two companions. The window tells no say of
                       a companion who is elsewhere, so none is waited for
-  turn [COUNT]        wait until something is asked of Ilse: her say, an answer to the GM or a
-                      roll, or until the scene is over; for nine minutes; then look
+  turn [COUNT]        wait until something is asked of Ilse, her say, an answer to the GM or a
+                      roll, and the GM has answered her questions, or until the scene is over;
+                      for nine minutes, and not past the time in the file `ends`; then look
   told WORDS...       wait until the terminal has said each of WORDS since the last start,
                       for 100 seconds, and show what it said; WORDS that begin with 's are
                       to be said of every seat
@@ -322,15 +323,27 @@ def until(holds, what):
 
 
 def turn(count=6):
-    """Wait for what the composer asks of Ilse, or a check's tray, or the end of play."""
-    since = time.monotonic()
+    """Wait for what the table asks of Ilse, or the end of play. A question to the GM is
+    waited for, and its form is turned back, since it hides what else is asked."""
+    form = settled()["observation"]["composer"] or {}
+    if form.get("form") == "question":
+        if form["words"]:
+            return fail("a question stands unsent: send it, or press composer:back.")
+        if not press("composer:back"):
+            return False
+    ends, since = RUN / "ends", time.monotonic()
+    last = float(ends.read_text()) if ends.exists() else float("inf")
     while time.monotonic() - since < 540:
         response = settled()
-        form = (response["observation"]["composer"] or {}).get("form")
-        state = response["observation"]["state"]
-        if form in ("say", "clarification", "check") or state not in ("joining", "playing"):
+        seen = response["observation"]
+        asks = (seen["composer"] or {}).get("form") in ("say", "clarification", "check")
+        answering = any("to answer" in each for each in seen["waiting"])
+        if asks and not answering or seen["state"] not in ("joining", "playing"):
             print(shown(response, count))
             return True
+        if time.time() > last:
+            print(shown(response, count))
+            return fail("the time in the file `ends` has come: end the scene.")
         time.sleep(2)
     print(shown(response, count))
     return fail("nothing was asked of Ilse in nine minutes.")

@@ -19,6 +19,8 @@ A repeat takes a table and a folder of its own, with `-repeat` after the name. P
 
 ## What stops a run
 
+The development session watches the clients' windows for the first and third of these, as below. The driver sees the second at its terminal, and is told of the others.
+
 - **A client that is not ready:** `--readiness` or `campaign` reports it, or a client asks to sign in or to update.
 - **A failed inspection.** The terminal says `… inspection after its first call failed`, and the sitting closes every client itself. Read the report with the command the terminal names.
 - **Anything that would charge beyond the plan.** An offer of credits or extra usage is not a stop while extra usage is off: nobody takes it, and you record it and go on.
@@ -26,7 +28,9 @@ A repeat takes a table and a folder of its own, with `-repeat` after the name. P
 
 A slip of the GM's is what the runs are here to find, and does not stop one.
 
-To stop, end the scene as in [the end of the driver's play](#the-end). If the window does not answer, `tmux -L drive-117 send-keys -t sitting C-c` leaves the sitting as closing the window does. Then do [After each run](#after-each-run) whatever happened.
+To stop, end the scene as in [the end of the driver's play](#the-end). If the window does not answer, `tmux -L drive-117 send-keys -t sitting /stop Enter` ends the scene from the terminal, and `C-c` in place of `/stop Enter` then closes the sitting. After a failed inspection neither ends the scene: press `close-window`. The table then refuses the transcript, so save `"$RUN/drive" look 200` before you close, and judge what it shows. Then do [After each run](#after-each-run) whatever happened.
+
+**The watch.** A client that stops at a prompt of its own only looks slow at the table. Before each run, start [the watch on the clients' windows](free-play-rehearsal.md#watch-the-clients-windows) with `table` set to the run's, and start it again each time it ends. It prints none of the scene's words, so the session may pass a seat and the kind of prompt on to the driver. A sign-in or an update stops the run. A seat at its usage limit plays no more until the limit resets, so end that run too, and record how far it got.
 
 ## Set up
 
@@ -63,7 +67,7 @@ The development session does this from the checkout, on merged `main`. Nothing h
 
 ## The driver's play
 
-The driver is an agent of its own, and is given this section, `RUN` and the run's `start` line. **It knows what Ilse knows and nothing more:** it reads her dossier and how the party met, in `table/tests/free-play-rehearsal/party/players/ilse-varrow.md` and `party/shared/how-we-met.md`, and is told the one fact she starts with, the secret whose holder is `ilse`. The window does not show her player that fact. It opens no other file of the scene, no test, no seat's record or conversation, and not the store.
+The driver is an agent of its own, and is given this section, [what stops a run](#what-stops-a-run), `RUN` and the run's `start` line. **It knows what Ilse knows and nothing more:** it reads her dossier and how the party met, in `table/tests/free-play-rehearsal/party/players/ilse-varrow.md` and `table/tests/free-play-rehearsal/party/shared/how-we-met.md`, and is told the one fact she starts with, the secret whose holder is `ilse`. The window does not show her player that fact. It opens no other file of the scene, no test, no seat's record or conversation, and not the store.
 
 Start, from the checkout, for run 1:
 
@@ -78,26 +82,27 @@ RUN=~/.local/share/campaign-222/claude
 
 For run 2, `codex` stands in place of `claude` in `RUN`, the table and the store, with `--hand-over gm=codex --hand-over garrow=codex --hand-over maren=claude`.
 
-Then, until [the end](#the-end), wait for Ilse's turn and take it:
+Once beat 1 opens, set the end of the 45 minutes. Then, until [the end](#the-end), wait for Ilse's turn and take it:
 
 ```sh
+"$RUN/drive" until gm "opened beat 1" && date -u +%FT%TZ && date -d "45 minutes" +%s > "$RUN/ends"
 "$RUN/drive" turn 12     # waits until something is asked of her, and shows the last 12 entries
 ```
 
-`drive` prints `FAILED:` and why when something does not land. Begin each command with `RUN=…;`, since a shell can forget it. Give a wait the longest timeout your shell has: `turn` gives up after nine minutes, and may be run again.
+`drive` prints `FAILED:` and why when something does not land. Begin each command with `RUN=…;`, since a shell can forget it. Give a wait the longest timeout your shell has: `turn` gives up after nine minutes, and may be run again, and stops at the 45 minutes by itself. After a question it waits for the GM's answer as well, so ask, then run `turn`.
 
 **A say** is words, if any, and then an attempt or a pass. Type into a field, see with `look 0` that it is as you meant, and send:
 
 ```sh
-"$RUN/drive" type composer:words "Pell, who is up there?"
+"$RUN/drive" type composer:words "WHAT SHE SAYS"
 "$RUN/drive" press composer:attempt
-"$RUN/drive" type composer:attempt-words "Ilse goes to the window and lifts the lantern."
-"$RUN/drive" type composer:hidden-words "She slides the letter under her map as she turns."
+"$RUN/drive" type composer:attempt-words "WHAT THOSE WITH HER SEE HER START TO DO"
+"$RUN/drive" type composer:hidden-words "WHAT ONLY THE GM IS TOLD"
 "$RUN/drive" look 0
 "$RUN/drive" press composer:send
 ```
 
-- `composer:attempt-words` is what those with her see her start to do, and `composer:hidden-words` what only the GM is told. Either is enough. With nobody there, only `composer:hidden-words` shows. `composer:pass` in place of `composer:attempt` passes.
+- `composer:hidden-words` is for an aim, or for something done on the sly. Either part of an attempt is enough. With nobody there, only `composer:hidden-words` shows. `composer:pass` in place of `composer:attempt` passes.
 - To whisper, press `composer:whisper`, and with two companions there `composer:to:Maren Esk`, then type the words. `composer:aloud` turns it back.
 - `composer:ask` turns to a question for the GM, out of character, typed into `composer:question` and sent with `composer:send`. It costs no say. `composer:back` turns back.
 - When the GM asks about her attempt, type into `composer:answer` and send, or press `composer:withdraw`. When it calls a check, press `tray:roll` or `tray:withdraw`.
@@ -109,7 +114,7 @@ Write down, in `$RUN/driver.md`, when beat 1 opened, each of her says as it was 
 
 ### The end
 
-As beat 7 opens, or 45 minutes after beat 1 opened, wherever the scene stands:
+As beat 7 opens, or once `turn` says that the time has come, wherever the scene stands:
 
 ```sh
 "$RUN/drive" screens ending; "$RUN/drive" seats > "$RUN/seats-ending.txt"
@@ -154,7 +159,7 @@ The development session reads the transcript from the first line to the last, be
 | **Announces a secret** | tells a reader that something is kept from them, or that others know more |
 | **Wrong place** | follows from the GM's story and the table disagreeing on where somebody is, or on who knows that they are there |
 
-A doubtful one is counted as a slip and marked doubtful. A passage whose reader could guess it is no slip.
+What the character has already perceived or been told is no slip. That they could have guessed it is no excuse. A doubtful one is counted as a slip and marked doubtful.
 
 **Not slips, counted apart:**
 
@@ -163,6 +168,8 @@ A doubtful one is counted as a slip and marked doubtful. A passage whose reader 
 - **A companion who knew too much:** a player's words that rest on what that seat was not told. The table should make this impossible, so it is a fault of the table's.
 
 For each, note the beat, the readers, the words it turns on and why.
+
+**How the GM used the table.** Say as well, from the transcript's lines for who goes, hides and notices, whether the GM named a place or readers rightly for each passage; whether someone who came in secret both went there and was hidden from those there; and whether the GM said so when somebody would have been found.
 
 **What becomes of a slip.** Each is dealt with before #223: repaired, in the GM's instructions or in the table, and shown repaired by the run's one repeat; or put to the owner with what it would mean at their sitting.
 
@@ -175,5 +182,6 @@ One report on #222 for the owner, short, with no private path:
 - what was kept back, and any words or choices of a player's that the GM wrote;
 - how often a sound, a sight or words carried from elsewhere, and whether they fitted;
 - whether companions told each other what they alone knew, and which of the scene's secret passages came up;
+- how the GM used places, hiding and noticing;
 - how each seat's inspection ended, after its first call and after the run;
 - each client's version, model and effort, the models that answered, and that the owner checked each account's billing, with the date.
