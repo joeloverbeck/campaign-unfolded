@@ -1,9 +1,12 @@
 //! A scripted caller of the seat-bound MCP tools: JSON-RPC lines in, as Claude Code or
 //! Codex would send them, at the same table the owner's console reaches.
 
+mod scripted;
+
 use campaign_table::admission::role_instructions;
-use campaign_table::bridge::{Bridge, Role};
+use campaign_table::bridge::Role;
 use campaign_table::{Console, Table};
+use scripted::Line;
 use serde_json::{Value, json};
 
 fn fresh_table(dir: &tempfile::TempDir) -> Table {
@@ -12,14 +15,14 @@ fn fresh_table(dir: &tempfile::TempDir) -> Table {
 
 /// A scripted MCP client holding the bridge for one handed-over seat.
 struct Scripted {
-    bridge: Bridge,
+    line: Line,
     next: u64,
 }
 
 impl Scripted {
     fn new(credential: String, table: &mut Table) -> Self {
         let mut scripted = Self {
-            bridge: Bridge::new(credential, None),
+            line: Line::new(credential, Role::Pc),
             next: 0,
         };
         let initialized = scripted.request(
@@ -32,11 +35,10 @@ impl Scripted {
             }),
         );
         assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
-        let none = scripted.bridge.handle(
-            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
-            table,
-        );
-        assert_eq!(none, None, "A notification has no answer");
+        // A notification has no answer: the next line is the next request's.
+        scripted
+            .line
+            .send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string());
         scripted
     }
 
@@ -44,11 +46,8 @@ impl Scripted {
         self.next += 1;
         let message =
             json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
-        let answer = self
-            .bridge
-            .handle(&message.to_string(), table)
-            .expect("A request has an answer");
-        assert!(!answer.contains('\n'), "One line: {answer}");
+        self.line.send(&message.to_string());
+        let answer = self.line.answer(table);
         let answer: Value = serde_json::from_str(&answer).expect("JSON-RPC");
         assert_eq!(answer["id"], self.next, "{answer}");
         answer
@@ -307,22 +306,13 @@ fn the_bridge_speaks_mcp_over_stdio_one_message_per_line() {
         "not json".to_owned(),
     ]
     .join("\n");
-    let mut output = Vec::new();
+    let mut line = Line::new(credential, Role::Pc);
 
-    campaign_table::bridge::serve(
-        input.as_bytes(),
-        &mut output,
-        &mut Bridge::new(credential, None),
-        &mut table,
-    )
-    .unwrap();
+    line.send(&input);
 
-    let lines: Vec<Value> = String::from_utf8(output)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("Each line is one message"))
+    let lines: Vec<Value> = (0..5)
+        .map(|_| serde_json::from_str(&line.answer(&mut table)).expect("One message a line"))
         .collect();
-    assert_eq!(lines.len(), 5, "{lines:?}");
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
     let context = lines[1]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(

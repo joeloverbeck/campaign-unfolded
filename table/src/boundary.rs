@@ -13,17 +13,13 @@
 //! could reach beyond its tools only the live client can show; the report names what the live
 //! check must ask it to try.
 
-use crate::Clock;
-use crate::admission::Session;
 use crate::bridge::Launch;
 use crate::scene::{FREE_PLAY, GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use unfolded_tool_server::{Kept, Record};
 
 /// Words in what a seat was told that could name who or what controls a seat.
 const CONTROL_WORDS: [&str; 9] = [
@@ -48,109 +44,7 @@ pub(crate) const IDENTIFYING_WORDS: usize = 8;
 
 /// The record of the conversations of the sessions that play from `folder`.
 pub fn record_path(folder: &Path) -> PathBuf {
-    folder.with_extension("jsonl")
-}
-
-/// The record of how the launcher last started a session in `folder`.
-pub fn started_path(folder: &Path) -> PathBuf {
-    folder.with_extension("started.json")
-}
-
-/// One direction of a session's conversation with its tool server, recorded line by line
-/// as it passes.
-pub struct Recorded<T> {
-    inner: T,
-    record: Arc<Mutex<File>>,
-    side: &'static str,
-    line: Vec<u8>,
-}
-
-impl<T> Recorded<T> {
-    fn take(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            if *byte != b'\n' {
-                self.line.push(*byte);
-                continue;
-            }
-            let text = String::from_utf8_lossy(&self.line).into_owned();
-            self.line.clear();
-            if text.trim().is_empty() {
-                continue;
-            }
-            let message = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
-            let mut record = self.record.lock().expect("Not poisoned");
-            // A record that cannot be written loses that line; play goes on.
-            let _ = writeln!(record, "{}", json!({ self.side: message }));
-        }
-    }
-}
-
-impl<R: Read> Read for Recorded<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.inner.read(buf)?;
-        self.take(&buf[..read]);
-        Ok(read)
-    }
-}
-
-impl<W: Write> Write for Recorded<W> {
-    /// Records `buf` before it goes out, so a session can be told nothing its record
-    /// lacks, even when its server is stopped at once.
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.take(buf);
-        self.inner.write_all(buf)?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-/// Record a new session's conversation over `input` and `output` in the record for
-/// `folder`, readable only by the owner.
-pub fn recording<R: Read, W: Write>(
-    folder: &Path,
-    clock: &Clock,
-    input: R,
-    output: W,
-) -> Result<(Recorded<R>, Recorded<W>), String> {
-    let path = record_path(folder);
-    if let Some(seats) = path.parent() {
-        crate::private::folder(seats)?;
-    }
-    let mut file = crate::private::append(&path)?;
-    writeln!(file, "{}", json!({"session": clock.unix_seconds()}))
-        .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
-    let record = Arc::new(Mutex::new(file));
-    Ok((
-        Recorded {
-            inner: input,
-            record: record.clone(),
-            side: "received",
-            line: Vec::new(),
-        },
-        Recorded {
-            inner: output,
-            record,
-            side: "sent",
-            line: Vec::new(),
-        },
-    ))
-}
-
-/// Record how the launcher starts `session` from `folder`: the program, its arguments and
-/// the names of the variables it inherits.
-pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), String> {
-    let path = started_path(folder);
-    let record = json!({
-        "at": clock.unix_seconds(),
-        "program": session.program,
-        "args": session.args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>(),
-        "env": session.env.iter().map(|(name, _)| name.to_string_lossy()).collect::<Vec<_>>(),
-        "folder": session.folder,
-    });
-    crate::private::write(&path, &format!("{record}\n"))
+    Record::of(folder).path()
 }
 
 /// The owner's report on one seat's session, and why it fails, if it does: no record of
@@ -297,30 +191,22 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         "{name}'s seat, controller epoch {epoch}{client}. Only you see this report.\n\nWhat it could reach:\n"
     );
 
-    match std::fs::read_to_string(started_path(&folder))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    {
-        Some(started) => {
-            let words = |key: &str| -> Vec<String> {
-                started[key]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|word| word.as_str().map(crate::admission::shell_word))
-                    .collect()
+    match Record::of(&folder).started() {
+        Ok(Some(started)) => {
+            let words = |words: &[String]| -> Vec<String> {
+                words.iter().map(crate::admission::shell_word).collect()
             };
             out.push_str(&format!(
                 "  Its session was started as: {} {}\n",
-                crate::admission::shell_word(started["program"].as_str().unwrap_or("")),
-                words("args").join(" ")
+                crate::admission::shell_word(&started.program),
+                words(&started.args).join(" ")
             ));
             out.push_str(&format!(
                 "  It inherited only these environment variables: {}\n",
-                words("env").join(", ")
+                words(&started.env).join(", ")
             ));
         }
-        None => out.push_str("  No session was started for it with campaign-seat --launch.\n"),
+        _ => out.push_str("  No session was started for it with campaign-seat --launch.\n"),
     }
     if launch.client == Some(crate::admission::Client::Codex) {
         let home = crate::admission::Host::this(file.parent().unwrap_or(Path::new(".")))
@@ -351,20 +237,17 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ),
     });
 
-    let record = std::fs::read_to_string(&naming.record);
+    let record = Record::of(&folder).read();
     // Each message with its line in the record; none when there is no record to read.
-    let lines: Vec<(usize, Value)> = record
-        .iter()
-        .flat_map(|record| record.lines().enumerate())
-        .filter_map(|(at, line)| Some((at + 1, serde_json::from_str(line).ok()?)))
-        .collect();
-    let sessions = lines
-        .iter()
-        .filter(|(_, line)| line.get("session").is_some())
+    let lines = || record.iter().flatten();
+    let sessions = lines()
+        .filter(|entry| matches!(entry.kept, Kept::Session { .. }))
         .count();
-    let sent: Vec<(usize, &Value)> = lines
-        .iter()
-        .filter_map(|(at, line)| Some((*at, line.get("sent")?)))
+    let sent: Vec<(usize, &Value)> = lines()
+        .filter_map(|entry| match &entry.kept {
+            Kept::Told(message) => Some((entry.line, message)),
+            _ => None,
+        })
         .collect();
     let tools = sent.iter().rev().find_map(|(_, message)| {
         message["result"]["tools"].as_array().map(|tools| {
