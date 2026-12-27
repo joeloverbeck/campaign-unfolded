@@ -2819,7 +2819,7 @@ impl Table {
         })
     }
 
-    /// The GM opens beat `beat` with `parts`, in order: narration, what named non-player
+    /// The GM opens beat `beat` with `parts`, in order: narration, what non-player
     /// characters say, and who goes where. The same `key` again opens nothing more.
     pub fn open_beat(
         &mut self,

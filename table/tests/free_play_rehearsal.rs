@@ -581,7 +581,7 @@ fn the_scene_that_starts_with_the_party_apart_is_prepared_and_its_first_beat_pla
             "Garrow",
             vec![told_in(
                 BELL_TOWER,
-                speech("Tib Marl", "Softly, or he hears us."),
+                speech("A voice overhead", "Softly, or he hears us."),
             )],
         ),
         (
