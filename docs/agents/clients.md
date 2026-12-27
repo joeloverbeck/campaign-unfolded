@@ -16,7 +16,7 @@ What each client was seen to do, the sources to check a setting against, and why
 | --- | --- |
 | **When** | After a pin or a launch profile changes, and before each live run. The launcher plays no client until its record matches the installed version and the current profile. |
 | **Needs** | The pinned client, `strace`, tmux, `socat`, `openssl` and `script`. CI has no client, so there the test only says that it was skipped. |
-| **Burden** | A minute and a half for a client on 2026-12-27, with the test already built, and no more for both when they run side by side. When it passes there is nothing to read. |
+| **Burden** | A minute and a half for each client on 2026-12-27, one after the other, with the test already built. When it passes there is nothing to read. |
 
 It records each client that passes, unless you give `--no-record`. Its output, in `target/tmp/check-clients/`, holds what each stopped run showed: the client's screen, the console's words and the seat's waits. Each session's requests, `strace` log and screen are in `target/tmp/client-check/`. Read them after a pin move, to bring [Agent clients](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/docs/agents/clients.md) up to date.
 
