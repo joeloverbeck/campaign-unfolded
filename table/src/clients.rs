@@ -42,6 +42,7 @@ use crate::admission::Client;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use unfolded_tool_server::Record;
 
 /// What the launcher shows before the line to type into a client's window.
 pub const MARKER: &str = "Type this line into its window: ";
@@ -83,7 +84,7 @@ impl Start {
         let started = crate::bridge::Launch::read(file)
             .ok()
             .and_then(|launch| launch.folder)
-            .is_some_and(|folder| crate::boundary::started_path(&folder).exists());
+            .is_some_and(|folder| Record::of(&folder).started_path().exists());
         if started { Self::Resumed } else { Self::Fresh }
     }
 }

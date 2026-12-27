@@ -1,12 +1,12 @@
 //! The seat-bound MCP bridge: the tools one agent session uses to play one seat.
 //!
-//! The bridge speaks MCP's stdio transport to its client (newline-delimited JSON-RPC
-//! 2.0) and sends the table one request line per tool call through a [`Gateway`]. It
-//! holds the seat's credential, given when it is launched, and never a tool argument:
-//! no tool names a seat. It joins the table on its first tool call, through the shared
-//! seat registry, and presents the identity the registry gave on every later request,
-//! joining again when a restarted table no longer knows it. The running table is reached
-//! on its socket ([`Socket`]); the [`Launch`] file the table wrote names both.
+//! [`server`] gives `unfolded-tool-server` what is the table's: the seat's tools and
+//! instructions for its [`Role`], the request line that each call makes, and the words that
+//! the table's answer becomes. That package speaks MCP to the client, joins the table on the
+//! first tool call through the shared seat registry, holds a wait, leaves the seat when the
+//! client ends, and records what the session was sent. The seat's credential is given when
+//! the server is launched and is never a tool argument: no tool names a seat. The
+//! [`Launch`] file the table wrote names it and the running table's socket.
 //!
 //! **Roles.** In a prepared scene, a PC's session gets the tools to speak and to choose;
 //! the GM's gets the tools to narrate, to pose a decision and to narrate what follows it.
@@ -18,25 +18,17 @@
 //! A seat is offered only the tools its role and scene can use; the table, not the list
 //! of tools, decides what a seat may do.
 //!
-//! **Waiting.** `wait_for_event` is held on a thread of its own until the table answers,
-//! so the session's other calls go on. An MCP cancellation of the call ends the wait: the
-//! table sees its client hang up. At the end of the bridge's input the session leaves its
-//! seat, and the table ends the wait with it.
+//! **Waiting.** `wait_for_event` is the one tool whose call the table holds, so the
+//! session's other calls go on meanwhile.
 
 use crate::scene::{GM, Scene};
-use crate::table::{Entry, LATER, Table, View};
+use crate::table::{Entry, LATER, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use unfolded_agent_players::client::{self, Unanswered};
-
-/// The MCP revision answered when a client asks for one this bridge does not know.
-const LATEST: &str = "2025-11-25";
-const KNOWN: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+use std::sync::Mutex;
+use unfolded_agent_players::client::Unanswered;
+use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Server, Tool};
 
 const PC_INSTRUCTIONS: &str = "You play one PC at a tabletop RPG table. Call get_context to see \
      your PC, who hears you, what your PC knows and what needs your response, with whatever is \
@@ -244,64 +236,6 @@ impl Role {
     }
 }
 
-/// How the bridge reaches the table: one request line in, one answer line out.
-pub trait Gateway {
-    fn ask(&mut self, line: &str) -> Result<String, String>;
-
-    /// The running table's socket, on which a wait can be held. A table in this process
-    /// cannot hold one.
-    fn socket(&self) -> Option<PathBuf> {
-        None
-    }
-}
-
-/// The table in this process, which answers what it can at once.
-impl Gateway for Table {
-    fn ask(&mut self, line: &str) -> Result<String, String> {
-        let (answer, answered) = std::sync::mpsc::channel();
-        self.receive(line, answer);
-        answered
-            .try_recv()
-            .map_err(|_| "the table holds that request".to_owned())
-    }
-}
-
-/// The running table, reached on its socket. Each request is one connection, as
-/// `unfolded-agent-players`' client makes it.
-pub struct Socket(pub PathBuf);
-
-impl Gateway for Socket {
-    fn ask(&mut self, line: &str) -> Result<String, String> {
-        ask_socket(&self.0, line, &AtomicBool::new(false))
-    }
-
-    fn socket(&self) -> Option<PathBuf> {
-        Some(self.0.clone())
-    }
-}
-
-/// Ask the table on `socket`, until `stop` is set.
-fn ask_socket(socket: &Path, line: &str, stop: &AtomicBool) -> Result<String, String> {
-    let answer = client::request(socket, line, || {
-        if stop.load(Ordering::SeqCst) {
-            Err("the wait was cancelled")
-        } else {
-            Ok(())
-        }
-    })
-    .map_err(|unanswered| match unanswered {
-        Unanswered::NotListening(_) => "it is not running".to_owned(),
-        other => other.to_string(),
-    })?;
-    let mut line = Vec::new();
-    answer
-        .write_to(&mut line)
-        .map_err(|error| error.to_string())?;
-    String::from_utf8(line)
-        .map(|line| line.trim_end().to_owned())
-        .map_err(|_| "its answer was not text".to_owned())
-}
-
 /// What a seat's bridge is launched with: where the table listens, the credential of the
 /// seat's controller epoch, whom the seat plays and the client chosen for it. The table
 /// writes it, readable only by the owner, when it hands the seat over.
@@ -337,380 +271,147 @@ impl Launch {
     }
 }
 
-/// One seat's bridge.
-pub struct Bridge {
-    seat: Seat,
+/// The tool server of the seat that `launch` hands over, for one session, which `session`
+/// names if its client does.
+pub fn server(launch: Launch, session: Option<String>) -> Result<Server<Seat>, String> {
+    let folder = launch
+        .folder
+        .ok_or("the launch file names no folder for the seat's session")?;
+    Ok(Server {
+        offer: Offer {
+            name: "campaign-seat".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            instructions: instructions(launch.role).to_owned(),
+            tools: offered(launch.role),
+        },
+        protocol: Seat {
+            credential: launch.credential,
+            session,
+            role: launch.role,
+            shown: Mutex::new(None),
+        },
+        socket: launch.socket,
+        record: Record::of(&folder),
+    })
 }
 
-/// Leaves the seat of the bridge it came from, if its session holds one.
-pub struct Leaving(Seat);
-
-impl Leaving {
-    /// The session leaves its seat: the owner is told it ended, and the next session may
-    /// claim the seat.
-    pub fn leave(&self, gateway: &mut impl Gateway) {
-        self.0.leave(gateway);
-    }
-}
-
-/// Where the session stands with the table.
-enum Standing {
-    /// It joins with its next request.
-    Apart,
-    /// It has joined, and the shared seat registry knows it by this identity.
-    Joined(String),
-    /// It has left its seat, as its client ended, and does not join again.
-    Left,
-}
-
-/// What the bridge presents for its seat. Clones share where the session stands.
-#[derive(Clone)]
-struct Seat {
+/// How one session's tools speak to the table for its seat.
+pub struct Seat {
     credential: String,
     /// The client tool's own identifiers of its session, if it gives any.
     session: Option<String>,
     role: Role,
-    /// Locked while the session joins or leaves, so that neither overtakes the other.
-    standing: Arc<Mutex<Standing>>,
     /// How much of its seat's history the table has shown this session, as its last answer
     /// that said so told it: what the session tells a table that started again when it joins
     /// it again.
-    shown: Arc<Mutex<Option<u64>>>,
+    shown: Mutex<Option<u64>>,
 }
 
-impl Bridge {
-    pub fn new(credential: String, session: Option<String>) -> Self {
-        Self {
-            seat: Seat {
-                credential,
-                session,
-                role: Role::Pc,
-                standing: Arc::new(Mutex::new(Standing::Apart)),
-                shown: Arc::new(Mutex::new(None)),
-            },
-        }
+impl Protocol for Seat {
+    /// The request line that the call makes, but for the session's identity.
+    type Call = Value;
+
+    fn join(&self) -> String {
+        json!({"op": "join", "credential": self.credential, "session": self.session,
+               "shown": *self.shown.lock().expect("Not poisoned")})
+        .to_string()
     }
 
-    /// The bridge for a seat that plays `role`.
-    pub fn playing(mut self, role: Role) -> Self {
-        self.seat.role = role;
-        self
+    fn joined(&self, answer: &str) -> Result<String, String> {
+        let answer: Value = serde_json::from_str(answer).map_err(|_| UNREAD.to_owned())?;
+        answer["identity"]
+            .as_str()
+            .filter(|_| answer["status"] == "joined")
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                let reason = answer["reason"].as_str();
+                reason.unwrap_or("The table refused this seat.").to_owned()
+            })
     }
 
-    /// What leaves this session's seat from another thread, as when the client ends its
-    /// tool server with a signal rather than by closing its input.
-    pub fn leaving(&self) -> Leaving {
-        Leaving(self.seat.clone())
+    fn leave(&self, identity: &str) -> String {
+        json!({"op": "leave", "identity": identity}).to_string()
     }
 
-    /// Answer one JSON-RPC message: the answer's line, or `None` for a notification. A
-    /// wait is answered at once in this form, as far as the gateway can answer it.
-    pub fn handle(&mut self, message: &str, gateway: &mut impl Gateway) -> Option<String> {
-        let message = match serde_json::from_str::<Value>(message) {
-            Ok(message) => message,
-            Err(_) => return Some(error(&Value::Null, -32700, "Parse error").to_string()),
-        };
-        self.answer(&message, gateway)
-            .map(|answer| answer.to_string())
+    fn call(&self, tool: &str, arguments: &Value) -> Result<Value, String> {
+        request(self.role, tool, arguments)
     }
 
-    fn answer(&mut self, message: &Value, gateway: &mut impl Gateway) -> Option<Value> {
-        let id = message.get("id")?.clone();
-        let Some(method) = message["method"].as_str() else {
-            if message.get("result").is_some() || message.get("error").is_some() {
-                return None;
-            }
-            return Some(error(&id, -32600, "Invalid request"));
-        };
-        let params = &message["params"];
-        Some(match method {
-            "initialize" => {
-                let asked = params["protocolVersion"].as_str().unwrap_or(LATEST);
-                let version = KNOWN.into_iter().find(|known| *known == asked);
-                result(
-                    &id,
-                    json!({
-                        "protocolVersion": version.unwrap_or(LATEST),
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {
-                            "name": "campaign-seat",
-                            "version": env!("CARGO_PKG_VERSION"),
-                        },
-                        "instructions": instructions(self.seat.role),
-                    }),
-                )
-            }
-            "ping" => result(&id, json!({})),
-            "tools/list" => result(&id, json!({"tools": tools(self.seat.role)})),
-            "tools/call" => match self.call(params, gateway) {
-                Some(called) => result(&id, called),
-                None => error(
-                    &id,
-                    -32602,
-                    &format!("Unknown tool: {}", params["name"].as_str().unwrap_or("")),
-                ),
-            },
-            _ => error(&id, -32601, "Method not found"),
-        })
-    }
-
-    /// The result of calling a tool, or `None` when this seat has no such tool.
-    fn call(&mut self, params: &Value, gateway: &mut impl Gateway) -> Option<Value> {
-        let arguments = &params["arguments"];
-        let tool = params["name"].as_str()?;
-        let request = request(self.seat.role, tool, arguments)?;
-        let request = match request {
-            Ok(request) => request,
-            Err(missing) => return Some(tool_result(&missing, true)),
-        };
-        if tool == "wait_for_event" && gateway.socket().is_none() {
-            return Some(tool_result(
-                "Waiting needs the running table; this one cannot hold a wait.",
-                true,
-            ));
-        }
-        Some(match self.seat.ask(gateway, request) {
-            Ok(answer) => rendered(&answer),
-            Err(reason) => tool_result(&reason, true),
-        })
-    }
-}
-
-impl Seat {
-    /// Send `request` as this session, joining the table first if it has not. A table
-    /// that no longer knows the session, as after it restarted, is joined again with the
-    /// seat's credential and asked once more, with the same key.
-    fn ask(&self, gateway: &mut impl Gateway, mut request: Value) -> Result<Value, String> {
-        let identity = self.join(gateway)?;
+    fn request(&self, call: &Value, identity: &str) -> String {
+        let mut request = call.clone();
         request["identity"] = json!(identity);
-        let mut answer = ask(gateway, &request)?;
-        if answer["status"] == "unseated" {
-            self.unseated(&identity);
-            request["identity"] = json!(self.join(gateway)?);
-            answer = ask(gateway, &request)?;
-        }
+        request.to_string()
+    }
+
+    fn answer(&self, _: &Value, answer: &str) -> Answer {
+        let Ok(answer) = serde_json::from_str::<Value>(answer) else {
+            return Answer::Refused(UNREAD.to_owned());
+        };
         if let Some(shown) = answer["shown"].as_u64() {
             *self.shown.lock().expect("Not poisoned") = Some(shown);
         }
-        Ok(answer)
+        rendered(&answer)
     }
 
-    /// The table no longer knows the session as `identity`: it is to join again, unless it
-    /// has joined again since, or left.
-    fn unseated(&self, identity: &str) {
-        let mut standing = self.standing.lock().expect("Not poisoned");
-        if matches!(&*standing, Standing::Joined(joined) if joined == identity) {
-            *standing = Standing::Apart;
-        }
-    }
-
-    /// The session leaves its seat, if it holds one, and does not join again: a request
-    /// still on its way as its client ended must not take the seat back.
-    fn leave(&self, gateway: &mut impl Gateway) {
-        let mut standing = self.standing.lock().expect("Not poisoned");
-        if let Standing::Joined(identity) = std::mem::replace(&mut *standing, Standing::Left) {
-            let _ = gateway.ask(&json!({"op": "leave", "identity": identity}).to_string());
-        }
-    }
-
-    /// This session's identity, joining the table first if it has not.
-    fn join(&self, gateway: &mut impl Gateway) -> Result<String, String> {
-        let mut standing = self.standing.lock().expect("Not poisoned");
-        match &*standing {
-            Standing::Joined(identity) => return Ok(identity.clone()),
-            Standing::Left => return Err(crate::table::LEFT.to_owned()),
-            Standing::Apart => {}
-        }
-        let shown = *self.shown.lock().expect("Not poisoned");
-        let answer = ask(
-            gateway,
-            &json!({"op": "join", "credential": self.credential, "session": self.session,
-                    "shown": shown}),
-        )?;
-        let identity = answer["identity"]
-            .as_str()
-            .filter(|_| answer["status"] == "joined")
-            .ok_or_else(|| {
-                answer["reason"]
-                    .as_str()
-                    .unwrap_or("The table refused this seat.")
-                    .to_owned()
-            })?;
-        *standing = Standing::Joined(identity.to_owned());
-        Ok(identity.to_owned())
+    fn unanswered(&self, why: &Unanswered<Cancelled>) -> String {
+        let reason = match why {
+            Unanswered::NotListening(_) => "it is not running".to_owned(),
+            other => other.to_string(),
+        };
+        format!("The table cannot be reached: {reason}. {STOP}")
     }
 }
 
-/// A wait in progress: the session's held request on the table's socket.
-struct Held(Arc<AtomicBool>);
+/// What the session is told when an answer of the table's makes no sense.
+const UNREAD: &str = "The table's answer was not understood.";
 
-/// The table's socket, asked until a wait is cancelled.
-struct Until {
-    socket: PathBuf,
-    stop: Arc<AtomicBool>,
-}
-
-impl Gateway for Until {
-    fn ask(&mut self, line: &str) -> Result<String, String> {
-        ask_socket(&self.socket, line, &self.stop)
-    }
-
-    fn socket(&self) -> Option<PathBuf> {
-        Some(self.socket.clone())
-    }
-}
-
-/// Serve MCP's stdio transport: one JSON-RPC message per line in, one per line out. A
-/// wait is held on a thread of its own, so the session's other calls go on meanwhile.
-pub fn serve(
-    input: impl BufRead,
-    output: impl Write + Send,
-    bridge: &mut Bridge,
-    gateway: &mut impl Gateway,
-) -> io::Result<()> {
-    let output = Mutex::new(output);
-    let write = |answer: &Value| -> io::Result<()> {
-        let mut output = output.lock().expect("Not poisoned");
-        writeln!(output, "{answer}")?;
-        output.flush()
-    };
-    let held: Mutex<HashMap<String, Held>> = Mutex::new(HashMap::new());
-    std::thread::scope(|scope| {
-        let read = (|| -> io::Result<()> {
-            for line in input.lines() {
-                let line = line?;
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    write(&error(&Value::Null, -32700, "Parse error"))?;
-                    continue;
-                };
-                if message["method"] == "notifications/cancelled" {
-                    let cancelled = message["params"]["requestId"].to_string();
-                    if let Some(Held(stop)) = held.lock().expect("Not poisoned").remove(&cancelled)
-                    {
-                        stop.store(true, Ordering::SeqCst);
-                    }
-                    continue;
-                }
-                let waits = message["method"] == "tools/call"
-                    && message["params"]["name"] == "wait_for_event"
-                    && message.get("id").is_some();
-                let socket = gateway.socket();
-                if let (true, Some(socket)) = (waits, socket) {
-                    let id = message["id"].clone();
-                    let stop = Arc::new(AtomicBool::new(false));
-                    held.lock()
-                        .expect("Not poisoned")
-                        .insert(id.to_string(), Held(stop.clone()));
-                    let seat = bridge.seat.clone();
-                    let (held, write) = (&held, &write);
-                    scope.spawn(move || {
-                        let mut until = Until {
-                            socket,
-                            stop: stop.clone(),
-                        };
-                        let request = json!({"op": "wait"});
-                        let answer = match seat.ask(&mut until, request) {
-                            Ok(answer) => rendered(&answer),
-                            Err(reason) => tool_result(&reason, true),
-                        };
-                        // Nobody is answered once the request is cancelled or the client
-                        // has closed the input: either takes the wait from those held.
-                        let awaited = held.lock().expect("Not poisoned").remove(&id.to_string());
-                        if awaited.is_some() {
-                            let _ = write(&result(&id, answer));
-                        }
-                    });
-                    continue;
-                }
-                if let Some(answer) = bridge.answer(&message, gateway) {
-                    write(&answer)?;
-                }
-            }
-            Ok(())
-        })();
-        // The client has gone: nobody reads what a held wait would tell, and the seat is
-        // free for the session that plays it next. The session leaves before it lets go of
-        // its waits, so that the table hears that the client ended, and not first that one
-        // still open stopped waiting.
-        let waits = std::mem::take(&mut *held.lock().expect("Not poisoned"));
-        bridge.seat.leave(gateway);
-        for Held(stop) in waits.into_values() {
-            stop.store(true, Ordering::SeqCst);
-        }
-        read
-    })
-}
-
-fn ask(gateway: &mut impl Gateway, request: &Value) -> Result<Value, String> {
-    let line = gateway
-        .ask(&request.to_string())
-        .map_err(|reason| format!("The table cannot be reached: {reason}. {STOP}"))?;
-    serde_json::from_str(&line).map_err(|_| "The table's answer was not understood.".to_owned())
-}
-
-/// The table's answer, as the tool's result.
-fn rendered(answer: &Value) -> Value {
+/// What the table's answer tells the session.
+fn rendered(answer: &Value) -> Answer {
+    let words = |name: &str, otherwise: &str| answer[name].as_str().unwrap_or(otherwise).to_owned();
     let view = || serde_json::from_value::<View>(answer["view"].clone()).ok();
+    let no_view = || Answer::Refused("The table's answer was not a view.".to_owned());
     match answer["status"].as_str() {
         Some("context" | "ended") => match view() {
-            Some(view) => tool_result(&crate::render::view(&view), false),
-            None => tool_result("The table's answer was not a view.", true),
+            Some(view) => Answer::Told(crate::render::view(&view)),
+            None => no_view(),
         },
         Some("woken") => {
             let new = serde_json::from_value::<Vec<Entry>>(answer["new"].clone());
             match (view(), new) {
-                (Some(view), Ok(new)) => tool_result(&crate::render::news(&new, &view), false),
-                _ => tool_result("The table's answer was not a view.", true),
+                (Some(view), Ok(new)) => Answer::Told(crate::render::news(&new, &view)),
+                _ => no_view(),
             }
         }
         Some("yours") => match view() {
-            Some(view) => tool_result(
-                &format!(
-                    "The table is waiting for your response.\n\n{}",
-                    crate::render::status(&view)
-                ),
-                false,
-            ),
-            None => tool_result("The table's answer was not a view.", true),
+            Some(view) => Answer::Told(format!(
+                "The table is waiting for your response.\n\n{}",
+                crate::render::status(&view)
+            )),
+            None => no_view(),
         },
-        Some("replaced") => tool_result(answer["reason"].as_str().unwrap_or(""), false),
-        Some("closed") => tool_result(
-            &format!("{} {STOP}", answer["reason"].as_str().unwrap_or("")),
-            false,
-        ),
+        Some("replaced") => Answer::Told(words("reason", "")),
+        Some("closed") => Answer::Told(format!("{} {STOP}", words("reason", ""))),
         Some("accepted") if answer.get("new").is_some() => {
-            let text = answer["text"].as_str().unwrap_or("");
+            let text = words("text", "");
             match serde_json::from_value::<Vec<Entry>>(answer["new"].clone()) {
-                Ok(new) if new.is_empty() => tool_result(text, false),
-                Ok(new) => tool_result(
-                    &format!("{text}\n\n{}", crate::render::news_before(&new)),
-                    false,
-                ),
-                Err(_) => tool_result("The table's answer was not understood.", true),
+                Ok(new) if new.is_empty() => Answer::Told(text),
+                Ok(new) => Answer::Told(format!("{text}\n\n{}", crate::render::news_before(&new))),
+                Err(_) => Answer::Refused(UNREAD.to_owned()),
             }
         }
-        Some("accepted" | "dossier") => tool_result(answer["text"].as_str().unwrap_or(""), false),
-        Some(LATER) => tool_result(
-            &format!(
-                "{} {MEANWHILE}",
-                answer["reason"].as_str().unwrap_or("Not said yet.")
-            ),
-            false,
-        ),
-        _ => tool_result(answer["reason"].as_str().unwrap_or("Refused."), true),
+        Some("accepted" | "dossier") => Answer::Told(words("text", "")),
+        Some(LATER) => Answer::Told(format!("{} {MEANWHILE}", words("reason", "Not said yet."))),
+        Some("unseated") => Answer::Unseated(words("reason", "Refused.")),
+        _ => Answer::Refused(words("reason", "Refused.")),
     }
 }
 
-/// The table request a tool call makes, `None` for a tool this role does not have, or
-/// what the call is missing.
+/// The table request a tool call makes, or what the call is missing.
 ///
 /// A mutating call's key is the call itself at the revision it names, so the same call
 /// again, from a retrying client, after a lost answer or from a restarted bridge, is the
 /// same request: the table answers it with what it recorded first.
-fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, String>> {
+fn request(role: Role, tool: &str, arguments: &Value) -> Result<Value, String> {
     let decision = || {
         arguments["decision"].as_u64().ok_or(format!(
             "{tool} needs the decision number get_context shows."
@@ -763,7 +464,7 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
         })
     };
     let optional = |name: &str| arguments[name].as_str().map(str::to_owned);
-    Some(match (role, tool) {
+    match (role, tool) {
         (_, "get_context") => Ok(json!({"op": "context"})),
         (_, "wait_for_event") => Ok(json!({"op": "wait"})),
         (Role::FreePc, "say") => beat().and_then(|beat| {
@@ -905,8 +606,9 @@ fn request(role: Role, tool: &str, arguments: &Value) -> Option<Result<Value, St
                 })
             })
         }),
-        _ => return None,
-    })
+        // Its server asks for no tool that the role is not offered.
+        _ => Err(format!("This seat has no tool {tool}.")),
+    }
 }
 
 /// What a seat that plays `role` is told it does at the table.
@@ -927,8 +629,18 @@ pub(crate) fn stock(role: Role) -> Vec<String> {
         STOP.to_owned(),
         MEANWHILE.to_owned(),
     ];
-    crate::boundary::strings(&tools(role), &mut stock);
+    strings(&tools(role), &mut stock);
     stock
+}
+
+/// Every string in `value`.
+fn strings(value: &Value, into: &mut Vec<String>) {
+    match value {
+        Value::String(text) => into.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
+        Value::Object(fields) => fields.values().for_each(|field| strings(field, into)),
+        _ => {}
+    }
 }
 
 /// The names of the tools a seat that plays `role` has.
@@ -938,6 +650,22 @@ pub fn tool_names(role: Role) -> Vec<String> {
         .expect("A list")
         .iter()
         .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The seat's tools as its server offers them.
+fn offered(role: Role) -> Vec<Tool> {
+    let tools = tools(role);
+    let tools = tools.as_array().expect("A list");
+    let text = |value: &Value| value.as_str().expect("A tool's words").to_owned();
+    tools
+        .iter()
+        .map(|tool| Tool {
+            name: text(&tool["name"]),
+            description: text(&tool["description"]),
+            arguments: tool["inputSchema"].clone(),
+            held: tool["name"] == "wait_for_event",
+        })
         .collect()
 }
 
@@ -1402,16 +1130,4 @@ fn free_tools(role: Role, get_context: Value) -> Value {
             wait,
         ]),
     }
-}
-
-fn tool_result(text: &str, is_error: bool) -> Value {
-    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
-}
-
-fn result(id: &Value, result: Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-fn error(id: &Value, code: i64, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }

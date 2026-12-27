@@ -1,6 +1,6 @@
 # Why a Codex seat's profile is as it is
 
-What was read in Codex's source, or measured on the real client, for the settings that keep a Codex seat to its own tools, its own conversation and its own folder. Each finding names the version it was read at. What a seat shows because of them is in [what each client does at a seat](../what-clients-do-at-a-seat.md#what-a-codex-seat-can-use-and-reach), and the profile itself in [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/1b5e923fa74587fdffceccd0297510ca7f36f001/client-launch/src/profile.rs), which came from this table.
+What was read in Codex's source, or measured on the real client, for the settings that keep a Codex seat to its own tools, its own conversation and its own folder. Each finding names the version it was read at. What a seat shows because of them is in [what each client does at a seat](../what-clients-do-at-a-seat.md#what-a-codex-seat-can-use-and-reach), and the profile itself in [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/8a046fc1ce07e153c255f46fcc329cfd6993acfa/client-launch/src/profile.rs), which came from this table.
 
 ## Tools called directly, read at 0.177.3
 

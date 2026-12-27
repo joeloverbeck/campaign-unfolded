@@ -1,8 +1,9 @@
-//! A seat session's boundary, for the owner to check: the private record a seat's tool
-//! server keeps of everything its session asked and was told, the record of how the
-//! launcher started that session, and the owner's report on both.
+//! A seat session's boundary, for the owner to check: a report on the private [`Record`] of
+//! everything the seat's sessions asked and were told, and of how the launcher started the
+//! last of them.
 //!
-//! The records lie beside the seat's session folder, not in it, and no tool reads them.
+//! `unfolded-tool-server` keeps the record as it serves the seat, beside the seat's session
+//! folder and not in it, and no tool reads it. What a leak is, is the table's to say.
 //! The report compares what reached the session with the scene's own audiences: each fact
 //! the scene gives one seat may reach that seat alone. At a private rehearsal it also
 //! looks for each passage of eight words or more of another PC's dossier and of the
@@ -13,17 +14,13 @@
 //! could reach beyond its tools only the live client can show; the report names what the live
 //! check must ask it to try.
 
-use crate::Clock;
-use crate::admission::Session;
 use crate::bridge::Launch;
 use crate::scene::{FREE_PLAY, GM, ORIGINAL, Scene, Secret};
 use crate::store::Event;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use unfolded_tool_server::{Kept, Record};
 
 /// Words in what a seat was told that could name who or what controls a seat.
 const CONTROL_WORDS: [&str; 9] = [
@@ -48,109 +45,7 @@ pub(crate) const IDENTIFYING_WORDS: usize = 8;
 
 /// The record of the conversations of the sessions that play from `folder`.
 pub fn record_path(folder: &Path) -> PathBuf {
-    folder.with_extension("jsonl")
-}
-
-/// The record of how the launcher last started a session in `folder`.
-pub fn started_path(folder: &Path) -> PathBuf {
-    folder.with_extension("started.json")
-}
-
-/// One direction of a session's conversation with its tool server, recorded line by line
-/// as it passes.
-pub struct Recorded<T> {
-    inner: T,
-    record: Arc<Mutex<File>>,
-    side: &'static str,
-    line: Vec<u8>,
-}
-
-impl<T> Recorded<T> {
-    fn take(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            if *byte != b'\n' {
-                self.line.push(*byte);
-                continue;
-            }
-            let text = String::from_utf8_lossy(&self.line).into_owned();
-            self.line.clear();
-            if text.trim().is_empty() {
-                continue;
-            }
-            let message = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
-            let mut record = self.record.lock().expect("Not poisoned");
-            // A record that cannot be written loses that line; play goes on.
-            let _ = writeln!(record, "{}", json!({ self.side: message }));
-        }
-    }
-}
-
-impl<R: Read> Read for Recorded<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.inner.read(buf)?;
-        self.take(&buf[..read]);
-        Ok(read)
-    }
-}
-
-impl<W: Write> Write for Recorded<W> {
-    /// Records `buf` before it goes out, so a session can be told nothing its record
-    /// lacks, even when its server is stopped at once.
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.take(buf);
-        self.inner.write_all(buf)?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-/// Record a new session's conversation over `input` and `output` in the record for
-/// `folder`, readable only by the owner.
-pub fn recording<R: Read, W: Write>(
-    folder: &Path,
-    clock: &Clock,
-    input: R,
-    output: W,
-) -> Result<(Recorded<R>, Recorded<W>), String> {
-    let path = record_path(folder);
-    if let Some(seats) = path.parent() {
-        crate::private::folder(seats)?;
-    }
-    let mut file = crate::private::append(&path)?;
-    writeln!(file, "{}", json!({"session": clock.unix_seconds()}))
-        .map_err(|error| format!("cannot record to {}: {error}", path.display()))?;
-    let record = Arc::new(Mutex::new(file));
-    Ok((
-        Recorded {
-            inner: input,
-            record: record.clone(),
-            side: "received",
-            line: Vec::new(),
-        },
-        Recorded {
-            inner: output,
-            record,
-            side: "sent",
-            line: Vec::new(),
-        },
-    ))
-}
-
-/// Record how the launcher starts `session` from `folder`: the program, its arguments and
-/// the names of the variables it inherits.
-pub fn started(folder: &Path, session: &Session, clock: &Clock) -> Result<(), String> {
-    let path = started_path(folder);
-    let record = json!({
-        "at": clock.unix_seconds(),
-        "program": session.program,
-        "args": session.args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>(),
-        "env": session.env.iter().map(|(name, _)| name.to_string_lossy()).collect::<Vec<_>>(),
-        "folder": session.folder,
-    });
-    crate::private::write(&path, &format!("{record}\n"))
+    Record::of(folder).path()
 }
 
 /// The owner's report on one seat's session, and why it fails, if it does: no record of
@@ -297,30 +192,23 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         "{name}'s seat, controller epoch {epoch}{client}. Only you see this report.\n\nWhat it could reach:\n"
     );
 
-    match std::fs::read_to_string(started_path(&folder))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    {
-        Some(started) => {
-            let words = |key: &str| -> Vec<String> {
-                started[key]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|word| word.as_str().map(crate::admission::shell_word))
-                    .collect()
+    let record = Record::of(&folder);
+    match record.started() {
+        Ok(Some(started)) => {
+            let words = |words: &[String]| -> Vec<String> {
+                words.iter().map(crate::admission::shell_word).collect()
             };
             out.push_str(&format!(
                 "  Its session was started as: {} {}\n",
-                crate::admission::shell_word(started["program"].as_str().unwrap_or("")),
-                words("args").join(" ")
+                crate::admission::shell_word(&started.program),
+                words(&started.args).join(" ")
             ));
             out.push_str(&format!(
                 "  It inherited only these environment variables: {}\n",
-                words("env").join(", ")
+                words(&started.env).join(", ")
             ));
         }
-        None => out.push_str("  No session was started for it with campaign-seat --launch.\n"),
+        _ => out.push_str("  No session was started for it with campaign-seat --launch.\n"),
     }
     if launch.client == Some(crate::admission::Client::Codex) {
         let home = crate::admission::Host::this(file.parent().unwrap_or(Path::new(".")))
@@ -351,22 +239,20 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
         ),
     });
 
-    let record = std::fs::read_to_string(&naming.record);
-    // Each message with its line in the record; none when there is no record to read.
-    let lines: Vec<(usize, Value)> = record
+    // Nothing, when there is no record to read.
+    let entries = record.read().unwrap_or_default();
+    let sessions = entries
         .iter()
-        .flat_map(|record| record.lines().enumerate())
-        .filter_map(|(at, line)| Some((at + 1, serde_json::from_str(line).ok()?)))
-        .collect();
-    let sessions = lines
-        .iter()
-        .filter(|(_, line)| line.get("session").is_some())
+        .filter(|entry| matches!(entry.kept, Kept::Session { .. }))
         .count();
-    let sent: Vec<(usize, &Value)> = lines
+    let sent: Vec<&Value> = entries
         .iter()
-        .filter_map(|(at, line)| Some((*at, line.get("sent")?)))
+        .filter_map(|entry| match &entry.kept {
+            Kept::Told(message) => Some(message),
+            _ => None,
+        })
         .collect();
-    let tools = sent.iter().rev().find_map(|(_, message)| {
+    let tools = sent.iter().rev().find_map(|message| {
         message["result"]["tools"].as_array().map(|tools| {
             tools
                 .iter()
@@ -382,7 +268,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     if let Some(instructions) = sent
         .iter()
         .rev()
-        .find_map(|(_, message)| message["result"]["instructions"].as_str())
+        .find_map(|message| message["result"]["instructions"].as_str())
     {
         out.push_str(&format!(
             "  Its tool server's instructions: {instructions}\n"
@@ -440,18 +326,19 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
 
     // Every string the seat was told, with its line in the record.
     let mut texts: Vec<(usize, String)> = Vec::new();
-    for (at, message) in &sent {
-        let mut found = Vec::new();
-        strings(message, &mut found);
-        texts.extend(found.into_iter().map(|text| (*at, text)));
+    for entry in &entries {
+        if matches!(entry.kept, Kept::Told(_)) {
+            let told = entry.kept.texts().into_iter();
+            texts.extend(told.map(|text| (entry.line, text.to_owned())));
+        }
     }
     let calls = sent
         .iter()
-        .filter(|(_, message)| message["result"]["content"].is_array())
+        .filter(|message| message["result"]["content"].is_array())
         .count();
     let refused = sent
         .iter()
-        .filter(|(_, message)| message["result"]["isError"] == true)
+        .filter(|message| message["result"]["isError"] == true)
         .count();
     out.push_str(&format!(
         "\nWhat reached it, over {}: {}, {refused} of them errors.\n",
@@ -868,14 +755,4 @@ fn audience<'a>(
         }
     }
     audience
-}
-
-/// Every string in `value`.
-pub(crate) fn strings(value: &Value, into: &mut Vec<String>) {
-    match value {
-        Value::String(text) => into.push(text.clone()),
-        Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
-        Value::Object(fields) => fields.values().for_each(|field| strings(field, into)),
-        _ => {}
-    }
 }

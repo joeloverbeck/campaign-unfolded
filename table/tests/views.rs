@@ -2,9 +2,12 @@
 //! do there is what a session holding the same seat is told and may do; who controls a
 //! seat, and with which client, is the owner's alone to see.
 
+mod scripted;
+
 use campaign_table::admission::{Client, OPENING, role_instructions};
-use campaign_table::bridge::{Bridge, Role};
+use campaign_table::bridge::Role;
 use campaign_table::{Console, Table};
+use scripted::Line;
 use serde_json::{Value, json};
 
 /// Words that would tell a seat who or what controls it.
@@ -28,7 +31,7 @@ const CONTROL_WORDS: [&str; 15] = [
 
 /// A scripted MCP client holding one seat's bridge, keeping everything it was told.
 struct Scripted {
-    bridge: Bridge,
+    line: Line,
     next: u64,
     told: Vec<String>,
 }
@@ -36,7 +39,7 @@ struct Scripted {
 impl Scripted {
     fn new(credential: String, role: Role, table: &mut Table) -> Self {
         let mut scripted = Self {
-            bridge: Bridge::new(credential, None).playing(role),
+            line: Line::new(credential, role),
             next: 0,
             told: Vec::new(),
         };
@@ -53,10 +56,8 @@ impl Scripted {
         self.next += 1;
         let message =
             json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
-        let answer = self
-            .bridge
-            .handle(&message.to_string(), table)
-            .expect("An answer");
+        self.line.send(&message.to_string());
+        let answer = self.line.answer(table);
         self.told.push(answer.clone());
         serde_json::from_str(&answer).unwrap()
     }

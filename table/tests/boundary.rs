@@ -463,6 +463,56 @@ fn an_inspection_with_no_record_of_the_seats_sessions_to_read_fails() {
     );
 }
 
+/// What the table's own seat server and launcher kept of a session at `1842ca1`, before
+/// `unfolded-tool-server` kept it, the variables in the order they were given.
+const KEPT_BEFORE: [(&str, &str); 2] = [
+    (
+        "jsonl",
+        r#"{"session":1766779200}
+{"received":{"id":1,"jsonrpc":"2.0","method":"tools/list"}}
+{"sent":{"id":1,"jsonrpc":"2.0","result":{"tools":[{"description":"See your seat.","inputSchema":{"type":"object"},"name":"get_context"}]}}}
+{"received":{"id":2,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{},"name":"get_context"}}}
+{"sent":{"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"The GM knows:\n  - GM_KNOWS\n","type":"text"}],"isError":false}}}
+"#,
+    ),
+    (
+        "started.json",
+        r#"{"args":["--model","opus"],"at":1766779199,"env":["PATH","HOME"],"folder":"/seats/ilse-1","program":"/opt/claude"}
+"#,
+    ),
+];
+
+#[test]
+fn a_record_kept_before_the_shared_tool_server_is_still_inspected() {
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = Owner::launch(data.path(), &["--seat", "maren", "--hand-over", "ilse"]);
+    let ilse_file = owner.seat_file("Ilse Varrow");
+    owner.sees("You are playing Maren Esk.");
+    owner.leaves();
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ilse_file).unwrap()).unwrap();
+    let folder = PathBuf::from(launch["folder"].as_str().unwrap());
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    for (ending, kept) in KEPT_BEFORE {
+        let kept = kept.replace("GM_KNOWS", GM_KNOWS);
+        std::fs::write(folder.with_extension(ending), kept).unwrap();
+    }
+
+    let (passed, report) = inspect(&ilse_file);
+
+    assert!(!passed, "{report}");
+    for line in [
+        "  Its session was started as: /opt/claude --model opus\n",
+        "  It inherited only these environment variables: PATH, HOME\n",
+        "  Its tool server offered: get_context\n",
+        "What reached it, over 1 session: 1 tool result, 0 of them errors.\n",
+        "  ! The GM's own fact was found word for word in what it was told, though nobody who \
+         knew it told it to this seat.\n",
+    ] {
+        assert!(report.contains(line), "{line:?} in {report}");
+    }
+}
+
 #[test]
 fn a_seat_of_the_public_scene_of_free_play_is_inspected_by_that_scene() {
     let data = tempfile::tempdir().unwrap();

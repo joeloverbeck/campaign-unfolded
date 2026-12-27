@@ -93,7 +93,7 @@ Start its Claude Code session in a terminal of its own:
   /path/to/checkout/target/debug/campaign-seat --launch /home/you/.local/share/campaign-unfolded/original-scene.garrow.1.seat
 ```
 
-This launcher is the only way a client's session reaches the seat. Its checks, homes, launch profiles and sessions are [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/1b5e923fa74587fdffceccd0297510ca7f36f001/client-launch/src/lib.rs)'s, which other Unfolded games can share; the table gives it [what is its own](docs/agents/clients.md) and words what it finds. It checks the client, writes the session's profile, records that it admitted the session, and gives the seat server, through the profile, the admission it checks before serving.
+This launcher is the only way a client's session reaches the seat. Its checks, homes, launch profiles and sessions are [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/8a046fc1ce07e153c255f46fcc329cfd6993acfa/client-launch/src/lib.rs)'s, which other Unfolded games can share; the table gives it [what is its own](docs/agents/clients.md) and words what it finds. It checks the client, writes the session's profile, records that it admitted the session, and gives the seat server, through the profile, the admission it checks before serving.
 
 Each seat gets a fresh session whose only tools are its seat's, started from a folder of its own for that hand-over. Each client plays from a home of its own beside the table, not your `~/.claude` or `~/.codex`, so no session reads your instructions, memories, hooks, plugins or other tool servers. Each session's own folder is also its `HOME`, with its XDG folders inside, so neither the client nor what it runs reads your shell startup file, Git or GitHub sign-in, or anything else in your home. The launcher's checks run the client from a home beside its own, `clients/claude-home` or `clients/codex-home`. The session inherits only a short list of your environment variables: no API key, token, gateway or provider switch reaches it. Neither [its runtime folder nor its session bus](docs/what-clients-do-at-a-seat.md#your-desktop-your-runtime-folder-and-other-sessions) is yours.
 
@@ -145,7 +145,7 @@ Know two more things before you play:
 
 ### Check what a seat's session saw and could reach
 
-Each seat's MCP server keeps a private record of its sessions' conversations beside the seat's session folder, not in it. The launcher records how it started each session there too. For your eyes only, inspect a seat with the same launch file:
+Each seat's tool server is [`unfolded-tool-server`](https://github.com/joeloverbeck/unfolded-tabletop/blob/8a046fc1ce07e153c255f46fcc329cfd6993acfa/tool-server/src/lib.rs), given [the table's tools and words](docs/agents/clients.md). It keeps a private record of its sessions' conversations beside the seat's session folder, not in it, and records each text before the session gets it. A session whose record can't be written, as on a full disk, ends. The launcher records how it started each session there too. For your eyes only, inspect a seat with the same launch file:
 
 ```sh
 target/debug/campaign-seat --inspect /home/you/.local/share/campaign-unfolded/original-scene.garrow.1.seat
