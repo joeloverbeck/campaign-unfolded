@@ -63,6 +63,7 @@ pc environment:
   ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
   ENABLE_CLAUDEAI_MCP_SERVERS=false
   DISABLE_AUTOUPDATER=1
   CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -135,6 +136,7 @@ gm environment:
   ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
   ENABLE_CLAUDEAI_MCP_SERVERS=false
   DISABLE_AUTOUPDATER=1
   CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -207,6 +209,7 @@ free-pc environment:
   ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
   ENABLE_CLAUDEAI_MCP_SERVERS=false
   DISABLE_AUTOUPDATER=1
   CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -279,6 +282,7 @@ free-gm environment:
   ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
   ENABLE_CLAUDEAI_MCP_SERVERS=false
   DISABLE_AUTOUPDATER=1
   CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -317,6 +321,13 @@ file clients/claude/settings.json 600
 }
 folder table.seats 700
 folder table.seats/free-gm-1 700
+folder table.seats/free-gm-1/.git 700
+file table.seats/free-gm-1/.git/HEAD 600
+ref: refs/heads/main
+
+folder table.seats/free-gm-1/.git/objects 700
+folder table.seats/free-gm-1/.git/refs 700
+folder table.seats/free-gm-1/.git/refs/heads 700
 file table.seats/free-gm-1/mcp.json 600
 {
   "mcpServers": {
@@ -362,6 +373,13 @@ When every attempt is resolved or withdrawn, open the next beat. When nothing ne
 Use only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.
 
 folder table.seats/free-pc-1 700
+folder table.seats/free-pc-1/.git 700
+file table.seats/free-pc-1/.git/HEAD 600
+ref: refs/heads/main
+
+folder table.seats/free-pc-1/.git/objects 700
+folder table.seats/free-pc-1/.git/refs 700
+folder table.seats/free-pc-1/.git/refs/heads 700
 file table.seats/free-pc-1/mcp.json 600
 {
   "mcpServers": {
@@ -399,6 +417,13 @@ When nothing needs you, call `wait_for_event`: it returns when the next beat ope
 Use only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.
 
 folder table.seats/gm-1 700
+folder table.seats/gm-1/.git 700
+file table.seats/gm-1/.git/HEAD 600
+ref: refs/heads/main
+
+folder table.seats/gm-1/.git/objects 700
+folder table.seats/gm-1/.git/refs 700
+folder table.seats/gm-1/.git/refs/heads 700
 file table.seats/gm-1/mcp.json 600
 {
   "mcpServers": {
@@ -422,6 +447,13 @@ You are the GM at a tabletop RPG table. Call get_context to see the scene, your 
 Use only the campaign-seat tools; you have no others. Stay in your part. The table tells you when something needs you, so wait for it rather than asking.
 
 folder table.seats/pc-1 700
+folder table.seats/pc-1/.git 700
+file table.seats/pc-1/.git/HEAD 600
+ref: refs/heads/main
+
+folder table.seats/pc-1/.git/objects 700
+folder table.seats/pc-1/.git/refs 700
+folder table.seats/pc-1/.git/refs/heads 700
 file table.seats/pc-1/mcp.json 600
 {
   "mcpServers": {

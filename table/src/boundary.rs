@@ -2,8 +2,10 @@
 //! everything the seat's sessions asked and were told, and of how the launcher started the
 //! last of them.
 //!
-//! `unfolded-tool-server` keeps the record as it serves the seat, beside the seat's session
-//! folder and not in it, and no tool reads it. What a leak is, is the table's to say.
+//! `unfolded-tool-server` keeps the record of what was asked and told as it serves the seat,
+//! and `unfolded-client-launch` records how the last session was started, both beside the
+//! seat's session folder and not in it; no tool reads either. What a leak is, is the table's
+//! to say.
 //! The report compares what reached the session with the scene's own audiences: each fact
 //! the scene gives one seat may reach that seat alone. At a private rehearsal it also
 //! looks for each passage of eight words or more of another PC's dossier and of the
@@ -193,7 +195,7 @@ pub fn inspect(file: &Path) -> Result<Inspection, String> {
     );
 
     let record = Record::of(&folder);
-    match record.started() {
+    match unfolded_client_launch::started(&folder) {
         Ok(Some(started)) => {
             let words = |words: &[String]| -> Vec<String> {
                 words.iter().map(crate::admission::shell_word).collect()

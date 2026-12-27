@@ -4,10 +4,11 @@
 use campaign_table::admission::{self, Host, Seat};
 use campaign_table::boundary;
 use campaign_table::bridge::{self, Launch};
+use campaign_table::clients::MARKER;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use unfolded_client_launch::RunError;
-use unfolded_tool_server::Record;
+use unfolded_tool_server::Unserved;
 
 const USAGE: &str = "usage: campaign-seat --launch FILE
        campaign-seat --resume FILE
@@ -85,9 +86,15 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
         .map_err(|error| format!("cannot find {}: {error}", file.display()))?;
     let program =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
-    admission::may_serve(&launch, &file, &program)?;
+    admission::may_serve_stand_in(&launch)?;
+    let (seat, client) = (launch.seat.clone(), launch.client);
     let server = bridge::server(launch, unfolded_agent_players::client::session())?;
-    server.run().map_err(|unserved| unserved.to_string())
+    server.run().map_err(|unserved| match (unserved, client) {
+        (Unserved::NotAdmitted, Some(client)) => {
+            admission::not_admitted(&seat, client, &file, &program)
+        }
+        (unserved, _) => unserved.to_string(),
+    })
 }
 
 /// Check the seat's client and run its session in this terminal until it ends: a fresh
@@ -134,20 +141,14 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             refused.report()
         ),
     })?;
-    let record = Record::of(folder);
-    record
-        .starting(&session.command(), host.clock.wall())
-        .map_err(|error| format!("cannot write {}: {error}", record.started_path().display()))?;
     if let Some(words) = session.typed {
-        eprintln!(
-            "{} starts idle. Type this line into its window: {words}",
-            client.title()
-        );
+        eprintln!("{} starts idle. {MARKER}{words}", client.title());
     }
     if let Some(closing) = admission::closing(client) {
         eprintln!("{closing}");
     }
     let status = session.run().map_err(|error| match error {
+        RunError::Record { path, error } => format!("cannot write {}: {error}", path.display()),
         RunError::Start(error) => format!("cannot start {}: {error}", client.title()),
         RunError::Lost(error) => format!("lost {}: {error}", client.title()),
     })?;

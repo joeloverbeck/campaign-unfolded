@@ -807,7 +807,10 @@ fn each_launch_profile_gives_its_session_only_its_seats_tools_and_none_of_the_sc
             ] {
                 assert!(started.contains(wanted), "{wanted:?} in {started}");
             }
-            assert!(report.contains("holds: mcp.json, role.md"), "{report}");
+            assert!(
+                report.contains("holds: .git, mcp.json, role.md"),
+                "{report}"
+            );
         } else {
             assert!(
                 started.contains(&format!("--profile campaign-{store}-{who}-1")),

@@ -44,7 +44,9 @@ pub fn start_of(file: &Path) -> Start {
     crate::bridge::Launch::read(file)
         .ok()
         .and_then(|launch| launch.folder)
-        .map_or(Start::Fresh, |folder| shared::start_of(&folder))
+        .map_or(Start::Fresh, |folder| {
+            unfolded_client_launch::start_of(&folder)
+        })
 }
 
 /// The terminals of one table's clients.
