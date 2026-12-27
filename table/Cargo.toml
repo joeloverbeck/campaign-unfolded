@@ -14,31 +14,36 @@ libc = "0.2"
 rusqlite = { version = "0.40", features = ["backup", "bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The digest of the party archive a private rehearsal was prepared from, and the one of a
-# store's path that names its table's tmux server.
+# The digest of the party archive a private rehearsal was prepared from.
 sha2 = "0.10"
 # A private rehearsal reads the owner's party archive in place, as `party-readback` does:
 # the archive's layout, and its dossiers' sections.
 pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
-unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
+unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
 # Starts the seats' clients: the checks before play, their homes, launch profiles and
 # sessions. The table gives it its values and words (`src/admission.rs`).
-unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
+unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
+# Holds the seats' clients in terminals of the table's own. The table gives it its launcher,
+# folders and words (`src/clients.rs`).
+unfolded-client-terminals = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
 # The stand-in check's dice: a fresh seed from the operating system, and the generator.
-unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
+unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
 # Serves a seat's tools to its client's session and records what it asked and was told. The
 # table gives it the tools, their requests and every word (`src/bridge.rs`).
-unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
+unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
 
 [dev-dependencies]
 tempfile = "3"
+# Checks the installed clients against a fake model. The check gives it the table and its
+# judgement (`tests/client_check.rs`).
+unfolded-client-check = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
 # Every manifest's unfolded-tabletop packages and its `wgpu-hal` patch at one full commit, and
 # the lockfile's one Bevy and one wgpu.
-unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "8a046fc1ce07e153c255f46fcc329cfd6993acfa" }
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "b74752cdd43c7fb92c005fb645b303f096f00d44" }
 
-# The live check of the Codex seat's profile: opt-in, and its own stand-in seat server.
+# The check of the installed clients against a fake model: opt-in, and named by client.
 [[test]]
-name = "codex_live"
+name = "client_check"
 harness = false

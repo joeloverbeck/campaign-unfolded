@@ -275,7 +275,7 @@ Each handed-over seat must have its line ending in `read` within a minute or so 
 - **offer of credits or extra usage**: see [what stops the run](#what-stops-the-run).
 - **CANNOT BE READ**, or a seat **no longer** read while the owner plays: its window has closed. The panel shows the seat as empty, and the owner can bring it back.
 
-Most phrases for a sign-in, a limit and an offer are those the clients showed [against stand-in models](../what-clients-do-at-a-seat.md#what-each-client-showed). The others, and every one for an update, were only read in the programs of Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-27. No live run has reached a limit or lost a sign-in, so a prompt worded otherwise goes unseen. End the loop once the clients are closed.
+Most phrases for a sign-in, a limit and an offer are those the clients showed [against stand-in models](https://github.com/joeloverbeck/unfolded-tabletop/blob/b74752cdd43c7fb92c005fb645b303f096f00d44/docs/agents/clients.md#at-a-usage-limit-or-a-refused-sign-in). The others, and every one for an update, were only read in the programs of Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-27. A provider may word them otherwise, and such a prompt goes unseen. End the loop once the clients are closed.
 
 ## After the run
 
@@ -356,10 +356,10 @@ find "$data/clients/codex/seats" -path "*/$table.*/sessions/*" -name 'rollout-*.
 
 Every handed-over seat must have a line with replies. During the run, set `since` first, on a line of its own, to the UTC time of the owner's last start, such as `since=2026-12-22T16:59`: a seat goes on with its own conversation when the owner comes back, and its earlier replies would pass for new ones. It limits the replies alone, since the records of titles and totals carry no time. After the run leave it out, for the whole sitting. Claude Code records the model that answered, and Codex the one it asked.
 
-- **The seat's own model.** Every reply must be by the model that `readiness.txt` gives the seat, and at its effort on Claude Code. Anything else [stops the run](#what-stops-the-run). In #118 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](../what-clients-do-at-a-seat.md#the-versions-the-table-admits) until the break. It has named the model in full since, and in the two runs of 2026-12-27 for #222 every reply of a Claude Code seat was by it.
-- **No call beside the turns.** A Claude Code seat must have 0 titles, and its totals must name its own model alone: the profile turns off [the call that names a session](../what-clients-do-at-a-seat.md#a-name-for-each-session-and-a-quota-request). The totals alone do not show it, since a call to the seat's own model would not stand out there. They are kept as the client ends, so `none kept` is expected until the owner first leaves.
+- **The seat's own model.** Every reply must be by the model that `readiness.txt` gives the seat, and at its effort on Claude Code. Anything else [stops the run](#what-stops-the-run). In #118 the profile still asked for `opus`, and [one of two seats played on Opus 5.5](https://github.com/joeloverbeck/unfolded-tabletop/blob/b74752cdd43c7fb92c005fb645b303f096f00d44/docs/agents/clients.md#how-a-session-starts) until the break. It has named the model in full since, and in the two runs of 2026-12-27 for #222 every reply of a Claude Code seat was by it.
+- **No call beside the turns.** A Claude Code seat must have 0 titles, and its totals must name its own model alone: the profile turns off [the call that names a session](https://github.com/joeloverbeck/unfolded-tabletop/blob/b74752cdd43c7fb92c005fb645b303f096f00d44/docs/agents/clients.md#what-the-subscription-adds). The totals alone do not show it, since a call to the seat's own model would not stand out there. They are kept as the client ends, so `none kept` is expected until the owner first leaves.
 
-After the run, bring [what each client does at a seat](../what-clients-do-at-a-seat.md) up to date with both answers.
+After the run, bring unfolded-tabletop's [Agent clients](https://github.com/joeloverbeck/unfolded-tabletop/blob/b74752cdd43c7fb92c005fb645b303f096f00d44/docs/agents/clients.md) up to date with both answers.
 
 ## What to record
 

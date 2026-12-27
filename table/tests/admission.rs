@@ -266,7 +266,7 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 
 /// Claude Code 2.1.346 sends a prompt given at launch before the seat's tool server has
 /// connected, so that first turn reaches the model with no tools. Measured against a fake
-/// model server (`tests/pinned_claude.rs`): no setting makes it wait. A prompt typed once
+/// model server (`tests/client_check.rs`): no setting makes it wait. A prompt typed once
 /// the session shows its prompt reaches the model with the seat's tools.
 #[test]
 fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
@@ -331,8 +331,8 @@ fn a_claude_code_seat_is_offered_its_tools_without_tool_search() {
 }
 
 /// The subscription route's `advisor`, which only the client's switch turns off; see
-/// `docs/what-clients-do-at-a-seat.md`. `EndConversation`, which nothing removes, is
-/// observed by the pinned check (`tests/pinned_claude.rs`).
+/// unfolded-tabletop's `docs/agents/clients.md`. `EndConversation`, which nothing removes, is
+/// observed by the clients' check (`tests/client_check.rs`).
 #[test]
 fn a_claude_code_seat_switches_the_advisor_off() {
     let machine = Machine::new().confirmed();
@@ -351,8 +351,8 @@ fn a_claude_code_seat_switches_the_advisor_off() {
 }
 
 /// Claude Code's prompt suggestions, each a model call after the turn that the table never
-/// sees, are off in fresh and resumed sessions; see `docs/what-clients-do-at-a-seat.md`.
-/// The pinned check (`tests/pinned_claude.rs`) observes that no call is made.
+/// sees, are off in fresh and resumed sessions; see unfolded-tabletop's `docs/agents/clients.md`.
+/// The clients' check (`tests/client_check.rs`) observes that no call is made.
 #[test]
 fn a_claude_code_seat_switches_prompt_suggestions_off() {
     let machine = Machine::new().confirmed();
@@ -372,7 +372,7 @@ fn a_claude_code_seat_switches_prompt_suggestions_off() {
 
 /// Claude Code's request for a name for each session, a model call beside its turns that
 /// the table never sees, is off in fresh and resumed sessions; see
-/// `docs/what-clients-do-at-a-seat.md`. The pinned check (`tests/pinned_claude.rs`)
+/// unfolded-tabletop's `docs/agents/clients.md`. The clients' check (`tests/client_check.rs`)
 /// observes that no such call is made.
 #[test]
 fn a_claude_code_seat_switches_the_sessions_title_off() {
@@ -392,14 +392,13 @@ fn a_claude_code_seat_switches_the_sessions_title_off() {
 }
 
 /// No session is given the owner's session bus, runtime folder or display; see
-/// `docs/what-clients-do-at-a-seat.md`.
+/// unfolded-tabletop's `docs/agents/clients.md`.
 #[test]
 fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
     let mut machine = Machine::new().confirmed();
     let runtime = machine.home.parent().unwrap().join("run/user/1000");
     std::fs::create_dir_all(&runtime).unwrap();
-    let displays =
-        support::pause::OWNERS_DISPLAYS.map(|(display, value)| (display, value.to_owned()));
+    let displays = [("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-0")];
     for (key, value) in [
         ("XDG_RUNTIME_DIR", runtime.display().to_string()),
         (
@@ -408,7 +407,7 @@ fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
         ),
     ]
     .into_iter()
-    .chain(displays)
+    .chain(displays.map(|(display, value)| (display, value.to_owned())))
     {
         machine
             .host
@@ -432,7 +431,7 @@ fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
             client.name()
         );
         assert!(!own.join("no-session-bus").exists());
-        for (display, _) in support::pause::OWNERS_DISPLAYS {
+        for (display, _) in displays {
             assert_eq!(env_of(&session, display), None, "{}", client.name());
         }
         for (variable, value) in &session.env {
@@ -460,7 +459,7 @@ fn no_session_is_pointed_at_the_owners_session_bus_runtime_folder_or_display() {
 }
 
 /// A runtime folder of the seat's own, short enough to hold Claude Code's messaging socket,
-/// which a seat's folder can be too deep for; see `docs/what-clients-do-at-a-seat.md`.
+/// which a seat's folder can be too deep for; see unfolded-tabletop's `docs/agents/clients.md`.
 #[test]
 fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
     let machine = Machine::new().confirmed();
@@ -508,7 +507,7 @@ fn each_seat_gets_a_short_private_runtime_folder_of_its_own() {
 
 /// Only Claude Code keeps a messaging socket in a session's runtime folder, so only a
 /// Claude Code seat is refused a runtime folder too deep to hold one; see
-/// `docs/what-clients-do-at-a-seat.md`.
+/// unfolded-tabletop's `docs/agents/clients.md`.
 #[test]
 fn only_a_claude_code_seat_needs_a_runtime_folder_that_holds_its_messaging_socket() {
     let mut machine = Machine::new().confirmed();
