@@ -3,10 +3,11 @@
 
 use campaign_table::admission::{self, Host, Seat};
 use campaign_table::boundary;
-use campaign_table::bridge::{self, Bridge, Launch, Socket};
+use campaign_table::bridge::{self, Launch};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use unfolded_client_launch::RunError;
+use unfolded_tool_server::Record;
 
 const USAGE: &str = "usage: campaign-seat --launch FILE
        campaign-seat --resume FILE
@@ -85,77 +86,8 @@ fn serve(file: &std::path::Path) -> Result<(), String> {
     let program =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
     admission::may_serve(&launch, &file, &program)?;
-    let mut bridge = Bridge::new(launch.credential, unfolded_agent_players::client::session())
-        .playing(launch.role);
-    leave_on_signal(bridge.leaving(), launch.socket.clone())?;
-    let mut socket = Socket(launch.socket);
-    // The session's conversation is recorded beside its folder, for the owner's checks.
-    let served = match &launch.folder {
-        Some(folder) => {
-            let (input, output) = boundary::recording(
-                folder,
-                &campaign_table::Clock::system(),
-                std::io::stdin().lock(),
-                std::io::stdout(),
-            )?;
-            bridge::serve(
-                std::io::BufReader::new(input),
-                output,
-                &mut bridge,
-                &mut socket,
-            )
-        }
-        None => bridge::serve(
-            std::io::stdin().lock(),
-            std::io::stdout(),
-            &mut bridge,
-            &mut socket,
-        ),
-    };
-    served.map_err(|error| error.to_string())
-}
-
-/// Leave the seat before a signal ends this process. Codex 0.177.4 quits by sending its
-/// tool server `SIGTERM` with the server's input still open, so serving never reaches its
-/// own leave; 0.179.0 closes the input as it sends the signal, which can end this process
-/// before serving has left (both measured on 2026-12-21). Without this the owner is never
-/// told the session ended, and the seat stays held. A signal this process inherited as
-/// ignored stays ignored.
-fn leave_on_signal(leaving: bridge::Leaving, socket: PathBuf) -> Result<(), String> {
-    // SAFETY: each call gets initialised arguments, and the mask is set before this
-    // process starts any thread, so every thread it starts blocks these signals and only
-    // the waiting thread below receives them.
-    let signals = unsafe {
-        let mut signals: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut signals);
-        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            let mut current: libc::sigaction = std::mem::zeroed();
-            libc::sigaction(signal, std::ptr::null(), &mut current);
-            if current.sa_sigaction != libc::SIG_IGN {
-                libc::sigaddset(&mut signals, signal);
-            }
-        }
-        if libc::pthread_sigmask(libc::SIG_BLOCK, &signals, std::ptr::null_mut()) != 0 {
-            return Err("cannot hold the signals that end a session".to_owned());
-        }
-        signals
-    };
-    std::thread::spawn(move || {
-        let mut signal = 0;
-        // SAFETY: `signals` is initialised and `signal` is a place to write to.
-        if unsafe { libc::sigwait(&signals, &mut signal) } != 0 {
-            return;
-        }
-        leaving.leave(&mut Socket(socket));
-        // End as the signal would have: unblocked here, its default action ends the process.
-        // SAFETY: as above.
-        unsafe {
-            libc::pthread_sigmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut());
-            libc::raise(signal);
-        }
-        std::process::exit(128 + signal);
-    });
-    Ok(())
+    let server = bridge::server(launch, unfolded_agent_players::client::session())?;
+    server.run().map_err(|unserved| unserved.to_string())
 }
 
 /// Check the seat's client and run its session in this terminal until it ends: a fresh
@@ -168,10 +100,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
     let client = launch
         .client
         .ok_or("no client was chosen for this seat; hand it over with =claude or =codex")?;
-    let folder = launch
-        .folder
-        .clone()
-        .ok_or("the launch file names no folder for the seat's session")?;
+    let folder = launch.session_folder()?;
     let data = file.parent().ok_or("the launch file has no folder")?;
     let bridge =
         std::env::current_exe().map_err(|error| format!("cannot find campaign-seat: {error}"))?;
@@ -187,7 +116,7 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
         name: &name,
         role: launch.role,
         launch: &file,
-        folder: &folder,
+        folder,
         bridge: &bridge,
     };
     let host = Host::this(data);
@@ -205,7 +134,10 @@ fn launch(file: &std::path::Path, resuming: bool) -> Result<(), String> {
             refused.report()
         ),
     })?;
-    boundary::started(&folder, &session, &host.clock)?;
+    let record = Record::of(folder);
+    record
+        .starting(&session.command(), host.clock.wall())
+        .map_err(|error| format!("cannot write {}: {error}", record.started_path().display()))?;
     if let Some(words) = session.typed {
         eprintln!(
             "{} starts idle. Type this line into its window: {words}",

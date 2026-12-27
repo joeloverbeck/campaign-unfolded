@@ -61,7 +61,7 @@ while :; do
   tick
   elapsed=$((now - start))
   if ((!listed && elapsed >= listed_after)); then
-    # As `boundary::recording` writes it: the session's start, then what it received.
+    # As `unfolded-tool-server` writes it: the session's start, then what it received.
     printf '{"session":%s}\n' "$((start / 1000))" >>"$record"
     echo '{"received":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}' >>"$record"
     listed=1

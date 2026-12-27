@@ -1,6 +1,6 @@
 # What each client does at a seat
 
-What Claude Code and Codex do at a usage limit, add to a session or call by themselves when they play a seat, and how the seats' homes are signed in. Findings keep the version and date they were recorded with. The launcher and the launch profiles that this page speaks of are [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/1b5e923fa74587fdffceccd0297510ca7f36f001/client-launch/src/lib.rs)'s, which came from this table; [what stays here](agents/clients.md) is each client's version, model and effort, the seats' parts and tools, and the checks. To start a seat, see the README's [Play a seat with Claude Code or Codex](../README.md#play-a-seat-with-claude-code-or-codex).
+What Claude Code and Codex do at a usage limit, add to a session or call by themselves when they play a seat, and how the seats' homes are signed in. Findings keep the version and date they were recorded with. The launcher and the launch profiles that this page speaks of are [`unfolded-client-launch`](https://github.com/joeloverbeck/unfolded-tabletop/blob/8a046fc1ce07e153c255f46fcc329cfd6993acfa/client-launch/src/lib.rs)'s, which came from this table; [what stays here](agents/clients.md) is each client's version, model and effort, the seats' parts and tools, and the checks. To start a seat, see the README's [Play a seat with Claude Code or Codex](../README.md#play-a-seat-with-claude-code-or-codex).
 
 ## At a usage limit or after a lost sign-in
 

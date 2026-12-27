@@ -35,13 +35,6 @@ pub fn make_folder(folder: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot make {}: {error}", folder.display()))
 }
 
-/// Make `folder`, one the table owns, and keep it readable only by the owner.
-pub fn folder(folder: &Path) -> Result<(), String> {
-    make_folder(folder)?;
-    std::fs::set_permissions(folder, Permissions::from_mode(0o700))
-        .map_err(|error| format!("cannot keep {} private: {error}", folder.display()))
-}
-
 /// Replace the file at `path` with `text`, readable only by the owner.
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
     static WRITTEN: AtomicU64 = AtomicU64::new(0);
@@ -191,21 +184,19 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_the_table_owns_is_kept_private_and_one_above_it_keeps_its_permissions() {
+    fn a_folder_that_is_made_is_private_and_one_that_is_there_keeps_its_permissions() {
         let dir = tempfile::tempdir().unwrap();
         let above = dir.path().join("shared");
         std::fs::create_dir(&above).unwrap();
         std::fs::set_permissions(&above, Permissions::from_mode(0o755)).unwrap();
-        let owned = above.join("clients/claude");
-        std::fs::create_dir_all(&owned).unwrap();
-        std::fs::set_permissions(&owned, Permissions::from_mode(0o755)).unwrap();
+        let made = above.join("clients/claude");
 
-        folder(&owned).unwrap();
+        make_folder(&made).unwrap();
         make_folder(&above).unwrap();
         let file = append(&above.join("calls.jsonl")).unwrap();
         drop(file);
 
-        assert_eq!(mode(&owned), 0o700);
+        assert_eq!(mode(&made), 0o700);
         assert_eq!(mode(&above), 0o755);
         assert_eq!(mode(&above.join("calls.jsonl")), 0o600);
     }

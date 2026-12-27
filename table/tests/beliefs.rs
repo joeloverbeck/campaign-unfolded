@@ -5,9 +5,10 @@
 //! shown before and after, written out from that spec's list.
 
 mod scene;
+mod scripted;
 mod support;
 
-use campaign_table::bridge::{Bridge, Role};
+use campaign_table::bridge::Role;
 use scene::{PARTY, SEATS, SUCCEEDS, Scene, store};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -519,8 +520,9 @@ fn context(scene: &mut Scene, seat: &str) -> String {
     let credential = scene.table.hand_over(seat).unwrap();
     let calls = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "get_context", "arguments": {}}});
-    let mut bridge = Bridge::new(credential, None).playing(role);
-    let answer = bridge.handle(&calls.to_string(), &mut scene.table).unwrap();
+    let mut connection = scripted::Connection::new(credential, role);
+    connection.send(&calls.to_string());
+    let answer = connection.answer(&mut scene.table);
     let answer: Value = serde_json::from_str(&answer).unwrap();
     let text = answer["result"]["content"][0]["text"].as_str();
     text.unwrap_or_else(|| panic!("Text content: {answer}"))
