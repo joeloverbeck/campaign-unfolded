@@ -162,6 +162,8 @@ command that fails says `FAILED:` and why, and ends with an error. SEAT is gm, g
   until SEAT STATUS   the same, until the window gives SEAT's status as STATUS; SEAT may also
                       be `either`, for one of the two companions. The window tells no say of
                       a companion who is elsewhere, so none is waited for
+  turn [COUNT]        wait until something is asked of Ilse: her say, an answer to the GM or a
+                      roll, or until the scene is over; for nine minutes; then look
   told WORDS...       wait until the terminal has said each of WORDS since the last start,
                       for 100 seconds, and show what it said; WORDS that begin with 's are
                       to be said of every seat
@@ -256,7 +258,7 @@ def either(response, status):
 def shown(response, count=6):
     """What `response` shows, in lines."""
     seen, sitting = response["observation"], response["table"]["sitting"]
-    lines = [f"{seen['state']}, beat {seen['beat']}"]
+    lines = [f"{seen['state']}, beat {seen['beat']}, {seen['place'] or 'no place'}"]
     if seen["notice"]:
         lines.append(f"notice: {seen['notice']['title']} {seen['notice']['body']}")
     lines += [f"rail: {name}: {status}" for name, status in rail(response).items()]
@@ -269,8 +271,8 @@ def shown(response, count=6):
     for entry in seen["stream"][-count:] if count else []:
         lines.append("> " + " | ".join(str(part) for name, part in entry.items()
                                        if part and name != "stands"))
-    for name in ("title", "hears", "words", "choice", "attempt", "hidden", "ready", "status",
-                 "refusal", "waits"):
+    for name in ("title", "asks", "for", "to", "lost", "hears", "words", "choice", "attempt",
+                 "hidden", "count", "ready", "status", "refusal", "trouble", "line", "waits"):
         value = (seen["composer"] or {}).get(name)
         if value not in (None, "", []):
             lines.append(f"composer {name}: {value}")
@@ -290,7 +292,8 @@ def type_into(field, words):
     composer = settled()["observation"]["composer"] or {}
     if composer.get("focus") != field and not press(field):
         return False
-    keys = [{" ": "Space", "\n": "Enter"}.get(each, each) for each in words]
+    named = {" ": "Space", "\n": "Enter", "\b": "Backspace"}
+    keys = [named.get(each, each) for each in words]
     for _ in range(20):
         revision = settled()["revision"]
         answers = ask(*({"op": "key", "key": key, "revision": revision, "focused": field}
@@ -316,6 +319,21 @@ def until(holds, what):
         time.sleep(2)
     print(shown(response))
     return fail(f"the window did not show {what}. Its state is {state!r}.")
+
+
+def turn(count=6):
+    """Wait for what the composer asks of Ilse, or a check's tray, or the end of play."""
+    since = time.monotonic()
+    while time.monotonic() - since < 540:
+        response = settled()
+        form = (response["observation"]["composer"] or {}).get("form")
+        state = response["observation"]["state"]
+        if form in ("say", "clarification", "check") or state not in ("joining", "playing"):
+            print(shown(response, count))
+            return True
+        time.sleep(2)
+    print(shown(response, count))
+    return fail("nothing was asked of Ilse in nine minutes.")
 
 
 def told(lines):
@@ -596,6 +614,8 @@ def main(arguments):
         case ["until", seat, status] if seat in NAMES:
             return until(lambda response: stands(response, seat, status),
                          f"{NAMES[seat]} as {status!r}")
+        case ["turn", *count]:
+            return turn(*map(int, count))
         case ["told", _, *_]:
             return told(arguments[1:])
         case ["press", name]:
