@@ -44,11 +44,11 @@ The Claude Code stand-in's 429 carries `anthropic-ratelimit-unified-*` headers w
 
 ## The versions the table admits
 
-The table admits Claude Code 2.1.356 and codex-cli 0.179.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22.
+The table admits Claude Code 2.1.358 and codex-cli 0.180.0 alone: the versions its launch profiles were written and checked with, pinned with each profile's model and effort in `table/src/admission.rs`. The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22.
 
 Until that day the profile asked for the alias `opus`, which does not hold a seat to one Opus:
 
-- *Between releases.* 2.1.353 asked the fake model server for Opus 5.5 and 2.1.354 for Opus 5.6, on 2026-12-21, and 2.1.355 and 2.1.356 for Opus 5.6 on 2026-12-22.
+- *Between releases.* 2.1.353 asked the fake model server for Opus 5.5 and 2.1.354 for Opus 5.6, on 2026-12-21, and 2.1.355 and 2.1.356 for Opus 5.6 on 2026-12-22. 2.1.358, given the full name, asked for that model on 2026-12-27.
 - *Within one release, on the subscription.* In the sitting of [#118](https://github.com/joeloverbeck/campaign-unfolded/issues/118) on 2026-12-22, two seats on 2.1.355 started about a second apart by the same profile. One played on Opus 5.6. The other asked for `claude-opus-5-5` and got it for all of its 27 replies before the break. The cause inside the client is not known: the [model configuration page](https://code.claude.com/docs/en/model-config) gives cases in which an alias means an earlier version, and none of them fits.
 
 That page says to use the full name to pin a version. No live run has yet played on the full name.
@@ -140,7 +140,7 @@ The seats' settings set `crossSessionInbound` to `refuse`, a value 2.1.346 accep
 
 ## Model calls Codex makes by itself
 
-Codex 0.179.0 also calls the model by itself, beside a seat's turns. Each call goes to the seat's model on your plan's quota, offers it no tools, and never reaches the table, so a sitting's report does not count it.
+Codex 0.180.0 also calls the model by itself, beside a seat's turns. Each call goes to the seat's model on your plan's quota, offers it no tools, and never reaches the table, so a sitting's report does not count it.
 
 ### A title for each conversation
 
@@ -162,7 +162,7 @@ On 2026-12-21, Codex 0.179.0 was run at two seats against a stand-in model, and 
 
 A Codex seat calls its tools directly, so a held wait costs no model turn and the profile's 24-hour tool timeout applies.
 
-Codex 0.179.0 would otherwise run `gpt-6.2-sol`'s tools through code mode, a JavaScript runner that could read local files and that polls a held wait with a model turn about every 10 seconds. The model's own catalog decides that, not a setting, so the launcher writes each Codex seat's home a catalog of that model alone, taken from `codex debug models --bundled` with code mode, the patch tool, tool search and the model's extra tools turned off.
+Codex 0.180.0 would otherwise run `gpt-6.2-sol`'s tools through code mode, a JavaScript runner that could read local files and that polls a held wait with a model turn about every 10 seconds. The model's own catalog decides that, not a setting, so the launcher writes each Codex seat's home a catalog of that model alone, taken from `codex debug models --bundled` with code mode, the patch tool, tool search and the model's extra tools turned off.
 
 Each home's configuration also turns off `view_image`, the sleep, goal and user-question tools, the shell snapshot, bundled skills, skill instructions, and ancestor project-root discovery (`project_root_markers = []`), so a `.git` directory in your home or above `--store` does not pull ancestor `.codex/config.toml` or `.agents/skills` into a seat.
 
@@ -174,7 +174,7 @@ Machine-wide Codex requirements, which could name another catalog or switch tool
 
 ### A Codex seat's thread tools and home
 
-The interactive client always gives the model its own thread tools, which no setting removes at 0.179.0. The profile narrows them to six hidden ones, among them `list_threads` and `read_thread`, which list and read every conversation in the session's Codex home. So each Codex seat plays from a home of its own, one per table and seat, under `clients/codex/seats/` beside the table, and no Codex seat reaches another seat's conversation.
+The interactive client always gives the model its own thread tools, which no setting removes at 0.180.0. The profile narrows them to six hidden ones, among them `list_threads` and `read_thread`, which list and read every conversation in the session's Codex home. So each Codex seat plays from a home of its own, one per table and seat, under `clients/codex/seats/` beside the table, and no Codex seat reaches another seat's conversation.
 
 ### Codex's task list
 
@@ -190,7 +190,7 @@ A seat keeps its home across hand-overs, so that `codex resume --last` finds its
 
 ### The one sign-in every Codex seat shares
 
-Every Codex seat's home is signed in by your one sign-in: its `auth.json` is a link to `clients/codex/auth.json`, the one `CODEX_HOME=… codex login` writes, kept readable by you alone. Codex 0.179.0 reads its sign-in through the link, saves a refreshed token onto the link's target, so the link stays, and commits a refresh under a lock beside that target after checking that the stored sign-in did not change meanwhile. Sessions in separate homes share a refresh as sessions in one home do.
+Every Codex seat's home is signed in by your one sign-in: its `auth.json` is a link to `clients/codex/auth.json`, the one `CODEX_HOME=… codex login` writes, kept readable by you alone. Codex 0.180.0 reads its sign-in through the link, saves a refreshed token onto the link's target, so the link stays, and commits a refresh under a lock beside that target after checking that the stored sign-in did not change meanwhile. Sessions in separate homes share a refresh as sessions in one home do.
 
 The seats' homes keep credentials in that file, never the system keyring, whose entries Codex keys by the home's path. `--readiness` refuses a seat's home whose `auth.json` is anything other than that link, and `--inspect` names the seat's Codex home.
 

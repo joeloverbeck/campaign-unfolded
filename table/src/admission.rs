@@ -84,7 +84,7 @@ use std::process::{Command, Output, Stdio};
 pub const PINNED: [Pin; 2] = [
     Pin {
         client: Client::ClaudeCode,
-        version: "2.1.356",
+        version: "2.1.358",
         // The full name: on 2026-12-22 the alias `opus` gave two seats started by one
         // profile different versions (`docs/what-clients-do-at-a-seat.md`).
         model: "claude-opus-5-6",
@@ -92,7 +92,7 @@ pub const PINNED: [Pin; 2] = [
     },
     Pin {
         client: Client::Codex,
-        version: "0.179.0",
+        version: "0.180.0",
         model: "gpt-6.2-sol",
         effort: "high",
     },
@@ -1714,7 +1714,7 @@ fn seat_key(launch: &Path) -> String {
 }
 
 /// Sign the Codex home `home` in with the owner's one sign-in in `root`: its `auth.json`
-/// is a link to the root's. Codex 0.179.0 reads through the link, saves a refreshed token
+/// is a link to the root's. Codex 0.180.0 reads through the link, saves a refreshed token
 /// onto the link's target by rename, so the link stays, and commits a refresh under a lock
 /// beside that target, compared with what it read, as for sessions sharing one home
 /// (openai/codex `login/src/auth/storage.rs`, `storage_file.rs`, `storage_commit.rs`).
