@@ -51,3 +51,12 @@ No repeatable check shows this. Every session of the live check passes `-c` to r
 
 - *The title.* The first prompt of a conversation that has no name is sent for a title (`tui/src/app/thread_routing.rs`, `handle_active_thread_event`), and no setting stops it. It goes to `gpt-5.6-luna` only where the client's catalog lists that model (`tui/src/app/thread_title.rs`). A seat's catalog lists the seat's model alone.
 - *The recap* (`tui/src/app/recap.rs`), which `[tui] auto_recap = false` stops. When it comes, and what showed it, is in [A recap while you are away](../what-clients-do-at-a-seat.md#a-recap-while-you-are-away). A client takes its terminal to have focus until told otherwise (`tui/src/tui.rs`).
+
+## What 0.180.0 turned on, read at 0.180.0
+
+Two features are on by default since 0.180.0, read in `codex-rs/features/src/lib.rs`, and neither needs a setting in a seat's profile:
+
+- `statsig_gates` asks OpenAI's service, as the client starts, which switches are on for the account. The whole of `codex-rs` reads one, `codex_linux_pin_sandbox_helpers` (`sandboxing/src/linux.rs`), for the helper programs of the shell's sandbox, which a seat never starts. No switch changes a seat's tools, model or calls.
+- `incremental_exec_tools` works in code mode alone (`core/src/tools/spec_plan.rs`), which the seats' catalog turns off.
+
+The files that decide [the background server](#no-background-server-read-and-measured-at-01790) (`daemon_startup.rs`), [the title and the recap](#calls-that-codex-makes-by-itself-read-and-measured-at-01790) (`thread_title.rs`, `recap.rs`), the tools (`spec_plan.rs`) and the model catalog (`models.json`) are the same at both versions.

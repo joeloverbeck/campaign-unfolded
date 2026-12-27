@@ -107,10 +107,10 @@ impl Machine {
             bin,
             home,
         };
-        machine.set("claude-version", "2.1.356 (Claude Code)");
+        machine.set("claude-version", "2.1.358 (Claude Code)");
         machine.set("claude-logged-in", "true");
         machine.set("claude-method", "claude.ai");
-        machine.set("codex-version", "codex-cli 0.179.0");
+        machine.set("codex-version", "codex-cli 0.180.0");
         machine.set("codex-status", "Logged in using ChatGPT");
         machine.set("codex-models", BUNDLED_MODELS);
         machine
@@ -180,7 +180,7 @@ fn claude_code_plays_a_seat_from_its_own_home_with_only_the_seats_tools() {
 
     let home = machine.host.data.join("clients/claude");
     assert!(ready.ready, "{}", ready.report());
-    assert_eq!(ready.version.as_deref(), Some("2.1.356"));
+    assert_eq!(ready.version.as_deref(), Some("2.1.358"));
     let args: Vec<String> = session
         .args
         .iter()
@@ -1214,14 +1214,14 @@ fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can
         &seat(&machine, &launch, &folder),
         &machine.host,
     );
-    machine.set("codex-version", "codex-cli 0.179.0");
+    machine.set("codex-version", "codex-cli 0.180.0");
     let pinned = admission::readiness(Client::Codex, &machine.host);
 
     assert!(!codex.ready, "{}", codex.report());
     assert_eq!(codex.version.as_deref(), Some("0.179.1"));
     assert!(
         codex.refused.iter().any(|why| why
-            == "This table admits Codex 0.179.0 alone, the version its launch profile was \
+            == "This table admits Codex 0.180.0 alone, the version its launch profile was \
                 checked with; 0.179.1 is installed."),
         "{}",
         codex.report()
@@ -1240,7 +1240,7 @@ fn a_client_version_the_manifest_does_not_pin_is_refused_with_what_the_owner_can
         !codex
             .fix
             .iter()
-            .any(|fix| fix.contains("Install Codex 0.179.0")),
+            .any(|fix| fix.contains("Install Codex 0.180.0")),
         "{}",
         codex.report()
     );
@@ -1670,7 +1670,7 @@ fn a_client_whose_check_matches_its_version_and_launch_profile_plays() {
         &machine.host,
     );
 
-    assert!(said.contains("Claude Code 2.1.356"), "{said}");
+    assert!(said.contains("Claude Code 2.1.358"), "{said}");
     assert!(claude.ready, "{}", claude.report());
     assert!(
         claude
@@ -1751,7 +1751,7 @@ fn a_check_recorded_for_another_version_of_the_client_is_refused() {
             .refused
             .iter()
             .any(|why| why.contains("scripts/check-clients")
-                && why.contains("2.1.356")
+                && why.contains("2.1.358")
                 && why.contains("2.2.0 is installed")),
         "{}",
         claude.report()
@@ -1781,7 +1781,7 @@ fn a_check_recorded_with_another_launch_profile_is_refused() {
 
     let codex = admission::readiness(Client::Codex, &machine.host);
 
-    assert_eq!(codex.version.as_deref(), Some("0.179.0"));
+    assert_eq!(codex.version.as_deref(), Some("0.180.0"));
     assert!(!codex.ready, "{}", codex.report());
     assert!(
         codex
