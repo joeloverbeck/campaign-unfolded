@@ -242,7 +242,7 @@ fn main() {
     let Some(raw) = std::env::var_os("CAMPAIGN_CODEX_LIVE") else {
         println!(
             "codex_live: skipped. To run it, with Codex {} installed, set CAMPAIGN_CODEX_LIVE to {SECTIONS}.",
-            Client::Codex.pin().version
+            campaign_table::admission::pin(Client::Codex).version
         );
         return;
     };
@@ -549,7 +549,7 @@ fn installed_codex() -> Result<PathBuf, String> {
         .output()
         .map_err(|why| format!("Codex did not run: {why}"))?;
     let version = String::from_utf8_lossy(&out.stdout);
-    let pinned = Client::Codex.pin().version;
+    let pinned = campaign_table::admission::pin(Client::Codex).version;
     if version.split_whitespace().last() != Some(pinned) {
         return Err(format!(
             "Codex {pinned} is pinned; {} is installed.",
@@ -2163,7 +2163,7 @@ exec strace -f -qq -s 4096 -e trace=%file,connect -o {trace} {real} \
         .collect();
     check_allowed_tools("Resumed", &resumed_refs, Role::Gm, false, &mut problems);
     check_no_skills_or_bait("Resumed", &resumed_refs, &mut problems);
-    let pin = Client::Codex.pin();
+    let pin = campaign_table::admission::pin(Client::Codex);
     for (number, got) in resumed_received.iter().enumerate() {
         if !is_title(&got.body)
             && (got.body["model"].as_str() != Some(pin.model)

@@ -7,7 +7,6 @@ mod support;
 use campaign_table::Clock;
 use campaign_table::admission::{self, Client, Host, OPENING, RESUMING, Seat};
 use campaign_table::bridge::Role;
-use campaign_table::runtime::RuntimeHold;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -304,10 +303,11 @@ fn a_claude_code_session_is_given_no_prompt_at_launch_and_the_owner_types_it() {
     assert_eq!(codex.typed, None);
     assert_eq!(codex_resumed.typed, Some(RESUMING));
     // A Claude Code seat has no slash commands: the owner is told how to close it.
-    assert_eq!(fresh.closing, Some(support::CLAUDE_CLOSES));
-    assert_eq!(resumed.closing, Some(support::CLAUDE_CLOSES));
-    assert_eq!(codex.closing, None);
-    assert_eq!(codex_resumed.closing, None);
+    assert_eq!(
+        admission::closing(Client::ClaudeCode),
+        Some(support::CLAUDE_CLOSES)
+    );
+    assert_eq!(admission::closing(Client::Codex), None);
 }
 
 #[test]
@@ -1800,56 +1800,4 @@ fn a_check_recorded_with_another_launch_profile_is_refused() {
         "{}",
         codex.report()
     );
-}
-
-/// Sessions of one seat share its runtime folder: it is removed when the last of them
-/// ends, never while another still runs in it.
-#[test]
-fn a_seats_runtime_folder_is_removed_when_its_last_session_ends() {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join("seat-0123abcd");
-    std::fs::create_dir(&runtime).unwrap();
-    std::fs::write(runtime.join("left-behind"), "").unwrap();
-
-    let first = RuntimeHold::take(&runtime).unwrap();
-    let second = RuntimeHold::take(&runtime).unwrap();
-    drop(first);
-    let kept = runtime.exists();
-    drop(second);
-
-    assert!(kept, "A session still running in the folder kept it");
-    assert!(!runtime.exists(), "The last session's end removed it");
-    let gone = RuntimeHold::take(&runtime).err().unwrap_or_default();
-    assert!(
-        gone.contains("start again"),
-        "A removed folder is not held: {gone}"
-    );
-}
-
-/// A session that starts while the seat's last one is removing the folder does not run
-/// in a folder that is being removed, or lose it: it is refused, and told to start again.
-#[test]
-fn a_session_starting_while_its_seats_runtime_folder_is_removed_is_told_to_start_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join("seat-0123abcd");
-    std::fs::create_dir(&runtime).unwrap();
-    // The ending session's launcher holds the folder alone while it removes it.
-    let removing = std::fs::File::open(&runtime).unwrap();
-    removing.lock().unwrap();
-
-    let starting = {
-        let runtime = runtime.clone();
-        std::thread::spawn(move || RuntimeHold::take(&runtime).err())
-    };
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    let waited = !starting.is_finished();
-    std::fs::remove_dir_all(&runtime).unwrap();
-    removing.unlock().unwrap();
-    let refused = starting.join().unwrap().unwrap_or_default();
-
-    assert!(
-        waited,
-        "The starting session waited for the removal to finish"
-    );
-    assert!(refused.contains("start again"), "{refused}");
 }

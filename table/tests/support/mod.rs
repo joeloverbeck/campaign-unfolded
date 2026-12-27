@@ -44,7 +44,7 @@ pub fn program(name: &str) -> PathBuf {
 /// What a stand-in for `client` prints for `--version`, formatted from its manifest pin so
 /// non-admission tests do not scatter version literals.
 pub fn version_line(client: Client) -> String {
-    let version = client.pin().version;
+    let version = campaign_table::admission::pin(client).version;
     match client {
         Client::ClaudeCode => format!("{version} (Claude Code)"),
         Client::Codex => format!("codex-cli {version}"),
