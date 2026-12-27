@@ -1596,6 +1596,31 @@ fn readiness_refuses_a_codex_seat_home_signed_in_any_other_way_than_by_the_owner
     }
 }
 
+/// `tests/launch-profiles` keeps each client's launch profile as the table's own launch
+/// wrote it on 2026-12-27, before the shared one took over (#230). A recorded client check
+/// holds for one profile, so any change to the text has the owner check the clients again:
+/// make one only on purpose, with the new text put in its file.
+#[test]
+fn each_clients_launch_profile_is_byte_for_byte_the_kept_one() {
+    for client in Client::ALL {
+        let file = format!("{}.txt", client.name());
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/launch-profiles")
+            .join(&file);
+        let given = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&file);
+        let profile = admission::launch_profile(client).unwrap();
+        std::fs::write(&given, &profile.text).unwrap();
+
+        assert!(
+            profile.text == std::fs::read_to_string(&kept).unwrap(),
+            "{}'s launch profile is another than the kept one. See: diff {} {}",
+            client.title(),
+            kept.display(),
+            given.display()
+        );
+    }
+}
+
 #[test]
 fn a_change_to_any_part_of_a_clients_launch_profile_changes_its_fingerprint() {
     // A flag, a configuration key, an environment variable and a catalog override of each
