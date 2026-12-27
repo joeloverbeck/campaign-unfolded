@@ -4,7 +4,7 @@
 //! sitting does. The script's comment says what each command does; the words it prints
 //! are these.
 
-use crate::clients::{Heard, PATIENCE, Start, Terminals};
+use crate::clients::{Heard, PATIENCE, Start, Terminals, flag};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -44,7 +44,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 Some(path) => store = Some(PathBuf::from(path)),
                 None => return usage(),
             },
-            "--resume" => start = Start::Resumed,
+            "--resume" => start = Start::Continued,
             flag if flag.starts_with('-') => return usage(),
             _ => seats.push(arg),
         }
@@ -244,7 +244,6 @@ impl Table {
                 return false;
             }
         }
-        let captures = Captures::new();
         let mut arriving = Vec::new();
         for seat in seats {
             let Some(file) = self.awaited(seat, None) else {
@@ -261,10 +260,7 @@ impl Table {
                 );
                 return false;
             }
-            match self
-                .terminals
-                .open(seat, &self.launcher, self.start, &file, &captures.0)
-            {
+            match self.terminals.open(seat, &self.launcher, self.start, &file) {
                 Ok(opened) => arriving.push(opened),
                 Err(why) => {
                     eprintln!("seat-windows: {why}");
@@ -274,7 +270,7 @@ impl Table {
             println!(
                 "seat-windows: opened {seat}'s window: {} {} {}",
                 self.launcher.display(),
-                self.start.flag(),
+                flag(self.start),
                 crate::admission::shell_word(file.display())
             );
         }
@@ -326,7 +322,7 @@ impl Table {
                         "seat-windows: {seat}'s launcher ended before its session was ready. Run \
                          it by hand to see why:\n  {} {} {}",
                         self.launcher.display(),
-                        self.start.flag(),
+                        flag(self.start),
                         quoted(&newest)
                     ));
                 }
@@ -384,31 +380,4 @@ fn executable(program: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(program)
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-/// A folder of this run's own for the lines the launchers show, removed when it ends.
-pub struct Captures(pub PathBuf);
-
-impl Captures {
-    pub fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!(
-            "campaign-captures-{}-{}",
-            std::process::id(),
-            crate::key::fresh(8)
-        ));
-        let _ = crate::private::make_folder(&folder);
-        Self(folder)
-    }
-}
-
-impl Default for Captures {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Drop for Captures {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
