@@ -8,7 +8,7 @@ args = ["mcp", "--headless", "--automation-read-root", ".", "--automation-write-
 
 [mcp_servers.effectcraft-campaign]
 command = "effectcraft-cli"
-args = ["mcp", "--automation-read-root", ".", "--automation-write-root", "art"]
+args = ["mcp", "--headless", "--automation-read-root", ".", "--automation-write-root", "art"]
 
 # Private PDF preparation. To read a different source folder, set
 # CAMPAIGN_UNFOLDED_PDF_ROOT before starting Codex in this checkout.
