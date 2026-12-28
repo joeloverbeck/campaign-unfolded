@@ -16,7 +16,7 @@ Nothing can switch to a paid route: the session has no API key or billing variab
 
 The table admits Claude Code 2.1.358 and codex-cli 0.180.0 alone: the versions its launch profiles were checked with, pinned with each profile's model and effort in `GAME` (`table/src/admission.rs`). The Claude Code profile names its model in full, `claude-opus-5-6`, at high effort, as the owner [chose](https://github.com/joeloverbeck/campaign-unfolded/issues/105#issuecomment-7952060200) on 2026-12-22, since [an alias such as `opus` does not hold a seat to one Opus](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/docs/agents/clients.md#how-a-session-starts).
 
-Each pin's next live run confirms its subscription route. The launcher and `scripts/check-clients` refuse any other version and say to move the pin to it, by the steps in [Moving a pin](agents/clients.md#moving-a-pin).
+Each pin's next live run confirms its subscription route. Both the launcher and `scripts/check-clients` refuse any other version, and the launcher points to [Moving a pin](agents/clients.md#moving-a-pin).
 
 A confirmation of no charges past the plan holds for the version it was recorded for, and none is recorded for a version the table does not admit.
 

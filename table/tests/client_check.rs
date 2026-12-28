@@ -5,9 +5,10 @@
 //! what the table and its console must show as a client stops, ends and comes back.
 //!
 //! It needs the client at the version the table admits, which CI has not, so it skips
-//! unless the first word is `check` with a client after it. Run it through
-//! `scripts/check-clients`, which records a pass; after `check` and a client's name, the
-//! names of parts run those alone, and nothing is recorded:
+//! unless the first word (after an optional leading `--store PATH`) is `check` with a
+//! client after it. Run it through `scripts/check-clients`, which records a pass; after
+//! `check` and a client's name, the names of parts run those alone, and nothing is
+//! recorded:
 //!
 //! ```sh
 //! cargo test --locked -p campaign-table --test client_check -- check codex sitting cloud-tasks
@@ -384,6 +385,8 @@ impl Drop for Running {
     }
 }
 
+/// Record a passing check of `client` beside `store`, or in the default data folder when no
+/// store was named.
 fn record(client: Client, store: Option<&Path>) -> Result<String, String> {
     let folder = match store {
         Some(store) => {
@@ -401,14 +404,22 @@ fn record(client: Client, store: Option<&Path>) -> Result<String, String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (store, words) = match words.as_slice() {
-        ["--store"] => {
-            eprintln!("client_check: --store needs a path.");
-            return ExitCode::FAILURE;
+    let mut words = words.as_slice();
+    let mut store = None;
+    while let ["--store", rest @ ..] = words {
+        match rest {
+            [path, after @ ..]
+                if !path.is_empty() && *path != "check" && !path.starts_with('-') =>
+            {
+                store = Some(PathBuf::from(path));
+                words = after;
+            }
+            _ => {
+                eprintln!("client_check: --store needs a path.");
+                return ExitCode::FAILURE;
+            }
         }
-        ["--store", path, rest @ ..] => (Some(PathBuf::from(path)), rest),
-        rest => (None, rest),
-    };
+    }
     let call = |tool| Call {
         tool,
         arguments: json!({}),

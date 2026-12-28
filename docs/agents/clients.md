@@ -10,7 +10,7 @@ What each client was seen to do, the sources to check a setting against, and why
 
 ## Checking the clients
 
-`scripts/check-clients [claude|codex|all]` holds the installed clients, at their pins, to [`unfolded-client-check`](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/client-check/src/lib.rs): the table's launch profile, launcher, seat server and running table, against a stand-in model on 127.0.0.1. It spends no quota and uses none of your sign-ins. That package's documentation says what a check shows, what it does not, and which programs it needs. `table/tests/client_check.rs` gives it the table, and judges what the table and its console show.
+`scripts/check-clients [claude|codex|all]` holds the installed clients, at their pins, to [`unfolded-client-check`](https://github.com/joeloverbeck/unfolded-tabletop/blob/0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b/client-check/src/lib.rs): the table's launch profile, launcher, seat server and running table, against a stand-in model on 127.0.0.1. It spends no quota and uses none of your sign-ins. That package's documentation says what a check shows, what it does not, and which programs it needs. `table/tests/client_check.rs` gives it the table, and judges what the table and its console show.
 
 | | |
 | --- | --- |

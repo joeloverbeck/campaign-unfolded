@@ -11,6 +11,7 @@
 # --no-record runs the checks and records nothing. --store names the table whose private data
 # folder keeps the record, as it does for campaign-table; by default, the default table's.
 set -euo pipefail
+caller_pwd=$PWD
 cd "$(git rev-parse --show-toplevel)"
 
 usage() {
@@ -34,8 +35,13 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     --no-record) record=0 ;;
     --store)
-      [[ $# -ge 2 ]] || usage
-      store=(--store "$2")
+      [[ $# -ge 2 && -n $2 && $2 != -* ]] || usage
+      if [[ $2 == /* ]]; then
+        path=$2
+      else
+        path="$caller_pwd/$2"
+      fi
+      store=(--store "$path")
       shift
       ;;
     *) usage ;;
