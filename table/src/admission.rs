@@ -76,7 +76,7 @@ pub fn closing(client: Client) -> Option<&'static str> {
 /// effort that profile sets for every seat's session, so that no client's default chooses
 /// them. Any other version is refused, so a client update cannot silently change how a
 /// seat's session runs or bills; a pin moves only after a live check of the new version
-/// with its launch profile. `scripts/check-clients` reads the versions here.
+/// with its launch profile.
 pub const GAME: Game = Game {
     claude_code: Pin {
         version: "2.1.358",

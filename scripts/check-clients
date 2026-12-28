@@ -13,91 +13,52 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-which=${1:-all}
-[[ $# -gt 0 ]] && shift
-case $which in
-  claude | codex) clients=("$which") ;;
-  all) clients=(claude codex) ;;
-  *)
-    echo "usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record]" >&2
-    exit 2
-    ;;
-esac
-record=1 args=()
-for arg in "$@"; do
-  if [[ $arg == --no-record ]]; then record=0; else args+=("$arg"); fi
+usage() {
+  echo "usage: scripts/check-clients [claude|codex|all] [--store PATH] [--no-record]" >&2
+  exit 2
+}
+
+clients=(claude codex)
+if [[ $# -gt 0 && $1 != -* ]]; then
+  case $1 in
+    claude | codex) clients=("$1") ;;
+    all) clients=(claude codex) ;;
+    *) usage ;;
+  esac
+  shift
+fi
+
+record=1
+store=()
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --no-record) record=0 ;;
+    --store)
+      [[ $# -ge 2 ]] || usage
+      store=(--store "$2")
+      shift
+      ;;
+    *) usage ;;
+  esac
+  shift
 done
 
-# Print the version pinned for client $1, claude or codex.
-pin_of() {
-  local name
-  case $1 in
-    claude) name=claude_code ;;
-    codex) name=codex ;;
-    *) return 1 ;;
-  esac
-  # The version is read inside its own client's pin in GAME, never the next one's.
-  awk -v want=" $name: Pin {" '
-    /^pub const GAME: Game/ { game = 1; next }
-    game && /^};/ { exit }
-    game && index($0, want) { found = 1; next }
-    found && /^ *}/ { exit }
-    found && /version: "/ { sub(/.*version: "/, ""); sub(/".*/, ""); print; exit }
-  ' table/src/admission.rs
-}
-
-# Print the version that client $1's program $2 says it is, as the launcher reads it
-# (unfolded-client-launch): Claude Code's first word, Codex's last. Nothing when it says none.
-version_of() {
-  { "$2" --version 2>/dev/null || true; } | awk -v last="$([[ $1 == codex ]] && echo 1)" '
-    NF { if (!seen) { first = $1; seen = 1 } final = $NF }
-    END { print (last ? final : first) }'
-}
-
-# Succeed when the installed client $1 is the version the table pins; otherwise say how it
-# differs, and fail.
-at_pin() {
-  local client=$1 pin installed
-  pin=$(pin_of "$client")
-  if [[ -z $pin ]]; then
-    echo "check-clients: no $client pin found in GAME in table/src/admission.rs." >&2
-    return 1
-  fi
-  installed=$(version_of "$client" "$client")
-  if [[ -z $installed ]]; then
-    echo "check-clients: $client is not installed, or printed no version." >&2
-    return 1
-  fi
-  if [[ $installed != "$pin" ]]; then
-    echo "check-clients: $client $installed is installed, and the table admits $pin alone." \
-      "Move the pin first: docs/agents/clients.md#moving-a-pin" >&2
-    return 1
-  fi
-}
-
-# Run the opt-in check of client $1, keeping its output in $2. It passes only when it ran and
-# said so: a check that skipped itself records nothing.
-passes() {
-  local status=0
-  cargo test --locked -p campaign-table --test client_check -- "$1" 2>&1 | tee "$2" || status=$?
-  [[ $status -eq 0 ]] && grep -qxF "client_check: $1 passes." "$2"
-}
+record_args=()
+if [[ $record -eq 1 ]]; then
+  record_args=(--record)
+fi
 
 logs=target/tmp/check-clients
 mkdir -p "$logs"
 failed=0
 for client in "${clients[@]}"; do
-  # The table admits one version of each client, so another is refused here, before any build.
-  if ! at_pin "$client"; then
+  status=0
+  cargo test --locked -p campaign-table --test client_check -- \
+    ${store[@]+"${store[@]}"} check "$client" ${record_args[@]+"${record_args[@]}"} \
+    2>&1 | tee "$logs/$client.log" || status=$?
+  if [[ $status -ne 0 ]]; then
+    echo "check-clients: $client failed; its output is in $logs/$client.log." >&2
     failed=1
-  elif ! passes "$client" "$logs/$client.log"; then
-    echo "check-clients: $client failed; nothing was recorded. Its output is in $logs/$client.log." >&2
-    failed=1
-  elif [[ $record -eq 1 ]]; then
-    cargo run --locked --quiet -p campaign-table --bin campaign-table -- \
-      --record-client-check "$client" ${args[@]+"${args[@]}"}
-  else
-    echo "check-clients: $client passed; not recorded (--no-record)."
   fi
 done
 exit "$failed"

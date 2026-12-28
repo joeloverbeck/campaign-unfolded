@@ -4,12 +4,13 @@
 //! rustdoc says what each part shows. Here are the table's own parts: which seats play, and
 //! what the table and its console must show as a client stops, ends and comes back.
 //!
-//! It needs the client at the version the table admits, which CI has not, so it does nothing
-//! until a client is named. Run it through `scripts/check-clients`, which records a pass;
-//! after a client's name, the names of parts run those alone, and nothing is recorded:
+//! It needs the client at the version the table admits, which CI has not, so it skips
+//! unless the first word is `check` with a client after it. Run it through
+//! `scripts/check-clients`, which records a pass; after `check` and a client's name, the
+//! names of parts run those alone, and nothing is recorded:
 //!
 //! ```sh
-//! cargo test --locked -p campaign-table --test client_check -- codex sitting cloud-tasks
+//! cargo test --locked -p campaign-table --test client_check -- check codex sitting cloud-tasks
 //! ```
 //!
 //! `left-alone` runs only when it is named, for it takes 33 minutes.
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use support::play::{Agent, Owner};
 use support::{CLAUDE_CLOSES, assert_table_succeeds, program};
-use unfolded_client_check::{Call, Check, Handed, Moment, Owner as Machine, Part, Stop, Table};
+use unfolded_client_check::{Call, Check, Handed, Moment, Owner as Machine, Part, Table};
 use unfolded_client_launch::Client;
 
 /// The seat whose client is stopped as it decides, and its PC.
@@ -383,40 +384,36 @@ impl Drop for Running {
     }
 }
 
-fn part(name: &str) -> Option<Part> {
-    [
-        Part::Seats,
-        Part::Sitting,
-        Part::Stopped(Stop::Limit),
-        Part::Stopped(Stop::SignIn),
-        Part::CloudTasks,
-        Part::LeftAlone,
-    ]
-    .into_iter()
-    .find(|part| part.name() == name)
+fn record(client: Client, store: Option<&Path>) -> Result<String, String> {
+    let folder = match store {
+        Some(store) => {
+            let store = std::path::absolute(store)
+                .map_err(|error| format!("cannot find {}: {error}", store.display()))?;
+            store.parent().ok_or("the store needs a folder")?.to_owned()
+        }
+        None => campaign_table::private::data_folder()?,
+    };
+    campaign_table::private::make_folder(&folder)?;
+    let host = admission::Host::this(&folder);
+    admission::record_client_check(client, &host)
 }
 
 fn main() -> ExitCode {
-    let words: Vec<String> = std::env::args().skip(1).collect();
-    let mut words = words.iter().filter(|word| !word.starts_with('-'));
-    // Cargo gives every test of the package the filter that it is run with, so another word
-    // than a client's name is one of those.
-    let Some(client) = words.next().and_then(|word| Client::named(word)) else {
-        println!("client_check: skipped. Name an installed client to check it: claude, codex.");
-        return ExitCode::SUCCESS;
-    };
-    let mut parts = Vec::new();
-    for word in words {
-        let Some(part) = part(word) else {
-            eprintln!("client_check: {word} is no part of the check.");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (store, words) = match words.as_slice() {
+        ["--store"] => {
+            eprintln!("client_check: --store needs a path.");
             return ExitCode::FAILURE;
-        };
-        parts.push(part);
-    }
+        }
+        ["--store", path, rest @ ..] => (Some(PathBuf::from(path)), rest),
+        rest => (None, rest),
+    };
     let call = |tool| Call {
         tool,
         arguments: json!({}),
     };
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("client-check");
     let check = Check {
         game: &GAME,
         data: ".local/share/campaign-unfolded",
@@ -427,26 +424,9 @@ fn main() -> ExitCode {
             Part::Seats => Ok(Box::new(EveryRole::hand_over(machine, client)?)),
             _ => Ok(Box::new(Running::open(machine, client, part))),
         },
-        kept: &Path::new(env!("CARGO_TARGET_TMPDIR")).join("client-check"),
+        kept: &kept,
     };
-    let found = if parts.is_empty() {
-        check.run(client)
-    } else {
-        check.parts(client, &parts)
-    };
-    for seen in &found.seen {
-        println!("{seen}");
-    }
-    for problem in &found.problems {
-        eprintln!("client_check: {} fails: {problem}", client.name());
-    }
-    if !found.problems.is_empty() {
-        return ExitCode::FAILURE;
-    }
-    if parts.is_empty() {
-        println!("client_check: {} passes.", client.name());
-    } else {
-        println!("client_check: {} passes the parts named.", client.name());
-    }
-    ExitCode::SUCCESS
+    check
+        .command(words, |client| record(client, store.as_deref()))
+        .into()
 }

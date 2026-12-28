@@ -20,7 +20,7 @@ What each client was seen to do, the sources to check a setting against, and why
 
 It records each client that passes, unless you give `--no-record`. Its output, in `target/tmp/check-clients/`, holds what each stopped run showed: the client's screen, the console's words and the seat's waits. Each session's requests, `strace` log and screen are in `target/tmp/client-check/`. Read them after a pin move, to bring [Agent clients](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/docs/agents/clients.md) up to date.
 
-To look at one part again, name it after the client: `cargo test --locked -p campaign-table --test client_check -- codex sitting`. That records nothing.
+To look at one part again, name it after the client: `cargo test --locked -p campaign-table --test client_check -- check codex sitting`. That records nothing.
 
 Before a live Claude Code seat run, run `/usage` in your own Claude Code and accept the share of the weekly limit that remains. Development agents and Claude Code seats share one weekly limit.
 
@@ -34,6 +34,6 @@ The table admits one version of each client, its pin in `GAME` (`table/src/admis
 
    A changed profile also fails the test that holds it to the text in `table/tests/launch-profiles`. Read the difference, and put the new text there once it is the one you mean.
 
-   When the profile's `auto_recap` or Codex's `tui/src/app/recap.rs` changed, also run the part that takes half an hour: `cargo test --locked -p campaign-table --test client_check -- codex left-alone`.
+   When the profile's `auto_recap` or Codex's `tui/src/app/recap.rs` changed, also run the part that takes half an hour: `cargo test --locked -p campaign-table --test client_check -- check codex left-alone`.
 4. **Bring [Agent clients](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/docs/agents/clients.md) up to date** where the check showed something new, and merge.
 5. **Before the next live run**, the owner checks that the account allows no charges past the plan, as the README's [readiness list](../../README.md#play-a-seat-with-claude-code-or-codex) says, and records it for the new version: `campaign-table --confirm-no-extra-usage <client>`. Then `scripts/check-clients <client>` records the check.
