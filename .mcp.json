@@ -10,7 +10,7 @@
     },
     "effectcraft-campaign": {
       "command": "effectcraft-cli",
-      "args": ["mcp", "--automation-read-root", ".", "--automation-write-root", "art"]
+      "args": ["mcp", "--headless", "--automation-read-root", ".", "--automation-write-root", "art"]
     }
   }
 }
