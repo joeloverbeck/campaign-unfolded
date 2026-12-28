@@ -10,7 +10,7 @@ What each client was seen to do, the sources to check a setting against, and why
 
 ## Checking the clients
 
-`scripts/check-clients [claude|codex|all]` holds the installed clients, at their pins, to [`unfolded-client-check`](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/client-check/src/lib.rs): the table's launch profile, launcher, seat server and running table, against a stand-in model on 127.0.0.1. It spends no quota and uses none of your sign-ins. That package's documentation says what a check shows, what it does not, and which programs it needs. `table/tests/client_check.rs` gives it the table, and judges what the table and its console show.
+`scripts/check-clients [claude|codex|all]` holds the installed clients, at their pins, to [`unfolded-client-check`](https://github.com/joeloverbeck/unfolded-tabletop/blob/0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b/client-check/src/lib.rs): the table's launch profile, launcher, seat server and running table, against a stand-in model on 127.0.0.1. It spends no quota and uses none of your sign-ins. That package's documentation says what a check shows, what it does not, and which programs it needs. `table/tests/client_check.rs` gives it the table, and judges what the table and its console show.
 
 | | |
 | --- | --- |
@@ -20,7 +20,7 @@ What each client was seen to do, the sources to check a setting against, and why
 
 It records each client that passes, unless you give `--no-record`. Its output, in `target/tmp/check-clients/`, holds what each stopped run showed: the client's screen, the console's words and the seat's waits. Each session's requests, `strace` log and screen are in `target/tmp/client-check/`. Read them after a pin move, to bring [Agent clients](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/docs/agents/clients.md) up to date.
 
-To look at one part again, name it after the client: `cargo test --locked -p campaign-table --test client_check -- codex sitting`. That records nothing.
+To look at one part again, name it after the client: `cargo test --locked -p campaign-table --test client_check -- check codex sitting`. That records nothing.
 
 Before a live Claude Code seat run, run `/usage` in your own Claude Code and accept the share of the weekly limit that remains. Development agents and Claude Code seats share one weekly limit.
 
@@ -34,6 +34,6 @@ The table admits one version of each client, its pin in `GAME` (`table/src/admis
 
    A changed profile also fails the test that holds it to the text in `table/tests/launch-profiles`. Read the difference, and put the new text there once it is the one you mean.
 
-   When the profile's `auto_recap` or Codex's `tui/src/app/recap.rs` changed, also run the part that takes half an hour: `cargo test --locked -p campaign-table --test client_check -- codex left-alone`.
+   When the profile's `auto_recap` or Codex's `tui/src/app/recap.rs` changed, also run the part that takes half an hour: `cargo test --locked -p campaign-table --test client_check -- check codex left-alone`.
 4. **Bring [Agent clients](https://github.com/joeloverbeck/unfolded-tabletop/blob/c46d2cbbdf649a446593e70dca0bfc38504b755d/docs/agents/clients.md) up to date** where the check showed something new, and merge.
 5. **Before the next live run**, the owner checks that the account allows no charges past the plan, as the README's [readiness list](../../README.md#play-a-seat-with-claude-code-or-codex) says, and records it for the new version: `campaign-table --confirm-no-extra-usage <client>`. Then `scripts/check-clients <client>` records the check.
