@@ -20,28 +20,28 @@ sha2 = "0.10"
 # the archive's layout, and its dossiers' sections.
 pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
-unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-agent-players = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
+unfolded-agent-transport = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 # Starts the seats' clients: the checks before play, their homes, launch profiles and
 # sessions. The table gives it its values and words (`src/admission.rs`).
-unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-client-launch = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 # Holds the seats' clients in terminals of the table's own. The table gives it its launcher,
 # folders and words (`src/clients.rs`).
-unfolded-client-terminals = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-client-terminals = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 # The stand-in check's dice: a fresh seed from the operating system, and the generator.
-unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-random = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 # Serves a seat's tools to its client's session and records what it asked and was told. The
 # table gives it the tools, their requests and every word (`src/bridge.rs`).
-unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-tool-server = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 
 [dev-dependencies]
 tempfile = "3"
 # Checks the installed clients against a fake model. The check gives it the table and its
 # judgement (`tests/client_check.rs`).
-unfolded-client-check = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-client-check = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 # Every manifest's unfolded-tabletop packages and its `wgpu-hal` patch at one full commit, and
 # the lockfile's one Bevy and one wgpu.
-unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "0e8f2f5ef7f50e96767612e41eab8e53bf0ef69b" }
+unfolded-dev-tools = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "13adaff5689770400baed1f427f7e78a68cc790c" }
 
 # The check of the installed clients against a fake model: opt-in, and named by client.
 [[test]]

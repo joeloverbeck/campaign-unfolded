@@ -1144,7 +1144,7 @@ fn the_seats_claude_code_settings_are_refused_every_key_the_launcher_does_not_wr
     };
     let remove = format!(
         "Remove it from {shown}; the table writes only cleanupPeriodDays, crossSessionInbound, \
-         forceLoginMethod and theme there."
+         forceLoginMethod, syncClaudeAiPlugins, syncClaudeAiSkills and theme there."
     );
 
     let plain = with(r#"{"forceLoginMethod": "claudeai", "theme": "dark"}"#);
